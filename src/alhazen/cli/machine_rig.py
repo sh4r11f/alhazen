@@ -126,6 +126,23 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _now_ms() -> int:
+    return int(datetime.now(timezone.utc).timestamp() * 1000)
+
+
+# A machine's name: what the platform allows for a machine row (machines.py), so a name
+# chosen here is never refused there.
+MAX_MACHINE_NAME = 60
+
+
+def check_machine_name(name: Any) -> str:
+    """``name`` with its spaces collapsed, or MachineRigError when it is empty or too long."""
+    value = " ".join(str(name or "").split()) if isinstance(name, str) else ""
+    if not 0 < len(value) <= MAX_MACHINE_NAME:
+        raise MachineRigError(f"Name the machine (1 to {MAX_MACHINE_NAME} characters)")
+    return value
+
+
 def dotted(path: tuple[str, ...]) -> str:
     return ".".join(path)
 
@@ -392,6 +409,46 @@ class MachineRigs:
 
     def machine_id(self) -> str:
         return str(self.index()["machine_id"])
+
+    # -- this machine's name ------------------------------------------------------------
+    # The name the Rigs page shows for this machine, and the name of its row on the platform
+    # (one machine per token there, renamable on either side; docs/workspace.md "Rigs").
+    # Kept in configs.json as ``name``: ``value``; ``at``, when it was chosen (ms, the clock
+    # of the side that chose it); ``pending``, chosen here and not yet taken by the platform;
+    # ``base``, when the platform last named the machine as this dashboard saw it. The latest
+    # rename wins (machine_rig_sync.RigSync._name).
+
+    def machine_name(self) -> dict[str, Any] | None:
+        """This machine's chosen name record, or None while it has none (the page then shows
+        the library connection's machine name or the computer's name)."""
+        record = self.index().get("name")
+        if isinstance(record, dict) and isinstance(record.get("value"), str) and record["value"]:
+            return dict(record)
+        return None
+
+    def set_machine_name(
+        self,
+        name: Any,
+        *,
+        at: int | None = None,
+        pending: bool = True,
+        base: int | None = None,
+    ) -> dict[str, Any]:
+        """Name this machine: ``pending`` when the person chose it here (sent at the next
+        sync), not when the name is the platform's (``at`` and ``base`` its time there)."""
+        value = check_machine_name(name)
+        with self.lock:
+            data = self.index()
+            old: dict[str, Any] = data["name"] if isinstance(data.get("name"), dict) else {}
+            record = {
+                "value": value,
+                "at": int(at if at is not None else _now_ms()),
+                "pending": bool(pending),
+                "base": base if base is not None else old.get("base"),
+            }
+            data["name"] = {k: v for k, v in record.items() if v is not None}
+            self._save_index(data)
+            return dict(data["name"])
 
     def _config(self, cid: str, entry: dict[str, Any]) -> Config:
         legacy = entry.get("folder") == LEGACY
@@ -765,6 +822,8 @@ class MachineRigs:
             data = self.index()
             entry = data["configs"][config.id]
             entry["name"] = name
+            # When (ms): a rename here and one on the platform, the latest wins (the sync).
+            entry["renamed_at"] = _now_ms()
             if not config.legacy:
                 entry["folder"] = f"{CONFIGS}/{name}"
             entry["revision"] = int(entry.get("revision", 0)) + 1

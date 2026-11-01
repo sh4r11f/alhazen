@@ -165,6 +165,9 @@ class RigSync:
         self._stop = threading.Event()
         self._timer: threading.Thread | None = None
         self._label: str | None = None
+        # Whether the platform answered the last sync with its machine row's name (None:
+        # not synced yet; False: a platform that keeps no names, which leaves it local).
+        self._names: bool | None = None
 
     # ------------------------------------------------------------------ status
     def state(self) -> dict[str, Any]:
@@ -184,7 +187,26 @@ class RigSync:
         return bool(self.state()["connected"])
 
     def label(self) -> str:
+        """How the library connection names this computer (library.json ``machine``, else
+        the host name): sent as the rig record's ``label``, which pages match machines by."""
         return self._label or platform_module.node() or "this machine"
+
+    def name(self) -> str:
+        """The name this machine goes by: the one chosen on the Rigs page or on the
+        platform (the latest rename wins), else ``label()``."""
+        record = self.rigs.machine_name()
+        return record["value"] if record else self.label()
+
+    def name_state(self) -> str:
+        """Where this machine's chosen name stands: ``synced`` (the platform's machine row
+        has it), ``pending`` (chosen here, sent at the next sync), ``local`` (the platform
+        does not keep machine names, as on Mana, or none was synced yet) or ``none``."""
+        record = self.rigs.machine_name()
+        if record is None:
+            return "none"
+        if record.get("pending"):
+            return "pending" if self._names is not False else "local"
+        return "synced" if self._names else "local"
 
     def _set(self, **fields: Any) -> None:
         with self._state_lock:
@@ -319,7 +341,15 @@ class RigSync:
             }
         self._default(record, push)
         templates_sha = self._extras(record, push)
+        chosen = self.rigs.machine_name()
+        if chosen and chosen.get("pending"):
+            push["name"] = {
+                "value": chosen["value"],
+                "at": chosen.get("at"),
+                "base": chosen.get("base"),
+            }
         answer = client.rig_sync(mid, push)
+        self._name(chosen, answer.get("machine"))
         after = rigsync.normalize(answer.get("record"), mid)
         results = answer.get("results") or {}
         stale = False
@@ -330,6 +360,7 @@ class RigSync:
                     write["id"],
                     platform_revision=result["revision"],
                     sha256=write["sha256"],
+                    name=write["name"],
                     rejected=None,
                     conflict=None,
                 )
@@ -349,6 +380,35 @@ class RigSync:
             self.rigs._save_index(data)
         return stale
 
+    def _name(self, sent: dict[str, Any] | None, machine: Any) -> None:
+        """Settle this machine's name with the platform's answer: the name of the machine
+        row the token's machine is (``{id, name, namedAt}``), after the platform weighed the
+        name sent. The latest rename wins: the platform takes a name chosen here unless the
+        row was renamed there later (``machines.Machines.offer_name``), and either way this
+        dashboard goes by what the row is called now. A platform that keeps no names (older,
+        or Mana) answers without one and the name stays this dashboard's."""
+        if not isinstance(machine, dict) or not isinstance(machine.get("name"), str):
+            self._names = False
+            return
+        self._names = True
+        try:
+            name = mr.check_machine_name(machine["name"])
+        except mr.MachineRigError:
+            return
+        named_at = machine.get("namedAt") if isinstance(machine.get("namedAt"), int) else None
+        with self.rigs.lock:
+            current = self.rigs.machine_name()
+            if current is not None and sent is not None and current != sent:
+                return  # renamed again here during the sync: sent at the next one
+            if (
+                current is not None
+                and current["value"] == name
+                and not current.get("pending")
+                and current.get("base") == named_at
+            ):
+                return  # already this name, as of this naming
+            self.rigs.set_machine_name(name, at=named_at, pending=False, base=named_at)
+
     def _decide(
         self,
         cid: str,
@@ -367,13 +427,32 @@ class RigSync:
         agreed_sha = sync.get("sha256")
         agreed_rev = sync.get("platform_revision")
         if agreed_rev is None and p["sha256"] == sha and not p["deleted"]:
-            # Never synced, but the same text: agree on it.
-            self.rigs.update_sync(cid, platform_revision=p["revision"], sha256=sha)
+            # Never synced, but the same text: agree on it (and on the platform's name, so a
+            # different name here is a rename made here).
+            self.rigs.update_sync(cid, platform_revision=p["revision"], sha256=sha, name=p["name"])
             agreed_sha, agreed_rev = sha, p["revision"]
-        local_changed = (
-            sha != agreed_sha or status["name"] != p["name"] and agreed_rev == p["revision"]
-        )
+            sync = {**sync, "name": p["name"]}
+        # The name both sides last agreed on; a sync state from before names were kept
+        # counts a different name here as a rename here only while the platform has not
+        # moved on (as before).
+        agreed_name = sync.get("name")
+        if agreed_name is not None:
+            renamed_here = status["name"] != agreed_name
+        else:
+            renamed_here = status["name"] != p["name"] and agreed_rev == p["revision"]
+        local_changed = sha != agreed_sha or renamed_here
         platform_changed = p["revision"] != agreed_rev
+        if platform_changed and renamed_here and sha == agreed_sha and not p["deleted"]:
+            # Renamed here, changed there, the text unchanged here: the latest rename wins
+            # (the platform's text is taken either way).
+            renamed_there = p["name"] != (agreed_name if agreed_name is not None else p["name"])
+            entry = index["configs"].get(cid) or {}
+            stamp, updated = entry.get("renamed_at"), p["updatedAt"]
+            here_at = stamp if isinstance(stamp, int) else 0
+            there_at = updated if isinstance(updated, int) else 0
+            if not renamed_there or here_at > there_at:
+                self._take(cid, status, p, push, keep_name=True)
+                return
         if p["deleted"]:
             if local_changed or index.get("default") == cid:
                 # A deletion asked there of a config changed here (or the default): this
@@ -401,8 +480,12 @@ class RigSync:
             push["writes"].append({**write, "base": p["revision"]})
             return
         if p["sha256"] == sha:
+            # The same text on both sides; the names may differ (both renamed it): the
+            # platform's revision is agreed and a rename here is sent at the next round.
             push["acks"].append({"id": cid, "revision": p["revision"], "ok": True})
-            self.rigs.update_sync(cid, platform_revision=p["revision"], sha256=sha, conflict=None)
+            self.rigs.update_sync(
+                cid, platform_revision=p["revision"], sha256=sha, name=p["name"], conflict=None
+            )
             return
         push["conflicts"].append({"id": cid, "text": text})
         self.rigs.update_sync(
@@ -418,18 +501,28 @@ class RigSync:
         )
 
     def _take(
-        self, cid: str, status: dict[str, Any], p: dict[str, Any], push: dict[str, Any]
+        self,
+        cid: str,
+        status: dict[str, Any],
+        p: dict[str, Any],
+        push: dict[str, Any],
+        *,
+        keep_name: bool = False,
     ) -> None:
-        """A platform edit: taken when it passes a launch's checks, else refused once."""
+        """A platform edit: taken when it passes a launch's checks, else refused once.
+        ``keep_name``: the config was renamed here after the platform's edit (the latest
+        rename wins), so its text is taken and this machine's name is sent back over it."""
         sync = (self.rigs.index()["configs"].get(cid) or {}).get("sync") or {}
         if (sync.get("rejected") or {}).get("revision") == p["revision"]:
             return  # refused already; the platform knows
-        if p["sha256"] == status["sha256"] and p["name"] == status["name"]:
+        name = status["name"] if keep_name else p["name"]
+        if p["sha256"] == status["sha256"] and name == status["name"] and not keep_name:
             push["acks"].append({"id": cid, "revision": p["revision"], "ok": True})
             self.rigs.update_sync(
                 cid,
                 platform_revision=p["revision"],
                 sha256=status["sha256"],
+                name=name,
                 rejected=None,
                 conflict=None,
             )
@@ -437,8 +530,8 @@ class RigSync:
         try:
             machine = self.rigs.require(cid)
             self.rigs._check_text(p["text"], machine.path)
-            if p["name"] != status["name"]:
-                self.rigs.rename(cid, p["name"], status["sha256"], by="platform")
+            if name != status["name"]:
+                self.rigs.rename(cid, name, status["sha256"], by="platform")
             if p["sha256"] != status["sha256"]:
                 self.rigs.save_text(cid, p["text"], status["sha256"], by="platform")
         except mr.MachineRigBusy:
@@ -460,9 +553,26 @@ class RigSync:
                 },
             )
             return
+        if keep_name:
+            # The platform's text, under this machine's name, over the platform's revision.
+            push["writes"].append(
+                {
+                    "id": cid,
+                    "name": name,
+                    "text": p["text"],
+                    "sha256": p["sha256"],
+                    "base": p["revision"],
+                }
+            )
+            return
         push["acks"].append({"id": cid, "revision": p["revision"], "ok": True})
         self.rigs.update_sync(
-            cid, platform_revision=p["revision"], sha256=p["sha256"], rejected=None, conflict=None
+            cid,
+            platform_revision=p["revision"],
+            sha256=p["sha256"],
+            name=name,
+            rejected=None,
+            conflict=None,
         )
 
     def _create_here(self, cid: str, p: dict[str, Any], push: dict[str, Any]) -> None:
@@ -478,7 +588,9 @@ class RigSync:
             )
             return
         push["acks"].append({"id": cid, "revision": p["revision"], "ok": True})
-        self.rigs.update_sync(cid, platform_revision=p["revision"], sha256=p["sha256"])
+        self.rigs.update_sync(
+            cid, platform_revision=p["revision"], sha256=p["sha256"], name=p["name"]
+        )
 
     def _delete_here(self, cid: str, sha: str, p: dict[str, Any], push: dict[str, Any]) -> None:
         try:
@@ -607,6 +719,7 @@ class RigSync:
                 cid,
                 platform_revision=conflict["platform_revision"],
                 sha256=rigsync.sha256_text(text),
+                name=name,
                 conflict=None,
                 rejected=None,
             )

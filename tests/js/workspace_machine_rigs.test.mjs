@@ -129,6 +129,40 @@ describe('this machine’s rig configs on the Rigs page', () => {
     assert.match(panel.textContent, /Renamed bench to bench-2\./);
   });
 
+  it('renames this machine in place: pencil, Enter saves, Escape puts the name back', async () => {
+    const { app, panel } = await rigsPage(rigs([config()], {
+      machine: { id: 'mc_0123456789abcdef', label: 'bench', computer: 'lab-computer', name_state: 'synced' },
+    }));
+    const line = panel.querySelector('.mrc-connection');
+    assert.match(line.textContent, /bench/);
+    const pencil = line.querySelectorAll('button').find((b) => b.getAttribute('aria-label') === 'Rename bench');
+    assert.ok(pencil, 'a pencil beside the name');
+    pencil.fire('click');
+    let box = line.querySelector('input');
+    assert.equal(box.value, 'bench');
+    box.value = 'Booth 2';
+    box.fire('keydown', { key: 'Escape', preventDefault() {}, stopPropagation() {} });
+    assert.equal(line.querySelector('input'), null);
+    assert.match(line.textContent, /bench/);
+    assert.equal(app.server.posted.length, 0);
+    line.querySelectorAll('button').find((b) => b.getAttribute('aria-label') === 'Rename bench').fire('click');
+    box = line.querySelector('input');
+    box.value = '   ';
+    line.querySelector('form').fire('submit', { preventDefault() {} });
+    await settle();
+    assert.match(panel.textContent, /Name the machine \(1 to 60 characters\)/);
+    app.server.rigWrites = (path, body) => (path === '/api/machine-rigs/machine-name'
+      ? rigs([config()], { machine: { id: 'mc_0123456789abcdef', label: body.name, name_state: 'pending' } }) : undefined);
+    box.value = '  Booth   2 ';
+    line.querySelector('form').fire('submit', { preventDefault() {} });
+    await settle();
+    assert.deepEqual(plain(app.server.posted.at(-1)), { path: '/api/machine-rigs/machine-name', body: { name: 'Booth 2' } });
+    const after = panel.querySelector('.mrc-connection');
+    assert.match(after.textContent, /Booth 2/);
+    assert.match(after.textContent, /Renaming it on Mana at the next sync\./);
+    assert.match(panel.textContent, /Renamed this machine to Booth 2\./);
+  });
+
   it('deletes a config only after asking in place, saying where its folder goes', async () => {
     const { app, panel } = await rigsPage(rigs([config(), config({ id: 'c-bench', name: 'bench', default: false, legacy: false })]));
     const row = rowOf(panel, 'c-bench');

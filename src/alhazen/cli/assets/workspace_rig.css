@@ -390,6 +390,39 @@
   align-self: center;
 }
 
+/* The pencil beside the machine's name, and the field that replaces the name. */
+.mrc-icon-btn {
+  align-self: center;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.mrc-icon-btn:hover,
+.mrc-icon-btn:focus-visible {
+  color: var(--ink);
+  background: var(--soft, rgba(127, 127, 127, 0.12));
+}
+
+.mrc-machine-rename {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.mrc-machine-rename input {
+  width: min(18rem, 60vw);
+  font-weight: 700;
+}
+
 .mrc-connection-text {
   flex: 1 1 22rem;
   min-width: 0;

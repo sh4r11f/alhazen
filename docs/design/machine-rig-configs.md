@@ -83,6 +83,7 @@ All answers JSON; errors as today (`{"error": "..."}` with 400/409).
 | `POST /api/machine-rigs/check` `{id?, text}` | `{ok: true, changes: [...]}` or 400 with the reason |
 | `POST /api/machine-rigs/save` `{id, text, sha256}` or `{id, values, sha256}` | `Rigs` (+ `saved: [paths]` for values) |
 | `POST /api/machine-rigs/rename` `{id, name, sha256}` | `Rigs` |
+| `POST /api/machine-rigs/machine-name` `{name}` (3.9) | `Rigs`: this machine renamed (1 to 60 characters), sent to the platform at the next sync |
 | `POST /api/machine-rigs/default` `{id}` | `Rigs` |
 | `POST /api/machine-rigs/delete` `{id, sha256}` | `Rigs` (the folder moved to `trash/`) |
 | `GET /api/machine-rigs/history?id=<id>` | `{saves: [{at, by, sha256, changes, file}], versions: [{file, at, size}]}` |
@@ -99,7 +100,8 @@ All answers JSON; errors as today (`{"error": "..."}` with 400/409).
 
 `Rigs`:
 ```json
-{"machine": {"id": "mc_…", "label": "Booth 2"},
+{"machine": {"id": "mc_…", "label": "Booth 2", "computer"?: "<library label>",
+             "name_state": "none|pending|synced|local"},
  "default": "<id>|null",
  "configs": [Config],
  "sync": {"connected": true, "state": "synced|offline|not-connected|unsupported|error",
@@ -235,7 +237,7 @@ shows it read only.
 
 `Push`:
 ```json
-{"label", "alhazen", "host"?: "h<16 hex>|null", "rigSchema"?: "<json text>", "rigSchemaSha", "templates"?: "<json text>",
+{"label", "alhazen", "host"?: "h<16 hex>|null", "name"?: {"value", "at", "base"}, "rigSchema"?: "<json text>", "rigSchemaSha", "templates"?: "<json text>",
  "default": "<id>|null", "defaultRevSeen": <int>,
  "writes":    [{"id", "name", "text", "sha256", "base": <platform revision it replaces, 0 = new>}],
  "acks":      [{"id", "revision", "ok": true} | {"id", "revision", "ok": false, "reason"}],
@@ -255,6 +257,21 @@ Rules (`alhazen.experiment_platform.rigsync`, pure functions shared by every hos
   machine`); otherwise the platform's newer choice stands and the machine adopts it.
 * `running`, `label`, `alhazen`, `seenAt`, and `rigSchema`/`templates` (when sent) replace what
   was there. `token` is the platform machine-token id the sync came with.
+* `name` (3.9, optional) is the machine's name chosen on the dashboard's Rigs page,
+  `{value, at, base}`, sent while it is waiting to be taken. It is not kept in the record: a
+  standalone host weighs it against the name of the machine row the token's machine is
+  (`machines.Machines.offer_name`) and answers `machine: {id, name, namedAt}` beside `record`
+  and `results`. The latest rename wins: the row takes the name when it was not renamed on the
+  Machines page since the dashboard last saw its name (`base >= namedAt`) or when the name was
+  chosen later (`at > namedAt`); a dashboard that never saw the row and whose name is older keeps
+  the row's name (re-pairing keeps the machine's current name). The dashboard then goes by the
+  answer's name (`configs.json` `name`). Mana's service and older platforms answer without
+  `machine`, and the name stays the dashboard's (`name_state: local`); `label` is unchanged by a
+  rename, so pages that match machines by label keep matching.
+* A config renamed on both sides between two syncs (3.9): the dashboard keeps the name both
+  last agreed on (`sync.name`) and when it renamed the config (`renamed_at`); the later rename
+  wins (the platform's `updatedAt` against `renamed_at`). Renamed here and only edited there,
+  the platform's text is taken and the name chosen here is written back over it.
 * `host` (3.9) is not kept in the record: a standalone host keeps it beside its binding of the
   rig machine to the token's machine (`machines.py`, `rig_bindings`) to tell computers apart on
   the Machines page. It is an opaque salted hash of the OS machine id; older platforms and

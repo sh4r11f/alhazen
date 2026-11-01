@@ -134,6 +134,11 @@ def main(argv: list[str] | None = None) -> int:
     from alhazen.cli.workspace_library import add_parser as add_library_parser
 
     add_library_parser(sub)
+    # `alhazen machine agent|start-at-login`: the agent that does the platform's jobs for
+    # this machine (alhazen.cli.machine_agent).
+    from alhazen.cli.machine_agent import add_parser as add_machine_parser
+
+    add_machine_parser(sub)
     # `alhazen rig init|show`: this machine's rig for the dashboard
     # (alhazen.cli.machine_rig_cli).
     from alhazen.cli.machine_rig_cli import add_parser as add_rig_parser
@@ -2020,6 +2025,12 @@ def _library(args: argparse.Namespace) -> int:
     return run(args)
 
 
+def _machine(args: argparse.Namespace) -> int:
+    from alhazen.cli.machine_agent import run
+
+    return run(args)
+
+
 def _machine_rig(args: argparse.Namespace) -> int:
     from alhazen.cli.machine_rig_cli import run
 
@@ -2039,6 +2050,7 @@ _COMMANDS: dict[str, Handler] = {
     "validate": _validate,
     "rigs": _rigs,
     "rig": lambda args, parser: _machine_rig(args),
+    "machine": lambda args, parser: _machine(args),
     "preview": _preview,
     "new": _new,
     "run": lambda args, parser: _run_session(_with_explicit_flags(args)),

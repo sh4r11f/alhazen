@@ -902,8 +902,8 @@
       aside.append(sync, add);
       body.replaceChildren();
       const notices = el('div', 'mrc-notices');
-      body.append(connectionLine(answer), notices);
       const drawNotice = (node) => notices.replaceChildren(node);
+      body.append(connectionLine(answer, draw, drawNotice), notices);
       if (notice) notices.append(notice);
       if (answer.error) body.append(message('error', answer.error));
       const migrated = migrationNote(answer);
@@ -958,22 +958,102 @@
     })();
   }
 
-  /** The machine and its platform connection, in one line. */
-  function connectionLine(rigs) {
+  /** A small pencil, as the platform's Machines page draws it beside a machine's name. */
+  function pencilIcon() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    for (const [k, v] of Object.entries({viewBox: '0 0 16 16', width: '14', height: '14', fill: 'none',
+      stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+      'aria-hidden': 'true', focusable: 'false'})) svg.setAttribute(k, v);
+    for (const d of ['M10.8 2.7l2.5 2.5L5.6 12.9l-3.1.6.6-3.1z', 'M9.4 4.1l2.5 2.5']) {
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', d);
+      svg.append(path);
+    }
+    return svg;
+  }
+
+  /** Where this machine's name stands with the platform, in a few words (or ''). */
+  function nameNote(rigs) {
+    const m = rigs.machine || {};
+    const platform = rigs.sync?.platform || 'the platform';
+    if (m.name_state === 'pending') return `Renaming it on ${platform} at the next sync.`;
+    if (m.name_state === 'local' && rigs.sync?.connected) return `${platform} names its machines on its own page; this name is kept here.`;
+    return '';
+  }
+
+  /** The machine and its platform connection, in one line. The machine's name is the one
+   *  chosen here or on the platform's Machines page (the latest rename wins); the pencil
+   *  renames it in place: Enter saves, Escape puts it back. */
+  function connectionLine(rigs, draw, drawNotice) {
     const line = el('div', 'mrc-connection');
     const state = rigs.sync?.state;
     const kind = state === 'synced' ? 'ok' : (state === 'offline' || state === 'error' ? 'warn' : 'idle');
     const word = 'This machine';
+    const shown = rigs.machine?.label || word;
     // The machine by name, its lamp beside it; the sentence says the state.
     const machine = el('span', 'mrc-connection-machine');
     const light = el('span', `m-lamp m-lamp-${kind}`);
     light.append(el('span', 'm-lamp-dot'));
-    machine.append(light, el('strong', '', rigs.machine?.label || word));
+    const name = el('strong', 'mrc-machine-name', shown);
+    machine.append(light, name);
+    if (rigs.machine?.id && draw) {
+      const edit = button('', 'mrc-icon-btn');
+      edit.append(pencilIcon());
+      edit.title = 'Rename this machine';
+      edit.setAttribute('aria-label', `Rename ${shown}`);
+      edit.addEventListener('click', () => renameMachine(machine, rigs, draw, drawNotice));
+      machine.append(edit);
+    }
     line.append(machine);
     const text = el('span', 'mrc-connection-text');
     text.textContent = window.RigEditor.connectionText(rigs.sync, when);
+    const note = nameNote(rigs);
+    if (note) text.textContent += ` ${note}`;
     line.append(text);
     return line;
+  }
+
+  /** Rename this machine in place of its name: Enter (or Save) saves, Escape or Cancel
+   *  leaves it as it was. */
+  function renameMachine(where, rigs, draw, drawNotice) {
+    const before = rigs.machine?.label || '';
+    const kept = Array.from(where.children || []);
+    const restore = () => { where.replaceChildren(...kept); kept.at(-1)?.focus?.(); };
+    const form = el('form', 'mrc-machine-rename');
+    const box = input(before, {maxlength: '60', autocomplete: 'off', required: '',
+      'aria-label': 'Machine name', spellcheck: 'false'});
+    const save = button('Save', 'primary m-small');
+    save.type = 'submit';
+    const cancel = button('Cancel', 'quiet m-small', restore);
+    form.append(box, save, cancel);
+    box.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault?.();
+        event.stopPropagation?.();
+        restore();
+      }
+    });
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const chosen = box.value.split(/\s+/).filter(Boolean).join(' ');
+      if (!chosen || chosen.length > 60) {
+        drawNotice(message('error', 'Name the machine (1 to 60 characters).'));
+        return;
+      }
+      if (chosen === before) { restore(); return; }
+      save.disabled = true;
+      try {
+        const answer = await h.api('/api/machine-rigs/machine-name', {name: chosen});
+        draw(answer, message('ok', `Renamed this machine to ${chosen}.`));
+      } catch (e) {
+        save.disabled = false;
+        drawNotice(message('error', e.message));
+      }
+    });
+    where.replaceChildren(form);
+    box.focus?.();
+    box.select?.();
   }
 
   /** "Your rig from 3.5.0 is now the config <name>", until dismissed. */

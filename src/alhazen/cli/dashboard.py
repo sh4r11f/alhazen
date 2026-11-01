@@ -578,6 +578,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(workspace.check_machine(body))
             elif path == "/api/machine-rigs/rename":
                 self._json(workspace.rename_machine(body))
+            elif path == "/api/machine-rigs/machine-name":
+                self._json(workspace.name_this_machine(body))
             elif path == "/api/machine-rigs/default":
                 self._json(workspace.default_machine(body))
             elif path == "/api/machine-rigs/delete":
