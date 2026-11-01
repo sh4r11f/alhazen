@@ -26,7 +26,7 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
-## Unreleased
+## 3.8.11 - 2026-11-01
 
 ### Added
 - **Portable experiment guides.** `docs/guide-overlay.json` carries task drawings and timelines with a standalone experiment. Import and refresh resolve it against that exact source bundle; stale external overlays are never silently rebound.
