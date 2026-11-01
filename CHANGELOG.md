@@ -29,6 +29,20 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 ## Unreleased
 
 ### Added
+- **Experiment Platform guides: honest gratings.** A guide's `grating` can now say what the
+  experiment draws: `waveform: sine`, a `gaussian` (with `sigma`) or `raised_cosine` (with `ramp`)
+  window, `phase`, a mean `luminance`, chromatic `colors` and a `drift` direction that the reader
+  draws normal to the stripes. Sine carriers and windows are drawn within about 1% of the analytic
+  profile; the figure description says the waveform, stripe tilt, window and drift in words. All
+  fields are optional: a grating without them is still the square-wave schematic. `orientation`
+  keeps its meaning (wave vector, degrees counter-clockwise from rightward), now documented, with
+  PsychoPy's clockwise `ori` mapping to `-ori`.
+- **Experiment Platform guides: detail insets.** A stimulus diagram can carry up to two `insets`, each
+  redrawing a window of the same scene larger below the full drawing with its magnification and
+  scale bar, so a stimulus too small to see at display scale stays to scale and readable.
+- **Experiment Platform: identity marks** `contrast`, `motion-aftereffect`, `minimum-motion` and
+  `equiluminance`, chosen with a listing's `art` field.
+
 - **Experiment Platform: saved GitHub tokens.** Adding an experiment from a private repository
   offers *Remember this token* (on by default): the token is stored encrypted on the server
   (`<store>/tokens.sqlite3`, sealed under the same `secret.key` as AI provider keys, per person
@@ -82,6 +96,10 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   Without an account or a key the dialog says which is missing. Mana keeps its own Fork with AI.
 
 ### Changed
+- **Experiment Platform guides: readability.** Callout badges of neighbouring small shapes no longer
+  overprint; timeline event names, track labels and outcomes carry a halo so branch lines behind
+  them never cut through the text; the trial's end outcome gets room for its full name before the
+  inter-trial interval.
 - **Experiment Platform: uploads name no host.** A dashboard's upload sends no machine or host
   name; the platform names the machine from the token's machine record (the name its owner gave
   it) and keeps it on the copy only. Publish never writes a machine's name or the upload key into
