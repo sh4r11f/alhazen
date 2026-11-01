@@ -100,6 +100,10 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   overprint; timeline event names, track labels and outcomes carry a halo so branch lines behind
   them never cut through the text; the trial's end outcome gets room for its full name before the
   inter-trial interval.
+- **Experiment Platform guides: labels off the stimulus.** Callout badges and measurement labels now
+  keep off stimulus shapes and glyphs (a digit, a colour word, a letter array) and stay inside the
+  panel; a timeline whose last label is longer than its phase grows to fit it; long undocumented
+  parameter keys wrap on a phone instead of widening the page.
 - **Experiment Platform: uploads name no host.** A dashboard's upload sends no machine or host
   name; the platform names the machine from the token's machine record (the name its owner gave
   it) and keeps it on the copy only. Publish never writes a machine's name or the upload key into
