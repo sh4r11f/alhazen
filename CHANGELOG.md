@@ -29,6 +29,19 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 ## Unreleased
 
 ### Added
+- **Experiment Platform: saved GitHub tokens.** Adding an experiment from a private repository
+  offers *Remember this token* (on by default): the token is stored encrypted on the server
+  (`<store>/tokens.sqlite3`, sealed under the same `secret.key` as AI provider keys, per person
+  and repository), so *Check for updates* and adding another folder of the repository no longer
+  ask for it. The listing's Source row says whether a token is saved, with *Replace* and
+  *Forget*; Account lists saved tokens with *Forget*. A token GitHub refuses, or one the server
+  can no longer read (`secret.key` missing), asks for the token again (`TokenNeeded`). No
+  answer, listing or log carries a token. `GET`/`PUT`/`DELETE /api/github-tokens/...`,
+  capability `githubTokens`.
+- **Experiment Platform: Add experiment puts it in your library.** Adding from GitHub or a zip
+  also makes your copy of the new listing in the same request, so a connected rig's dashboard
+  lists it at once. Adding again never makes a second copy; when a new version is found, a copy
+  you have not changed moves to it, and one with changes of your own is left as it is.
 - **Experiment Platform: self-service accounts.** A server with `open_signup = true` (the
   default `server-init` now writes) lets people create their own account from the sign-in
   card and land signed in. Signed-in people have an Account page (their name in the top

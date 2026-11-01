@@ -114,7 +114,9 @@ allows it, the mark links to the listing on the platform.
 
 **Upload to my account.** An experiment only on this machine has *Upload* on its row and on
 its General page. The upload becomes a copy and a private listing (*Only you*) in your
-account on the connected platform; publish it to the marketplace from there. What is sent:
+account on the connected platform; publish it to the marketplace from there. An experiment
+added on the platform itself (*Add experiment*, from GitHub or a zip) is put in your library
+the same way, so it appears in this list without another click. What is sent:
 
 - in a git repository, **the last commit** of the experiment's folder, read from git, by
   default. When files differ from that commit, General says how many and which, and offers
