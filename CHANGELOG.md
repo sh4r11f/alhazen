@@ -50,6 +50,33 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   keeping its versions so copies people made keep working, and reports both. Expanding a
   `[[collection]]` without `folders` and `refresh --all-folders` skip unlisted folders too; a
   folder named explicitly is still refreshed.
+- **Experiment Platform: run things on your machines from the page.** `alhazen machine agent`
+  runs on a rig with its library connection's machine token, asks the platform every few seconds
+  for that machine's jobs and does them: open the dashboard, run a copy from your library (the
+  dashboard's own download and `uv sync --locked`, then its Run page with the chosen rig config;
+  you start the session at the rig) and shut the dashboard down (refused while a session runs). A
+  fixed list of jobs, never commands; a machine's token fetches only its own machine's jobs; jobs
+  expire, bodies and rates are bounded. The Machines page shows each machine's agent with *Open
+  dashboard*, *Shut down* and how to start the agent; each library copy has *Run on…*, listing your
+  machines (online first) with the rig configs each syncs, and its Run tab follows every run.
+  `alhazen machine start-at-login` writes a launchd agent, a systemd user unit or a Windows logon
+  task and prints the command that turns it on (`--apply` runs it). Both `platform serve` and
+  `platform local`; Mana keeps Mana Terminal. Routes `GET /api/machines/runner`,
+  `POST /api/machines/<machine>/jobs`, `DELETE /api/machines/jobs/<job>`,
+  `POST /api/machines/agent/poll`, `POST /api/machines/agent/jobs/<job>`; capability
+  `machineRunner`.
+- **Dashboard: rename this machine.** The Rigs page names the machine at the top with a pencil
+  beside it (Enter saves, Escape puts the name back). The name is kept in the state folder and
+  sent with the next sync, where it renames the machine's row on the platform; a rename on the
+  platform's Machines page reaches the dashboard the same way. The latest rename wins, and
+  pairing again with a new token keeps the current name. On Mana (and older platforms) the name
+  stays the dashboard's. `POST /api/machine-rigs/machine-name`; the sync sends `name` and a
+  standalone platform answers with the machine row (`machine: {id, name, namedAt}`).
+- **Experiment Platform: Delete experiment.** A page of yours that is not on the marketplace
+  can be deleted from My experiments: the confirmation lists what goes (the page, its versions
+  and documentation) and what stays (your copies unless you tick them, copies other people
+  made, folders on your machines). A page on the marketplace is taken off first. Capability
+  `deleteExperiment` (local and server).
 - **Experiment Platform: saved GitHub tokens.** Adding an experiment from a private repository
   offers *Remember this token* (on by default): the token is stored encrypted on the server
   (`<store>/tokens.sqlite3`, sealed under the same `secret.key` as AI provider keys, per person
@@ -115,6 +142,12 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   stays inside the panel instead of being clipped (stimulus text never moves); a long parameter value
   (a list of levels) wraps inside its chip on a phone; a timeline may grow by up to 30% (never past
   1100 px) so short timed phases are drawn to scale rather than marked "not to scale".
+- **Experiment Platform: My experiments shows one row per experiment.** Each of your
+  experiments says where it lives: its page (only you, shared, on the marketplace) and
+  whether it is in your library, with Add to library, Open copy, Remove from library, Publish
+  and Delete on the row. Copies of other people's experiments and copies whose page is gone
+  are listed below and say so. Removing a copy keeps its page; adding it to the library again
+  from the row stays on the list.
 - **Experiment Platform: uploads name no host.** A dashboard's upload sends no machine or host
   name; the platform names the machine from the token's machine record (the name its owner gave
   it) and keeps it on the copy only. Publish never writes a machine's name or the upload key into
@@ -195,6 +228,14 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 - **Experiment Platform: latest measurements per rig config.** The dashboard sends the latest
   result per measurement with each config's calibration; the platform shows it read only,
   bounded to 32 KiB.
+
+### Fixed
+- **Dashboard and platform: a config renamed on both sides.** A rename on the dashboard was lost
+  when the platform had changed the same config before the next sync; now the platform's text
+  is taken and the latest rename wins.
+- **Experiment Platform: uploading again after removing the copy.** A dashboard upload whose
+  library copy had been removed made a second private page; it now updates the page it made
+  and brings the copy back.
 
 ## 3.8.10 - 2026-10-23
 

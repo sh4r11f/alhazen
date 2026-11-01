@@ -2771,9 +2771,29 @@ class Workspace:
                 "platform": None,
             }
         )
-        if status.get("machine") and self.rig_sync is not None:
-            status["machine"]["label"] = self.rig_sync.label()
+        if status.get("machine"):
+            # The machine as the Rigs page names it (renamable there, docs/workspace.md):
+            # its chosen name, else how the library connection names the computer.
+            chosen = self.machine.machine_name()
+            if self.rig_sync is not None:
+                status["machine"]["label"] = self.rig_sync.name()
+                status["machine"]["computer"] = self.rig_sync.label()
+                status["machine"]["name_state"] = self.rig_sync.name_state()
+            else:
+                status["machine"]["label"] = chosen["value"] if chosen else None
+                status["machine"]["name_state"] = "local" if chosen else "none"
         return status
+
+    def name_this_machine(self, body: dict[str, Any]) -> dict[str, Any]:
+        """POST /api/machine-rigs/machine-name {name}: rename this machine. Kept here at once
+        and sent to the platform at the next sync, where it renames the machine's row unless
+        that row was renamed there since (the latest rename wins)."""
+        if not isinstance(body, dict):
+            raise ValueError("Send the machine's new name")
+        with self.lock:
+            self.machine.set_machine_name(body.get("name"))
+        self._changed_rigs()
+        return self.machine_status()
 
     # -- a config's measurements (cli/rig_measurements.py) ------------------------------
 

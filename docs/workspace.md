@@ -138,6 +138,34 @@ bounded by the platform's `max_upload_mb` (64 MB by default) and General says wh
 experiment is larger. `alhazen platform serve` and `alhazen platform local` take uploads;
 Mana's library does not yet, and the page says *Not available with this library*.
 
+**Run from the platform: the machine agent.** On a platform you run yourself (`alhazen
+platform serve` or `alhazen platform local`), the Machines page can open this machine's dashboard,
+shut it down, and run any copy in your library here, the way Mana does through Mana Terminal. The
+platform cannot reach the machine, so the machine asks it: run the agent once the library is
+connected with a machine token,
+
+```bash
+alhazen machine agent                        # keeps running; Ctrl+C stops it (the dashboard stays open)
+alhazen machine start-at-login               # writes what starts it with your session and prints the command
+alhazen machine start-at-login --apply       # ... and runs that command (--remove to undo)
+```
+
+and the machine's row on the Machines page says *Agent running*. Its buttons then work there:
+*Open dashboard* starts the dashboard of the connection's state folder (`--state-dir`, as for
+`alhazen dashboard`) when it is not running and opens it in this machine's browser; *Shut down*
+stops it, refused while a session runs; *Run on…* beside each copy in your library (My experiments,
+the copy's page) gets the copy ready here exactly as *Download* on the Experiments page does
+(the same folder checks, `uv sync --locked`, registering) and opens its Run page with the rig config
+you picked. You start the session at the rig. A folder holding another revision and saved sessions
+is never overwritten: the run stops with that reason and the Experiments page opens here, where you
+choose *Update the files, keep the data*. The agent does nothing else: each job is one of those
+three, checked again here, never a command. It sends the platform its alhazen version, the system's
+family, whether the dashboard is open and the job it is working on, never the host name or a path,
+and the dashboard's address without its token. At login it is a launchd agent on macOS, a systemd
+user unit on Linux and a scheduled task on Windows; its log is `<state>/agent/agent.log` there, and
+the dashboards it starts write `<state>/agent/dashboard.log`. The design is in
+[experiment-platform/design.md](experiment-platform/design.md) section 8b.
+
 The same connection keeps this machine's **rig configs** in step with the platform (alhazen
 3.6 or newer on both sides): the platform's Machines page (My machines in Mana) shows each
 config, edits it, adds or deletes one; the machine takes an edit at its next sync after the
@@ -170,6 +198,13 @@ add one (from a copy, an experiment's rig or a shared rig), edit (by section
 or as YAML), rename, make default, delete, history, and their sync with the
 platform (Sync now; a refused platform edit and a conflict are shown with
 both versions); until the machine has one, the card that adds the first.
+The machine itself is named at the top of the page: the name chosen there
+(the pencil beside it; Enter saves, Escape puts it back) or on the
+platform's Machines page, else how the library connection names the
+computer. A rename on either side reaches the other at the next sync, and
+the latest rename wins; pairing again with a new token keeps the machine's
+current name. A config renamed on both sides between two syncs follows the
+same rule.
 The sidebar lists every registered
 experiment that is not archived, on every page; each expands (its title is a
 button) to its four pages, as nodes on one rail. Expanding only shows the
