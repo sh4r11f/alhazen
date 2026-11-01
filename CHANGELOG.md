@@ -26,6 +26,15 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## 3.8.12 - 2026-11-01
+
+### Fixed
+- **Psychophysics thumbnails on every host.** Campbell & Robson contrast sensitivity, Hiris & Blake
+  motion aftereffect and Anstis & Cavanagh minimum motion resolve to their distinctive experiment
+  emblems even when a standalone catalogue import uses the generic `fixation` art default. Direct
+  listings, private copies and republished copies use the same mapping. Scientific guides, source
+  bundles, visibility and execution are unchanged.
+
 ## 3.8.11 - 2026-11-01
 
 ### Added
