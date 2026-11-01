@@ -351,6 +351,58 @@ class Library:
             self._tried = time.time()
         return self.get()
 
+    # ------------------------------------------------------------------ the AI assistant
+    def ai_status(self) -> dict[str, Any]:
+        """What the page's AI panel needs before it offers a prompt box: ``{available,
+        reason, provider, model, platform}``. Never raises: every way the assistant can be
+        unavailable (no library, a platform without it, no key saved, unreachable) is a
+        reason the page shows."""
+        try:
+            source = self.source()
+        except LibraryError as error:
+            return {"available": False, "reason": str(error)}
+        if source is None:
+            return {
+                "available": False,
+                "reason": "Connect your library on the Experiments page: the assistant uses the "
+                "AI key saved in your platform account.",
+            }
+        try:
+            status = self._client_factory(source).ai_status()
+        except LibraryError as error:
+            return {"available": False, "reason": str(error), "platform": source.label}
+        if not status.get("ready"):
+            return {
+                "available": False,
+                "reason": f"No AI provider key is saved in your {source.label} account yet. "
+                "Add one under Account > AI providers on the platform.",
+                "platform": source.label,
+            }
+        return {
+            "available": True,
+            "reason": "",
+            "provider": str(status.get("provider", "")),
+            "model": str(status.get("model", "")),
+            "platform": source.label,
+        }
+
+    def ai_chat(self, messages: Any, context: Any) -> dict[str, Any]:
+        """Relay one exchange of the support chat to the platform. The platform bounds
+        and answers it; a refusal comes back as a LibraryError with its message."""
+        if not isinstance(messages, list) or not all(
+            isinstance(m, dict)
+            and isinstance(m.get("text"), str)
+            and m.get("role") in ("user", "assistant")
+            for m in messages
+        ):
+            raise ValueError("Messages are a list of {role: user|assistant, text}")
+        source = self.source()
+        if source is None:
+            raise LibraryError("No library is connected, so there is no AI key to use")
+        clean = [{"role": str(m["role"]), "text": str(m["text"])} for m in messages]
+        facts = context if isinstance(context, dict) else {}
+        return self._client_factory(source).ai_chat(clean, facts)
+
     def disconnect(self) -> dict[str, Any]:
         library.forget_source(self.directory)
         with self._lock:

@@ -38,6 +38,17 @@ started, with how each ended and its outcome counts. That takes at most a few
 seconds and never stops the shutdown; the console says whether it was told, and
 `<state>/library/reports.log` keeps every report.
 
+## Ask AI
+
+The top bar's **Ask AI** opens a side panel with a support chat about the dashboard, the
+open experiment, a rig config or an error in the console. The dashboard relays each
+exchange to the platform your library is connected to, with the library's machine token;
+the platform answers with the AI provider key saved in your platform account (Account > AI
+providers there), which never reaches this machine. Without a connected library, or
+without a key saved on the platform, the panel says so instead of a prompt box. Replies
+are drawn as text (paragraphs, lists, code blocks), never as HTML. The design is in
+[experiment-platform/accounts-and-ai.md](experiment-platform/accounts-and-ai.md).
+
 ## Your library
 
 A dashboard can list the experiments in your library on an Experiment Platform (your copies,

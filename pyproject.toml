@@ -167,6 +167,9 @@ alhazen = [
   # hosts with nothing fetched at run time.
   "experiment_platform/web/*",
   "experiment_platform/web/fonts/*",
+  # What the platform's AI assistant knows about writing alhazen experiments
+  # (experiment_platform/ai/prompts.py reads it; the system prompts are built from it).
+  "experiment_platform/ai/knowledge/*",
 ]
 
 [project.urls]

@@ -72,6 +72,11 @@
        #library-nav and #library-home). -->
   <link rel="stylesheet" href="/workspace_library.css">
   <script src="/workspace_library.js" defer></script>
+  <!-- The AI support chat: window.WorkspaceAI, the Ask AI button in the top
+       bar and the side panel (#ai-panel), relayed to the connected library's
+       platform with the owner's own AI key (GET /api/ai, POST /api/ai/chat). -->
+  <link rel="stylesheet" href="/workspace_ai.css">
+  <script src="/workspace_ai.js" defer></script>
   <!-- Split (2026-10-09): the design layer over every stylesheet above, so
        it loads last: the collapsible icon rail, the Run page's two panes
        (settings | instrument) and the type that replaces the mono labels. -->
@@ -162,6 +167,9 @@
            terminal. Confirmed in place; refused while a session runs
            (setUpShutdown() in workspace.js). -->
       <div class="topbar-actions">
+        <!-- Ask AI: opens the support chat panel (workspace_ai.js). -->
+        <button type="button" id="ai-open" class="ai-open-button" aria-pressed="false"
+                aria-controls="ai-panel" title="Ask the AI assistant">Ask AI</button>
         <button type="button" id="shutdown" class="shutdown-button"
                 aria-expanded="false" aria-controls="shutdown-confirm"><svg class="shutdown-icon"
                 viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path
@@ -670,6 +678,24 @@
     <div id="history-view" class="manage-page" hidden></div>
 
   </main>
+
+  <!-- The AI support chat (workspace_ai.js): opened by #ai-open in the top
+       bar; the conversation stays while the page is open. -->
+  <aside id="ai-panel" class="ai-panel" role="dialog" aria-label="AI support chat" hidden>
+    <header class="ai-head">
+      <strong id="ai-title">Ask AI</strong>
+      <div class="ai-tools">
+        <button type="button" id="ai-new" hidden>New chat</button>
+        <button type="button" id="ai-close" aria-label="Close the chat">Close</button>
+      </div>
+    </header>
+    <div id="ai-messages" class="ai-messages" aria-live="polite"></div>
+    <form id="ai-compose" class="ai-compose" hidden>
+      <textarea id="ai-input" rows="2" aria-label="Your question"
+                placeholder="Ask something… (Enter sends, Shift+Enter for a new line)"></textarea>
+      <button type="button" id="ai-send" disabled>Send</button>
+    </form>
+  </aside>
 
   <!-- Add an experiment / project settings. The folder is fixed once
        registered (read-only in edit mode); the interpreter can change. -->

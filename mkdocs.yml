@@ -60,6 +60,7 @@ nav:
   - Experiment Platform:
       - Design: experiment-platform/design.md
       - Operations: experiment-platform/operations.md
+      - Accounts and AI: experiment-platform/accounts-and-ai.md
   - Versioning and releases: versioning.md
   - Design proposals:
       - Precomputed sessions: design/precomputed-sessions.md

@@ -423,3 +423,87 @@ def test_the_command_line_takes_a_machine_token_and_a_name(tmp_path: Path):
     assert workspace_library.run(args) == 0
     saved = library.load_source(tmp_path)
     assert saved.auth == "bearer" and saved.token == "alm_abc" and saved.machine == "Booth 2"
+
+
+# ---------------------------------------------------------------- the AI assistant (3.9)
+class AIClient(FakeClient):
+    """A platform client whose AI answers are scripted; a None status means 404."""
+
+    def __init__(self, status: Any, reply: Any = None):
+        super().__init__({}, {})
+        self.status, self.reply, self.chats = status, reply, []
+
+    def ai_status(self) -> dict[str, Any]:
+        if self.status is None:
+            raise library.AIUnsupported("Mana has no AI assistant (it needs alhazen 3.9 or newer)")
+        if isinstance(self.status, Exception):
+            raise self.status
+        return self.status
+
+    def ai_chat(self, messages, context):  # type: ignore[no-untyped-def]
+        self.chats.append((messages, context))
+        return self.reply
+
+
+def _connected(tmp_path: Path) -> Path:
+    state = tmp_path / "state"
+    state.mkdir()
+    library.save_source(
+        state,
+        LibrarySource(
+            url="https://lab.example/platform", token="t", label="Lab", copies=tmp_path / "copies"
+        ),
+    )
+    return state
+
+
+def test_the_assistant_says_why_it_is_unavailable(tmp_path: Path):
+    none = Library(FakeWorkspace(tmp_path))
+    status = none.ai_status()
+    assert status["available"] is False and "Connect your library" in status["reason"]
+    state = _connected(tmp_path)
+    old = Library(FakeWorkspace(state), client_factory=AIClient(None), sync=lambda *a: None)
+    assert "alhazen 3.9" in old.ai_status()["reason"]
+    no_key = Library(
+        FakeWorkspace(state), client_factory=AIClient({"ready": False}), sync=lambda *a: None
+    )
+    assert "Account > AI providers" in no_key.ai_status()["reason"]
+    down = Library(
+        FakeWorkspace(state),
+        client_factory=AIClient(LibraryError("Lab cannot be reached")),
+        sync=lambda *a: None,
+    )
+    assert down.ai_status() == {
+        "available": False,
+        "reason": "Lab cannot be reached",
+        "platform": "Lab",
+    }
+    with pytest.raises(LibraryError, match="No library"):
+        none.ai_chat([{"role": "user", "text": "hi"}], {})
+
+
+def test_the_chat_is_relayed_with_the_page_facts(tmp_path: Path):
+    state = _connected(tmp_path)
+    client = AIClient(
+        {"ready": True, "provider": "openai", "model": "gpt-5"},
+        {"text": "Use --rig lab.", "model": "gpt-5"},
+    )
+    lib = Library(FakeWorkspace(state), client_factory=client, sync=lambda *a: None)
+    assert lib.ai_status() == {
+        "available": True,
+        "reason": "",
+        "provider": "openai",
+        "model": "gpt-5",
+        "platform": "Lab",
+    }
+    answer = lib.ai_chat(
+        [{"role": "user", "text": "Which rig?", "extra": 1}], {"page": "run", "experiment": "Dots"}
+    )
+    assert answer["text"] == "Use --rig lab."
+    assert client.chats == [
+        ([{"role": "user", "text": "Which rig?"}], {"page": "run", "experiment": "Dots"})
+    ]
+    with pytest.raises(ValueError, match="Messages are a list"):
+        lib.ai_chat([{"role": "system", "text": "x"}], {})
+    with pytest.raises(ValueError):
+        lib.ai_chat("hello", {})

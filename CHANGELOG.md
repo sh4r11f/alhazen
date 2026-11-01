@@ -26,6 +26,33 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## Unreleased
+
+### Added
+- **Experiment Platform: self-service accounts.** A server with `open_signup = true` (the
+  default `server-init` now writes) lets people create their own account from the sign-in
+  card and land signed in. Signed-in people have an Account page (their name in the top
+  bar): profile (name, email, affiliation), password change (every other session ends,
+  theirs continues) and their sessions. `POST /api/signup` and the `/api/account` routes;
+  the `accounts.sqlite3` of an older server gains the profile columns in place. Home and
+  Browse are open to everyone by default (`public_catalogue = true`); an account is needed
+  to keep copies, publish, run and use AI.
+- **Experiment Platform: the classics.** `alhazen platform classics` clones (or fetches) the
+  alhazen-experiments collection into the store and lists every `classics/` folder under
+  the publisher *Alhazen Classics*; a `[classics]` table in the server configuration runs
+  the same sync when `serve` starts.
+- **Experiment Platform: AI providers.** Each account keeps API keys for Anthropic, OpenAI
+  and Google (Account > AI providers), checked with the provider when saved and stored
+  encrypted under a per-store secret. The keys power *Ask AI*, a support chat in a side
+  panel of the platform page, and *New experiment with AI*, which drafts a complete
+  experiment from a brief and saves it as a private copy. The system prompts carry a
+  reference on writing alhazen experiments distilled from the classics and the lab's own
+  experiments (`experiment_platform/ai/knowledge/experiment-anatomy.md`).
+- **Dashboard: Ask AI.** The rig's dashboard has the same support chat in its top bar,
+  relayed to the connected library's platform with the machine token, so the owner's key
+  never reaches the rig.
+- `docs/experiment-platform/accounts-and-ai.md`: the design record of all of the above.
+
 ## 3.8.10 - 2026-10-23
 
 ### Fixed

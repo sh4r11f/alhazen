@@ -99,6 +99,9 @@ PAGE_ASSETS = {
     # (workspace_library.py serves /api/library).
     "/workspace_library.js": ("workspace_library.js", "text/javascript; charset=utf-8"),
     "/workspace_library.css": ("workspace_library.css", "text/css; charset=utf-8"),
+    # The AI support chat panel (accounts-and-ai.md).
+    "/workspace_ai.js": ("workspace_ai.js", "text/javascript; charset=utf-8"),
+    "/workspace_ai.css": ("workspace_ai.css", "text/css; charset=utf-8"),
 }
 # Written beside the lock by the server that holds it: its process id, when it
 # took the workspace and, once bound, the address of its page. The lock alone
@@ -461,6 +464,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(self.server.uploads.get(path.removeprefix("/api/upload/"), query))
             elif path == "/api/library":
                 self._json(self.server.library.get())
+            elif path == "/api/ai":
+                # The AI panel: whether the connected library's platform can answer.
+                self._json(self.server.library.ai_status())
             elif path == "/data/download":
                 # Any file of a session folder, as a download: never shown
                 # in the page's origin (attachment, sandboxing CSP).
@@ -571,6 +577,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(self.server.uploads.post(path.removeprefix("/api/upload/"), body))
             elif path == "/api/library/refresh":
                 self._json(self.server.library.refresh())
+            elif path == "/api/ai/chat":
+                # The support chat, relayed to the platform with the library's machine
+                # token; the owner's AI key never reaches this machine.
+                self._json(self.server.library.ai_chat(body.get("messages"), body.get("context")))
             elif path == "/api/library/connect":
                 # The page's connection form: a platform address and a machine
                 # token (checked against the platform before it is saved).
