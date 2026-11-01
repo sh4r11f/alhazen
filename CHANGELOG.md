@@ -26,9 +26,24 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
-## Unreleased
+## 3.8.11 - 2026-11-01
 
 ### Added
+- **Portable experiment guides.** `docs/guide-overlay.json` carries task drawings and timelines with a standalone experiment. Import and refresh resolve it against that exact source bundle; stale external overlays are never silently rebound.
+- **Experiment Platform guides: honest gratings.** A guide's `grating` can now say what the
+  experiment draws: `waveform: sine`, a `gaussian` (with `sigma`) or `raised_cosine` (with `ramp`)
+  window, `phase`, a mean `luminance`, chromatic `colors` and a `drift` direction that the reader
+  draws normal to the stripes. Sine carriers and windows are drawn within about 1% of the analytic
+  profile; the figure description says the waveform, stripe tilt, window and drift in words. All
+  fields are optional: a grating without them is still the square-wave schematic. `orientation`
+  keeps its meaning (wave vector, degrees counter-clockwise from rightward), now documented, with
+  PsychoPy's clockwise `ori` mapping to `-ori`.
+- **Experiment Platform guides: detail insets.** A stimulus diagram can carry up to two `insets`, each
+  redrawing a window of the same scene larger below the full drawing with its magnification and
+  scale bar, so a stimulus too small to see at display scale stays to scale and readable.
+- **Experiment Platform: identity marks** `contrast`, `motion-aftereffect`, `minimum-motion` and
+  `equiluminance`, chosen with a listing's `art` field.
+
 - **Experiment Platform: unlisted classics.** A collection folder whose `docs/listing.json` says
   `"listed": false` stays in the repository but is no longer listed: `alhazen platform classics`
   (and the sync `serve` runs at start) skips it and takes an earlier listing of it off Browse,
@@ -115,6 +130,18 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   Without an account or a key the dialog says which is missing. Mana keeps its own Fork with AI.
 
 ### Changed
+- **Experiment Platform guides: readability.** Callout badges of neighbouring small shapes no longer
+  overprint; timeline event names, track labels and outcomes carry a halo so branch lines behind
+  them never cut through the text; the trial's end outcome gets room for its full name before the
+  inter-trial interval.
+- **Experiment Platform guides: labels off the stimulus.** Callout badges and measurement labels now
+  keep off stimulus shapes and glyphs (a digit, a colour word, a letter array) and stay inside the
+  panel; a timeline whose last label is longer than its phase grows to fit it; long undocumented
+  parameter keys wrap on a phone instead of widening the page.
+- **Experiment Platform guides: panel labels and timeline scale.** Annotation text near a panel edge
+  stays inside the panel instead of being clipped (stimulus text never moves); a long parameter value
+  (a list of levels) wraps inside its chip on a phone; a timeline may grow by up to 30% (never past
+  1100 px) so short timed phases are drawn to scale rather than marked "not to scale".
 - **Experiment Platform: My experiments shows one row per experiment.** Each of your
   experiments says where it lives: its page (only you, shared, on the marketplace) and
   whether it is in your library, with Add to library, Open copy, Remove from library, Publish
