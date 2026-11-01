@@ -63,7 +63,12 @@ alhazen library connect https://lab.example/platform --token-file ~/token
 A **machine token** connects one rig to your library on a platform (`alhazen platform serve`
 for a lab, or `alhazen platform local`): make it on the platform's **Machines** page, where it
 is shown once, and revoke it there when the machine should no longer read your library. The
-same page lists what your machines reported when their dashboards closed. Without the command
+same page lists what your machines reported when their dashboards closed. Everything a dashboard
+sends with a token (its rig configs from every state folder, its reports) shows under that
+token's machine, whatever this computer is called; to reconnect a machine, use **New token** on
+its row there rather than making a new machine. The dashboard sends an opaque id of this computer
+with each rig sync (a salted hash of the system's machine id, never the id or the host name), so
+the page can say when one token is in use on two computers. Without the command
 line, paste the platform's address and the token into **Connect a library** on the dashboard's
 Experiments page; the connection is checked by listing your copies before it is saved.
 
@@ -89,6 +94,47 @@ used as it is, and a folder holding another revision and saved sessions is updat
 you answer *Update the files, keep the data* (files are written over the old ones, nothing is
 deleted). Copies already on this machine with saved sessions are registered when the library
 is refreshed, so their data shows on the Data and History pages.
+
+**Where each experiment is.** Once the library has been read, every registered experiment
+is marked with its place in it, beside its title in the sidebar (an icon), on its
+Experiments-page row and in the **Platform** block of its General page:
+
+| Mark | Means |
+| --- | --- |
+| **Only on this machine** (laptop) | No copy in your library is this experiment. |
+| **In your library** (cloud) | A copy in your account that only you can see: uploaded from here, or downloaded from the library. |
+| **Shared** (people) | Its listing is shared with people you chose. |
+| **Published** (globe) | Its listing is on the platform's marketplace. |
+
+The mark comes from the list the platform gives, nothing else: a downloaded copy is found by
+the marker in its folder (`.alhazen-hub/source.json`), an uploaded one by its key (a hash of
+the repository's address and the folder in it, or outside git of the folder's path and the
+machine). Without a library, or before it is read, nothing is marked. When the platform
+allows it, the mark links to the listing on the platform.
+
+**Upload to my account.** An experiment only on this machine has *Upload* on its row and on
+its General page. The upload becomes a copy and a private listing (*Only you*) in your
+account on the connected platform; publish it to the marketplace from there. What is sent:
+
+- in a git repository, **the last commit** of the experiment's folder, read from git, by
+  default. When files differ from that commit, General says how many and which, and offers
+  *Include uncommitted changes*: then the tracked and new (not ignored) files as they are.
+  The row's *Upload* sends the commit at once when nothing differs, and opens General to ask
+  otherwise;
+- outside git, the folder's files;
+- never credentials (`.env`, `.env.*` but not `.env.example`, `*.pem`, `*.key`, SSH keys,
+  `secrets.*`, `credentials.json`), session data (`data/`, `data-*/` at the top),
+  environments or caches. General lists what was left out.
+
+Uploading the same experiment again (General: *Upload a new version*) adds a revision to the
+same copy and a version to the same listing; unchanged files add nothing. A listing you shared
+or published on the platform keeps showing the version you published: the upload says
+*Uploaded vX; publish to update*, and you publish the new version on the platform's page. No
+machine or host name is sent with an upload; the platform names the machine as you named it
+on its Machines page. The upload is
+bounded by the platform's `max_upload_mb` (64 MB by default) and General says when an
+experiment is larger. `alhazen platform serve` and `alhazen platform local` take uploads;
+Mana's library does not yet, and the page says *Not available with this library*.
 
 The same connection keeps this machine's **rig configs** in step with the platform (alhazen
 3.6 or newer on both sides): the platform's Machines page (My machines in Mana) shows each
@@ -277,9 +323,10 @@ The selected experiment opens into two views, remembered per experiment:
 `workspace_data.js`, and the page says "Data inspection is not available"
 when that script is missing).
 
-The **Auto / Light / Dark** switch at the foot of the sidebar picks the
-colours: Auto follows the operating system's light or dark setting, and the
-choice is remembered in the browser. The framed live monitor is its own page
+The theme switch at the foot of the sidebar (three icons: a screen for Auto,
+a sun for Light, a moon for Dark; each named on hover and for screen readers)
+picks the colours: Auto follows the operating system's light or dark setting,
+and the choice is remembered in the browser. The framed live monitor is its own page
 and keeps its own colours.
 
 Dark is black: its colours are those of the owner's VS Code theme, *Deepdark
@@ -409,7 +456,13 @@ the light theme; the dark theme is unchanged.
    JSON notation in the fields editor. Search filters nested fields.
    Measure rig hides the task parameters entirely, as do standalone scripts
    without a parameter-file option. Hidden task parameters are not sent to
-   those jobs.
+   those jobs. In their place Measure rig lists its measurements, each with
+   what it last said on the chosen rig config (and when the config has
+   changed since), so you can tell whether to measure again before a
+   session. The report is kept with the config as well as under the
+   experiment's data root; **See them on Rigs** opens the config's
+   measurements, where a config can also be measured with no experiment
+   ([Measure rig](measure-rig.md#where-the-measurements-are-kept)).
 
    The fields are grouped under four headings, in this order, each with the
    number of its rows: **Stimulus** (what is drawn: sizes, positions,

@@ -21,7 +21,7 @@
  *   MeasureChoice.problem(state)             -> why it cannot launch, or ''
  *   MeasureChoice.subjectNeed(state)         -> 'required' | 'optional' | 'none'
  *   MeasureChoice.rigHint(entry, rig)        -> what the rig file says is missing, or ''
- *   MeasureChoice.renderChecklist(el, state, {rig, onToggle, document})
+ *   MeasureChoice.renderChecklist(el, state, {rig, onToggle, idPrefix, last, document})
  *   MeasureChoice.renderProgress(el, status, {document})
  */
 'use strict';
@@ -175,15 +175,19 @@ const MeasureChoice = (() => {
     return node;
   }
 
+  /* `idPrefix` keeps two checklists on one page apart (the Run page's and a
+   * config's on the Rigs page); `last` maps a key to what its latest
+   * measurement on the rig config said ({text, tone: 'ok'|'bad'|'off'}),
+   * shown under its description. */
   function renderChecklist(container, state, {rig = null, onToggle = () => {}, note = '',
-    document: doc = globalThis.document} = {}) {
+    idPrefix = 'mx-', last = {}, document: doc = globalThis.document} = {}) {
     container.replaceChildren();
     const order = selection(state);
     for (const group of groups(state)) {
       const block = el(doc, 'div', 'mx-group');
       block.append(el(doc, 'h4', 'mx-group-title', group.name));
       for (const job of group.entries) {
-        const id = `mx-${job.key.replace(/[^a-z0-9-]/g, '-')}`;
+        const id = `${idPrefix}${job.key.replace(/[^a-z0-9-]/g, '-')}`;
         const row = el(doc, 'label', 'mx-item');
         row.htmlFor = id;
         const box = el(doc, 'input');
@@ -202,6 +206,10 @@ const MeasureChoice = (() => {
         }
         title.append(el(doc, 'span', '', job.title));
         text.append(title, el(doc, 'span', 'mx-desc', job.description || ''));
+        const previous = last && last[job.key];
+        if (previous && previous.text) {
+          text.append(el(doc, 'span', `mx-last mx-last-${previous.tone || 'off'}`, previous.text));
+        }
         const labels = [];
         if (job.subject === 'required') labels.push(['mx-tag', 'subject']);
         if ((job.needs || []).includes('operator')) labels.push(['mx-tag', 'operator input']);

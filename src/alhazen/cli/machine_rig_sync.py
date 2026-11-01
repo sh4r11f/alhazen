@@ -15,16 +15,26 @@ A sync runs in the background after every change here (``soon``), every few minu
 the dashboard runs, when a page reads the configs and it is due, and on demand. A platform
 that cannot be reached, one without rig configs (an alhazen before 3.6) or no connection at
 all leaves everything local; ``state()`` says which.
+
+Every sync also sends ``host``: an opaque id of this computer (``host_id``), so the platform
+can tell a token used on two computers from one computer with two dashboard state folders.
+It is a salted hash of the operating system's machine id, never the id or the host name.
 """
 
 from __future__ import annotations
 
+import functools
+import hashlib
 import json
 import platform as platform_module
+import subprocess
+import sys
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from alhazen.cli import machine_rig as mr
@@ -42,6 +52,60 @@ INTERVAL_S = 300
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _os_machine_id() -> str | None:
+    """The operating system's own id for this computer, or None."""
+    if sys.platform.startswith("linux"):
+        for name in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+            try:
+                text = Path(name).read_text(encoding="utf-8").strip()
+            except OSError:
+                continue
+            if text:
+                return text
+    elif sys.platform == "darwin":
+        try:
+            out = subprocess.run(
+                ["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            out = ""
+        for line in out.splitlines():
+            if "IOPlatformUUID" in line:
+                return line.rsplit("=", 1)[-1].strip().strip('"') or None
+    elif sys.platform == "win32":
+        try:
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"SOFTWARE\Microsoft\Cryptography",
+                0,
+                winreg.KEY_READ | winreg.KEY_WOW64_64KEY,
+            ) as key:
+                return str(winreg.QueryValueEx(key, "MachineGuid")[0]) or None
+        except OSError:
+            pass
+    node = uuid.getnode()
+    if not (node >> 40) & 1:  # a real hardware address, not uuid's random stand-in
+        return f"{node:012x}"
+    return None
+
+
+@functools.lru_cache(maxsize=1)
+def host_id() -> str | None:
+    """An opaque, stable id of this computer for the platform's Machines page: ``h`` + 16 hex
+    of a salted SHA-256 of the system's machine id (nothing about the computer can be read
+    back from it). None when the system has no id to offer."""
+    raw = _os_machine_id()
+    if not raw:
+        return None
+    return "h" + hashlib.sha256(("alhazen-host:" + raw).encode("utf-8")).hexdigest()[:16]
 
 
 def rig_sync_view(config: dict[str, Any], sync: dict[str, Any], engine: Any) -> dict[str, Any]:
@@ -78,8 +142,10 @@ class RigSync:
         templates: Callable[[], list[dict[str, Any]]] = list,
         schema: Callable[[], dict[str, Any]] | None = None,
         version: str = "",
+        host: Callable[[], str | None] = host_id,
     ) -> None:
         self.rigs = rigs
+        self._host = host
         self._connection = connection
         self._templates = templates
         self._schema = schema
@@ -211,6 +277,7 @@ class RigSync:
         push: dict[str, Any] = {
             "label": self.label(),
             "alhazen": self._version,
+            "host": self._host(),
             "writes": [],
             "acks": [],
             "conflicts": [],
@@ -374,6 +441,10 @@ class RigSync:
                 self.rigs.rename(cid, p["name"], status["sha256"], by="platform")
             if p["sha256"] != status["sha256"]:
                 self.rigs.save_text(cid, p["text"], status["sha256"], by="platform")
+        except mr.MachineRigBusy:
+            # In use here (measured, or a session runs on it): taken at a sync after it is
+            # free, neither acknowledged nor refused now.
+            return
         except (mr.MachineRigError, ConfigError, OSError) as error:
             reason = str(error)
             push["acks"].append(
@@ -433,6 +504,16 @@ class RigSync:
             out["gamma"] = {"at": mr._mtime(gamma)}
         if reward.is_file():
             out["reward"] = {"at": mr._mtime(reward)}
+        # The latest verdict per measurement, kept with the config (rig_measurements.py):
+        # a few short lines the platform shows read only. A platform from before it keeps
+        # the calibration as it is sent and shows only what it knows.
+        folder = config.get("folder")
+        if folder:
+            from alhazen.cli.rig_measurements import RigMeasurementStore
+
+            summary = RigMeasurementStore(Path(folder)).summary()
+            if summary is not None:
+                out["measurements"] = summary
         return out
 
     def _default(self, record: dict[str, Any], push: dict[str, Any]) -> None:

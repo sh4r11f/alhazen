@@ -184,6 +184,10 @@ class MeasurementJob:
     subject: str = "none"
     # What its run time is made of, for the launch's estimate; None: not said.
     duration: JobDuration | None = None
+    # What in the rig its result bears on, in a few plain words each ("gamma",
+    # "viewing distance"), for the Rigs page: which settings a re-measure is
+    # for. Says nothing about whether the result is applied; () = not said.
+    affects: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.key or set(self.key) - KEY_CHARS or "." not in self.key:
@@ -210,6 +214,7 @@ class MeasurementJob:
             "provider": self.provider,
             "inputs": list(self.inputs),
             "subject": self.subject,
+            "affects": list(self.affects),
         }
 
 

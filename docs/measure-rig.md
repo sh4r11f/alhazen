@@ -19,6 +19,73 @@ alhazen run --mode measure --list-measurements        # the catalog, as JSON
 
 Without `--measure`, measure mode runs its original fixed list (display,
 geometry, keys, tracker, ruler) exactly as before, with `--skip` and `--presses`.
+`--measure-out DIR` writes the report into `DIR` instead of
+`<data_root>/measurements/` (the dashboard's Rigs page uses it; below).
+
+## Where the measurements are kept
+
+A measurement describes the machine, so the experiment workspace keeps every
+one with the rig config it measured: each of the machine's rig configs
+([rigs.md §10](rigs.md#10-in-the-dashboard-this-machines-rig-configs)) has
+its own store,
+
+```text
+<config folder>/measurements/index.json     one entry per run
+<config folder>/measurements/<id>.json      the report, byte for byte
+<config folder>/measurements/<id>/          what the run wrote beside it (the luminance CSV)
+<config folder>/measurements/replaced/      a gamma file an Apply replaced, to roll back
+```
+
+where `<config folder>` is `machine-rig/configs/<name>/` in the dashboard's
+state folder (`machine-rig/` itself for the first config), so a config's
+measurements move with it when it is renamed and go to the trash with it.
+Each entry records where it was measured (the Rigs page, or an experiment's
+Run page and run), the config's revision and file hash at the time, every
+measurement's state and summary, what it bears on, and what was applied to
+the config.
+
+There are two ways to measure, into the same store:
+
+- **On the Rigs page**, a config's **Measure** opens its measurements: the
+  latest result per measurement (and a later attempt that gave none, such as
+  an unavailable one), when it was taken, what it bears on, and a note when
+  the config has changed since; the checklist and **Start**; and the history.
+  This measures the config with **no experiment**: the dashboard's own
+  alhazen runs `alhazen run --mode measure --rig <the config's file>
+  --measure ... --measure-out <run folder> --measure-status ...` from the
+  config's folder. Measure mode has always run without a task (it loads no
+  experiment code); this is that harness, on the config's display and devices
+  as a session would open them. The page offers alhazen's own measurements
+  only; an experiment package's (`alhazen.measurements` entry points, such as
+  `kde.bead`) come with that experiment, on its Run page. One run at a time,
+  never while a session runs, and a session cannot start while a config is
+  being measured. Prompts and arming happen at the rig's screen, as always:
+  nothing on the page arms the reward, and the page sends no
+  `--measure-input`. A tracker measurement's live monitor is linked from the
+  page (`--no-live-monitor-browser`). The run's own folder is
+  `<state>/rig-measurements/<id>/` (record, console, status file, the report
+  as written); its report is copied into the config's store when it ends, and
+  a run the dashboard lost (it was closed during the run) is kept the next
+  time it starts.
+- **On an experiment's Run page**, Measure rig before a session works as
+  before: the experiment's `run.py` writes the report under the experiment's
+  data root, and the run links to it there. When the run ends the workspace
+  also copies it into the store of the config it measured, with the
+  experiment and run it came from. The checklist shows what each measurement
+  last said on that config (from either page) so you can tell whether a
+  re-measure is due, and **See them on Rigs** opens the config's
+  measurements.
+
+What is applied to the config:
+
+| | How | Recorded |
+|---|---|---|
+| Juice per pulse | `reward.volume` stores the calibration beside the config's file, as before | on the entry, with the config revision, when the run changed the file |
+| Gamma | `monitor.luminance` fits but never applies; **Apply gamma** on a luminance entry fits the readings and writes `rig-<name>_gamma.yaml` beside the config's file, as `alhazen calibrate gamma --rig <file> --measurements <csv>` does; the gamma it replaces is kept in `replaced/` | on the entry, with the gamma and the config revision |
+| Viewing distance, refresh rate | never written: the rig file is the person's to edit | — |
+
+The platform shows the latest verdict per measurement with each config,
+read only (the sync sends it with the config's calibration).
 
 ## States
 

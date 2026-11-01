@@ -57,6 +57,10 @@ PAGE_ASSETS = {
     # any shell mounts into containers it owns).
     "/workspace_measure.js": ("workspace_measure.js", "text/javascript; charset=utf-8"),
     "/workspace_measure.css": ("workspace_measure.css", "text/css; charset=utf-8"),
+    # A rig config's measurements on the Rigs page (workspace_rig_measure.js; GET
+    # /api/machine-rigs/measurements, POST /api/machine-rigs/measure).
+    "/workspace_rig_measure.js": ("workspace_rig_measure.js", "text/javascript; charset=utf-8"),
+    "/workspace_rig_measure.css": ("workspace_rig_measure.css", "text/css; charset=utf-8"),
     # The launch's duration estimate (workspace_duration.js; POST /api/estimate,
     # workspace_estimate.py, answers it).
     "/workspace_duration.js": ("workspace_duration.js", "text/javascript; charset=utf-8"),
@@ -283,6 +287,11 @@ class DashboardServer(ThreadingHTTPServer):
                     "A session is running. Stop it on its Run page first, "
                     "then shut the dashboard down."
                 )
+            if workspace.rig_measure.active:
+                raise Conflict(
+                    "A rig is being measured. Stop it on the Rigs page first, "
+                    "then shut the dashboard down."
+                )
             if self.shutting_down:
                 return
             self.shutting_down = True
@@ -418,6 +427,16 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(
                     workspace.machine_version(query.get("id", [""])[0], query.get("file", [""])[0])
                 )
+            elif path == "/api/machine-rigs/measurements":
+                # One config's measurements (cli/rig_measurements.py): the latest per
+                # measurement, the history, what can be measured and the run in progress.
+                self._json(workspace.rig_measurements(query.get("id", [""])[0]))
+            elif path == "/api/machine-rigs/measurements/report":
+                self._json(
+                    workspace.rig_measurement_report(
+                        query.get("id", [""])[0], query.get("entry", [""])[0]
+                    )
+                )
             elif path == "/api/machine-rig/schema":
                 # RigConfig's JSON schema, for the rig fields' choices.
                 self._json(workspace.rig_schema())
@@ -464,6 +483,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(self.server.uploads.get(path.removeprefix("/api/upload/"), query))
             elif path == "/api/library":
                 self._json(self.server.library.get())
+            elif path == "/api/library/upload":
+                # What an upload of a registered experiment would send (its last commit,
+                # or its files with uncommitted changes), before the person sends it.
+                self._json(
+                    self.server.library.upload_preview(
+                        query.get("project", [""])[0],
+                        query.get("uncommitted", ["0"])[0] == "1",
+                    )
+                )
             elif path == "/api/ai":
                 # The AI panel: whether the connected library's platform can answer.
                 self._json(self.server.library.ai_status())
@@ -558,6 +586,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(workspace.resolve_machine(body))
             elif path == "/api/machine-rigs/sync":
                 self._json(workspace.sync_machine())
+            elif path == "/api/machine-rigs/measure":
+                if self.server.shutting_down:
+                    raise Conflict("The dashboard is shutting down; start it again to measure.")
+                self._json(workspace.measure_rig(body), 201)
+            elif path == "/api/machine-rigs/measure/stop":
+                self._json(workspace.stop_rig_measure(body))
+            elif path == "/api/machine-rigs/measurements/apply-gamma":
+                self._json(workspace.apply_rig_gamma(body))
             elif path == "/api/estimate":
                 self._json(self.server.estimates.estimate(EstimateRequest.model_validate(body)))
             elif path == "/api/stop":
@@ -595,6 +631,17 @@ class Handler(BaseHTTPRequestHandler):
                         body.get("token", ""),
                         label if isinstance(label, str) else None,
                     )
+                )
+            elif path == "/api/library/upload":
+                # Upload a registered experiment into the connected library: a private
+                # listing in the account, a new version of it when uploaded before.
+                if not isinstance(body.get("project"), str) or not isinstance(
+                    body.get("uncommitted", False), bool
+                ):
+                    raise ValueError("An experiment and a yes/no uncommitted are expected")
+                self._json(
+                    self.server.library.upload(body["project"], body.get("uncommitted", False)),
+                    202,
                 )
             elif path == "/api/library/disconnect":
                 self._json(self.server.library.disconnect())

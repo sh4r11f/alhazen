@@ -52,6 +52,103 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   relayed to the connected library's platform with the machine token, so the owner's key
   never reaches the rig.
 - `docs/experiment-platform/accounts-and-ai.md`: the design record of all of the above.
+- **Experiment Platform: Add experiment.** My experiments has *Add experiment*: a signed-in
+  person adds an alhazen experiment of their own from a GitHub repository (address, optional
+  branch, tag or commit and folder; a token for a private repository, used for that one
+  download and never stored) or from a zip of its folder. It is checked (a pyproject.toml and
+  a run.py naming alhazen; a collection is told which folder to name), read without running
+  anything, and listed for its owner only until they publish it. Adding the same repository
+  and folder, or the same folder name, again adds a version to that listing instead of a
+  second one; a GitHub-sourced listing has *Check for updates* on its page. Routes `POST
+  /api/experiments/github`, `POST /api/experiments/upload`, `POST
+  /api/catalogue/<pub>/<exp>/refresh`. Not on the Mana host yet.
+- **Experiment Platform: Fork with AI on the standalone hosts.** An experiment's page has
+  *Fork with AI* under *Add to library*: describe the change and the person's own AI provider
+  key changes a copy of it (the model returns only the files to write and delete; the result
+  is checked like an upload and saved as the copy's second revision, `POST /api/ai/forks`).
+  Without an account or a key the dialog says which is missing. Mana keeps its own Fork with AI.
+
+### Changed
+- **Experiment Platform: uploads name no host.** A dashboard's upload sends no machine or host
+  name; the platform names the machine from the token's machine record (the name its owner gave
+  it) and keeps it on the copy only. Publish never writes a machine's name or the upload key into
+  a listing's `source`, and listings written before are shown to others without them.
+- **Experiment Platform: an upload does not change a shared or published listing.** The revision
+  and the version are recorded, but the listing keeps the version its owner published until they
+  publish again on the platform; the answer is `status: "uploaded"` and the dashboard says
+  *Uploaded vX; publish to update*. A private listing still moves to every upload.
+- **Experiment Platform: Add from GitHub is bounded.** At most two fetches run at once, each person
+  starts at most ten in ten minutes, a repository GitHub says is over 2 GB is not fetched, and a
+  fetch passing 512 MB on disk is stopped; too many is a 429 (`Busy`) with when to try again.
+- **Experiment Platform: secrets are left out everywhere files arrive.** An Add experiment zip, a
+  revision upload and a *Fork with AI* change drop credentials, private keys and session data
+  (`bundles.withhold`) and say which (`withheld`); an AI change keeps the base files' executable
+  flag.
+- **Rigs: a config in use keeps its name.** Renaming a config the Rigs page is measuring, or one a
+  session runs on, is refused with the reason; a rename from the platform waits for the next sync
+  after the config is free. Deleting checks for a measurement under the same lock as the delete,
+  and the machine-token database upgrades under its write lock.
+- **The theme switch is an icon.** The platform's top bar shows a sun or a moon instead of
+  the words Light and Dark, and the dashboard's Auto / Light / Dark switch shows a screen, a
+  sun and a moon; each button keeps its name for screen readers and on hover.
+- **Experiment Platform: copies show who made a revision.** A revision drafted with AI reads
+  *AI* in a copy's Changes, no longer *You*.
+
+- **Experiment Platform: a machine is one row.** On a standalone host a machine is no longer a
+  token: it has the name you chose (rename it with the pencil) and one or more tokens (*New
+  token* on its row). A dashboard that syncs its rig configs with a token is bound to that
+  token's machine (`rig_bindings` in `machines.sqlite3`), so its configs, from every state
+  folder, its reports and whether its dashboard is open show on that one row whatever the token
+  or the computer are called; label matching remains only for dashboards synced before this.
+  A fresh token used by a dashboard already known joins its machine (re-pairing keeps the row);
+  a token used on two computers keeps both under its machine and the page says so, naming them;
+  a revoked token keeps its machine, which then says it has no live token. A dashboard
+  shown apart before merges into its token's row at its next sync. `PUT /api/machines/<id>`
+  renames; `POST /api/machines` takes `machine` to add a token to one.
+- **Dashboard: rig syncs name the computer.** Each sync sends `host`, an opaque salted hash of
+  the OS machine id, so the platform can tell a token used on two computers from one computer
+  with two state folders.
+- **Dashboard: where each experiment is.** With a library connected, every registered
+  experiment carries its place in the library: *Only on this machine*, *In your library*
+  (a private copy, or listed for you only), *Shared* or *Published* (on the marketplace). An
+  icon beside its title in the sidebar, a mark on its Experiments-page row (a link to the
+  listing on the platform) and a Platform block on its General page. Read from the copies
+  the platform lists: a downloaded copy by the marker in its folder, an uploaded one by its
+  key.
+- **Dashboard: Upload to my account.** An experiment only on this machine can be uploaded
+  to the connected library (Upload on its row, or the General page): its last commit by
+  default, its files with uncommitted changes only when you choose that, a folder outside
+  git as it is. Credentials (`.env`, keys), session data (`data/`, `data-*/`),
+  environments and caches are left out and the page says so. The platform keeps it as your
+  copy and a private listing with its methods and README; uploading the same experiment
+  again adds a version to the same listing (`1.2.0`, then `1.2.0+2` when the files changed
+  but the version did not), and a listing you shared or published keeps its access.
+  Publishing stays on the platform (*Publish to the marketplace*). `POST /api/uploads` (a
+  machine token or a signed-in session; size bounded by `max_upload_mb`) on `platform
+  serve` and `platform local`; `GET /api/forks` now says the platform takes uploads
+  (`library`) and gives each listed copy's `listing` (key, visibility, version). Mana's
+  library service does not take uploads yet: the dashboard says *Not available with this
+  library* there.
+- **Platform pages:** a copy uploaded from a dashboard reads *Uploaded from <machine>*,
+  and its listing's Source names the machine, the commit and whether uncommitted changes
+  were included.
+- **Dashboard: measure a rig config on the Rigs page.** Each rig config has **Measure**: the
+  latest result per measurement (with a later attempt that gave none, what it bears on, and a
+  note when the config has changed since), the checklist of alhazen's own measurements with
+  **Start** and **Stop**, and the history. It runs measure mode on the config's own file with
+  the dashboard's alhazen and no experiment; never beside a session. Prompts and arming stay at
+  the rig.
+- **Rig measurements are kept with the rig config.** Every Measure rig report, from the Rigs
+  page or an experiment's Run page, is copied into `<config folder>/measurements/` with where it
+  came from, the config revision and file hash it was taken on, and what was applied to the
+  config (a stored reward calibration; a gamma applied with **Apply gamma**, which keeps the one
+  it replaces). The experiment's own copy under its data root stays. The Run page's checklist
+  shows what each measurement last said on the chosen config. See docs/measure-rig.md.
+- `alhazen run --mode measure --measure-out DIR` writes the report into `DIR`.
+- Measurement jobs say what they bear on (`MeasurementJob.affects`, in the catalog).
+- **Experiment Platform: latest measurements per rig config.** The dashboard sends the latest
+  result per measurement with each config's calibration; the platform shows it read only,
+  bounded to 32 KiB.
 
 ## 3.8.10 - 2026-10-23
 

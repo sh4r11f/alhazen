@@ -1,0 +1,73 @@
+/* A rig config's Measure section on the Rigs page (workspace_rig_measure.js).
+ * Scoped to .rmx-*; page tokens only, so the light and dark themes follow. */
+
+.rmx { margin: 14px 0 4px; padding: 16px 18px 6px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface); }
+.rmx-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.rmx-title { margin: 0; font-size: 15px; font-weight: 800; color: var(--ink); }
+.rmx-intro { margin: 4px 0 0; }
+.rmx-block { margin: 18px 0 14px; }
+.rmx-sub { margin: 0 0 8px; font: 700 11px var(--mono); letter-spacing: 1.2px; text-transform: uppercase;
+  color: var(--muted); }
+
+.rmx-table-wrap { overflow-x: auto; }
+.rmx-latest { width: 100%; border-collapse: collapse; font-size: 13px; }
+.rmx-latest th { text-align: left; font: 600 11px var(--mono); color: var(--muted); padding: 0 10px 6px 0;
+  border-bottom: 1px solid var(--line); }
+.rmx-latest td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.rmx-latest tr:last-child td { border-bottom: 0; }
+.rmx-name { display: flex; flex-direction: column; gap: 2px; min-width: 200px; font-weight: 700; color: var(--ink); }
+.rmx-never .rmx-name { font-weight: 600; color: var(--muted); }
+.rmx-summary { font-weight: 400; color: var(--muted); line-height: 1.4; overflow-wrap: anywhere; }
+.rmx-stale { font-size: 12px; font-weight: 600; color: var(--bad-ink); }
+.rmx-later { font-size: 12px; font-weight: 400; color: var(--muted); }
+.rmx-when { white-space: nowrap; font: 12px var(--mono); color: var(--muted); }
+.rmx-affects { color: var(--muted); min-width: 120px; }
+.rmx-when-inline { display: none; font: 12px var(--mono); color: var(--muted); }
+
+.rmx-state { display: inline-flex; align-items: center; gap: 6px; font: 700 11px var(--mono);
+  letter-spacing: .6px; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.rmx-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.rmx-state.rmx-ok { color: var(--ok-ink); }
+.rmx-state.rmx-bad { color: var(--bad-ink); }
+.rmx-state.rmx-run { color: var(--run-ink); }
+.rmx-state.rmx-none::before { background: transparent; border: 1px solid currentColor; }
+
+.rmx-options { display: flex; flex-wrap: wrap; gap: 16px; align-items: end; margin: 10px 0 12px; }
+.rmx-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 700; color: var(--ink); }
+.rmx-field input { width: 180px; }
+.rmx-check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink); }
+.rmx-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0 0; }
+.rmx-problem { margin: 0; }
+.rmx-lastrun { margin: 10px 0 0; }
+.rmx-live { display: inline-block; margin: 8px 0 0; font-weight: 700; color: var(--accent); }
+.rmx-progress { margin-bottom: 8px; }
+
+.rmx-history { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.rmx-entry { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--surface); }
+.rmx-entry-head { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; cursor: pointer;
+  font-size: 13px; color: var(--ink); }
+.rmx-entry-head::-webkit-details-marker { display: none; }
+.rmx-entry-head::before { content: ""; width: 6px; height: 6px; margin-right: 2px; border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg); align-self: center; transition: transform .15s; }
+details[open] > .rmx-entry-head::before { transform: rotate(45deg); }
+.rmx-entry-when { font: 600 12px var(--mono); }
+.rmx-entry-source { font-weight: 700; }
+.rmx-entry-counts, .rmx-entry-rev { color: var(--muted); }
+.rmx-entry-rev { font: 12px var(--mono); }
+.rmx-entry-jobs { list-style: none; margin: 10px 0 6px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.rmx-entry-jobs li { display: grid; grid-template-columns: 120px 1fr; gap: 2px 12px; font-size: 13px; }
+.rmx-entry-jobs .rmx-summary { grid-column: 2; }
+.rmx-entry-job { font-weight: 700; color: var(--ink); }
+.rmx-applied { margin: 4px 0; font: 600 12px var(--mono); color: var(--ok-ink); }
+.rmx-report { max-height: 320px; overflow: auto; }
+
+@media (prefers-reduced-motion: reduce) { .rmx-entry-head::before { transition: none; } }
+
+@media (max-width: 640px) {
+  .rmx { padding: 12px 12px 4px; }
+  .rmx-latest th:nth-child(n+3), .rmx-latest td:nth-child(n+3) { display: none; }
+  .rmx-when-inline { display: inline; }
+  .rmx-entry-jobs li { grid-template-columns: 1fr; }
+  .rmx-entry-jobs .rmx-summary { grid-column: 1; }
+}

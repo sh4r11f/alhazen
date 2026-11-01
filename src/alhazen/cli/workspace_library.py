@@ -19,6 +19,17 @@ time the page asks after a connection appears or changes (``library.json`` writt
 dashboard runs, as Mana's kit does when it joins an open dashboard), so the page never has to
 know that a refresh is due, and a failure is kept for the page to show.
 
+Every registered experiment also gets its place in the library (``local`` in the page's
+answer): ``local`` (only on this machine), ``library`` (a copy in the account, listed for
+its owner only or not listed), ``shared`` (listed for people the owner chose) or
+``published`` (on the marketplace), read from the copies the platform lists (a downloaded
+copy by the marker in its folder, an uploaded one by its key, outgoing.experiment_key).
+An experiment only on this machine can be uploaded (:meth:`Library.upload`): its last
+commit, or its files with uncommitted changes when the person asks, become a copy and a
+private listing in the account; uploading again adds a version to the same listing. That
+needs a platform that says it takes uploads (``library.upload`` in its answer); Mana's
+library service does not yet, and the page says so.
+
 When the dashboard closes it tells the platform (:meth:`Library.report_closed`): which
 machine, which alhazen, and the sessions run since it started. That is best effort with a
 short deadline; a platform that cannot be reached never holds the shutdown up.
@@ -37,11 +48,12 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from alhazen.experiment_platform import library
+from alhazen.experiment_platform import library, outgoing
 from alhazen.experiment_platform.library import (
     CopyConflict,
     LibraryClient,
@@ -62,6 +74,8 @@ SYNC_TIMEOUT_S = 1800
 RETRY_S = 60
 # How long a closing dashboard waits for the platform to take its report.
 REPORT_TIMEOUT_S = 5.0
+# How long an upload may take to reach the platform (a large experiment on a slow link).
+UPLOAD_TIMEOUT_S = 600.0
 # The line a session ends its console with (session/runner.py, _log_session_end).
 # The first parenthesis holds the counts (a FAILED line's exception text follows it).
 SESSION_END = re.compile(r"session end: (\w+)[^\n(]*\(([^()\n]*)\)")
@@ -165,6 +179,12 @@ class Library:
         self._refreshing = 0
         self._tried: float | None = None
         self._run_jobs: dict[str, None] = {}
+        # What the platform lets this dashboard do besides reading (its ``library`` answer),
+        # the upload job of each experiment, and each folder's experiment key (git is asked
+        # once per folder; a refresh asks again).
+        self._caps: dict[str, Any] = {}
+        self._uploads: dict[str, dict[str, Any]] = {}
+        self._keys: dict[str, str] = {}
 
     # ------------------------------------------------------------------ reading
     def source(self) -> LibrarySource | None:
@@ -194,7 +214,19 @@ class Library:
             self._item(source, fid, fork, registered, jobs.get(fid)) for fid, fork in forks.items()
         ]
         items.sort(key=lambda x: (-(x["updatedAt"] or 0), x["title"].lower()))
+        with self._lock:
+            caps, uploads = dict(self._caps), {k: dict(v) for k, v in self._uploads.items()}
+        places = self._places(source, forks, caps) if fetched is not None else {}
+        # A copy uploaded from a folder registered here is that experiment: it is on this
+        # machine already (not "not downloaded"), and opening it opens the folder.
+        from_here = {p["copy"]: pid for pid, p in places.items() if p.get("via") == "upload"}
+        for item in items:
+            if item["id"] in from_here:
+                item.update(project=from_here[item["id"]], uploaded=True)
         return {
+            "upload": self._upload_offer(fetched, caps),
+            "local": places,
+            "uploads": uploads,
             "configured": True,
             "source": {
                 "label": source.label,
@@ -291,7 +323,7 @@ class Library:
             with self._lock:
                 for job in source.run_jobs:
                     self._run_jobs.setdefault(job, None)
-            forks = self._client_factory(source).forks()
+            forks, caps = _read(self._client_factory(source))
         except LibraryError as error:
             with self._lock:
                 self._error = str(error)
@@ -301,13 +333,20 @@ class Library:
             with self._lock:
                 self._error = message
             raise LibraryError(message) from error
-        self._accept(source, forks)
+        self._accept(source, forks, caps)
 
-    def _accept(self, source: LibrarySource, forks: dict[str, dict[str, Any]]) -> None:
-        """Keep ``forks`` as the list of ``source``, and register copies already on disk
-        that hold data and have an environment."""
+    def _accept(
+        self,
+        source: LibrarySource,
+        forks: dict[str, dict[str, Any]],
+        caps: dict[str, Any] | None = None,
+    ) -> None:
+        """Keep ``forks`` as the list of ``source`` (and ``caps``, what else it offers),
+        and register copies already on disk that hold data and have an environment."""
         with self._lock:
             self._forks, self._fetched, self._error = forks, time.time(), None
+            self._caps = dict(caps or {})
+            self._keys = {}  # a folder may have moved to another repository meanwhile
             self._seen = source.fingerprint
         registered = {str(Path(p["path"]).resolve()) for p in self.workspace.projects}
         for fork_id, fork in forks.items():
@@ -328,6 +367,230 @@ class Library:
                             "at": time.time(),
                         }
 
+    # ------------------------------------------------------------------ uploading
+    def _upload_offer(self, fetched: float | None, caps: dict[str, Any]) -> dict[str, Any]:
+        """Whether the page may offer Upload, and why not when it may not."""
+        if fetched is None:
+            return {"available": False, "reason": "The library has not been read yet."}
+        if not caps.get("upload"):
+            return {
+                "available": False,
+                "reason": "Not available with this library: its platform does not take "
+                "uploads from a dashboard yet.",
+            }
+        return {"available": True, "reason": "", "maxBytes": caps.get("maxUploadBytes")}
+
+    def _key(self, source: LibrarySource, root: Path) -> str:
+        path = str(root)
+        with self._lock:
+            known = self._keys.get(path)
+        if known is None:
+            known = outgoing.experiment_key(
+                root, outgoing.git_place(root), source.machine or platform.node()
+            )
+            with self._lock:
+                self._keys[path] = known
+        return known
+
+    def _places(
+        self, source: LibrarySource, forks: dict[str, dict[str, Any]], caps: dict[str, Any]
+    ) -> dict[str, dict[str, Any]]:
+        """Where each registered experiment is in the library, by project id: ``state``
+        (local, library, shared, published), the copy (``copy``, ``via`` download or
+        upload), its listing's ``version`` and a ``link`` to it on the platform."""
+        uploaded: dict[str, str] = {}
+        for copy_id, fork in forks.items():
+            upload = (fork.get("origin") or {}).get("upload")
+            if isinstance(upload, dict) and isinstance(upload.get("key"), str):
+                uploaded[upload["key"]] = copy_id
+        out: dict[str, dict[str, Any]] = {}
+        for project in list(self.workspace.projects):
+            root = Path(str(project.get("path") or ""))
+            marker = library.read_marker(root)
+            fid: str | None = None
+            via: str | None = None
+            if marker and marker.get("id") in forks:
+                fid, via = str(marker["id"]), "download"
+            else:
+                found = uploaded.get(self._key(source, root))
+                if found is not None:
+                    fid, via = found, "upload"
+            if fid is None:
+                out[project["id"]] = {"state": "local"}
+                continue
+            shown = forks[fid].get("listing")
+            listing: dict[str, Any] = shown if isinstance(shown, dict) else {}
+            visibility = listing.get("visibility")
+            state = {"public": "published", "people": "shared"}.get(str(visibility), "library")
+            out[project["id"]] = {
+                "state": state,
+                "copy": fid,
+                "via": via,
+                "title": str(forks[fid].get("title") or fid),
+                "listed": visibility in ("private", "people", "public"),
+                "version": listing.get("version") or None,
+                "link": self._link(source, caps, fid, listing.get("key")),
+            }
+        return out
+
+    @staticmethod
+    def _link(
+        source: LibrarySource, caps: dict[str, Any], fork_id: str, listing_key: Any
+    ) -> str | None:
+        """The listing's (else the copy's) page on the platform, when the platform says its
+        pages can be linked (a Mana address carries a credential in its path). A local
+        platform's link carries its token in the fragment, as `alhazen platform local`
+        prints it: the fragment never leaves the browser."""
+        if not caps.get("links"):
+            return None
+        if isinstance(listing_key, str) and listing_key:
+            query = urllib.parse.urlencode({"ehv": "exp", "ehid": listing_key})
+        else:
+            query = urllib.parse.urlencode({"ehv": "fork", "ehid": fork_id})
+        fragment = (
+            "#" + urllib.parse.urlencode({"token": source.token})
+            if source.auth == "alhazen-token"
+            else ""
+        )
+        return f"{source.url}/?{query}{fragment}"
+
+    def _project(self, project_id: str) -> dict[str, Any]:
+        for project in self.workspace.projects:
+            if project["id"] == project_id:
+                return dict(project)
+        raise ValueError("Experiment is not registered")
+
+    def upload_preview(self, project_id: str, include_uncommitted: bool = False) -> dict[str, Any]:
+        """What an upload of the experiment would send (outgoing.Snapshot.as_json), with
+        whether it fits (``tooLarge``, ``maxBytes``, ``archiveBytes``)."""
+        project = self._project(project_id)
+        source = self.source()
+        try:
+            snap = outgoing.snapshot(
+                Path(project["path"]),
+                include_uncommitted=include_uncommitted,
+                machine=(source.machine if source else None) or "",
+            )
+        except outgoing.SnapshotError as error:
+            return {"error": str(error)}
+        size = len(snap.archive())
+        with self._lock:
+            limit = self._caps.get("maxUploadBytes")
+        out = snap.as_json()
+        out.update(
+            archiveBytes=size,
+            maxBytes=limit,
+            tooLarge=bool(isinstance(limit, int) and size > limit),
+        )
+        return out
+
+    def upload(self, project_id: str, include_uncommitted: bool = False) -> dict[str, Any]:
+        """Start (in the background) uploading the experiment to the connected library.
+        Returns its job; the page follows it in ``uploads``."""
+        project = self._project(project_id)
+        source = self.source()
+        if source is None:
+            raise LibraryError("No library is connected (alhazen library connect)")
+        with self._lock:
+            if not self._caps.get("upload"):
+                raise LibraryError(
+                    f"Uploading is not available with {source.label}: its platform does not "
+                    "take uploads from a dashboard yet"
+                )
+            running = self._uploads.get(project_id)
+            if running and running.get("status") == "running":
+                raise LibraryError("That experiment is already being uploaded")
+            job = {"status": "running", "stage": "packing", "message": "", "at": time.time()}
+            self._uploads[project_id] = job
+        thread = threading.Thread(
+            target=self._send_upload,
+            args=(source, project, bool(include_uncommitted)),
+            daemon=True,
+            name=f"library-upload-{project_id}",
+        )
+        self._threads.append(thread)
+        thread.start()
+        return dict(job)
+
+    def _upload_stage(self, project_id: str, **fields: Any) -> None:
+        with self._lock:
+            self._uploads[project_id] = {
+                **self._uploads.get(project_id, {}),
+                **fields,
+                "at": time.time(),
+            }
+
+    def _send_upload(
+        self, source: LibrarySource, project: dict[str, Any], include_uncommitted: bool
+    ) -> None:
+        pid = project["id"]
+        try:
+            # ``machine`` only seeds the experiment key (a hash, computed here); no machine or
+            # host name is sent: the platform names the machine from its token's record.
+            snap = outgoing.snapshot(
+                Path(project["path"]),
+                include_uncommitted=include_uncommitted,
+                machine=source.machine or "",
+            )
+            archive = snap.archive()
+            with self._lock:
+                limit = self._caps.get("maxUploadBytes")
+            if isinstance(limit, int) and len(archive) > limit:
+                raise LibraryError(
+                    f"The experiment's files come to {len(archive) / 1e6:.1f} MB; "
+                    f"{source.label} takes at most {limit / 1e6:.0f} MB"
+                )
+            self._upload_stage(pid, stage="sending")
+            client = self._client_factory(source)
+            if hasattr(client, "timeout"):
+                client.timeout = UPLOAD_TIMEOUT_S
+            answer = client.upload(
+                archive,
+                {
+                    "key": snap.key,
+                    "title": str(project.get("title") or project.get("name") or "Experiment"),
+                    "kind": snap.kind,
+                    "commit": snap.commit,
+                    "dirty": str(len(snap.changes)),
+                },
+            )
+        except (outgoing.SnapshotError, LibraryError, OSError, ValueError) as error:
+            self._upload_stage(pid, status="failed", message=str(error))
+            return
+        except Exception as error:  # noqa: BLE001 - a background job must report every failure
+            self._upload_stage(pid, status="failed", message=f"Unexpected error: {error!r}")
+            raise
+        version = answer.get("version") or ""
+        words = {
+            "created": f"Uploaded to {source.label} as v{version}. Only you can see it.",
+            "updated": f"Uploaded a new version, v{version}.",
+            "unchanged": f"Already in {source.label}: the files are the same as v{version}.",
+            # A listing shared or published on the platform changes only when its owner
+            # publishes there (uploads.py): the upload is a new revision of the copy.
+            "uploaded": (
+                f"Uploaded v{version}; publish to update. Your listing on {source.label} is "
+                f"shared, so it keeps showing v{answer.get('listed') or 'the published version'} "
+                "until you publish this version there."
+            ),
+        }.get(str(answer.get("status")), f"Uploaded to {source.label}.")
+        withheld = answer.get("withheld") or []
+        self._upload_stage(
+            pid,
+            status="done",
+            stage="done",
+            message=words,
+            copy=answer.get("id"),
+            version=version,
+            kind=snap.kind,
+            withheld=(
+                [{"path": p, "reason": r} for p, r in snap.withheld]
+                + [w for w in withheld if isinstance(w, dict)]
+            )[:50],
+        )
+        # The list now holds the new copy, so the experiment's place changes.
+        with contextlib.suppress(LibraryError):
+            self.refresh()
+
     # ------------------------------------------------------------------ connecting
     def connect(self, url: str, token: str, label: str | None = None) -> dict[str, Any]:
         """Connect to a library from the page: the platform's address and a machine token
@@ -344,9 +607,9 @@ class Library:
         if current is not None:
             fields.update(copies=current.copies, extras=current.extras, machine=current.machine)
         source = LibrarySource.from_url(url, (token or "").strip() or None, **fields)
-        forks = self._client_factory(source).forks()
+        forks, caps = _read(self._client_factory(source))
         library.save_source(self.directory, source)
-        self._accept(source, forks)
+        self._accept(source, forks, caps)
         with self._lock:
             self._tried = time.time()
         return self.get()
@@ -407,7 +670,7 @@ class Library:
         library.forget_source(self.directory)
         with self._lock:
             self._forks, self._fetched, self._error = {}, None, None
-            self._seen, self._tried = None, None
+            self._seen, self._tried, self._caps = None, None, {}
         return self.get()
 
     # ------------------------------------------------------------------ closing
@@ -435,7 +698,9 @@ class Library:
             jobs = list(dict.fromkeys([*self._run_jobs, *source.run_jobs]))
         event = {
             "event": "dashboard-closed",
-            "machine": source.machine or platform.node() or "this machine",
+            # The name the person gave this machine, never its host name (the platform names
+            # the machine from its token anyway).
+            "machine": source.machine or "this machine",
             "alhazen": __version__,
             "startedAt": started,
             "closedAt": _now(),
@@ -574,6 +839,15 @@ class Library:
     def close(self, timeout: float = 1.0) -> None:
         for thread in self._threads:
             thread.join(timeout)
+
+
+def _read(client: Any) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """The copies and what else the platform offers (``LibraryClient.library``); a client
+    that only lists copies offers nothing more."""
+    if hasattr(client, "library"):
+        forks, caps = client.library()
+        return forks, caps
+    return client.forks(), {}
 
 
 # ---------------------------------------------------------------------- the closing report

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import platform
 from pathlib import Path
 from typing import Any
 
@@ -507,3 +508,177 @@ def test_the_chat_is_relayed_with_the_page_facts(tmp_path: Path):
         lib.ai_chat([{"role": "system", "text": "x"}], {})
     with pytest.raises(ValueError):
         lib.ai_chat("hello", {})
+
+
+# ---------------------------------------------------------------------- places and uploads
+class UploadingClient(FakeClient):
+    """A platform that takes uploads (its list says so) and keeps what it was sent."""
+
+    def __init__(self, forks: dict[str, Any], caps: dict[str, Any] | None = None):
+        super().__init__(forks, {})
+        self.caps = (
+            {"upload": True, "maxUploadBytes": 1 << 20, "links": True} if caps is None else caps
+        )
+        self.sent: list[tuple[bytes, dict[str, str]]] = []
+
+    def library(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        return self._forks, self.caps
+
+    def upload(self, archive: bytes, fields: dict[str, str]) -> dict[str, Any]:
+        self.sent.append((archive, fields))
+        self._forks = {
+            **self._forks,
+            "dots-up": {
+                "title": fields["title"],
+                "origin": {"scratch": True, "upload": {"key": fields["key"]}},
+                "head": {"id": "dots-up-1", "path": "F~dots-up~dots-up-1"},
+                "listing": {"key": "ada~dots-up", "visibility": "private", "version": "1.2.0"},
+                "updatedAt": 2,
+            },
+        }
+        return {
+            "id": "dots-up",
+            "status": self.status,
+            "version": "1.2.0",
+            "withheld": [],
+            **self.extra,
+        }
+
+    status = "created"
+    extra: dict[str, Any] = {}
+
+
+def local_experiment(ws: FakeWorkspace, root: Path, pid: str = "p-local") -> dict[str, Any]:
+    root.mkdir(parents=True, exist_ok=True)
+    for name, data in experiment().items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_bytes(data)
+    project = {"id": pid, "path": str(root.resolve()), "name": root.name, "title": "Dots"}
+    ws.projects.append(project)
+    return project
+
+
+@pytest.fixture()
+def uploading(tmp_path: Path):  # type: ignore[no-untyped-def]
+    state = tmp_path / "state"
+    state.mkdir()
+    library.save_source(
+        state,
+        LibrarySource(
+            url="https://lab.example/platform",
+            token="t",
+            label="Lab",
+            copies=tmp_path / "copies",
+            machine="Booth",
+        ),
+    )
+    ws = FakeWorkspace(state)
+    client = UploadingClient({})
+    return Library(ws, client_factory=client), ws, client, tmp_path
+
+
+def test_before_the_library_is_read_no_experiment_is_marked(uploading):  # type: ignore[no-untyped-def]
+    lib, ws, client, tmp = uploading
+    local_experiment(ws, tmp / "dots")
+    lib._due = lambda source: False  # type: ignore[method-assign]  # no background read
+    page = lib.get()
+    assert page["local"] == {} and page["upload"]["available"] is False
+
+
+def test_an_experiment_not_in_the_library_is_only_on_this_machine(uploading):  # type: ignore[no-untyped-def]
+    lib, ws, client, tmp = uploading
+    local_experiment(ws, tmp / "dots")
+    page = lib.refresh()
+    assert page["local"] == {"p-local": {"state": "local"}}
+    assert page["upload"] == {"available": True, "reason": "", "maxBytes": 1 << 20}
+
+
+def test_uploading_makes_it_in_your_library_with_a_link(uploading):  # type: ignore[no-untyped-def]
+    lib, ws, client, tmp = uploading
+    local_experiment(ws, tmp / "dots")
+    (tmp / "dots" / ".env").write_text("TOKEN=1")
+    lib.refresh()
+    lib.upload("p-local")
+    wait(lib)
+    page = lib.get()
+    job = page["uploads"]["p-local"]
+    assert job["status"] == "done", job
+    assert job["message"] == "Uploaded to Lab as v1.2.0. Only you can see it."
+    assert job["withheld"] == [{"path": ".env", "reason": "secret"}]
+    (archive, fields) = client.sent[0]
+    assert fields["kind"] == "folder" and fields["title"] == "Dots"
+    # no machine or host name leaves the computer: the platform names it from the token
+    assert "machine" not in fields
+    assert platform.node() not in json.dumps(fields)
+    assert b".env" not in archive
+    place = page["local"]["p-local"]
+    assert place["state"] == "library" and place["via"] == "upload" and place["copy"] == "dots-up"
+    assert place["link"] == "https://lab.example/platform/?ehv=exp&ehid=ada~dots-up"
+    # the copy in the library list is this experiment, not something to download
+    (item,) = page["items"]
+    assert item["uploaded"] is True and item["project"] == "p-local"
+
+
+def test_a_public_listing_is_published_and_a_downloaded_copy_is_found_by_its_marker(setup):  # type: ignore[no-untyped-def]
+    lib, ws, client, synced, copies = setup
+    client._forks = {
+        "dots-1": {**fork("dots-1", "b1"), "listing": {"key": "u~dots-1", "visibility": "public"}}
+    }
+    lib.refresh()
+    lib.download("dots-1")
+    wait(lib)
+    page = lib.get()
+    (pid,) = [p["id"] for p in ws.projects]
+    assert page["local"][pid]["state"] == "published" and page["local"][pid]["via"] == "download"
+    # Mana's library offers no links (its address carries a credential) and no uploads
+    assert page["local"][pid]["link"] is None
+    assert page["upload"]["available"] is False
+    assert "Not available with this library" in page["upload"]["reason"]
+
+
+def test_a_library_without_uploads_refuses_one(tmp_path: Path):
+    state = tmp_path / "state"
+    state.mkdir()
+    library.save_source(state, LibrarySource(url="https://m.example/x", token="t", copies=tmp_path))
+    ws = FakeWorkspace(state)
+    local_experiment(ws, tmp_path / "dots")
+    lib = Library(ws, client_factory=UploadingClient({}, caps={}))
+    lib.refresh()
+    with pytest.raises(LibraryError, match="not available"):
+        lib.upload("p-local")
+
+
+def test_too_large_an_upload_is_stopped_before_it_is_sent(uploading):  # type: ignore[no-untyped-def]
+    lib, ws, client, tmp = uploading
+    client.caps["maxUploadBytes"] = 100
+    local_experiment(ws, tmp / "dots")
+    lib.refresh()
+    assert lib.upload_preview("p-local")["tooLarge"] is True
+    lib.upload("p-local")
+    wait(lib)
+    job = lib.get()["uploads"]["p-local"]
+    assert job["status"] == "failed" and "takes at most" in job["message"] and not client.sent
+
+
+def test_the_preview_says_what_would_be_sent(uploading):  # type: ignore[no-untyped-def]
+    lib, ws, client, tmp = uploading
+    local_experiment(ws, tmp / "dots")
+    lib.refresh()
+    answer = lib.upload_preview("p-local")
+    assert answer["kind"] == "folder" and answer["files"] == len(experiment())
+    assert answer["tooLarge"] is False and answer["maxBytes"] == 1 << 20
+    with pytest.raises(ValueError, match="not registered"):
+        lib.upload_preview("nope")
+
+
+def test_an_upload_to_a_shared_listing_says_to_publish(uploading):  # type: ignore[no-untyped-def]
+    lib, ws, client, tmp = uploading
+    client.status, client.extra = "uploaded", {"listed": "1.1.0"}
+    local_experiment(ws, tmp / "dots")
+    lib.refresh()
+    lib.upload("p-local")
+    wait(lib)
+    job = lib.get()["uploads"]["p-local"]
+    assert job["status"] == "done"
+    assert job["message"].startswith("Uploaded v1.2.0; publish to update.")
+    assert "keeps showing v1.1.0" in job["message"]

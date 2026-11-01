@@ -60,3 +60,42 @@ test('the list arriving (a connection appeared, a background read ended) is noti
   assert.equal(lib._arrived(none, read), true);
   assert.equal(lib._arrived(read, read), false);
 });
+
+
+// An experiment's place in the library (the marks beside it) and its upload.
+const answer = (local, extra = {}) => ({configured: true, items: [], local, uploads: {}, upload: {available: true}, ...extra});
+
+test('each place has its words; nothing is said before the library is read', () => {
+  assert.equal(lib._placeOf(answer({p: {state: 'local'}}), 'p').words, 'Only on this machine');
+  assert.equal(lib._placeOf(answer({p: {state: 'library'}}), 'p').words, 'In your library');
+  assert.equal(lib._placeOf(answer({p: {state: 'shared'}}), 'p').words, 'Shared');
+  assert.equal(lib._placeOf(answer({p: {state: 'published'}}), 'p').words, 'Published');
+  assert.equal(lib._placeOf(answer({}), 'p'), null);
+  assert.equal(lib._placeOf({configured: false, items: []}, 'p'), null);
+  assert.equal(lib._placeOf(answer({p: {state: 'local'}}, {uploads: {p: {status: 'running'}}}), 'p').words, 'Uploading…');
+});
+
+test('Upload is offered for an experiment only on this machine, again for one uploaded from here', () => {
+  assert.equal(lib._uploadActionOf(answer({p: {state: 'local'}}), 'p'), 'upload');
+  assert.equal(lib._uploadActionOf(answer({p: {state: 'library', via: 'upload'}}), 'p'), 'again');
+  assert.equal(lib._uploadActionOf(answer({p: {state: 'library', via: 'download'}}), 'p'), null);
+  assert.equal(lib._uploadActionOf(answer({p: {state: 'local'}}, {upload: {available: false, reason: 'Not available with this library'}}), 'p'), null);
+});
+
+test('a copy uploaded from this machine is not offered for download', () => {
+  const up = item('absent', {uploaded: true, project: 'p1'});
+  assert.equal(lib._actionOf(up), null);
+  assert.equal(lib._stateOf(up).words, 'Uploaded from this machine');
+});
+
+test('what an upload leaves out is said by reason, environments not named', () => {
+  assert.equal(lib._withheldText([{path: '.env', reason: 'secret'}, {path: 'data/a', reason: 'data'}, {path: 'data/b', reason: 'data'}, {path: '.venv/x', reason: 'environment'}]),
+    'Left out: .env (credentials); 2 files (session data).');
+  assert.equal(lib._withheldText([{path: '__pycache__/x.pyc', reason: 'environment'}]), '');
+  assert.equal(lib._sizeText(1, 400), '1 file, 1 kB');
+  assert.equal(lib._sizeText(12, 2_500_000), '12 files, 2.5 MB');
+});
+
+test('a running upload is followed closely', () => {
+  assert.equal(lib._nextPoll(answer({}, {refreshing: false, uploads: {p: {status: 'running'}}})), 1500);
+});

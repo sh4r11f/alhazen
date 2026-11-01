@@ -17,6 +17,8 @@ workspace's state folder (docs/design/machine-rig-configs.md §2):
                                              ``alhazen calibrate`` keep beside it
     .../config.json (machine.json for the first), history/
                                              each save, every earlier version
+    .../measurements/                        what Measure rig measured on it
+                                             (cli/rig_measurements.py)
     <state>/machine-rig/trash/               deleted configs, moved, not destroyed
 
 and a session runs on the config chosen on the Run page, changed for the
@@ -54,6 +56,7 @@ import os
 import secrets
 import shutil
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -75,6 +78,8 @@ INDEX = "configs.json"
 CONFIGS = "configs"
 TRASH = "trash"
 HISTORY = "history"
+# Each config's measurements (cli/rig_measurements.py STORE), kept in its folder.
+MEASUREMENTS = "measurements"
 LEGACY = "."
 INDEX_SCHEMA = 1
 MAX_RIG_BYTES = 256 * 1024
@@ -105,6 +110,11 @@ NOT_SET_UP = (
 
 class MachineRigError(ValueError):
     """A refusal about this machine's rig, worded for the person at it."""
+
+
+class MachineRigBusy(MachineRigError):
+    """A config that is in use (the Rigs page measures it, or a session runs on it) is not
+    renamed until it is free: its file and companions are open under their names."""
 
 
 class MachineRigStale(MachineRigError):
@@ -304,6 +314,9 @@ class MachineRigs:
     def __init__(self, state_dir: Path):
         self.folder = Path(state_dir) / FOLDER
         self.lock = threading.RLock()
+        # Why a config cannot be renamed now (a measurement or a session uses it), or None;
+        # the workspace sets it. Consulted by every rename: the page's and the platform's.
+        self.in_use: Callable[[str], str | None] | None = None
 
     # -- the index ----------------------------------------------------------------
 
@@ -732,6 +745,9 @@ class MachineRigs:
             name = check_name(name)
             if name == config.name:
                 return config
+            reason = self.in_use(config.id) if self.in_use is not None else None
+            if reason:
+                raise MachineRigBusy(reason)
             self._unique(name, but=config.id)
             old_stem = f"{FILE_PREFIX}{config.name}"
             new_stem = f"{FILE_PREFIX}{name}"
@@ -796,7 +812,7 @@ class MachineRigs:
                     source = self.folder / f"{stem}{suffix}"
                     if source.is_file():
                         os.replace(source, target / source.name)
-                for extra in (META_FILE, HISTORY):
+                for extra in (META_FILE, HISTORY, MEASUREMENTS):
                     if (self.folder / extra).exists():
                         os.replace(self.folder / extra, target / extra)
             elif config.folder.exists():

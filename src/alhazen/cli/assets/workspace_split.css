@@ -244,7 +244,9 @@ button { border-radius: 8px; font-weight: 600; }
 .connection { font-size: 13px; white-space: nowrap; padding: 0 16px; }
 .connection-dot { margin-right: 10px; }
 .theme-switch { margin: 0 0 12px; }
-.theme-switch button { font-size: 13px; padding: 6px 8px; }
+.theme-switch button { font-size: 13px; padding: 6px 8px; display: inline-flex; align-items: center; justify-content: center; }
+/* The theme buttons are icons (workspace.html); 16 px reads at the rail's type size. */
+.theme-switch button svg { width: 16px; height: 16px; display: block; }
 
 /* Open or closed is the reader's choice (the toggle at the top of the rail,
  * remembered in localStorage: setSidebar() in workspace.js), never the

@@ -90,7 +90,12 @@ Preview images from alhazen, `alhazen preview` in the project's interpreter,
 rather than from its own `preview.py`: the declaration is read from the
 pyproject with `config/experiment.py`, never by importing the experiment,
 and drawn by `stimuli/preview.py` in the child. No launcher
-HTTP or process bookkeeping enters the trial engine. The management pages
+HTTP or process bookkeeping enters the trial engine. A rig config's measurements are
+`cli/rig_measurements.py`: a store under each config's folder that every
+Measure rig report is copied into (from the Rigs page, which runs measure
+mode on the config with the dashboard's own alhazen and no experiment, or
+from an experiment's Run page when its run ends), drawn by
+`assets/workspace_rig_measure.js`. The management pages
 (Experiments, General, History) are `cli/workspace_manage.py` and
 `assets/workspace_manage.js`; the subjects and experimenters they manage are
 `cli/people.py`'s SQLite database in the workspace, the system of record for

@@ -2288,6 +2288,19 @@ describe('the colour theme', () => {
     assert.deepEqual(pressed(app), ['false', 'false', 'true']);
   });
 
+  it('draws the three choices as icons that still name themselves', () => {
+    const html = readFileSync(new URL('../../src/alhazen/cli/assets/workspace.html', import.meta.url), 'utf8');
+    const labels = { system: 'Follow the system theme', light: 'Light theme', dark: 'Dark theme' };
+    for (const [name, label] of Object.entries(labels)) {
+      const button = html.match(new RegExp(`<button[^>]*id="theme-${name}"[^>]*>([\\s\\S]*?)</button>`));
+      assert.ok(button, `the ${name} button is in the page`);
+      assert.match(button[0], new RegExp(`aria-label="${label}"`));
+      assert.match(button[0], new RegExp(`title="${label}"`));
+      assert.match(button[1], /<svg[^>]*aria-hidden="true"/);
+      assert.equal(button[1].replace(/<svg[\s\S]*<\/svg>/, '').trim(), '', `the ${name} button shows no text`);
+    }
+  });
+
   it('ignores a remembered theme it does not know', async () => {
     const app = await pageWith({ storage: { 'alhazen-workspace-theme': 'sepia' } });
     assert.equal(theme(app), 'light');

@@ -36,6 +36,10 @@ const MANAGE_JS = fileURLToPath(new URL('workspace_manage.js', ASSETS));
 const RIG_JS = fileURLToPath(new URL('workspace_rig.js', ASSETS));
 const RIG_SOURCE = readFileSync(RIG_JS, 'utf8');
 const MANAGE_SOURCE = readFileSync(MANAGE_JS, 'utf8');
+const MEASURE_JS = fileURLToPath(new URL('workspace_measure.js', ASSETS));
+const RIG_MEASURE_JS = fileURLToPath(new URL('workspace_rig_measure.js', ASSETS));
+const MEASURE_SOURCE = readFileSync(MEASURE_JS, 'utf8');
+const RIG_MEASURE_SOURCE = readFileSync(RIG_MEASURE_JS, 'utf8');
 const PARAMETERS_SOURCE = readFileSync(PARAMETERS_JS, 'utf8');
 const CALIBRATION_SOURCE = readFileSync(CALIBRATION_JS, 'utf8');
 const WORKSPACE_SOURCE = readFileSync(WORKSPACE_JS, 'utf8');
@@ -145,6 +149,7 @@ export function response(json, status = 200) {
  *             (create, save, rename, default, delete, resolve, sync, check),
  *             or undefined to refuse it; a `{status, json}` object answers
  *             with that status
+ *   rigMeasurements  /api/machine-rigs/measurements's answer, by config id
  *   rigHistory / rigVersions  /api/machine-rigs/history's answer and the
  *             texts by file for /api/machine-rigs/version
  *   schema    the task's JSON schema, for /api/schema without a task (a
@@ -280,6 +285,10 @@ function fakeServer() {
       return text === undefined ? response({ error: 'No such version' }, 404) : response({ text });
     }
     if (path === '/api/machine-rig/schema') return response(server.rigSchema || {});
+    if (path === '/api/machine-rigs/measurements') {
+      const view = (server.rigMeasurements || {})[params.get('id')];
+      return view ? response(view) : response({ error: 'No such config' }, 404);
+    }
     if (path === '/api/rig') {
       const rig = server.rigs[params.get('rig')];
       if (!rig) return response({ error: 'No such rig ' + params.get('rig') }, 404);
@@ -306,6 +315,10 @@ function fakeServer() {
  *                  where the tests written before the Experiments page
  *                  start; '' is the Experiments page.
  * options.storage  localStorage contents before the script runs.
+ * options.measure  also load workspace_measure.js and workspace_rig_measure.js,
+ *                  as the page does (Measure rig's checklist; a config's
+ *                  measurements on Rigs). Off by default: the tests written
+ *                  before them run the page without them.
  *
  * The handle: `server` (the fake launcher, see fakeServer), `fetches`
  * (every request as {url, init}), `timers` (setTimeout calls, recorded and
@@ -377,6 +390,10 @@ export function loadWorkspace(options = {}) {
   vm.runInContext(CALIBRATION_SOURCE, context, { filename: CALIBRATION_JS });
   vm.runInContext(TRAINING_SOURCE, context, { filename: TRAINING_JS });
   vm.runInContext(RIG_SOURCE, context, { filename: RIG_JS });
+  if (options.measure) {
+    vm.runInContext(MEASURE_SOURCE, context, { filename: MEASURE_JS });
+    vm.runInContext(RIG_MEASURE_SOURCE, context, { filename: RIG_MEASURE_JS });
+  }
   vm.runInContext(WORKSPACE_WITHOUT_POLL, context, { filename: WORKSPACE_JS });
   /* workspace.html loads the management script after workspace.js; it only
    * defines window.WorkspaceManage, which workspace.js looks up when used. */

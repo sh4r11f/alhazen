@@ -140,6 +140,80 @@
 .library-connect .library-error[hidden] { display: none; }
 .library-connect-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
+/* ---- an experiment's place in the library -----------------------------
+ * Beside each registered experiment (workspace_library.js, decorate()): an
+ * icon in the sidebar, an icon and words on its Experiments-page row and its
+ * General page. One colour per place: amber for only on this machine (not
+ * kept anywhere else), muted for in the library or shared, green for
+ * published. The words, not the colour, carry the meaning. */
+.lib-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.lib-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.lib-place { display: inline-flex; align-items: center; flex: none; }
+.lp-local { color: var(--run-ink); }
+.lp-library, .lp-shared { color: var(--muted); }
+.lp-published { color: var(--ok-ink); }
+.lp-uploading { color: var(--accent); }
+.lib-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.3;
+  text-decoration: none;
+}
+a.lib-chip:hover .lib-words { text-decoration: underline; }
+/* On an Experiments-page row the mark sits under the availability lamp, in its voice. */
+.m-exp-status .lib-chip { text-transform: lowercase; }
+a.lib-chip:focus-visible { outline: 2px solid var(--selected-ink); outline-offset: 2px; border-radius: 4px; }
+
+/* The General page's Platform block. */
+.m-platform-slot { margin: 18px 0 2px; padding-top: 14px; border-top: 1px solid var(--line); }
+.m-platform-slot:empty { display: none; }
+.lib-general-title {
+  margin: 0 0 8px;
+  font: 600 10.5px/1.9 var(--mono);
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.lib-general-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.lib-general-meta { font: 13px var(--mono); color: var(--muted); }
+.lib-general-link { font-size: 14px; font-weight: 650; color: var(--accent); }
+.lib-general-note { color: var(--muted); }
+.lib-general-text { margin: 8px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+.lib-general-hint { margin: 6px 0 0; font-size: 13.5px; color: var(--muted); overflow-wrap: anywhere; }
+.lib-choice { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 10px 0 2px; }
+.lib-choice-item { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.lib-choice-item input[type="radio"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.lib-upload-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 12px; }
+.lib-upload-actions .lib-general-hint { margin: 0; }
+.lib-again { margin-top: 12px; }
+
 @media (max-width: 640px) {
   .library-row { grid-template-columns: minmax(0, 1fr); }
   .library-side { justify-content: space-between; }

@@ -104,3 +104,11 @@
 .mx-report { margin: 10px 0 0; font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
 
 @media (prefers-reduced-motion: reduce) { .mx-bar-fill { transition: none; } }
+
+/* What a job's latest measurement on the rig config said (renderChecklist's
+ * `last`), and the checklist inside a config's Measure section on Rigs. */
+.mx-last { font: 600 11.5px var(--mono); color: var(--muted); }
+.mx-last-ok { color: var(--ok-ink); }
+.mx-last-bad { color: var(--bad-ink); }
+.rmx .mx-group { margin: 4px 0 14px; }
+#measurements-kept { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }

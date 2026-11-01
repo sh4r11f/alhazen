@@ -42,6 +42,14 @@ from alhazen.cli.launch_failure import launch_failure
 from alhazen.cli.machine_rig_sync import rig_sync_view
 from alhazen.cli.people import Conflict as PeopleConflict
 from alhazen.cli.people import PeopleError, PeopleRegistry
+from alhazen.cli.rig_measurements import (
+    RigMeasurementStore,
+    RigMeasureRuns,
+    applied_by_run,
+    companion_state,
+    config_stamp,
+    report_of,
+)
 from alhazen.cli.workspace_schema import EVENTS_KEY, TASK_EVENTS_KEY, TASK_NAME_KEY
 from alhazen.config.calibration_images import NAME_PATTERN
 from alhazen.config.experiment import experiment_stimuli, experiment_title
@@ -390,6 +398,8 @@ def _measurement_offer(reported: Any) -> dict[str, Any]:
                 # "required" / "optional" / "none": whether the measurement is
                 # of a person or animal in the chair (an older catalog: none).
                 "subject": str(entry.get("subject", "none")),
+                # What in the rig its result bears on (an older catalog: not said).
+                "affects": [str(a) for a in entry.get("affects", [])][:8],
             }
         )
     keys = {job["key"] for job in jobs}
@@ -1954,6 +1964,19 @@ class Workspace:
         # The sync of this machine's rig configs with the platform (machine_rig_sync); the
         # dashboard sets it when it serves the pages, None for a workspace used on its own.
         self.rig_sync: Any = None
+        # Measure rig on the Rigs page: a config measured with no experiment, its reports
+        # kept with the config (cli/rig_measurements.py). It shares this lock, so it and a
+        # session never start together; each refuses while the other runs.
+        self.rig_measure = RigMeasureRuns(
+            self.directory,
+            self.machine,
+            lock=self.lock,
+            busy=self._rig_busy,
+            on_recorded=lambda _cid: self._changed_rigs(),
+        )
+        # A config a measurement or a session uses keeps its name until it is free (its
+        # files are open under it); every rename asks, the platform sync's too.
+        self.machine.in_use = self._config_in_use
         self.runs: dict[str, dict[str, Any]] = {}
         for path in sorted((self.directory / "runs").glob("*/run.json")):
             run = _load_record(path, dict)
@@ -2736,6 +2759,7 @@ class Workspace:
             )
             entry = (data or {}).get("configs", {}).get(config["id"], {})
             config["sync"] = rig_sync_view(config, entry.get("sync") or {}, self.rig_sync)
+            config["measured"] = self._measured(config)
         status["sync"] = (
             self.rig_sync.state()
             if self.rig_sync is not None
@@ -2750,6 +2774,94 @@ class Workspace:
         if status.get("machine") and self.rig_sync is not None:
             status["machine"]["label"] = self.rig_sync.label()
         return status
+
+    # -- a config's measurements (cli/rig_measurements.py) ------------------------------
+
+    def _config_in_use(self, config_id: str) -> str | None:
+        """Why config ``config_id`` cannot be renamed now, or None. Read without the
+        workspace lock (the platform sync asks while holding the configs' lock, which a
+        page holds under this one); a page's rename and a start both hold it anyway."""
+        measuring = self.rig_measure.runs.get(self.rig_measure.active or "") or {}
+        if (measuring.get("config") or {}).get("id") == config_id:
+            return (
+                "This config is being measured on the Rigs page: wait for the measurement "
+                "to finish or stop it, then rename the config"
+            )
+        session = self.runs.get(self.active or "") if self.active else None
+        if session and session.get("status") in ACTIVE and session.get("rig_config") == config_id:
+            return "A session is running on this config: finish or stop it, then rename the config"
+        return None
+
+    def _rig_busy(self) -> str | None:
+        """Why the Rigs page cannot measure now: a session holds the rig."""
+        if self.active:
+            return "A session is running. Finish or stop it before measuring a rig."
+        return None
+
+    def rig_measurements(self, ref: str) -> dict[str, Any]:
+        """GET /api/machine-rigs/measurements?id=: one config's measurements (the latest per
+        measurement, the history), what the Rigs page can measure, and its run."""
+        if not ref:
+            raise ValueError("Say which rig config")
+        return self.rig_measure.view(ref)
+
+    def rig_measurement_report(self, ref: str, entry: str) -> dict[str, Any]:
+        """GET /api/machine-rigs/measurements/report?id=&entry=: one whole report."""
+        _config, store = self.rig_measure.store(ref)
+        return {"entry": store.entry(entry), "report": store.report(entry)}
+
+    def measure_rig(self, body: dict[str, Any]) -> dict[str, Any]:
+        """POST /api/machine-rigs/measure {id, measurements, subject?, windowed?}: measure
+        one config now, with no experiment. Answers the config's view, the run in it."""
+        run = self.rig_measure.start(body)
+        return {**self.rig_measure.view(run["config"]["id"]), "started": run["id"]}
+
+    def stop_rig_measure(self, body: dict[str, Any]) -> dict[str, Any]:
+        """POST /api/machine-rigs/measure/stop: stop the Rigs page's run (as Stop run does)."""
+        self.rig_measure.stop((body or {}).get("run") or None)
+        return {"ok": True}
+
+    def apply_rig_gamma(self, body: dict[str, Any]) -> dict[str, Any]:
+        """POST /api/machine-rigs/measurements/apply-gamma {id, entry}: fit the gamma from a
+        luminance measurement and write it beside the config's file (as `alhazen calibrate
+        gamma` does), keeping the gamma it replaces. Recorded with the config's revision."""
+        if not isinstance(body, dict) or not body.get("id") or not body.get("entry"):
+            raise ValueError("Say which config and which measurement")
+        with self._rig_edit():
+            if self.active or self.rig_measure.active:
+                raise ValueError("Apply the gamma when nothing is running on the rig")
+            config, store = self.rig_measure.store(str(body["id"]))
+            machine = self.machine.require(config.id)
+            applied = store.apply_gamma(
+                str(body["entry"]),
+                machine.path,
+                config_stamp(machine, config.entry.get("revision", 0)),
+            )
+        self._changed_rigs()
+        return {**self.rig_measure.view(config.id), "applied": applied}
+
+    def _measured(self, config: dict[str, Any]) -> dict[str, Any] | None:
+        """A config's measurements in a few numbers, for its row on the Rigs page."""
+        try:
+            store = RigMeasurementStore(Path(config["folder"]))
+            entries = store.ordered()
+            if not entries:
+                return None
+            latest = store.latest()
+        except (OSError, ValueError, KeyError):
+            return None
+        states = [v.get("state") for v in latest.values() if v.get("state")]
+        return {
+            "at": entries[-1].get("at"),
+            "count": len(entries),
+            "results": sum(s in {"passed", "measured"} for s in states),
+            "failed": sum(s in {"failed", "error"} for s in states),
+            "measuring": self.rig_measure.active is not None
+            and (self.rig_measure.runs.get(self.rig_measure.active) or {})
+            .get("config", {})
+            .get("id")
+            == config.get("id"),
+        }
 
     def machine_template_list(self) -> dict[str, Any]:
         """GET /api/machine-rigs/templates: the rigs a new config can start from."""
@@ -2879,7 +2991,9 @@ class Workspace:
     def rename_machine(self, body: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(body, dict):
             raise ValueError("Send the config and its new name")
-        with self.lock:
+        # Refused (MachineRigBusy, a 400 with its reason) while a measurement or a session
+        # uses the config: _config_in_use, under the lock that starting either holds.
+        with self._rig_edit():
             self.machine.rename(
                 body.get("id"), body.get("name"), body.get("sha256"), by="general page"
             )
@@ -2898,6 +3012,10 @@ class Workspace:
         if not isinstance(body, dict) or not body.get("id"):
             raise ValueError("Say which config to delete")
         with self._rig_edit():
+            # Checked under the same hold as the delete, so a measurement cannot start between.
+            running = self.rig_measure.runs.get(self.rig_measure.active or "") or {}
+            if running.get("config", {}).get("id") == self.machine.find(str(body["id"])).id:
+                raise ValueError("This config is being measured: stop the measurement first")
             removed = self.machine.delete(str(body["id"]), body.get("sha256"), by="general page")
         if self.rig_sync is not None:
             self.rig_sync.deleted_here(removed)
@@ -3437,6 +3555,11 @@ class Workspace:
                 raise ValueError(
                     "Another run is active. Finish or stop it before starting a new one."
                 )
+            if self.rig_measure.active:
+                raise ValueError(
+                    "A rig is being measured on the Rigs page. Finish or stop it before "
+                    "starting a run."
+                )
             key = uuid.uuid4().hex
             run_dir = self.directory / "runs" / key
             # Who it is for and who runs it, from the people registry when the
@@ -3641,6 +3764,23 @@ class Workspace:
                 # The measurements a Measure rig run was asked for, in run
                 # order as the page listed them; None for any other launch.
                 "measurements": list(request.measurements) if request.measurements else None,
+                # Measure rig on one of this machine's rig configs: which version of it was
+                # measured and its gamma and reward files as they were, so that the report
+                # can be kept with the config when the run ends (_keep_rig_measurement).
+                **(
+                    {
+                        "rig_measurement": {
+                            "config": config_stamp(
+                                launch_rig.machine,
+                                self.machine.find(launch_rig.machine.id).entry.get("revision", 0),
+                            ),
+                            "companions": companion_state(launch_rig.machine.path),
+                            "entry": None,
+                        }
+                    }
+                    if request.mode == Mode.MEASURE.value and launch_rig.machine is not None
+                    else {}
+                ),
             }
             self.runs[key] = run
             self._save_run(run)
@@ -3693,9 +3833,51 @@ class Workspace:
             # console is complete, so the history shows it without reading
             # the console again.
             self._keep_drawn_seed(run)
+            recorded = self._keep_rig_measurement(run)
             self._save_run(run)
             self.active = None
             self.process = None
+        if recorded:
+            self._changed_rigs()
+
+    def _keep_rig_measurement(self, run: dict[str, Any]) -> bool:
+        """A Measure rig run on one of this machine's rig configs: copy its report into the
+        config's measurements (cli/rig_measurements.py), with the experiment and run it came
+        from. The experiment's own copy stays under its data root. True when one was kept;
+        a failure to keep it is noted on the run, never raised (the run itself is over)."""
+        kept = run.get("rig_measurement")
+        if not isinstance(kept, dict) or kept.get("entry"):
+            return False
+        run_dir = Path(run["directory"])
+        report = report_of(run_dir, measurement_status(run_dir))
+        if report is None:
+            return False
+        try:
+            config = self.machine.find(kept["config"]["id"])
+            project = next((p for p in self.projects if p["id"] == run["project"]), {})
+            catalog = [*(project.get("measurements") or []), *self.rig_measure.catalog()]
+            affects: dict[str, list[str]] = {}
+            for job in catalog:
+                if job.get("affects") and not affects.get(job["key"]):
+                    affects[job["key"]] = list(job["affects"])
+            entry = RigMeasurementStore(config.folder).add(
+                report,
+                source={
+                    "kind": "experiment",
+                    "project": run["project"],
+                    "name": run.get("name"),
+                    "run": run["id"],
+                    "report": str(report),
+                },
+                config=kept["config"],
+                applied=applied_by_run(kept.get("companions") or {}, config.file, kept["config"]),
+                affects=affects,
+            )
+        except (mr.MachineRigError, OSError, ValueError, KeyError) as exc:
+            kept["error"] = f"not kept with the rig config: {exc}"
+            return False
+        kept["entry"] = entry["id"]
+        return True
 
     def stop(self, key: str) -> None:
         with self.lock:
@@ -3757,6 +3939,7 @@ class Workspace:
         self._signal(process, force=True)
 
     def close(self) -> None:
+        self.rig_measure.close()
         with self.lock:
             if self.active:
                 self.stop(self.active)

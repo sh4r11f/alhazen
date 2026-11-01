@@ -213,6 +213,9 @@ let measureState = null;
 let measureNote = '';
 let measureRig = null;
 const MEASURE_KEY = 'alhazen-workspace-measurements:';
+/* The chosen rig config's measurements (GET /api/machine-rigs/measurements),
+ * whose latest results the checklist shows: {config, view, at}. */
+let measureKept = null;
 /* The URL loaded in the monitor frame, '' when it shows about:blank. The
  * frame is (re)loaded only when this changes, never on a poll. */
 let framedMonitor = '';
@@ -1252,9 +1255,13 @@ function renderMeasurements() {
     : '';
   $('measurements-help').classList.toggle('launch-warning', !!help);
   if (help) $('measurements-help').textContent = help;
+  const config = sessionRig?.config || null;
+  const kept = window.RigMeasure && config && measureKept?.config === config.id ? measureKept.view : null;
   MeasureChoice.renderChecklist($('measurement-list'), measureState, {
     rig: measureRig,
     note: measureNote,
+    last: kept ? RigMeasure.lastFor(kept, {...config, sha256: sessionRig?.machine?.sha256},
+      (s) => (s ? date(s) : '')) : {},
     onToggle: (key, on) => {
       const {state: next, note} = MeasureChoice.toggle(measureState, key, on);
       measureState = {project: p.id, ...next};
@@ -1263,6 +1270,38 @@ function renderMeasurements() {
       modeChanged();
     },
   });
+  renderMeasureKept(config, kept);
+  loadMeasureKept(config);
+}
+
+/** The line under the checklist: the measurements are kept with the rig
+ *  config, when it was last measured, and the way to all of them on Rigs. */
+function renderMeasureKept(config, kept) {
+  const line = $('measurements-kept');
+  if (!line) return;
+  line.hidden = !config || !window.RigMeasure;
+  if (line.hidden) return;
+  const history = kept?.history || [];
+  $('measurements-kept-text').textContent = `Kept with ${config.name}, with the measurements made on `
+    + `it from the Rigs page. ${history.length ? `Last measured ${date(history[0].at)}.`
+      : 'Not measured yet.'} `;
+}
+
+/** Read the chosen config's measurements once (again after 20 s), then
+ *  redraw the checklist with them. */
+async function loadMeasureKept(config) {
+  if (!config || !window.RigMeasure) return;
+  if (measureKept?.config === config.id && Date.now() - measureKept.at < 20000) return;
+  measureKept = {config: config.id, view: measureKept?.config === config.id ? measureKept.view : null,
+    at: Date.now()};
+  try {
+    const view = await api(`/api/machine-rigs/measurements?id=${encodeURIComponent(config.id)}`);
+    if (measureKept?.config !== config.id) return;
+    measureKept.view = view;
+    renderMeasurements();
+  } catch (e) {
+    // The checklist works without them; the Rigs page says why.
+  }
 }
 
 /**
@@ -1766,7 +1805,7 @@ function renderRig({fields = true} = {}) {
     || (!changed && editor.same(sessionRig.current, sessionRig.prefill));
   const configName = sessionRig.config?.name ?? sessionRig.machine.name;
   $('rig-edit-help').textContent = measuring
-    ? `Measure rig measures ${configName} as it is saved, and keeps what it measures beside it, `
+    ? `Measure rig measures ${configName} as it is saved, and keeps what it measures with it, `
       + 'so it runs without this session’s changes.'
     : 'Changes here are for this session only and are recorded with it. Save them to '
       + `${configName} to keep them for every later session on it.`;
@@ -2451,6 +2490,8 @@ function renderState() {
     projectSignature = signature;
     renderNav();
     if (home) renderHome();
+    // The library marks each experiment's place on what was just drawn.
+    window.WorkspaceLibrary?.decorate?.();
   }
   updateLaunch();
   renderHistory();
@@ -3346,6 +3387,11 @@ $('rig-reset-all').addEventListener('click', () => {
 });
 $('rig-save').addEventListener('click', askSaveRig);
 $('rig-config').addEventListener('change', guard(chooseRigConfig));
+$('measurements-kept-open').addEventListener('click', guard(async () => {
+  const id = sessionRig?.config?.id;
+  if (id) window.WorkspaceManage?.focusRig?.(id, 'measure');
+  await navigate(null, 'rigs');
+}));
 $('rig-machine-edit').addEventListener('click', guard(async () => {
   const id = sessionRig?.config?.id;
   if (id) window.WorkspaceManage?.focusRig?.(id);

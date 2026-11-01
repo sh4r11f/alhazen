@@ -19,6 +19,18 @@
  * A registered copy is an ordinary experiment in the sidebar; the library
  * only adds what is not here yet. Nothing is downloaded without a click.
  *
+ * Every registered experiment is also marked with its place in the library
+ * (`local` in the answer, decorate()): Only on this machine, In your
+ * library, Shared or Published. The marks go where workspace.js and
+ * workspace_manage.js drew the experiment: an icon beside its title in the
+ * sidebar, a mark and an Upload action on its Experiments-page row, and a
+ * Platform block on its General page (.m-platform-slot) that previews what
+ * an upload sends (GET /api/library/upload: the last commit, or the files
+ * with uncommitted changes when the reader chooses so) and sends it (POST
+ * /api/library/upload). An upload becomes a private listing in the account;
+ * publishing it stays on the platform. A platform that takes no uploads
+ * (Mana's library today) says so instead of offering the button.
+ *
  * The page keeps asking while no library is connected, so a connection made
  * while it is open (alhazen library connect, the form below, or Mana's kit
  * writing library.json) shows up without a reload; the server reads the list
@@ -55,11 +67,35 @@
 
   function $(id) { return document.getElementById(id); }
 
+  /* An experiment's place in the library: the words the page shows and the
+   * icon that stands for them in the sidebar. */
+  const PLACES = {
+    local: {words: 'Only on this machine', icon: 'local'},
+    library: {words: 'In your library', icon: 'library'},
+    shared: {words: 'Shared', icon: 'shared'},
+    published: {words: 'Published', icon: 'published'},
+    uploading: {words: 'Uploading…', icon: 'uploading'},
+  };
+  const ICONS = {
+    local: ['M3.5 4.5h13a1 1 0 0 1 1 1v8h-15v-8a1 1 0 0 1 1-1z', 'M1 15.5h18'],
+    library: ['M6.2 15.5h8.1a3.4 3.4 0 0 0 .5-6.77 4.8 4.8 0 0 0-9.3 1.1 2.9 2.9 0 0 0 .7 5.67z'],
+    shared: ['M7 9.2a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2z', 'M2 16.5c.5-3 2.4-4.6 5-4.6s4.5 1.6 5 4.6',
+      'M13.8 9.6a2.1 2.1 0 1 0 0-4.2', 'M14.6 12c1.9.3 3.2 1.8 3.6 4.5'],
+    published: ['M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15z', 'M2.5 10h15',
+      'M10 2.5c2 2.1 3 4.6 3 7.5s-1 5.4-3 7.5c-2-2.1-3-4.6-3-7.5s1-5.4 3-7.5z'],
+    uploading: ['M10 16V5', 'M5.5 9.5 10 5l4.5 4.5'],
+  };
+  const REASONS = {secret: 'credentials', data: 'session data', environment: 'environments and caches'};
+  let previews = {};        // project id -> {key, answer, at, loading}
+  const uncommitted = {};   // project id -> the reader chose to include uncommitted changes
+  const againOpen = {};     // project id -> the reader opened "Upload a new version"
+
   function stateOf(item) {
     const job = item.job;
     if (job && job.status === 'running') return {key: 'busy', words: (STAGE_WORDS[job.stage] || 'Working') + '…'};
     if (job && job.status === 'conflict' && !kept.has(item.id)) return {key: 'ask', words: 'Needs your answer'};
     if (job && job.status === 'failed') return {key: 'bad', words: 'Download failed'};
+    if (item.uploaded) return {key: 'ok', words: 'Uploaded from this machine'};
     if (!item.downloadable) return {key: 'idle', words: 'No revision yet'};
     const disk = item.disk;
     if (disk.state === 'absent') return {key: 'idle', words: 'Not downloaded'};
@@ -70,7 +106,7 @@
 
   function actionOf(item) {
     const job = item.job;
-    if (!item.downloadable || (job && job.status === 'running')) return null;
+    if (item.uploaded || !item.downloadable || (job && job.status === 'running')) return null;
     const disk = item.disk;
     if (disk.state === 'absent') return 'Download';
     if (disk.state === 'current') return item.project ? null : 'Set up';
@@ -80,10 +116,52 @@
 
   function sessions(n) { return `${n} saved session${n === 1 ? '' : 's'}`; }
 
+  /** Where experiment `pid` is in the library: {key, words, place}, or null
+   *  when that cannot be said (no library, or it was not read yet). */
+  function placeOf(answer, pid) {
+    if (!answer || !answer.configured || !answer.local) return null;
+    const job = (answer.uploads || {})[pid];
+    if (job && job.status === 'running') return {key: 'uploading', words: PLACES.uploading.words, place: null};
+    const place = answer.local[pid];
+    if (!place || !PLACES[place.state]) return null;
+    return {key: place.state, words: PLACES[place.state].words, place};
+  }
+
+  /** What may be done with experiment `pid` from here: 'upload' (only on this
+   *  machine), 'again' (uploaded from here before: a new version), or null. */
+  function uploadActionOf(answer, pid) {
+    const at = placeOf(answer, pid);
+    if (!at || !answer.upload || !answer.upload.available) return null;
+    if (at.key === 'local') return 'upload';
+    if (at.place && at.place.via === 'upload') return 'again';
+    return null;
+  }
+
+  /** "12 files, 48 kB": the size of what an upload sends. */
+  function sizeText(files, bytes) {
+    const size = bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} kB`;
+    return `${files} file${files === 1 ? '' : 's'}, ${size}`;
+  }
+
+  /** What an upload leaves out, by reason: "Left out: .env (credentials); 3 files (session data)". */
+  function withheldText(withheld) {
+    // Environments and caches are never part of an experiment; naming them is noise.
+    const shown = (withheld || []).filter((w) => w.reason !== 'environment');
+    if (!shown.length) return '';
+    const by = {};
+    for (const w of shown) (by[w.reason] = by[w.reason] || []).push(w.path);
+    const parts = Object.entries(by).map(([reason, paths]) => {
+      const what = paths.length === 1 ? paths[0] : `${paths.length} files`;
+      return `${what} (${REASONS[reason] || reason})`;
+    });
+    return `Left out: ${parts.join('; ')}.`;
+  }
+
   /** How long until the page asks again (ms), from the last answer. */
   function nextPoll(answer) {
     if (!answer || !answer.configured) return POLL_UNCONNECTED_MS;
-    const busy = answer.refreshing || answer.items.some((x) => x.job && x.job.status === 'running');
+    const busy = answer.refreshing || answer.items.some((x) => x.job && x.job.status === 'running')
+      || Object.values(answer.uploads || {}).some((j) => j && j.status === 'running');
     return busy ? POLL_BUSY_MS : POLL_IDLE_MS;
   }
 
@@ -418,6 +496,244 @@
     home.replaceChildren(...parts);
   }
 
+  /* ---------------------------------------------------------------- places */
+  function icon(name) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 20 20');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    svg.classList.add('lib-icon');
+    for (const d of ICONS[name] || []) {
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', d);
+      svg.append(path);
+    }
+    return svg;
+  }
+
+  /** The mark of a place: an icon, and its words (hidden in the sidebar). */
+  function mark(at, className, withWords) {
+    const box = h.node('span', `${className} lp-${at.key}`);
+    box.title = at.words + (at.place && at.place.version ? ` · v${at.place.version}` : '');
+    box.append(icon(PLACES[at.key].icon), h.node('span', withWords ? 'lib-words' : 'lib-sr', at.words));
+    return box;
+  }
+
+  /** Mark every experiment workspace.js and workspace_manage.js drew. */
+  function decorate() {
+    for (const group of document.querySelectorAll('#experiment-nav .nav-group[data-project]')) {
+      const toggle = group.querySelector('.nav-group-toggle');
+      if (!toggle) continue;
+      toggle.querySelector('.lib-place')?.remove();
+      const at = placeOf(data, group.dataset.project);
+      if (at) toggle.querySelector('.nav-group-title')?.after(mark(at, 'lib-place', false));
+    }
+    for (const row of document.querySelectorAll('#home-list .m-exp[data-project]')) decorateRow(row);
+    for (const slot of document.querySelectorAll('.m-platform-slot[data-project]')) drawPlatform(slot);
+  }
+
+  function decorateRow(row) {
+    const pid = row.dataset.project;
+    row.querySelector('.lib-chip')?.remove();
+    row.querySelector('.lib-row-upload')?.remove();
+    const at = placeOf(data, pid);
+    if (!at) return;
+    const chip = mark(at, 'lib-chip', true);
+    const link = at.place && at.place.link;
+    if (link) {
+      const a = h.node('a', chip.className);
+      a.href = link;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.title = `${at.words}: open it on ${data.source ? data.source.label : 'the platform'}`;
+      a.append(...chip.childNodes);
+      row.querySelector('.m-exp-status')?.append(a);
+    } else {
+      row.querySelector('.m-exp-status')?.append(chip);
+    }
+    if (uploadActionOf(data, pid) === 'upload') {
+      const b = h.node('button', 'm-action lib-row-upload', 'Upload');
+      b.type = 'button';
+      b.title = 'Upload to my account as a private listing';
+      b.setAttribute('aria-label', `Upload ${row.querySelector('.m-exp-name')?.textContent || 'this experiment'} to my account`);
+      b.addEventListener('click', () => quickUpload(pid, b));
+      const actions = row.querySelector('.m-exp-actions');
+      actions?.insertBefore(b, actions.firstChild);
+    }
+  }
+
+  /** The row's Upload: the last commit at once when the folder has no
+   *  uncommitted changes; otherwise the General page, which asks which. */
+  async function quickUpload(pid, button) {
+    h.error('');
+    button.disabled = true;
+    try {
+      const answer = await preview(pid, false, true);
+      if (answer.error) { h.error(answer.error); return; }
+      if (answer.changes || answer.tooLarge) { await h.navigate(pid, 'general'); return; }
+      await startUpload(pid, false);
+    } catch (e) {
+      h.error(e.message);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function preview(pid, withChanges, fresh) {
+    const key = `${pid}:${withChanges ? 1 : 0}`;
+    const known = previews[pid];
+    if (!fresh && known && known.key === key && known.answer && Date.now() - known.at < 15000) return known.answer;
+    previews[pid] = {key, answer: known && known.key === key ? known.answer : null, at: Date.now(), loading: true};
+    try {
+      const answer = await h.api(`/api/library/upload?project=${encodeURIComponent(pid)}&uncommitted=${withChanges ? 1 : 0}`);
+      previews[pid] = {key, answer, at: Date.now(), loading: false};
+      return answer;
+    } catch (e) {
+      previews[pid] = {key, answer: {error: e.message}, at: Date.now(), loading: false};
+      throw e;
+    }
+  }
+
+  async function startUpload(pid, withChanges) {
+    h.error('');
+    try {
+      await h.api('/api/library/upload', {project: pid, uncommitted: !!withChanges});
+    } catch (e) {
+      h.error(e.message);
+    }
+    data = await h.api('/api/library');
+    signature = '';
+    draw();
+    schedule();
+  }
+
+  /* ---------------------------------------------------------------- General */
+  /** The General page's Platform block: where the experiment is, and the
+   *  upload with what it sends. Redrawn only when what it shows changed. */
+  function drawPlatform(slot) {
+    const pid = slot.dataset.project;
+    const at = placeOf(data, pid);
+    const action = uploadActionOf(data, pid);
+    const job = data && data.uploads ? data.uploads[pid] : null;
+    const withChanges = !!uncommitted[pid];
+    const known = previews[pid];
+    const wanted = `${pid}:${withChanges ? 1 : 0}`;
+    const shown = known && known.key === wanted ? known.answer : null;
+    const wants = action === 'upload' || (action === 'again' && againOpen[pid]);
+    if (wants && !(job && job.status === 'running') && (!known || known.key !== wanted || (!known.loading && Date.now() - known.at > 15000))) {
+      preview(pid, withChanges, false).then(() => drawPlatform(slot)).catch(() => drawPlatform(slot));
+    }
+    const sig = JSON.stringify([at, action, !!againOpen[pid], job, withChanges, shown, data && data.upload, data && data.configured, data && data.source && data.source.label]);
+    if (slot.dataset.sig === sig) return;
+    slot.dataset.sig = sig;
+    const parts = [h.node('h4', 'lib-general-title', 'Platform')];
+    const line = h.node('div', 'lib-general-line');
+    if (!data || !data.configured) {
+      line.append(h.node('span', 'lib-general-note', 'No library is connected. '), h.link('lib-general-link', 'Connect one on the Experiments page', null, null), h.node('span', '', ' to upload this experiment to your account.'));
+      slot.replaceChildren(...parts, line);
+      return;
+    }
+    if (!at) {
+      line.append(h.node('span', 'lib-general-note', data.error ? `${data.source ? data.source.label : 'The library'} is not reachable now.` : 'Checking your library…'));
+      slot.replaceChildren(...parts, line);
+      return;
+    }
+    line.append(mark(at, 'lib-chip', true));
+    const place = at.place;
+    const label = data.source ? data.source.label : 'the platform';
+    if (place && place.version) line.append(h.node('span', 'lib-general-meta', `v${place.version}`));
+    if (place && place.link) {
+      const a = h.node('a', 'lib-general-link', at.key === 'published' ? 'Open the listing' : 'Open on the platform');
+      a.href = place.link;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      line.append(a);
+    }
+    parts.push(line);
+    const explain = {
+      local: action ? `Not in your library on ${label}. Upload it to keep it in your account and publish it from there.` : `Not in your library on ${label}.`,
+      library: `A private copy in your account on ${label}: only you can see it. Publish it to the marketplace from the platform.`,
+      shared: `In your account on ${label}, shared with the people you chose. A new upload updates your copy; publish it on ${label} to update the listing.`,
+      published: `On the marketplace of ${label}: everyone there can find it. A new upload updates your copy; publish it on ${label} to update the listing.`,
+    }[at.key];
+    if (explain) parts.push(h.node('p', 'lib-general-text', explain));
+    if (job && job.status === 'running') {
+      parts.push(h.node('p', 'lib-general-text ls-busy', job.stage === 'sending' ? `Sending to ${label}…` : 'Packing the files…'));
+    } else if (job && job.status === 'failed') {
+      parts.push(h.node('p', 'lib-general-text ls-bad', `Upload failed: ${job.message}`));
+    } else if (job && job.status === 'done' && job.message) {
+      parts.push(h.node('p', 'lib-general-text ls-ok', job.message));
+      const left = withheldText(job.withheld);
+      if (left) parts.push(h.node('p', 'lib-general-hint', left));
+    }
+    if (!action && at.key === 'local' && data.upload && !data.upload.available) {
+      parts.push(h.node('p', 'lib-general-hint', data.upload.reason || 'Not available with this library.'));
+    }
+    if (action === 'again' && !againOpen[pid] && !(job && job.status === 'running')) {
+      // Uploaded before: the form waits behind one quiet button.
+      const open = h.node('button', 'lib-again', 'Upload a new version…');
+      open.type = 'button';
+      open.addEventListener('click', () => { againOpen[pid] = true; decorate(); slot.querySelector('input, .lib-upload-go')?.focus(); });
+      parts.push(open);
+    } else if (action && !(job && job.status === 'running')) {
+      parts.push(uploadForm(pid, action, shown, withChanges));
+    }
+    slot.replaceChildren(...parts);
+  }
+
+  function uploadForm(pid, action, shown, withChanges) {
+    const box = h.node('div', 'lib-upload');
+    if (!shown) {
+      box.append(h.node('p', 'lib-general-hint', 'Reading the folder…'));
+      return box;
+    }
+    if (shown.error) {
+      box.append(h.node('p', 'lib-general-text ls-bad', shown.error));
+      return box;
+    }
+    const commit = shown.commit ? shown.commit.slice(0, 7) : '';
+    if (shown.changes || withChanges) {
+      const n = shown.changes;
+      box.append(h.node('p', 'lib-general-text', `${n} file${n === 1 ? '' : 's'} changed since the last commit${shown.changed && shown.changed.length ? ': ' + shown.changed.slice(0, 5).join(', ') + (n > 5 ? '…' : '') : ''}.`));
+      const group = h.node('div', 'lib-choice');
+      group.setAttribute('role', 'radiogroup');
+      group.setAttribute('aria-label', 'What to upload');
+      const option = (value, text) => {
+        const wrap = h.node('label', 'lib-choice-item');
+        const input = h.node('input', '');
+        input.type = 'radio';
+        input.name = `lib-upload-${pid}`;
+        input.checked = withChanges === value;
+        input.addEventListener('change', () => { uncommitted[pid] = value; decorate(); });
+        wrap.append(input, h.node('span', '', text));
+        return wrap;
+      };
+      group.append(option(false, `Last commit (${commit})`), option(true, 'Include uncommitted changes'));
+      box.append(group);
+    }
+    const what = shown.kind === 'folder' ? 'The folder’s files' : shown.kind === 'worktree' ? `Commit ${commit} with uncommitted changes` : `Commit ${commit}`;
+    box.append(h.node('p', 'lib-general-hint', `${what}: ${sizeText(shown.files, shown.bytes)}.`));
+    const left = withheldText(shown.withheld);
+    if (left) box.append(h.node('p', 'lib-general-hint', left));
+    if (shown.tooLarge) {
+      box.append(h.node('p', 'lib-general-text ls-bad', `Too large to upload: the platform takes at most ${Math.round(shown.maxBytes / 1e6)} MB.`));
+      return box;
+    }
+    const go = h.node('button', 'primary lib-upload-go', action === 'again' ? 'Upload a new version' : 'Upload to my account');
+    go.type = 'button';
+    go.addEventListener('click', async () => {
+      go.disabled = true;
+      go.textContent = 'Uploading…';
+      againOpen[pid] = false;
+      await startUpload(pid, withChanges && !!shown.changes);
+    });
+    const actions = h.node('div', 'lib-upload-actions');
+    actions.append(go, h.node('span', 'lib-general-hint', action === 'again' ? 'Adds a version to the same listing.' : 'A private listing only you can see.'));
+    box.append(actions);
+    return box;
+  }
+
   function draw() {
     const next = JSON.stringify([data, [...kept], refreshing, connectOpen, connecting, connectError]);
     if (next === signature) return;
@@ -429,6 +745,7 @@
     signature = next;
     drawNav();
     drawHome();
+    decorate();
     if (focused) document.querySelector(`#library-home [data-copy="${CSS.escape(focused)}"] button`)?.focus({preventScroll: true});
     if (typing && document.activeElement !== typing) {
       typing.focus({preventScroll: true});
@@ -448,7 +765,14 @@
     redraw() { signature = ''; if (h && data) draw(); },
     /** The connected library's name, or null (the Shut down panel says it is told). */
     connected() { return data && data.configured && data.source ? data.source.label : null; },
+    /** workspace.js or workspace_manage.js drew the experiments again: mark
+     *  their places in the library. */
+    decorate() { if (h && data) decorate(); },
     /* For tests. */
+    _placeOf: placeOf,
+    _uploadActionOf: uploadActionOf,
+    _withheldText: withheldText,
+    _sizeText: sizeText,
     _stateOf: stateOf,
     _actionOf: actionOf,
     _nextPoll: nextPoll,

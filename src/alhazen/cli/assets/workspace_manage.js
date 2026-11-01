@@ -184,6 +184,8 @@
 
   function experimentRow(p, latest, state) {
     const row = el('article', 'm-exp' + (p.archived ? ' m-exp-archived' : ''));
+    // workspace_library.js marks the experiment's place in the library here.
+    row.dataset.project = p.id;
     const main = el('div', 'm-exp-main');
     const name = h.link('m-exp-name', h.titleOf(p), p.id, 'general');
     const facts = el('p', 'm-exp-path');
@@ -299,6 +301,7 @@
       experimentersPanel(container, p, people),
       rigsPointer(),
     );
+    window.WorkspaceLibrary?.decorate?.();
   }
 
   /** General's one line about rigs: they are the machine's, on the Rigs page. */
@@ -384,7 +387,10 @@
         h.refresh();
       }
     });
-    box.append(facts, confirmBox, form, note);
+    // Where the experiment is in the library, and its upload (workspace_library.js).
+    const platform = el('div', 'm-platform-slot');
+    platform.dataset.project = p.id;
+    box.append(facts, platform, confirmBox, form, note);
     return box;
   }
 
@@ -834,6 +840,8 @@
   /* A config to bring into view (and open) once the Rigs page has drawn:
    * the Run page's "Edit this config" names the config it runs on (focusRig). */
   let pendingRig = null;
+  // What to open on that config: its editor, or its Measure section.
+  let pendingOpen = 'editor';
 
   /** Whether an answer failed because the file changed since it was opened. */
   function stale(e) {
@@ -928,12 +936,15 @@
       }
       if (pendingRig) {
         const wanted = pendingRig;
+        const opening = pendingOpen;
         pendingRig = null;
+        pendingOpen = 'editor';
         const row = list.querySelector?.(`[data-config="${wanted}"]`)
           || (list.children || []).find?.((r) => r.dataset?.config === wanted);
         if (row) {
           row.scrollIntoView?.({block: 'start'});
-          row.openEditor?.();
+          if (opening === 'measure') row.openMeasure?.();
+          else row.openEditor?.();
         }
       }
     };
@@ -1001,6 +1012,13 @@
     add('Real data', v.real_data === false ? 'refused: a development rig (real_data: false)' : 'collected');
     const root = v.data_root;
     add('Data folder', root ? `${root}${/^([A-Za-z]:|\/|~)/.test(root) ? '' : ', inside each experiment’s own folder'}` : 'none');
+    const measured = config.measured;
+    if (measured) {
+      const parts = [`${when(measured.at)}`];
+      if (measured.results) parts.push(`${measured.results} with a result`);
+      if (measured.failed) parts.push(`${measured.failed} failed`);
+      add('Measured', measured.measuring ? 'measuring now' : `last ${parts.join(' · ')}`);
+    }
     const last = (config.saves || []).at(-1);
     if (last) {
       add('Last saved', `${when(last.at)} from the ${last.by}${last.changes?.length ? ` (${last.changes.join(', ')})` : ''}`);
@@ -1058,8 +1076,10 @@
     const actions = el('div', 'm-row-actions mrc-config-actions');
     const open = (fn) => () => fn(work);
     row.openEditor = open((where) => configEditor(where, config, done, redraw));
+    row.openMeasure = open((where) => measureView(where, config));
     const edit = button('Edit', 'quiet mrc-edit', row.openEditor);
     actions.append(edit,
+      button('Measure', 'quiet mrc-measure', row.openMeasure),
       button('Rename', 'quiet', open((where) => renameForm(where, config, rigs, done))),
       button('History', 'quiet', open((where) => historyView(where, config))));
     if (!config.default) {
@@ -1076,6 +1096,16 @@
     actions.append(remove);
     row.append(actions, work);
     return row;
+  }
+
+  /** A config's Measure section (workspace_rig_measure.js): its latest
+   *  measurements, Measure rig with no experiment, and its history. */
+  function measureView(where, config) {
+    if (!window.RigMeasure) {
+      where.replaceChildren(message('note', 'The measurement section did not load; reload the page.'));
+      return;
+    }
+    window.RigMeasure.render(where, {config, api: h.api, date: when, document});
   }
 
   /** A platform edit this machine refused, with its reason and its text. */
@@ -1873,6 +1903,6 @@
     dirty: () => unsaved.size > 0,
     /* Bring this machine's rig config `id` into view, its editor open, the
      * next time the Rigs page draws (the Run page's Edit this config). */
-    focusRig: (id) => { pendingRig = id; },
+    focusRig: (id, open = 'editor') => { pendingRig = id; pendingOpen = open; },
   };
 }());

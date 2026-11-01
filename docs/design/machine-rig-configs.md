@@ -29,6 +29,9 @@ only to the person's own platform.
   configs/<name>/rig-<name>.yaml     every other config, each with its own companions,
   configs/<name>/config.json         saves (like machine.json) and
   configs/<name>/history/            earlier versions
+  configs/<name>/measurements/       what Measure rig measured on it (index.json, the reports;
+                                     cli/rig_measurements.py, docs/measure-rig.md); the first
+                                     config's are machine-rig/measurements/
   trash/<name>.<stamp>/              a deleted config's folder, moved here, never destroyed
 ```
 
@@ -86,6 +89,11 @@ All answers JSON; errors as today (`{"error": "..."}` with 400/409).
 | `GET /api/machine-rigs/version?id=<id>&file=<history file>` | `{text}` |
 | `POST /api/machine-rigs/resolve` `{id, keep: "machine"\|"platform"}` | `Rigs` (a sync conflict settled here) |
 | `POST /api/machine-rigs/sync` | `Rigs` after a sync attempt (never raises for an unreachable platform; the reason is in `sync`) |
+| `GET /api/machine-rigs/measurements?id=<id>` | `{latest: {<key>: Latest}, history: [Entry] (newest first, 50), count, catalog: [alhazen's own measurements], run: RigRun\|null, measuring: <config id>\|null, busy: <why not>\|null}` |
+| `GET /api/machine-rigs/measurements/report?id=<id>&entry=<entry>` | `{entry, report}` (the report as the run wrote it) |
+| `POST /api/machine-rigs/measure` `{id, measurements: [key], subject?, windowed?}` | the measurements view (201), `started: <run id>`; 400 while a session runs, another config is measured, or for a selection the child would refuse |
+| `POST /api/machine-rigs/measure/stop` `{run?}` | `{ok: true}` (as Stop run: an interrupt, then a kill after 30 s) |
+| `POST /api/machine-rigs/measurements/apply-gamma` `{id, entry}` | the measurements view, `applied: Applied` (refused while anything runs on the rig) |
 | `GET /api/session-rig?project=&task=&mode=&config=<id>` | as 3.5.0, plus `config: {id, name}`, `configs: [Choice]`; `machine` describes the chosen config |
 | `POST /api/runs` | `Launch` gains `rig_config: <id or name>` (empty: the default) |
 
@@ -112,6 +120,26 @@ All answers JSON; errors as today (`{"error": "..."}` with 400/409).
           "conflict": {"platform_text", "platform_sha256", "platform_revision",
                        "platform_name", "at", "by"} | null}}
 ```
+`Config` also has `measured: {at, count, results, failed, measuring} | null`, a config's
+measurements in a few numbers. The measurement shapes (cli/rig_measurements.py):
+```json
+Entry:   {"id": "20261101T114519Z", "file": "<id>.json", "folder": "<id>|null", "at": "<iso>",
+          "ok": bool, "stopped": bool, "selected": [key],
+          "jobs": [{"key", "title", "group", "state", "ok", "summary", "affects": [text]}],
+          "source": {"kind": "rig", "run"} | {"kind": "experiment", "project", "name", "run", "report"},
+          "config": {"id", "name", "revision", "sha256"},   // the version it was measured on
+          "applied": [Applied], "rig_sha256", "alhazen", "recorded"}
+Applied: {"what": "reward|gamma", "file", "at", "config": {id, name, revision, sha256},
+          "sha256", "value"?, "replaced"?, "by_run"?}
+Latest:  {"key", "title", "state": "<passed|measured|failed|error>|null", "summary", "at", "entry",
+          "config", "affects", "later": {"state", "summary", "at", "entry"} | null}
+RigRun:  {"id", "config", "measurements", "status": "running|stopping|completed|cancelled|killed|
+          failed|interrupted", "started", "finished", "entry", "measurement": <status file>,
+          "live": "<live monitor URL>|null", "log": "<last lines>"}
+```
+A run records a stopped or failed child as such; measure mode's exit 1 (a measurement failed or
+gave no result) is a completed run whose report says which.
+
 A stale save (the file changed since `sha256` was read) answers **409**. The dashboard never
 shows "pending": an edit made on the platform is not known here until a sync takes it.
 ```
@@ -176,8 +204,15 @@ machine token, or a local platform's `#token=`).
  "running": {"name", "text", "sha256", "problem", "at": <ms>} | null,
  "rejection": {"revision", "reason", "at"} | null,
  "conflict": {"text", "sha256", "at": <ms>} | null,
- "calibration": {"gamma": {"at": "<iso>"} | null, "reward": {"at": "<iso>", "summary": "..."} | null}}
+ "calibration": {"gamma": {"at": "<iso>"} | null, "reward": {"at": "<iso>", "summary": "..."} | null,
+                 "measurements": {"at": "<iso>", "jobs": [{"key", "title", "state", "ok",
+                                  "summary", "at"}]}}}
 ```
+
+`calibration.measurements` (from the release after 3.8.10) is the latest verdict per measurement
+of the config, at most 32 short lines; a machine that keeps none sends no key. The platform keeps
+`calibration` as sent, up to 32 KiB (a larger one loses `measurements`, then everything), and
+shows it read only.
 
 * `text` is the platform's latest version of the config. When `state` is `synced` it is what the
   machine runs; `pending` is a platform edit the machine has not taken yet; `rejected` is a
@@ -200,7 +235,7 @@ machine token, or a local platform's `#token=`).
 
 `Push`:
 ```json
-{"label", "alhazen", "rigSchema"?: "<json text>", "rigSchemaSha", "templates"?: "<json text>",
+{"label", "alhazen", "host"?: "h<16 hex>|null", "rigSchema"?: "<json text>", "rigSchemaSha", "templates"?: "<json text>",
  "default": "<id>|null", "defaultRevSeen": <int>,
  "writes":    [{"id", "name", "text", "sha256", "base": <platform revision it replaces, 0 = new>}],
  "acks":      [{"id", "revision", "ok": true} | {"id", "revision", "ok": false, "reason"}],
@@ -219,7 +254,11 @@ Rules (`alhazen.experiment_platform.rigsync`, pure functions shared by every hos
 * `default`: applied when `defaultRevSeen == defaultRev` (`defaultRev += 1`, `defaultBy =
   machine`); otherwise the platform's newer choice stands and the machine adopts it.
 * `running`, `label`, `alhazen`, `seenAt`, and `rigSchema`/`templates` (when sent) replace what
-  was there. Sizes are bounded (a config text 256 KiB, 64 configs, templates 2 MiB, schema 1 MiB).
+  was there. `token` is the platform machine-token id the sync came with.
+* `host` (3.9) is not kept in the record: a standalone host keeps it beside its binding of the
+  rig machine to the token's machine (`machines.py`, `rig_bindings`) to tell computers apart on
+  the Machines page. It is an opaque salted hash of the OS machine id; older platforms and
+  Mana's service ignore it. Sizes are bounded (a config text 256 KiB, 64 configs, templates 2 MiB, schema 1 MiB).
 
 ### Owner requests (the person, in the web app)
 

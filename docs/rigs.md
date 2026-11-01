@@ -364,10 +364,12 @@ by an experiment rig of that name if one is added later. Run from a folder
 with no `configs/`, it refuses before fitting anything.
 
 Measure mode's reports are data, not configuration: a reading of the machine
-as it was that day. They go under the rig's data root,
+as it was that day. From the command line they go under the rig's data root,
 `<data_root>/measurements/rig-<name>_<stamp>.json`, shared rig or not, beside
 the calibration ledger and out of the repository with the rest of the data
-([measure-rig.md](measure-rig.md)).
+(or into `--measure-out DIR`). In the experiment workspace every report is
+also kept with the rig config it measured, and a config can be measured on
+the Rigs page with no experiment ([measure-rig.md](measure-rig.md#where-the-measurements-are-kept)).
 
 ## 9. Moving an experiment onto the shared rigs
 
@@ -407,6 +409,7 @@ which keep them in sync:
     rig-<name>.reward.yaml     the reward calibration (Measure rig, Juice per pulse)
     config.json                where it came from, and every save
     history/                   every earlier version of the file
+    measurements/              what Measure rig measured on it (measure-rig.md)
   trash/<name>.<time>/         a deleted config, moved here, never destroyed
 ```
 
@@ -445,9 +448,15 @@ session, below). After that a config is edited, not re-derived: **Edit**
 shows its settings by section (or as YAML), checks them as a launch would,
 and saves only if the file has not changed since it was opened, keeping the
 previous one in `history/`; **Rename** renames its file and the gamma and
-reward files beside it; **Make default**; **Delete** (asked first; the
-default cannot be deleted) moves it to `trash/`; **History** lists its saves
-and shows any earlier version. A config's data folder, when it is relative, is
+reward files beside it (not while the Rigs page measures it or a session runs on it; a
+rename from the platform then waits for the next sync after it is free); **Make default**; **Delete** (asked first; the
+default cannot be deleted, nor one being measured) moves it to `trash/`;
+**History** lists its saves and shows any earlier version; **Measure** shows
+what was measured on it (the latest result per measurement, when, what it
+bears on, whether the config changed since, and the history, from this page
+or an experiment's Run page) and measures it now with no experiment
+([measure-rig.md](measure-rig.md#where-the-measurements-are-kept)). A
+config's data folder, when it is relative, is
 inside the folder of whichever experiment runs on it. An experiment's
 **General** page holds its notes and people only, with one line pointing to
 Rigs; the Run page's **Edit this config** opens the config it runs on there,
@@ -487,8 +496,10 @@ stays on the Data and History pages.
 When the dashboard is connected to a library ([Your library](workspace.md#your-library)), its
 configs also appear on that platform: under **Machines** on a self-hosted
 platform (`alhazen platform serve` / `local`), under **My machines** in
-Mana. There each config can be read and edited with the same sections and a
-YAML view, added (from a copy, or from the starting points this machine
+Mana. On a self-hosted platform the configs sit under the machine of the token
+the dashboard is connected with, whatever the names; every state folder on this
+computer that uses that token lands on the same machine. There each config can
+be read and edited with the same sections and a YAML view, added (from a copy, or from the starting points this machine
 offers), renamed, made the default or deleted, and the measured gamma and
 juice per pulse are shown (read only: they are measured on the machine).
 

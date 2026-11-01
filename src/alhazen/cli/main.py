@@ -776,6 +776,15 @@ def add_mode_arguments(parser: argparse.ArgumentParser) -> None:
         metavar="PATH",
         help="measure mode: keep the progress of the selected measurements in this JSON file",
     )
+    # Where the experiment workspace's Rigs page keeps a rig config's
+    # measurements (cli/rig_measurements.py): a run measuring a config with no
+    # experiment open has no experiment data folder to write under.
+    parser.add_argument(
+        "--measure-out",
+        default=None,
+        metavar="DIR",
+        help="measure mode: write the report into this folder instead of <data_root>/measurements",
+    )
     # Asked by the experiment workspace before a launch (alhazen.cli.duration):
     # the same command line, answered with an estimate instead of a session.
     parser.add_argument(
@@ -1489,7 +1498,7 @@ def _measure_rig(args: argparse.Namespace, rig: Any, root: Callable[[], Path]) -
 
     # Where the report will go, settled BEFORE anything is measured: the
     # rig's data root, which every rig names (_measurement_path).
-    beside = _measurement_path(rig, args.rig_ref.name)
+    beside = _measurement_path(rig, args.rig_ref.name, getattr(args, "measure_out", None))
     if getattr(args, "measure", None):
         if args.skip or args.presses is not None:
             print(
@@ -1531,9 +1540,15 @@ def _measure_rig(args: argparse.Namespace, rig: Any, root: Callable[[], Path]) -
     return 0 if report.ok else 1
 
 
-def _measurement_path(rig: Any, rig_name: str) -> Path:
+def _measurement_path(rig: Any, rig_name: str, out: str | None = None) -> Path:
     """Where one measurement run is written: under the rig's data root,
-    ``<data_root>/measurements/rig-<name>_<stamp>.json``.
+    ``<data_root>/measurements/rig-<name>_<stamp>.json``, or in ``out``
+    (``--measure-out``) when given.
+
+    ``out`` is for a run that measures a rig with no experiment around it: the
+    workspace's Rigs page measures one of this machine's rig configs, keeps
+    the report with the config (cli/rig_measurements.py), and a relative
+    data root would otherwise land inside the config's own folder.
 
     A measurement is data — a reading taken on a day, of a machine as it was
     that day — and it is kept with the data: beside the calibration ledger
@@ -1553,9 +1568,12 @@ def _measurement_path(rig: Any, rig_name: str) -> Path:
     by comparing two of these, so the second one must not replace the first.
     """
     stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+    name = f"rig-{rig_name}_{stamp}.json"
+    if out:
+        return Path(out).expanduser().resolve() / name
     # Absolute, as the path beside the rig file was: the status file the
     # workspace reads names this path, from wherever the workspace runs.
-    return Path(rig.data_root).resolve() / "measurements" / f"rig-{rig_name}_{stamp}.json"
+    return Path(rig.data_root).resolve() / "measurements" / name
 
 
 def _demo_task(args: argparse.Namespace, rig: Any, task: Any, params: Any) -> int:
