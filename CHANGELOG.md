@@ -29,6 +29,7 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 ## Unreleased
 
 ### Added
+- **Portable experiment guides.** `docs/guide-overlay.json` carries task drawings and timelines with a standalone experiment. Import and refresh resolve it against that exact source bundle; stale external overlays are never silently rebound.
 - **Experiment Platform guides: honest gratings.** A guide's `grating` can now say what the
   experiment draws: `waveform: sine`, a `gaussian` (with `sigma`) or `raised_cosine` (with `ramp`)
   window, `phase`, a mean `luminance`, chromatic `colors` and a `drift` direction that the reader
