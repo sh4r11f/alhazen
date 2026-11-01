@@ -176,6 +176,7 @@ button { border-radius: 8px; font-weight: 600; }
 
 #nav-experiments { --icon: url("/icon-experiments.svg"); }
 #nav-rigs { --icon: url("/icon-rigs.svg"); }
+#nav-servers { --icon: url("/icon-servers.svg"); }
 .nav-item[data-view=general] { --icon: url("/icon-general.svg"); }
 .nav-item[data-view=run] { --icon: url("/icon-run.svg"); }
 .nav-item[data-view=data] { --icon: url("/icon-data.svg"); }
@@ -458,9 +459,8 @@ main { padding: 0 32px; max-width: none; }
 .results-column .card-heading { min-height: 46px; padding: 0; border: 0; }
 .results-column .card-heading h2 { font-size: 15px; font-weight: 700; }
 
-/* Session first, then upload (once a session has ended), then the runs. */
+/* Session first, then the runs. Uploads are on the Data page. */
 .output-card { order: 0; }
-#upload-card { order: 1; padding: 16px 0; }
 .history-card { order: 2; }
 
 .run-info { padding: 0 0 10px; font-size: 13.5px; color: var(--instrument-muted); }

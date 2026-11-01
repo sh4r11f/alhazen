@@ -1,35 +1,38 @@
-/* Alhazen experiment workspace — Upload to the archive.
+/* Alhazen experiment workspace — Upload sessions to a server.
  *
- * One module, three mounts, one upload at a time (the server's rule too):
+ * One module, one upload at a time (the server's rule too):
  *
- *   ArchiveUpload.mountSession(container, ctx, launchId)
- *       the Run page's card for the session a finished launch saved: the
- *       destination, its upload state, Preview and Upload to the archive.
  *   ArchiveUpload.mountBatch(container, ctx, selection)
- *       the bar under a list of sessions (History, Data): upload the
- *       checked sessions or all of them. `selection()` answers
- *       {groups: [{root, runs?|all}], count, label}.
- *   ArchiveUpload.settings(container, ctx)
- *       the settings form, opened from either.
+ *       the Data page's upload bar under its list of sessions: the server
+ *       to upload to (the default preselected), and Upload for the checked
+ *       sessions. `selection()` answers {groups: [{root, runs}], count}.
+ *   ArchiveUpload.login(ctx, where)
+ *       an SFTP login in `where`: the host key on first contact, then any
+ *       question the host asks that the saved credentials do not answer (a
+ *       second factor). The Servers page's Test connection uses it too.
+ *   ArchiveUpload.stateCell(ctx, upload)
+ *       a session's upload state as a lamp (its newest receipt).
  *
- * ctx = {api, node, project}: the page's JSON fetcher (adds the token),
- * element helper and the experiment's id. Everything shown comes from
- * files and settings on disk, so text is set with textContent only.
+ * ctx = {api, node, project, link?, server?}: the page's JSON fetcher (adds
+ * the token), element helper, the experiment's id, the page's link helper
+ * (to the Servers page) and, for a login, the server's id. Everything shown
+ * comes from files and settings on disk, so text is set with textContent
+ * only.
  *
- * The routes are workspace_upload.py's (/api/upload/...). While an upload
- * runs, the module polls its job once a second and redraws every mounted
- * view; nothing polls when none is running.
- *
- * The archive's name on the page ("Upload to <name>") is the settings'
- * `label`, typed in on this computer; the code ships only "archive".
+ * The servers are the Servers page's (workspace_servers.js, kept with the
+ * account); the routes are workspace_upload.py's (/api/upload/...). While an
+ * upload runs, the module polls its job once a second and redraws every
+ * mounted view; nothing polls when none is running. Uploads start from the
+ * Data page only.
  */
 'use strict';
 
 (function () {
   const POLL_MS = 1000;
   const ACTIVE = ['starting', 'copying', 'verifying'];
+  const SERVER_KEY = 'alhazen-upload-server';
   const LAMPS = {
-    verified: ['ok', 'VERIFIED'],
+    verified: ['ok', 'UPLOADED'],
     conflict: ['bad', 'DIFFERS THERE'],
     incomplete: ['bad', 'INCOMPLETE'],
     failed: ['bad', 'UPLOAD FAILED'],
@@ -39,15 +42,12 @@
   let job = null;
   let timer = null;
   let lastPhase = null;
-  /* The archive's name from the settings (`label`), once read. */
-  let label = 'archive';
-  let labelRead = null;
-  let settingsProblem = null;
-  /* The transport the settings choose, and the SFTP login's last state. */
-  let transportKind = null;
-  let loginState = null;
+  /* The servers (no credentials) and the default, as /api/upload/servers
+   * answers; null until read. */
+  let servers = null;
+  let serversRead = null;
+  let serversProblem = null;
   const views = new Set();
-
   function el(ctx, tag, className, text) {
     return ctx.node(tag, className, text);
   }
@@ -84,24 +84,6 @@
     box.setAttribute('role', kind === 'error' ? 'alert' : 'status');
     box.textContent = text;
     return box;
-  }
-
-  /** Read the archive's name once (again after the settings are saved). */
-  function readLabel(ctx, again = false) {
-    if (!labelRead || again) {
-      labelRead = ctx.api('/api/upload/settings').then((answer) => {
-        label = answer.settings.label || 'archive';
-        transportKind = answer.settings.transport;
-        loginState = answer.login;
-        settingsProblem = null;
-        redraw();
-      }).catch((e) => {
-        // The buttons keep the plain name; every view says why.
-        settingsProblem = `The upload settings cannot be read: ${e.message}`;
-        redraw();
-      });
-    }
-    return labelRead;
   }
 
   /* -- the job, shared by every mounted view -------------------------- */
@@ -143,7 +125,7 @@
     const p = job.progress || {};
     const fraction = p.bytes_total ? p.bytes_done / p.bytes_total : 0;
     const phase = {
-      starting: 'Checking what is already on the archive…',
+      starting: 'Checking what is already on the server…',
       copying: `Copying ${size(p.bytes_done || 0)} of ${size(p.bytes_total || 0)}`,
       verifying: 'Verifying every file by content…',
       done: 'Last upload finished',
@@ -178,33 +160,44 @@
       const count = (s) => results.filter((r) => r.status === s).length;
       const parts = [];
       if (count('verified')) parts.push(`${count('verified')} verified`);
-      if (count('conflict')) parts.push(`${count('conflict')} with files that differ on the archive`);
+      if (count('conflict')) parts.push(`${count('conflict')} with files that differ on the server`);
       if (count('incomplete')) parts.push(`${count('incomplete')} incomplete`);
       if (count('failed')) parts.push(`${count('failed')} failed`);
       box.append(el(ctx, 'p', 'up-note', `${parts.join(' · ')}. A receipt is kept with each session.`));
+      // Each session's result, by name (the other files and the registry are counted above).
+      const list = el(ctx, 'ul', 'up-results');
+      for (const [key, result] of Object.entries(job.results || {})) {
+        const item = key.slice(key.indexOf(':') + 1);
+        if (item.startsWith('_')) continue;
+        const li = el(ctx, 'li', 'up-result');
+        li.append(stateLamp(ctx, result), el(ctx, 'span', 'up-mono', item));
+        list.append(li);
+      }
+      if (list.children.length) box.append(list);
     }
     for (const reason of job.skipped || []) box.append(message(ctx, 'note', `Skipped ${reason}`));
     return box;
   }
 
-  /* -- connection and settings --------------------------------------------- */
+  /* -- the SFTP login ------------------------------------------------------ */
 
   /** The SFTP login on the page: the host key on first contact, then each
    *  question the host asks (a password, a second factor), relayed to the
    *  server, which holds the connection for the dashboard's lifetime. */
-  async function login(ctx, where, action = null, body = {}) {
+  async function login(ctx, where, action = null, body = {}, polling = false) {
     let state;
     try {
       state = action
-        ? await ctx.api('/api/upload/login', {action, ...body})
+        ? await ctx.api('/api/upload/login', {action, server: ctx.server || null, ...body})
         : await ctx.api('/api/upload/login');
     } catch (e) {
       where.replaceChildren(message(ctx, 'error', e.message));
       return;
     }
-    loginState = state;
-    redraw();  // the views' connection lines first: redrawing moves the box
     drawLogin(ctx, where, state);
+    if (state.state === 'connected' && ((action && action !== 'disconnect') || polling)) {
+      ctx.onConnected?.();
+    }
   }
 
   function drawLogin(ctx, where, state) {
@@ -212,13 +205,13 @@
     const host = state.host ? `${state.user}@${state.host}` : 'the remote host';
     const actions = el(ctx, 'div', 'up-actions');
     if (state.state === 'connected') {
-      // The view's connection line already shows the lamp.
+      box.append(lamp(ctx, 'ok', `CONNECTED · ${host.toUpperCase()}`));
       if (state.message) box.append(el(ctx, 'p', 'up-note', state.message));
       actions.append(button(ctx, 'Disconnect', 'quiet', () => login(ctx, where, 'disconnect')));
     } else if (state.state === 'connecting') {
       box.append(lamp(ctx, 'run', 'CONNECTING'),
         el(ctx, 'p', 'up-note', state.message || 'Working…'));
-      setTimeout(() => { if (where.isConnected) login(ctx, where); }, 1000);
+      setTimeout(() => { if (where.isConnected) login(ctx, where, null, {}, true); }, 1000);
     } else if (state.state === 'hostkey') {
       box.append(el(ctx, 'p', 'up-summary', `First connection to ${state.host}`),
         el(ctx, 'p', 'up-note', 'Check this fingerprint with whoever runs the host (or a '
@@ -278,7 +271,7 @@
     where.replaceChildren(el(ctx, 'p', 'up-note', 'Checking the connection…'));
     let answer;
     try {
-      answer = await ctx.api('/api/upload/check');
+      answer = await ctx.api(`/api/upload/check?server=${encodeURIComponent(ctx.server || '')}`);
     } catch (e) {
       answer = {ok: false, message: e.message};
     }
@@ -288,7 +281,9 @@
       return true;
     }
     if (answer.login) {
-      await login(ctx, where);
+      // Logs in with the server's saved credentials; the page asks only what
+      // they do not answer (a new host key, a second factor).
+      await login(ctx, where, 'connect');
       return false;
     }
     where.append(message(ctx, 'error', answer.message));
@@ -312,115 +307,6 @@
       where.append(row);
     }
     return false;
-  }
-
-  /** The line under a view's actions: whether the SFTP connection is up,
-   *  with Connect when it is not. Nothing for the other transports. */
-  function connectionLine(ctx, box) {
-    if (transportKind !== 'sftp') return el(ctx, 'span');
-    const line = el(ctx, 'div', 'up-connection');
-    const state = loginState?.state;
-    if (state === 'connected') {
-      line.append(lamp(ctx, 'ok', `CONNECTED · ${loginState.user}@${loginState.host}`));
-    } else {
-      line.append(lamp(ctx, 'off', 'NOT CONNECTED'),
-        button(ctx, 'Connect…', 'quiet', () => login(ctx, box, 'connect')));
-    }
-    return line;
-  }
-
-  async function settings(container, ctx, onSaved) {
-    container.replaceChildren(el(ctx, 'p', 'up-note', 'Reading the upload settings…'));
-    let current;
-    try {
-      current = await ctx.api('/api/upload/settings');
-    } catch (e) {
-      container.replaceChildren(message(ctx, 'error', e.message));
-      return;
-    }
-    const s = current.settings;
-    const form = el(ctx, 'form', 'up-settings');
-    const fields = {};
-    const field = (key, label, hint, attrs = {}) => {
-      const box = el(ctx, 'div', 'up-field');
-      const input = el(ctx, 'input');
-      input.id = `up-${key}`;
-      input.value = s[key] ?? '';
-      for (const [k, v] of Object.entries(attrs)) input.setAttribute(k, v);
-      const l = el(ctx, 'label', '', label);
-      l.htmlFor = input.id;
-      box.append(l, input);
-      if (hint) box.append(el(ctx, 'p', 'up-hint', hint));
-      fields[key] = input;
-      return box;
-    };
-    const kind = el(ctx, 'div', 'segmented up-kind');
-    kind.setAttribute('role', 'group');
-    kind.setAttribute('aria-label', 'Upload with');
-    let transport = s.transport;
-    const remoteBox = el(ctx, 'div', 'up-fields');
-    const rsyncBox = el(ctx, 'div', 'up-fields');
-    const localBox = el(ctx, 'div', 'up-fields');
-    const choose = (value) => {
-      transport = value;
-      for (const b of kind.children) b.setAttribute('aria-pressed', String(b.dataset.value === value));
-      remoteBox.hidden = value === 'local';
-      rsyncBox.hidden = value !== 'rsync';
-      localBox.hidden = value !== 'local';
-    };
-    for (const [value, text] of [['sftp', 'SFTP (any computer)'], ['rsync', 'rsync over SSH'],
-      ['local', 'A folder here']]) {
-      const b = button(ctx, text, '', () => choose(value));
-      b.dataset.value = value;
-      kind.append(b);
-    }
-    const pair = el(ctx, 'div', 'up-pair');
-    pair.append(
-      field('host', 'Remote host', 'A host that can write to the archive.',
-        {spellcheck: 'false', placeholder: 'e.g. archive.example.org'}),
-      field('port', 'Port', '', {type: 'number', min: '1', max: '65535'}),
-    );
-    remoteBox.append(
-      field('user', 'Login user', 'The account you log in as.',
-        {autocomplete: 'off', spellcheck: 'false', placeholder: 'e.g. alice'}),
-      pair,
-      field('base_path', 'Remote base path', 'Each experiment gets a folder of its own name here.',
-        {spellcheck: 'false', placeholder: '/path/to/remote/data'}),
-    );
-    rsyncBox.append(
-      field('control_path', 'Connection socket', `Where the SSH connection you open once in a
-        terminal is kept. Empty: SSH keys or Kerberos instead.`, {spellcheck: 'false'}),
-      field('ssh_command', 'ssh program', '', {spellcheck: 'false'}),
-    );
-    localBox.append(field('local_path', 'Folder', 'A mounted share or a backup disk.',
-      {spellcheck: 'false', placeholder: '/path/to/backup/data'}));
-    const name = field('label', 'Name on this page', 'What the buttons call the archive: '
-      + '“Upload to <name>”.', {spellcheck: 'false', placeholder: 'archive'});
-    choose(transport);
-    const status = el(ctx, 'div');
-    const save = el(ctx, 'button', 'primary', 'Save settings');
-    save.type = 'submit';
-    const actions = el(ctx, 'div', 'up-actions');
-    actions.append(save);
-    form.append(el(ctx, 'p', 'up-eyebrow', 'UPLOAD SETTINGS · THIS COMPUTER'), name, kind,
-      remoteBox, rsyncBox, localBox, status, actions);
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const body = {...s, transport};
-      for (const [key, input] of Object.entries(fields)) {
-        body[key] = key === 'port' ? Number(input.value || 22) : input.value;
-      }
-      try {
-        await ctx.api('/api/upload/settings', {settings: body});
-      } catch (e) {
-        status.replaceChildren(message(ctx, 'error', e.message));
-        return;
-      }
-      status.replaceChildren(message(ctx, 'ok', 'Saved on this computer.'));
-      readLabel(ctx, true);
-      if (onSaved) onSaved();
-    });
-    container.replaceChildren(form);
   }
 
   /* -- preview and start ------------------------------------------------- */
@@ -475,12 +361,12 @@
 
   /** The preview, then a confirm. `where` holds it; `selection` the request. */
   async function previewThenConfirm(ctx, where, selection, onStarted, include = false) {
-    where.replaceChildren(el(ctx, 'p', 'up-note', 'Comparing with the archive (dry run)…'));
+    where.replaceChildren(el(ctx, 'p', 'up-note', `Comparing with ${ctx.serverName || 'the server'} (dry run)…`));
     const ready = el(ctx, 'div');
     let preview;
     try {
       preview = await ctx.api('/api/upload/preview',
-        {project: ctx.project, selection, include_incomplete: include});
+        {project: ctx.project, selection, include_incomplete: include, server: ctx.server || null});
     } catch (e) {
       where.replaceChildren(message(ctx, 'error', e.message), ready);
       connection(ctx, ready);
@@ -499,7 +385,7 @@
     }
     if (t.conflicts) {
       summary += ` ${t.conflicts} file${t.conflicts === 1 ? '' : 's'} in sessions differ on the `
-        + 'archive and will be left as they are (never overwritten).';
+        + 'server and will be left as they are (never overwritten).';
     }
     box.append(el(ctx, 'p', 'up-summary', summary));
     if (t.incomplete || include) {
@@ -519,7 +405,7 @@
       go.disabled = true;
       try {
         await ctx.api('/api/upload/start', {project: ctx.project, selection,
-          include_incomplete: include});
+          include_incomplete: include, server: ctx.server || null});
       } catch (e) {
         go.disabled = false;
         status.replaceChildren(message(ctx, 'error', e.message));
@@ -536,101 +422,107 @@
     go.focus({preventScroll: true});
   }
 
-  /* -- the Run page: one session ----------------------------------------- */
 
-  function mountSession(container, ctx, launchId) {
-    const view = {container, ctx, session: undefined, launchId};
-    const panel = el(ctx, 'div', 'up-panel');
-    container.replaceChildren(panel);
-    let loaded = 0;
-    view.draw = () => {
-      const s = view.session;
-      container.hidden = !s;
-      if (!s) return;
-      const keys = new Set([`${s.root}:${s.run}`]);
-      const head = el(ctx, 'div', 'up-head');
-      const titles = el(ctx, 'div');
-      titles.append(
-        el(ctx, 'p', 'up-eyebrow', s.root_kind === 'real' ? `ARCHIVE · ${label.toUpperCase()}`
-          : `ARCHIVE · ${label.toUpperCase()} · REHEARSAL DATA`),
-        el(ctx, 'h2', 'up-title', 'Upload this session'),
-      );
-      head.append(titles, stateLamp(ctx, s.upload));
-      const where = el(ctx, 'p', 'up-dest');
-      where.append(el(ctx, 'span', 'up-run', s.run));
-      where.append(el(ctx, 'span', 'up-arrow', ' → '),
-        el(ctx, 'span', '', view.destination || 'the archive'));
-      const actions = el(ctx, 'div', 'up-actions');
-      const busy = running();
-      const upload = button(ctx, busy ? 'An upload is running' : `⇪ Upload to ${label}`,
-        'primary up-go', () => previewThenConfirm(ctx, view.box, [{root: s.root, runs: [s.run]}],
-          () => refresh()));
-      upload.disabled = busy;
-      actions.append(upload,
-        button(ctx, 'Settings', 'quiet', () => settings(view.box, ctx, () => refresh())));
-      const notes = el(ctx, 'div');
-      if (settingsProblem) notes.append(message(ctx, 'error', settingsProblem));
-      if (!s.complete) {
-        notes.append(message(ctx, 'note', 'This session has no manifest yet: it did not finish '
-          + 'teardown. You can still upload it; the preview asks.'));
-      }
-      if (s.upload?.finished) {
-        notes.append(el(ctx, 'p', 'up-note', `Last upload ${new Date(s.upload.finished)
-          .toLocaleString()} · ${s.upload.attempts} receipt${s.upload.attempts === 1 ? '' : 's'}`));
-      }
-      view.box = view.box || el(ctx, 'div', 'up-box');
-      const what = el(ctx, 'p', 'up-note', 'With the data folder’s other files (participants, '
-        + 'calibrations, logs) and the people registry; anything already there is left as it is.');
-      panel.replaceChildren(head, where, what, actions, connectionLine(ctx, view.box), notes,
-        progressBlock(ctx, keys) || el(ctx, 'span'), view.box);
-    };
-    const refresh = async () => {
-      const ticket = ++loaded;
-      readLabel(ctx, true);  // the name and the connection's state, fresh
-      let answer;
-      try {
-        answer = await ctx.api(`/api/upload/launch-session?project=${encodeURIComponent(ctx.project)}`
-          + `&launch=${encodeURIComponent(launchId)}`);
-      } catch (e) {
-        if (ticket !== loaded) return;
-        container.hidden = false;
-        panel.replaceChildren(message(ctx, 'error', e.message));
-        return;
-      }
-      if (ticket !== loaded) return;
-      view.session = answer.session;
-      view.destination = answer.session?.destination
-        || answer.session?.destination_problem || 'the archive';
-      view.draw();
-    };
-    view.refresh = refresh;
-    views.add(view);
-    readLabel(ctx);
-    refresh();
-    poll(ctx);
-    return view;
+  /* -- the servers -------------------------------------------------------- */
+
+  /** Read the servers (again when `again`); every view redraws with them. */
+  function readServers(ctx, again = false) {
+    if (!serversRead || again) {
+      serversRead = ctx.api('/api/upload/servers').then((answer) => {
+        servers = answer;
+        serversProblem = null;
+        redraw();
+      }).catch((e) => {
+        serversProblem = `The upload servers cannot be read: ${e.message}`;
+        redraw();
+      });
+    }
+    return serversRead;
   }
 
-  /* -- History and Data: several sessions ---------------------------------- */
+  /** The server the next upload goes to: the one chosen on this page before
+   *  (kept in this browser), else the default. */
+  function chosenServer() {
+    const list = servers?.servers || [];
+    let wanted = null;
+    try { wanted = localStorage.getItem(SERVER_KEY); } catch (e) { wanted = null; }
+    return list.find((s) => s.id === wanted) || list.find((s) => s.id === servers?.default) || list[0] || null;
+  }
+
+  function serverPicker(ctx, onChange) {
+    const list = servers?.servers || [];
+    const wrap = el(ctx, 'label', 'up-server');
+    const select = el(ctx, 'select', 'up-server-select');
+    select.setAttribute('aria-label', 'Upload to');
+    for (const s of list) {
+      const o = el(ctx, 'option', '', s.id === servers.default ? `${s.name} (default)` : s.name);
+      o.value = s.id;
+      select.append(o);
+    }
+    select.value = chosenServer()?.id || '';
+    select.addEventListener('change', () => {
+      try { localStorage.setItem(SERVER_KEY, select.value); } catch (e) { /* kept for this view only */ }
+      onChange();
+    });
+    wrap.append(el(ctx, 'span', 'up-eyebrow', 'UPLOAD TO'), select);
+    return wrap;
+  }
+
+  /* -- the Data page: the checked sessions --------------------------------- */
 
   function mountBatch(container, ctx, selection) {
     const view = {container, ctx};
     const box = el(ctx, 'div', 'up-box');
     view.draw = () => {
       const chosen = selection();
+      const parts = [];
       const bar = el(ctx, 'div', 'up-batch');
-      bar.append(el(ctx, 'span', 'up-eyebrow', `UPLOAD TO ${label.toUpperCase()}`));
+      if (servers === null && !serversProblem) {
+        bar.append(el(ctx, 'span', 'up-note', 'Reading the upload servers…'));
+        container.replaceChildren(bar);
+        return;
+      }
+      const list = servers?.servers || [];
+      if (!list.length) {
+        const note = el(ctx, 'p', 'up-note up-none');
+        note.append(el(ctx, 'span', '', 'No upload server is set up. '));
+        if (ctx.link) note.append(ctx.link('up-link', 'Add one on the Servers page', null, 'servers'));
+        else note.append(el(ctx, 'span', '', 'Add one on the Servers page.'));
+        container.replaceChildren(note, ...(serversProblem ? [message(ctx, 'error', serversProblem)] : []));
+        return;
+      }
+      const server = chosenServer();
+      const scoped = {...ctx, server: server?.id, serverName: server?.name};
+      bar.append(serverPicker(ctx, () => { box.replaceChildren(); view.draw(); }));
       const busy = running();
-      const some = button(ctx, chosen.count ? `⇪ Upload ${chosen.count} selected`
-        : 'Select sessions to upload', 'primary', () => previewThenConfirm(ctx, box,
-        chosen.groups));
-      some.disabled = busy || !chosen.count;
-      const all = button(ctx, `Upload ${chosen.allLabel || 'the whole data folder'}`, 'quiet',
-        () => previewThenConfirm(ctx, box, chosen.all));
-      all.disabled = busy || !chosen.all?.length;
-      bar.append(some, all, button(ctx, 'Settings', 'quiet', () => settings(box, ctx)));
-      const parts = [bar, connectionLine(ctx, box)];
-      if (settingsProblem) parts.push(message(ctx, 'error', settingsProblem));
+      const go = button(ctx, busy ? 'An upload is running'
+        : chosen.count ? `⇪ Upload ${chosen.count} session${chosen.count === 1 ? '' : 's'}`
+          : 'Select sessions to upload', 'primary up-go', async () => {
+        if (server.protocol !== 'sftp') {
+          previewThenConfirm(scoped, box, chosen.groups);
+          return;
+        }
+        // SFTP: logged in first, with the saved credentials; what they do not
+        // answer (a new host key, a second factor) is asked in the box, and
+        // the preview follows once connected.
+        const ready = el(ctx, 'div');
+        box.replaceChildren(ready);
+        let started = false;
+        const next = () => {
+          if (started) return;
+          started = true;
+          previewThenConfirm(scoped, box, chosen.groups);
+        };
+        if (await connection({...scoped, onConnected: next}, ready)) next();
+      });
+      go.disabled = busy || !chosen.count;
+      bar.append(go);
+      if (server) {
+        bar.append(el(ctx, 'span', 'up-dest up-where', server.protocol === 'local' ? server.localPath
+          : `${server.username}@${server.host}:${server.basePath}`));
+      }
+      parts.push(bar);
+      if (serversProblem) parts.push(message(ctx, 'error', serversProblem));
       const progress = progressBlock(ctx, null);
       if (progress) parts.push(progress);
       parts.push(box);
@@ -638,16 +530,18 @@
     };
     view.refresh = () => selection().after?.();
     views.add(view);
-    readLabel(ctx);
+    readServers(ctx, true);
     view.draw();
     poll(ctx);
     return view;
   }
 
-  /** History's state cell for a session: its newest receipt as a lamp. */
+  /** A session's state cell: its newest receipt as a lamp, with where it went. */
   function stateCell(ctx, upload) {
-    return stateLamp(ctx, upload);
+    const cell = stateLamp(ctx, upload);
+    if (upload?.server) cell.title = `${upload.server}${upload.finished ? ', ' + new Date(upload.finished).toLocaleString() : ''}`;
+    return cell;
   }
 
-  window.ArchiveUpload = {mountSession, mountBatch, settings, stateCell, poll};
+  window.ArchiveUpload = {mountBatch, login, stateCell, poll, _chosenServer: chosenServer};
 }());

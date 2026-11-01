@@ -79,6 +79,7 @@ def latest(root: Path, run_id: str) -> dict[str, Any] | None:
         "status": newest.get("status"),
         "finished": newest.get("finished"),
         "destination": destination.get("path"),
+        "server": (destination.get("server") or {}).get("name"),
         "files": len(newest.get("files") or []),
         "attempts": len(found),
         "ever_verified": any(r.get("status") == "verified" for r in found),

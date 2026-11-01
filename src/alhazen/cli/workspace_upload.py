@@ -1,18 +1,29 @@
-"""The workspace's Upload action, server side: an experiment's data to the archive.
+"""The workspace's Upload action, server side: an experiment's data to an upload server.
 
 Routes (dashboard.py, all behind the API token):
 
-  GET  /api/upload/settings          this computer's settings
-  POST /api/upload/settings          save them (validated; nothing on error)
-  GET  /api/upload/check             can an upload start now
+  GET  /api/upload/servers           the Servers page: this machine's servers (no
+                                     credentials), the default, the sync with the account
+  POST /api/upload/servers/save      add or change one (credentials set or cleared only
+                                     when named; omitted ones are kept)
+  POST /api/upload/servers/delete    delete one
+  POST /api/upload/servers/default   make one the default
+  POST /api/upload/servers/resolve   settle a sync conflict: keep this machine's or the
+                                     account's version
+  POST /api/upload/servers/sync      sync with the account now
+  POST /api/upload/servers/test      log in (with the saved credentials) and check the
+                                     remote base path
+  GET  /api/upload/check             can an upload to a server start now
   GET  /api/upload/login             the SFTP connection's login state
   POST /api/upload/login             connect / trust / answer / disconnect
-  GET  /api/upload/launch-session    the session folder a launch wrote
   GET  /api/upload/receipts          one session's receipts, newest first
   POST /api/upload/preview           a quick dry run: what would copy
   POST /api/upload/start             start the upload (one at a time)
   GET  /api/upload/job               the current or last upload's progress
   POST /api/upload/cancel            stop it; what was copied stays
+
+Uploads start from the Data page only (choose sessions, choose a server, Upload); the
+servers live on the Servers page and with the account (upload_servers.py).
 
 WHAT goes. Everything in the experiment's data folder: the session folders
 and every other file saved there (participants.tsv, experiment.sqlite3,
@@ -55,6 +66,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from alhazen.cli.upload_receipts import latest, receipts, write_receipt
+from alhazen.cli.upload_servers import ServerStore, ServerSync
 from alhazen.cli.upload_sftp import SftpSession, SftpTransport
 from alhazen.cli.upload_transport import (
     Cancelled,
@@ -64,11 +76,8 @@ from alhazen.cli.upload_transport import (
     RsyncSsh,
     Transport,
     UploadError,
-    UploadSettings,
     is_version_of,
-    load_settings,
     local_tree,
-    save_settings,
     sha256_file,
     versioned,
 )
@@ -119,9 +128,19 @@ class Uploads:
     """Uploads over one workspace: settings, the SFTP connection, previews and
     one job at a time."""
 
-    def __init__(self, workspace: Workspace, data: DataView, transport: Transport | None = None):
+    def __init__(
+        self,
+        workspace: Workspace,
+        data: DataView,
+        transport: Transport | None = None,
+        connection: Any = None,
+    ):
         self.workspace = workspace
         self.data = data
+        # The upload servers, here and in step with the account (upload_servers.py);
+        # ``connection`` is the library's (the rig configs' sync uses the same).
+        self.servers = ServerStore(workspace.directory)
+        self.server_sync = ServerSync(self.servers, connection or (lambda: None))
         # A transport given here replaces the one the settings choose: the
         # tests' seam (a fake that fails on cue).
         self._transport = transport
@@ -134,51 +153,87 @@ class Uploads:
         self._thread: threading.Thread | None = None
 
     def close(self) -> None:
+        self.server_sync.close()
         self.sftp.close()
 
-    # -- settings and the connection --------------------------------------------
+    # -- servers and the connection ---------------------------------------------
 
-    def settings(self) -> UploadSettings:
-        return load_settings(self.workspace.directory)
+    def server(self, sid: Any = None) -> dict[str, Any]:
+        """The server ``sid`` names (with its credentials), else the default one."""
+        return self.servers.chosen(sid if isinstance(sid, str) and sid else None)
 
-    def transport(self) -> Transport:
+    def transport(self, sid: Any = None) -> Transport:
         if self._transport is not None:
             return self._transport
-        settings = self.settings()
+        server = self.server(sid)
+        settings = ServerStore.settings(server)
         if settings.transport == "local":
             return LocalCopy.from_settings(settings)
         if settings.transport == "rsync":
             return RsyncSsh(settings)
         return SftpTransport(self.sftp, settings)
 
-    def describe_settings(self) -> dict[str, Any]:
-        settings = self.settings()
-        command = None
-        if settings.transport == "rsync":
-            try:
-                command = RsyncSsh(settings).open_command()
-            except UploadError:
-                command = None
-        return {
-            "settings": settings.model_dump(),
-            "defaults": UploadSettings().model_dump(),
-            "open_command": command,
-            "login": self.sftp.snapshot() if settings.transport == "sftp" else None,
-        }
+    def servers_view(self) -> dict[str, Any]:
+        """The Servers page and the Data page's picker: the servers without their
+        credentials, the default, the sync with the account and the SFTP login's state."""
+        self.server_sync.due()
+        listed = self.servers.list()
+        for server in listed["servers"]:
+            if server["protocol"] == "rsync":
+                with_fields = self.servers.get(server["id"])
+                try:
+                    server["openCommand"] = RsyncSsh(
+                        ServerStore.settings(with_fields)
+                    ).open_command()
+                except UploadError:
+                    server["openCommand"] = None
+        return {**listed, "sync": self.server_sync.state(), "login": self.sftp.snapshot()}
 
-    def check(self) -> dict[str, Any]:
+    def check(self, sid: Any = None) -> dict[str, Any]:
         try:
-            return dict(self.transport().check())
+            return dict(self.transport(sid).check())
         except UploadError as exc:
             return {"ok": False, "message": str(exc)}
+
+    def connect(self, sid: Any = None) -> dict[str, Any]:
+        """Log in to an SFTP server with its saved credentials (the page relays a host key
+        to trust or a question to answer when the host asks one)."""
+        server = self.server(sid)
+        if server["protocol"] != "sftp":
+            raise ValueError("Connect is for SFTP servers; this one needs no login here")
+        return self.sftp.connect(ServerStore.settings(server), server.get("secrets") or {})
+
+    def _ready(self, sid: Any) -> None:
+        """Before a preview or an upload to an SFTP server: logged in to it, with its saved
+        credentials. UploadError, with ``login`` set, when the host still needs the person
+        (a host key to trust, a question to answer)."""
+        if self._transport is not None:
+            return
+        server = self.server(sid)
+        if server["protocol"] != "sftp":
+            return
+        state = self.connect(server["id"])
+        if state.get("state") != "connected":
+            error = UploadError(
+                state.get("message") or f"Not connected to {server['host']}: log in first"
+            )
+            error.login = state  # type: ignore[attr-defined]
+            raise error
+
+    def test(self, sid: Any) -> dict[str, Any]:
+        """The Servers page's Test connection: log in when the server needs it, then check
+        the remote base path. ``{ok, message, login?}``."""
+        server = self.server(sid)
+        if server["protocol"] == "sftp":
+            state = self.connect(server["id"])
+            if state.get("state") != "connected":
+                return {"ok": False, "login": state, "message": state.get("message", "")}
+        return {**self.check(server["id"]), "login": self.sftp.snapshot()}
 
     def login(self, body: dict[str, Any]) -> dict[str, Any]:
         action = body.get("action")
         if action == "connect":
-            settings = self.settings()
-            if settings.transport != "sftp":
-                raise ValueError("Connect is for the SFTP transport; the settings choose another")
-            return self.sftp.connect(settings)
+            return self.connect(body.get("server"))
         if action == "trust":
             return self.sftp.trust(str(body.get("fingerprint", "")))
         if action == "answer":
@@ -334,10 +389,13 @@ class Uploads:
                 else:
                     e.state, e.target = "version", versioned(e.remote, stamp)
 
-    def preview(self, project_id: str, selection: Any, include_incomplete: bool) -> dict[str, Any]:
+    def preview(
+        self, project_id: str, selection: Any, include_incomplete: bool, sid: Any = None
+    ) -> dict[str, Any]:
         """A quick dry run: names and sizes only (content is compared when
         the upload runs)."""
-        transport = self.transport()
+        self._ready(sid)
+        transport = self.transport(sid)
         with tempfile.TemporaryDirectory(prefix="alhazen-upload-") as stage:
             groups = self.groups(project_id, selection, include_incomplete, Path(stage))
             out = []
@@ -352,7 +410,15 @@ class Uploads:
                         "skipped": group.skipped,
                     }
                 )
-        return {"groups": out}
+        return {"groups": out, "server": self._named(sid)}
+
+    def _named(self, sid: Any) -> dict[str, Any] | None:
+        """Which server an upload goes to, for the page and the receipts: id, name and
+        protocol (a test's own transport names none)."""
+        if self._transport is not None:
+            return None
+        server = self.server(sid)
+        return {"id": server["id"], "name": server["name"], "protocol": server["protocol"]}
 
     # -- the job -----------------------------------------------------------------------
 
@@ -360,8 +426,12 @@ class Uploads:
         with self._lock:
             return {"job": dict(self._job) if self._job else None}
 
-    def start(self, project_id: str, selection: Any, include_incomplete: bool) -> dict[str, Any]:
-        transport = self.transport()
+    def start(
+        self, project_id: str, selection: Any, include_incomplete: bool, sid: Any = None
+    ) -> dict[str, Any]:
+        self._ready(sid)
+        transport = self.transport(sid)
+        named = self._named(sid)
         stage = tempfile.TemporaryDirectory(prefix="alhazen-upload-")
         try:
             groups = self.groups(project_id, selection, include_incomplete, Path(stage.name))
@@ -377,6 +447,7 @@ class Uploads:
                 self._job = {
                     "id": uuid.uuid4().hex,
                     "project": project_id,
+                    "server": named,
                     "phase": "starting",
                     "started": now(),
                     "finished": None,
@@ -396,7 +467,7 @@ class Uploads:
                 }
                 job_id = self._job["id"]
                 self._thread = threading.Thread(
-                    target=self._run, args=(job_id, transport, groups, stage), daemon=True
+                    target=self._run, args=(job_id, transport, groups, stage, named), daemon=True
                 )
                 self._thread.start()
                 return {"job": dict(self._job)}
@@ -421,8 +492,10 @@ class Uploads:
         transport: Transport,
         groups: list[Group],
         stage: tempfile.TemporaryDirectory[str],
+        named: dict[str, Any] | None = None,
     ) -> None:
         results: dict[str, dict[str, Any]] = {}
+        self._server_named = named
         phase, error = "done", None
         try:
             for group in groups:
@@ -502,7 +575,7 @@ class Uploads:
     ) -> None:
         """One receipt per session, one for the folder's other files and one
         for the registry, each noted in ``results``."""
-        settings = self.settings()
+        named = getattr(self, "_server_named", None)
         by_item: dict[str, list[Entry]] = {}
         for e in group.entries:
             by_item.setdefault(e.item, []).append(e)
@@ -523,7 +596,8 @@ class Uploads:
                 "started": started,
                 "finished": now(),
                 "destination": {
-                    "transport": settings.transport if self._transport is None else "custom",
+                    "transport": named["protocol"] if named else "custom",
+                    "server": {"id": named["id"], "name": named["name"]} if named else None,
                     "path": destination if item in (SHARED, PEOPLE) else f"{destination}/{item}",
                 },
                 "files": files,
@@ -558,46 +632,7 @@ class Uploads:
             key = f"{group.root.id if group.root else 'people'}:{item}"
             results[key] = {"status": receipt["status"], "receipt": path.name}
 
-    # -- the Run page -------------------------------------------------------------------
-
-    def launch_session(self, project_id: str, launch_id: str) -> dict[str, Any]:
-        """The session folder a launch from this workspace wrote, with its
-        upload state; ``{"session": None}`` when its console names none."""
-        with self.workspace.lock:
-            run = self.workspace.runs.get(launch_id)
-        if run is None or run["project"] != project_id:
-            raise FileNotFoundError("Unknown launch")
-        described = self.workspace.describe(project_id)
-        existing, _, _ = data_roots(described)
-        console = self.workspace.directory / "runs" / launch_id / "console.log"
-        folder = _console_run_folder(console, existing, run["mode"])
-        if folder is None:
-            return {"session": None}
-        for root in existing:
-            top = root.path.resolve()
-            if Path(folder).is_relative_to(top):
-                run_id = Path(folder).relative_to(top).as_posix()
-                slug = self._slug(described)
-                name = f"{slug}-rehearsal" if root.kind == "rehearsal" else slug
-                try:
-                    where: str | None = f"{self.transport().destination(name)}/{run_id}"
-                    unset = None
-                except UploadError as exc:
-                    where, unset = None, str(exc)
-                return {
-                    "session": {
-                        # Where an upload would put it, from the settings now;
-                        # None with the reason when they are not complete.
-                        "destination": where,
-                        "destination_problem": unset,
-                        "root": root.id,
-                        "root_kind": root.kind,
-                        "run": run_id,
-                        "complete": (Path(folder) / "manifest.yaml").is_file(),
-                        "upload": latest(root.path, run_id),
-                    }
-                }
-        return {"session": None}
+    # -- receipts ------------------------------------------------------------------
 
     def receipts(self, project_id: str, root_id: str, run_id: str) -> dict[str, Any]:
         root = self.data._root(project_id, root_id)
@@ -610,38 +645,64 @@ class Uploads:
         def arg(name: str) -> str:
             return query.get(name, [""])[0]
 
-        if route == "settings":
-            return self.describe_settings()
+        if route == "servers":
+            return self.servers_view()
         if route == "check":
-            return self.check()
+            return self.check(arg("server") or None)
         if route == "login":
             return self.sftp.snapshot()
         if route == "job":
             return self.job()
-        if route == "launch-session":
-            return self.launch_session(arg("project"), arg("launch"))
         if route == "receipts":
             return self.receipts(arg("project"), arg("root"), arg("run"))
         raise FileNotFoundError(f"No upload route {route!r}")
 
     def post(self, route: str, body: dict[str, Any]) -> dict[str, Any]:
-        if route == "settings":
-            save_settings(self.workspace.directory, body.get("settings"))
-            return self.describe_settings()
+        if route.startswith("servers/"):
+            return self._servers_post(route.removeprefix("servers/"), body)
         if route == "login":
             return self.login(body)
         if route == "preview":
             return self.preview(
-                _project(body), body.get("selection"), body.get("include_incomplete") is True
+                _project(body),
+                body.get("selection"),
+                body.get("include_incomplete") is True,
+                body.get("server"),
             )
         if route == "start":
             return self.start(
-                _project(body), body.get("selection"), body.get("include_incomplete") is True
+                _project(body),
+                body.get("selection"),
+                body.get("include_incomplete") is True,
+                body.get("server"),
             )
         if route == "cancel":
             self.cancel()
             return {"ok": True}
         raise FileNotFoundError(f"No upload route {route!r}")
+
+    def _servers_post(self, action: str, body: dict[str, Any]) -> dict[str, Any]:
+        """The Servers page's changes; each is synced with the account behind the answer."""
+        if action == "test":
+            return self.test(body.get("id"))
+        if action == "sync":
+            self.server_sync.sync()
+            return self.servers_view()
+        notice = None
+        if action == "save":
+            server = body.get("server")
+            sid = self.servers.save_server(server)
+            notice = {"saved": sid}
+        elif action == "delete":
+            self.servers.delete_server(body.get("id"))
+        elif action == "default":
+            self.servers.set_default(body.get("id"))
+        elif action == "resolve":
+            self.servers.resolve(body.get("id"), body.get("keep"))
+        else:
+            raise FileNotFoundError(f"No upload route servers/{action!r}")
+        self.server_sync.soon()
+        return {**self.servers_view(), **(notice or {})}
 
 
 def _project(body: dict[str, Any]) -> str:

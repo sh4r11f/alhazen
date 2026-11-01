@@ -48,6 +48,7 @@ from typing import Any
 
 import yaml
 
+from alhazen.cli.upload_receipts import latest as latest_upload
 from alhazen.cli.workspace import MEDIA_TYPES, Workspace, _shared_rigs, path_inside
 from alhazen.config.rigs import SHARED_PREFIX, file_rig_name, rig_mapping
 from alhazen.data import naming
@@ -476,7 +477,10 @@ class DataView:
                     "folder outside this data folder"
                 )
                 continue
-            rows.append(_summary(root.path, found.path, found))
+            row = _summary(root.path, found.path, found)
+            # Its newest upload receipt (upload_receipts.py), for the Data page's marks.
+            row["upload"] = latest_upload(root.path, row["id"])
+            rows.append(row)
         return {"root": root.as_json(), "runs": rows, "problems": problems}
 
     def run(self, project_id: str, root_id: str, run_id: str) -> dict[str, Any]:

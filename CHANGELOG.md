@@ -26,6 +26,42 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## 3.8.13 - 2026-11-01
+
+### Added
+- **Upload servers on the account.** The Experiment Platform's Account page (local and server
+  hosts) has an *Upload servers* section: named servers with a protocol (SFTP, rsync over SSH, or
+  a folder on the machine), host, port, remote base path, login user and, for SFTP, a password, a
+  private key and its passphrase; one is the default. Credentials are write-only on the page (it
+  shows only that one is saved; an edit without retyping keeps it, *Clear it* removes it), sealed
+  at rest under the store's secret like AI keys and GitHub tokens, and sent only to the person's
+  own machines (a machine token, or the local host's token). New routes `GET/PUT/DELETE
+  /api/upload-servers...` (design.md Appendix A); each change names the revision it was made from
+  and a stale one is refused (409).
+- **Servers page on the dashboard.** A *Servers* entry beside Experiments and Rigs
+  (`?view=servers`) lists the upload servers with the same fields, *Add a server*, *Edit*, *Make
+  default*, *Delete* (asked in place) and *Test connection* (logs in with the saved credentials
+  and checks the remote base path; a new host key or a second factor is asked in place). With a
+  library connected they sync both ways with the account, like rig configs: revision checks, a
+  conflict shown with both versions and *Keep this machine's* / *Keep the account's*, deletions
+  carried as tombstones, offline work on the local copy (`upload_servers.json` in the dashboard's
+  state folder, mode 0600). A platform without upload servers (Mana's library, an older alhazen)
+  leaves them on the machine. The upload settings of earlier versions (`upload.json`) become the
+  first server.
+- **SFTP logs in with saved credentials.** The saved private key first, then agent and `~/.ssh`
+  keys, then the saved password for the host's password question; only what they do not answer
+  (a second factor) is asked on the page. A refused saved password says so and where to change
+  it.
+
+### Changed
+- **Uploads start from the Data page only.** Tick sessions (*Select all shown* takes every run the
+  filters show, *Select none* clears), choose the server (the default preselected) and *Upload*:
+  preview, *Upload now*, progress and each session's result, with receipts as before (now naming
+  the server). The run table has an *Upload* column marking each session's latest receipt. With
+  no server set up, the bar says so and links to the Servers page. The Run page's upload card and
+  History's upload bar and checkboxes are removed; History keeps each session's upload state in
+  its *Upload* column (formerly *Archive*).
+
 ## 3.8.12 - 2026-11-01
 
 ### Fixed

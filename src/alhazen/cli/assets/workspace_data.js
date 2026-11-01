@@ -155,7 +155,7 @@ const WorkspaceData = (() => {
     // here repeated it. One line says what this view is.
     root.appendChild(node('p', 'help data-intro',
       'Saved sessions from this experiment’s data folders. Read only: nothing here changes a '
-      + 'session. Upload copies sessions to the archive and keeps a receipt beside them.'));
+      + 'session. Check sessions, choose a server and Upload: a receipt is kept beside each one.'));
     for (const [name, title] of [['roots', 'Data folder'], ['runs', 'Runs'], ['run', 'Run'],
       ['table', 'Table']]) {
       const section = card(name, title);
@@ -310,6 +310,19 @@ const WorkspaceData = (() => {
     }
     const shown = visibleRuns();
     filters.appendChild(node('span', 'step', `${shown.length} OF ${state.runs.length} RUNS`));
+    // Select every run the filters show (added to what is checked), or none.
+    const pick = node('span', 'data-pick');
+    pick.appendChild(button('Select all shown', () => {
+      for (const run of shown) state.checked.add(run.id);
+      drawRuns();
+    }, 'quiet m-small'));
+    const none = button('Select none', () => {
+      state.checked.clear();
+      drawRuns();
+    }, 'quiet m-small');
+    none.disabled = state.checked.size === 0;
+    pick.appendChild(none);
+    filters.appendChild(pick);
     holder.appendChild(filters);
 
     const wrap = node('div', 'data-scroll data-runs-scroll');
@@ -317,6 +330,7 @@ const WorkspaceData = (() => {
     const head = node('tr');
     head.appendChild(node('th', 'data-check', ''));
     for (const [, title] of RUN_COLUMNS) head.appendChild(node('th', '', title));
+    head.appendChild(node('th', '', 'Upload'));
     table.appendChild(head);
     for (const run of shown) {
       const row = node('tr', state.detail?.id === run.id ? 'selected' : '');
@@ -324,7 +338,7 @@ const WorkspaceData = (() => {
       const tick = node('input');
       tick.type = 'checkbox';
       tick.checked = state.checked.has(run.id);
-      tick.setAttribute('aria-label', `Pool ${run.id}`);
+      tick.setAttribute('aria-label', `Select ${run.id}`);
       tick.onchange = () => {
         if (tick.checked) state.checked.add(run.id); else state.checked.delete(run.id);
         drawPoolBar();
@@ -339,6 +353,12 @@ const WorkspaceData = (() => {
           cell.setAttribute('title', 'counted lines of the trials file (this run has no report.yaml)');
         }
       }
+      // Its newest upload receipt: uploaded (verified), failed, or not yet.
+      const upload = node('td', 'data-upload-state');
+      upload.setAttribute('data-uploaded', run.upload?.status === 'verified' ? 'yes' : 'no');
+      if (window.ArchiveUpload?.stateCell) upload.appendChild(ArchiveUpload.stateCell({node}, run.upload));
+      else upload.textContent = run.upload ? String(run.upload.status) : '—';
+      row.appendChild(upload);
       if (run.problems.length) {
         const flag = node('td', 'data-flag', '⚠');
         flag.setAttribute('title', run.problems.join('\n'));
@@ -358,19 +378,19 @@ const WorkspaceData = (() => {
     }
     holder.appendChild(node('div', 'data-toolbar data-pool'));
     drawPoolBar();
-    // Upload to the archive: the checked runs, or every run the filters show
-    // (workspace_upload.js draws the bar and runs the upload).
+    // Upload the checked runs to a server (workspace_upload.js draws the bar,
+    // with the server picker, and runs the upload; the Servers page keeps the
+    // servers). Once an upload ends, the runs are read again for their marks.
     if (window.ArchiveUpload) {
       const bar = node('div', 'data-upload');
       holder.appendChild(bar);
       const rootId = state.root.id;
-      state.upload = ArchiveUpload.mountBatch(bar, {api: ctx.api, node, project: project.id}, () => ({
-        count: state.checked.size,
-        groups: state.checked.size ? [{root: rootId, runs: [...state.checked]}] : [],
-        // The whole folder: every session and every other file in it.
-        all: [{root: rootId, all: true}],
-        allLabel: `all of ${state.root.name}`,
-      }));
+      state.upload = ArchiveUpload.mountBatch(bar,
+        {api: ctx.api, node, project: project.id, link: ctx.link}, () => ({
+          count: state.checked.size,
+          groups: state.checked.size ? [{root: rootId, runs: [...state.checked]}] : [],
+          after: () => loadRuns(),
+        }));
     }
   }
 

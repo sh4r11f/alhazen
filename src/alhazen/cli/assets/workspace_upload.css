@@ -1,4 +1,5 @@
-/* Alhazen experiment workspace — Upload to the archive (workspace_upload.js).
+/* Alhazen experiment workspace — Upload to a server (workspace_upload.js) and
+ * the Servers page (workspace_servers.js, with the Rigs page's classes).
  * The Instrument system's own tokens only (workspace.css): a hairline panel,
  * mono eyebrows and readouts, status as lamp + word, the signal blue for
  * the one action. Light and dark follow the theme through the variables. */
@@ -183,7 +184,7 @@
 .up-field .up-hint { margin-top: 5px; }
 .up-kind { justify-self: start; }
 
-/* The bar under a list of sessions (History, Data). */
+/* The bar under the Data page's sessions: the server, Upload, where it goes. */
 .up-batch {
   display: flex;
   flex-wrap: wrap;
@@ -212,3 +213,27 @@
   grid-template-columns: minmax(0, 1fr) 96px;
   gap: 12px;
 }
+
+/* The server picker in the Data page's upload bar. */
+.up-server {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-weight: 400;
+}
+
+.up-server .up-eyebrow { margin: 0; }
+.up-server-select { width: auto; max-width: 260px; }
+.up-where { flex: 1 1 220px; min-width: 0; font-size: 12px; }
+.up-none { display: flex; flex-wrap: wrap; gap: 4px; }
+
+/* The Servers page's editor (workspace_servers.js). */
+.sv-editor { display: grid; gap: 14px; max-width: 640px; }
+.sv-editor textarea { font: 12px/1.5 var(--mono); resize: vertical; }
+.sv-saved { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sv-server .up-command { margin: 0; }
+
+/* Each session's result under a finished upload. */
+.up-results { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.up-result { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; }

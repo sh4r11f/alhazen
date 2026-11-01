@@ -88,6 +88,7 @@ PAGE_ASSETS = {
     "/icon-data.svg": ("icon-data.svg", "image/svg+xml"),
     "/icon-history.svg": ("icon-history.svg", "image/svg+xml"),
     "/icon-rigs.svg": ("icon-rigs.svg", "image/svg+xml"),
+    "/icon-servers.svg": ("icon-servers.svg", "image/svg+xml"),
     # The Data view (workspace_data.py serves its reads).
     "/workspace_data.js": ("workspace_data.js", "text/javascript; charset=utf-8"),
     "/workspace_data.css": ("workspace_data.css", "text/css; charset=utf-8"),
@@ -99,6 +100,8 @@ PAGE_ASSETS = {
     # the batch on Data and History (workspace_upload.py serves the routes).
     "/workspace_upload.js": ("workspace_upload.js", "text/javascript; charset=utf-8"),
     "/workspace_upload.css": ("workspace_upload.css", "text/css; charset=utf-8"),
+    # The Servers page (the upload servers, synced with the account).
+    "/workspace_servers.js": ("workspace_servers.js", "text/javascript; charset=utf-8"),
     # The library: the owner's copies on a platform, downloaded on demand
     # (workspace_library.py serves /api/library).
     "/workspace_library.js": ("workspace_library.js", "text/javascript; charset=utf-8"),
@@ -249,8 +252,9 @@ class DashboardServer(ThreadingHTTPServer):
         self.manage = Management(workspace, self.data)
         # The Run page's duration estimate (workspace_estimate.py).
         self.estimates = DurationEstimator(workspace)
-        # Uploads of saved sessions to the archive (workspace_upload.py).
-        self.uploads = Uploads(workspace, self.data)
+        # Uploads of saved sessions to an upload server (workspace_upload.py), and the
+        # servers, synced with the library's account like the rig configs (upload_servers.py).
+        self.uploads = Uploads(workspace, self.data, connection=self._rig_connection)
         # The owner's library on a platform (workspace_library.py).
         self.library = Library(workspace)
         # This machine's rig configs, synced with the same library's platform
@@ -774,6 +778,7 @@ def _serve(args: argparse.Namespace, directory: Path) -> int:
     # second `alhazen dashboard` should open instead of starting its own.
     record_holder(workspace.directory, url=server.url)
     server.rig_sync.start()
+    server.uploads.server_sync.start()
     print(
         f"Alhazen dashboard: {with_rig_config(server.url, getattr(args, 'rig_config', None))}",
         flush=True,

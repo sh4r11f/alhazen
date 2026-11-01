@@ -111,13 +111,16 @@ let editor = 'fields';
  * people: #general-view), 'run' (the launch form, run output and
  * recent runs: #workspace), 'data' (#data-view, drawn by workspace_data.js)
  * or 'history' (#history-view). With no experiment open, `homePage` says
- * which of the workspace's own pages is: 'experiments' (#home-view) or
+ * which of the workspace's own pages is: 'experiments' (#home-view),
  * 'rigs' (#rigs-view, this machine's rig configs, which every experiment
- * shares). Each is an address (route()); the last page used for an
+ * shares) or 'servers' (#servers-view, the upload servers, workspace_servers.js). Each is an address (route()); the last page used for an
  * experiment is remembered in localStorage (VIEW_KEY) for a link that names
  * none. */
 let view = 'run';
 let homePage = 'experiments';
+/* The workspace's own pages besides Experiments: each is `?view=<page>` with
+ * no experiment open (Rigs, and Servers: where uploads go). */
+const HOME_PAGES = ['rigs', 'servers'];
 const VIEWS = {general: 'General', run: 'Run', data: 'Data', history: 'History'};
 /* The sidebar's glyph for each page, drawn with the page's name. */
 const VIEW_GLYPHS = {general: '◇', run: '▶', data: '▦', history: '↺'};
@@ -2471,8 +2474,10 @@ function renderState() {
   const p = project();
   const home = !p && homePage === 'experiments';
   const rigs = !p && homePage === 'rigs';
+  const servers = !p && homePage === 'servers';
   $('home-view').hidden = !home;
   $('rigs-view').hidden = !rigs;
+  $('servers-view').hidden = !servers;
   $('empty').hidden = !home || state.projects.length > 0;
   $('project-heading').hidden = !p;
   $('general-view').hidden = !p || view !== 'general';
@@ -2484,6 +2489,7 @@ function renderState() {
   // re-read on every poll), so the heading and tab follow it here too.
   if (p) nameView(p);
   else if (rigs) nameRigs();
+  else if (servers) nameServers();
   else nameHome();
   const signature = JSON.stringify([state.projects, selected, view, homePage, state.active]);
   if (signature !== projectSignature) {
@@ -2508,7 +2514,7 @@ function addressOf(id, page) {
     query.set('project', id);
     query.set('view', page);
   } else {
-    query.set('view', page === 'rigs' ? 'rigs' : 'experiments');
+    query.set('view', HOME_PAGES.includes(page) ? page : 'experiments');
   }
   return `${location.pathname}?${query}`;
 }
@@ -2522,7 +2528,7 @@ function route() {
   const query = new URLSearchParams(location.search || '');
   const page = query.get('view');
   const id = query.get('project');
-  if (page === 'rigs') return {project: null, view: 'rigs'};
+  if (HOME_PAGES.includes(page)) return {project: null, view: page};
   if (id) return {project: id, view: Object.hasOwn(VIEWS, page) ? page : null};
   if (page && Object.hasOwn(VIEWS, page)) {
     const remembered = localStorage.getItem('alhazen-workspace-project');
@@ -2546,11 +2552,12 @@ async function applyRoute(target) {
     return;
   }
   if (!target.project) {
-    leaveExperiment(target.view === 'rigs' ? 'rigs' : 'experiments');
+    leaveExperiment(HOME_PAGES.includes(target.view) ? target.view : 'experiments');
     return;
   }
-  // The Rigs page is a management page too: it is told it was left.
+  // The Rigs and Servers pages are told they were left.
   if (!selected && homePage === 'rigs') window.WorkspaceManage?.hide?.();
+  if (!selected && homePage === 'servers') window.UploadServers?.hide?.();
   if (target.project !== selected) {
     await chooseProject(target.project, target.view);
   } else {
@@ -2561,7 +2568,9 @@ async function applyRoute(target) {
 /** Close the open experiment's pages and show one of the workspace's own:
  *  `page` 'experiments' (the default) or 'rigs', drawn anew each time. */
 function leaveExperiment(page = 'experiments') {
-  for (const script of [window.WorkspaceData, window.WorkspaceManage]) script?.hide?.();
+  for (const script of [window.WorkspaceData, window.WorkspaceManage, window.UploadServers]) {
+    script?.hide?.();
+  }
   selected = null;
   people = null;
   peopleEpoch += 1;
@@ -2569,6 +2578,19 @@ function leaveExperiment(page = 'experiments') {
   projectSignature = '';
   renderState();
   if (page === 'rigs') renderRigs();
+  if (page === 'servers') renderServers();
+}
+
+/** The Servers page (workspace_servers.js): the upload servers this machine and
+ *  the account share. A plain message when that script is missing. */
+function renderServers() {
+  const target = $('servers-view');
+  const page = window.UploadServers;
+  if (typeof page?.show !== 'function') {
+    target.replaceChildren(node('p', 'data-unavailable', 'Upload servers are not available'));
+    return;
+  }
+  page.show(target, {api, node});
 }
 
 /** The Rigs page, drawn by workspace_manage.js (which says in the page why
@@ -2598,7 +2620,8 @@ async function navigate(id, page, {replace = false} = {}) {
     else history.pushState(null, '', url);
   }
   error('');
-  await applyRoute(id ? {project: id, view: page} : {project: null, view: page === 'rigs' ? 'rigs' : null});
+  await applyRoute(id ? {project: id, view: page}
+    : {project: null, view: HOME_PAGES.includes(page) ? page : null});
 }
 
 /** A plain left click, as opposed to one that opens a new tab or window. */
@@ -2664,7 +2687,8 @@ function storeNavExpanded(ids) {
  */
 function renderNav() {
   const p = project();
-  for (const [id, page] of [['nav-experiments', 'experiments'], ['nav-rigs', 'rigs']]) {
+  for (const [id, page] of [['nav-experiments', 'experiments'], ['nav-rigs', 'rigs'],
+    ['nav-servers', 'servers']]) {
     const here = !p && homePage === page;
     $(id).classList.toggle('selected', here);
     $(id).setAttribute('aria-current', here ? 'page' : 'false');
@@ -2833,6 +2857,12 @@ function nameRigs() {
   document.title = 'Rigs · Alhazen';
 }
 
+function nameServers() {
+  $('breadcrumb').textContent = 'Servers';
+  $('breadcrumb-view').textContent = '';
+  document.title = 'Servers · Alhazen';
+}
+
 /**
  * Show page `next` of the open experiment and remember it for that
  * experiment. Leaving the Data, General or History page tells its script
@@ -2859,7 +2889,7 @@ function showView(next) {
   $('history-view').hidden = next !== 'history';
   if (next === 'data') {
     if (typeof data?.show === 'function') {
-      data.show(p, {api, token, node, error});
+      data.show(p, {api, token, node, error, link});
     } else {
       $('data-view').replaceChildren(
         node('p', 'data-unavailable', 'Data inspection is not available'),
@@ -3033,31 +3063,6 @@ function renderMonitor(run, active) {
   }
 }
 
-/** The launch whose session the upload card shows; null when hidden. */
-let uploadShown = null;
-/* The modes whose launch saves a session folder (to the rig's data folder,
- * or its rehearsal sibling). */
-const SAVES_SESSION = ['run', 'test', 'simulate', 'training'];
-
-/**
- * The Run page's Upload to the archive card (workspace_upload.js): mounted once per
- * finished launch that saves a session, which then finds the session folder
- * its console names and hides itself when there is none. Hidden while the
- * run is active — a session still being written is not uploaded.
- */
-function renderUpload(run, active) {
-  const card = $('upload-card');
-  const eligible = run && !active && SAVES_SESSION.includes(run.mode) && window.ArchiveUpload;
-  if (!eligible) {
-    card.hidden = true;
-    uploadShown = null;
-    return;
-  }
-  if (uploadShown === run.id) return;
-  uploadShown = run.id;
-  ArchiveUpload.mountSession(card, {api, node, project: run.project}, run.id);
-}
-
 /**
  * Beside Start: why the experiment's last launch failed — the refusal or the
  * error its console ends on, as the server reads it (`run.failure`,
@@ -3118,8 +3123,6 @@ async function refreshRun() {
   if (window.MeasureChoice) MeasureChoice.renderProgress($('measure-progress'), run?.measurement || null);
   // The Live monitor tab and its open-in-new-tab link.
   renderMonitor(run, active);
-  // Upload to the archive, once the session this launch saved is finished.
-  renderUpload(run, active);
   // Why it failed, beside Start, when it is the experiment's last launch.
   renderFailure(run);
   // Console: follow the tail only if the reader was already at the bottom,
@@ -3477,7 +3480,7 @@ options($('sex'), [['', 'Not recorded'], ...SUBJECT_SEXES], '');
 
 /* Back and Forward: show the screen the address now names. */
 window.addEventListener('popstate', () => guard(() => applyRoute(route()))());
-for (const id of ['nav-experiments', 'nav-rigs', 'nav-running']) {
+for (const id of ['nav-experiments', 'nav-rigs', 'nav-servers', 'nav-running']) {
   $(id).addEventListener('click', (event) => {
     if (!plainClick(event)) return;
     event.preventDefault();

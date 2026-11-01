@@ -192,6 +192,8 @@ folder, protocol version (its `pyproject.toml` version), environment (Python,
 alhazen, PsychoPy), whether it can run, and its last launch, with a search
 box and the archive below. **Register experiment** adds a folder; a folder
 already registered is refused by name. Under Experiments, the sidebar's
+**Servers** page holds the upload servers the Data page uploads to (see
+*Upload to an archive*), and its
 **Rigs** page holds this machine's rig configs, which every experiment's
 sessions share ([Rigs §10](rigs.md#10-in-the-dashboard-this-machines-rig-configs)):
 add one (from a copy, an experiment's rig or a shared rig), edit (by section
@@ -998,8 +1000,9 @@ header comments.
 ## Upload to an archive
 
 Data is collected on the rig; the archive is somewhere else. The dashboard
-copies an experiment's data there — a session just finished, chosen
-sessions, or the whole data folder — and keeps a receipt of what it copied.
+copies an experiment's chosen sessions there from its **Data** page and keeps
+a receipt of what it copied. Where it copies to is an **upload server**, set
+up on the **Servers** page (below) or on the platform's Account page.
 It works the same on Windows, macOS and Linux with nothing to install:
 the default transport is SSH/SFTP in pure Python (paramiko, a dependency of
 alhazen).
@@ -1008,9 +1011,8 @@ alhazen).
 folders and every other file saved there (`participants.tsv`,
 `experiment.sqlite3`, calibrations, logs, the receipts of earlier uploads),
 and the workspace's people registry — a snapshot of `people.sqlite3` and the
-experiment's CSV copies. Choosing sessions (the Run page's card, ticked rows
-on History or Data) uploads those sessions *and* every non-session file of
-their data folder; *Upload the whole data folder* uploads all of it. A
+experiment's CSV copies. The sessions ticked on the Data page are uploaded
+*with* every non-session file of their data folder. A
 SQLite database is uploaded as a consistent snapshot, made from a copy so
 the original is never opened; its `-wal`/`-shm` files are folded into it.
 
@@ -1020,28 +1022,61 @@ their `v<version>/sub-<ID>/ses-<NNN>/run-<NN>_task-<task>` layout. Rehearsal
 data (test, simulate) goes to `<experiment>-rehearsal`, never among the real
 sessions; the registry goes to `<experiment>/people/`.
 
-**Settings.** Open *Settings* beside any Upload button. They are this
-computer's, kept only in the workspace's state directory (`upload.json`,
-and `upload_known_hosts` for trusted host keys), never in an experiment or
-in alhazen; nothing points anywhere until they are filled in:
+### Servers
 
-| Setting | Meaning |
+The **Servers** page (`?view=servers`, beside Rigs in the sidebar) lists where
+uploads go. Each upload server has:
+
+| Field | Meaning |
 |---|---|
-| Name on this page | What the buttons call the archive ("Upload to <name>"). |
-| SFTP / rsync over SSH / a folder here | How files travel (SFTP is the default). |
-| Login user, remote host, port | The SSH account, e.g. `alice` at `archive.example.org`, port 22. |
+| Name | What the Data page calls it ("Upload to <name>"), up to 40 characters. |
+| Protocol | SFTP (any computer, the default), rsync over SSH, or a folder on this machine. |
+| Host, port, login user | The SSH account, e.g. `alice` at `archive.example.org`, port 22. |
 | Remote base path | The folder each experiment's folder is made in, e.g. `/path/to/remote/data`. |
-| Connection socket, ssh program | rsync only (see below). |
 | Folder | A local copy's destination: a mounted share or a backup disk. |
+| Password, private key, key passphrase | SFTP only, all optional: what the dashboard logs in with. |
 
-**Logging in (SFTP).** Press *Connect*. On the first connection to a host the
-page shows its key's fingerprint (`SHA256:…`, as `ssh-keygen -l` prints it);
-check it, then *Trust this host*. A key that later differs from the trusted
-one refuses the connection. Then the page relays whatever the host asks — a
-password, a second-factor code or a choice of push — one question at a time.
-Keys from an SSH agent or `~/.ssh` are tried first, silently. The dashboard
-holds the connection, with keepalives, until it stops, so the login is asked
-once per dashboard; nothing typed is stored.
+One server is the **default**, which the Data page preselects. *Add a server*,
+*Edit*, *Make default*, *Delete* (asked in place) and *Test connection* (logs
+in and checks the remote base path) are on each row.
+
+**Credentials are write-only.** The page shows that a password or key is
+saved, never its text. Editing a server without typing a password keeps the
+saved one; *Clear* removes it. On this machine they are kept in the
+dashboard's state folder, `upload_servers.json`, written atomically and
+readable by its owner only (mode 0600, like `library.json`); on the platform
+they are encrypted at rest with the store's secret, like AI provider keys and
+GitHub tokens. Trusted host keys stay in `upload_known_hosts`.
+
+**Kept with your account.** With a library connected (*Your library*), the
+servers are kept with the account on that platform: its Account page lists
+the same ones, and every machine connected to the account has them. Changes
+on either side travel both ways at a sync (after every change here, every few
+minutes while the dashboard runs, and *Sync now*). Each server has a revision;
+a change made from an older one is refused, never merged, so when the same
+server changed here and on the account the page shows both and you keep one
+(*Keep this machine's* / *Keep the account's*). A server deleted on one side
+is deleted on the other. Credentials travel only over the library's
+authenticated connection, to the account's own machines; the Account page
+itself never receives them back. Without a library, or with a platform that
+keeps no upload servers (an alhazen before 3.8.13, or Mana's library), the
+servers stay on this machine and uploads work the same.
+
+The upload settings of an alhazen before 3.8.13 (`upload.json`, one
+destination) become the first server, the default, the first time the
+Servers page or an upload reads them.
+
+**Logging in (SFTP).** Before a preview, the dashboard logs in with the
+server's saved credentials: its private key first, then keys from an SSH
+agent or `~/.ssh`, then its password for the host's password question. On
+the first connection to a host the page shows its key's fingerprint
+(`SHA256:…`, as `ssh-keygen -l` prints it); check it, then *Trust this host*.
+A key that later differs from the trusted one refuses the connection.
+Whatever the saved credentials do not answer (a second-factor code, a choice
+of push, a password when none is saved) is asked on the page, one question at
+a time; nothing typed there is stored. A saved password the host refuses is
+said as such, with where to change it. The dashboard holds the connection,
+with keepalives, until it stops, so the login happens once per dashboard.
 
 **What an upload does.**
 
@@ -1069,25 +1104,29 @@ because the session folder must stay exactly what its manifest lists.
 **Receipts.** Every upload leaves receipts in the data folder:
 `uploads/<run id>/<UTC time>.json` for each session (beside it, never inside
 it), `uploads/_shared/…` for the other files, and the registry's in the
-workspace's `uploads/_people/`. Each records the destination, every file
+workspace's `uploads/_people/`. Each records the destination (the server's id and name and the path),
+every file
 with its size, SHA-256 and the name it is stored under, what was copied,
 already there, kept as a version or in conflict, the local manifest check
 and the outcome: `verified`, `conflict`, `incomplete`, `failed` or
 `cancelled`. Receipts are only added; the newest is the session's state.
 
-**Where it shows.** *Run*: once a launch that saved a session has finished,
-an upload card above its output names the destination and the state, with
-*Upload to <name>* and the connection. *History*: an *Archive* column with
-each session's state; tick sessions, or upload every data folder whole.
-*Data*: the same bar under the run table. A session without a manifest
+**Where it shows.** Uploads start from the *Data* page only: tick sessions in
+the run table (*Select all shown* takes every run the filters show, *Select
+none* clears), choose the server (the default is preselected), then *Upload*:
+the preview, then *Upload now*, with progress and each session's result. The
+table's *Upload* column marks each session's latest receipt (*UPLOADED* when
+verified), and *History* shows the same in its *Upload* column. With no
+server set up, the Data page says so and links to the Servers page. A session without a manifest
 (still being written, or killed before teardown) goes only when the preview's
 box is ticked; the one the active run is writing never does. One upload runs
 at a time; *Stop* keeps what was copied, and the next upload resumes it.
 
 **rsync (optional).** Where rsync 3.1+ and OpenSSH master connections exist
 (Linux, macOS), choose *rsync over SSH*: you open the connection once in a
-terminal (Settings shows the exact `ssh -fN -o ControlMaster=yes …` line)
-and the dashboard rides it. Copies are `rsync -rt --ignore-existing
+terminal (the server's row on the Servers page shows the exact
+`ssh -fN -o ControlMaster=yes …` line) and the dashboard rides it; no
+credentials are saved for it. Copies are `rsync -rt --ignore-existing
 --partial-dir .alhazen-partial`, never `--delete`; the rules above are the
 same.
 

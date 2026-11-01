@@ -6,9 +6,12 @@ and the remote base path in the upload settings, presses Connect, and logs
 in on the page: the host's key on first contact (shown by fingerprint and
 trusted only when they say so), then whatever the host asks — a password, a
 second factor, a choice of push or code — relayed prompt by prompt
-(keyboard-interactive). Keys from an SSH agent or ``~/.ssh`` are tried first
-and silently. The connection is then held, with keepalives, for as long as
-the dashboard runs; every upload reuses it, so the login is asked once.
+(keyboard-interactive). Credentials saved with an upload server (docs/workspace.md, "Servers") are
+used without asking: its private key first, then its password for the host's
+password question; keys from an SSH agent or ``~/.ssh`` are tried next, and
+only what is still missing (a second factor) is asked on the page. The
+connection is then held, with keepalives, for as long as the dashboard runs;
+every upload reuses it, so the login is asked once.
 
 Copies go over SFTP on that connection (`SftpTransport.put`): written to a
 partial file beside the final name, resumed from its size after an
@@ -28,6 +31,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import io
 import shlex
 import socket
 import stat
@@ -106,6 +110,11 @@ class SftpSession:
         self._answers: list[str] | None = None
         self._trusted: str | None = None
         self._abandon = False
+        # The saved credentials of the server being logged in to (never shown, never
+        # logged), and a digest of them that tells a change of credentials.
+        self._credentials: dict[str, str] = {}
+        self._credentials_digest = ""
+        self._password_used = False
 
     # -- what the page sees -------------------------------------------------
 
@@ -141,16 +150,33 @@ class SftpSession:
 
     # -- what the page does ---------------------------------------------------
 
-    def connect(self, settings: UploadSettings) -> dict[str, Any]:
+    def connect(
+        self, settings: UploadSettings, credentials: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Log in to the host the settings name, with the server's saved ``credentials``
+        (``password``, ``privateKey``, ``passphrase``; any may be missing)."""
         settings.remote_folder("x")  # user, host and base path are set
         target = (settings.user, settings.host, settings.port)
+        saved = {
+            k: v
+            for k, v in (credentials or {}).items()
+            if k in ("password", "privateKey", "passphrase") and isinstance(v, str) and v
+        }
+        digest = hashlib.sha256(json_dumps(saved).encode("utf-8")).hexdigest()
         with self._cond:
             self._notice_lost()
             state = self._state.get("state")
-            if self._target == target and state in ("connected", "connecting", "hostkey", "prompt"):
+            if (
+                self._target == target
+                and digest == self._credentials_digest
+                and state in ("connected", "connecting", "hostkey", "prompt")
+            ):
                 return dict(self._state)
             self._close_locked()
             self._target = target
+            self._credentials = saved
+            self._credentials_digest = digest
+            self._password_used = False
             self._abandon = False
             self._answers = None
             self._trusted = None
@@ -201,8 +227,21 @@ class SftpSession:
             self._transport.close()
             self._transport = None
 
-    def transport(self) -> paramiko.Transport:
-        """The live connection, or UploadError saying what to do."""
+    def connected_to(self, settings: UploadSettings) -> bool:
+        """Whether the live connection is to the host, port and user ``settings`` name."""
+        with self._cond:
+            self._notice_lost()
+            return self._state.get("state") == "connected" and self._target == (
+                settings.user,
+                settings.host,
+                settings.port,
+            )
+
+    def transport(self, settings: UploadSettings | None = None) -> paramiko.Transport:
+        """The live connection (to the host ``settings`` name, when given), or
+        UploadError saying what to do."""
+        if settings is not None and not self.connected_to(settings):
+            raise UploadError(f"Not connected to {settings.host}: press Connect and log in first")
         with self._cond:
             self._notice_lost()
             if self._state.get("state") != "connected" or self._transport is None:
@@ -252,6 +291,11 @@ class SftpSession:
                     reason = str(exc) or type(exc).__name__
                     if isinstance(exc, paramiko.AuthenticationException):
                         reason = f"The host refused the login ({reason})"
+                        if self._password_used:
+                            reason = (
+                                "The host refused the login with the saved password: change "
+                                "it on the Servers page"
+                            )
                     self._set(state="failed", message=reason)
 
     def _host_keys(self) -> tuple[paramiko.HostKeys, paramiko.HostKeys]:
@@ -300,6 +344,23 @@ class SftpSession:
         to the page and wait for the operator's answers."""
         if not prompts:
             return []
+        saved = self._credentials.get("password")
+        if (
+            saved
+            and not self._password_used
+            and len(prompts) == 1
+            and not prompts[0][1]
+            and "password" in prompts[0][0].lower()
+        ):
+            # The host's password question, answered once with the saved password; asked
+            # again, it was refused (below).
+            self._password_used = True
+            return [saved]
+        if saved and self._password_used and "password" in " ".join(p[0] for p in prompts).lower():
+            # Asked again: the saved password was refused. The page asks for it, says so,
+            # and the server's password can be changed on the Servers page.
+            title = "The host refused the saved password. Type it here, and change it on the "
+            title += "Servers page."
         with self._cond:
             self._answers = None
             self._set(
@@ -319,6 +380,13 @@ class SftpSession:
         cannot be used (an encrypted file: there is no one to ask for its
         passphrase) is named in ``notes``, said if the whole login fails."""
         keys: list[paramiko.PKey] = []
+        text = self._credentials.get("privateKey")
+        if text:
+            saved = _load_key(text, self._credentials.get("passphrase"))
+            if saved is None:
+                notes.append("the saved private key could not be read (check its passphrase)")
+            else:
+                keys.append(saved)
         if self.use_agent:
             try:
                 keys.extend(paramiko.Agent().get_keys())
@@ -355,13 +423,40 @@ class SftpSession:
             if transport.is_authenticated():
                 return
         if "password" in methods and not transport.is_authenticated():
-            (password,) = self._interactive("", "", [("Password:", False)])
-            transport.auth_password(user, password)
+            saved = self._credentials.get("password")
+            if saved and not self._password_used:
+                self._password_used = True
+                try:
+                    transport.auth_password(user, saved)
+                except paramiko.AuthenticationException as exc:
+                    raise UploadError(
+                        "The host refused the saved password: change it on the Servers page"
+                    ) from exc
+            else:
+                (password,) = self._interactive("", "", [("Password:", False)])
+                transport.auth_password(user, password)
         if not transport.is_authenticated():
             raise paramiko.AuthenticationException(
                 f"no login method the host offers ({', '.join(methods)}) succeeded"
                 + (f"; {'; '.join(notes)}" if notes else "")
             )
+
+
+def json_dumps(value: Any) -> str:
+    import json
+
+    return json.dumps(value, sort_keys=True)
+
+
+def _load_key(text: str, passphrase: str | None) -> paramiko.PKey | None:
+    """A private key from its file's text (OpenSSH or PEM; Ed25519, ECDSA or RSA), or None
+    when it cannot be read with ``passphrase``."""
+    for kind in (paramiko.Ed25519Key, paramiko.ECDSAKey, paramiko.RSAKey):
+        try:
+            return kind.from_private_key(io.StringIO(text), password=passphrase or None)
+        except (paramiko.SSHException, ValueError, TypeError):
+            continue
+    return None
 
 
 class SftpTransport:
@@ -384,11 +479,14 @@ class SftpTransport:
         except UploadError as exc:
             return {"ok": False, "message": str(exc)}
         state = self.session.snapshot()
-        if state.get("state") != "connected":
+        if not self.session.connected_to(self.settings):
             return {
                 "ok": False,
                 "login": True,
-                "message": state.get("message") or f"Not connected to {self.settings.host}",
+                "message": (
+                    state.get("message") if state.get("host") == self.settings.host else None
+                )
+                or f"Not connected to {self.settings.host}",
             }
         try:
             with self._sftp() as sftp:
@@ -402,7 +500,7 @@ class SftpTransport:
         return {"ok": True, "message": state.get("message", "Connected")}
 
     def _sftp(self) -> paramiko.SFTPClient:
-        client = self.session.transport().open_sftp_client()
+        client = self.session.transport(self.settings).open_sftp_client()
         if client is None:
             raise UploadError("The host did not open an SFTP channel")
         return client
@@ -433,7 +531,7 @@ class SftpTransport:
     # -- checksums ------------------------------------------------------------
 
     def _exec(self, command: str) -> tuple[int, str]:
-        channel = self.session.transport().open_session(timeout=SSH_TIMEOUT_S)
+        channel = self.session.transport(self.settings).open_session(timeout=SSH_TIMEOUT_S)
         try:
             channel.exec_command(command)
             out = b""

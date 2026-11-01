@@ -111,9 +111,11 @@ def archive(tmp_path):
 
 @pytest.fixture
 def local(http, workspace, archive):  # noqa: F811
+    """The dashboard with one upload server: a folder on this computer (the default)."""
     call, server = http
     status, out = call(
-        "/api/upload/settings", {"settings": {"transport": "local", "local_path": str(archive)}}
+        "/api/upload/servers/save",
+        {"server": {"name": "Backup disk", "protocol": "local", "localPath": str(archive)}},
     )
     assert status == 200, out
     return call, server
@@ -477,40 +479,6 @@ class TestReceipts:
             write_receipt(tmp_path, RUN, {"status": "fine"})
 
 
-class TestLaunchSession:
-    def test_the_run_page_finds_what_a_launch_wrote(self, local, workspace, archive):
-        from tests.unit.test_workspace_manage import SESSION_RUN_PY
-
-        call, _ = local
-        key = pid(workspace)
-        project = workspace.project(key)
-        project["capabilities"] = ["experimenter"]
-        root = Path(project["path"])
-        (root / "run.py").write_text(SESSION_RUN_PY, encoding="utf-8")
-        registry = workspace.people
-        subject = registry.add_subject(key, {"code": "007", "initials": "HD"})
-        who = registry.add_experimenter({"name": "Zoë Lee"})
-        registry.assign(key, who["id"])
-        run = base.finish(
-            workspace,
-            workspace.start(
-                base.request_for(
-                    workspace, mode="test", subject_record=subject["id"], experimenter=who["id"]
-                )
-            ),
-        )
-        assert run["status"] == "completed", run["log"]
-        status, out = call(f"/api/upload/launch-session?project={key}&launch={run['id']}")
-        found = out["session"]
-        assert found["run"] == "v0.1.0/sub-007/ses-001/run-01_task-demo"
-        assert found["root_kind"] == "rehearsal" and found["upload"] is None
-        assert (
-            Path(found["destination"]).resolve()
-            == (Path(archive) / f"{SLUG}-rehearsal" / found["run"]).resolve()
-        )
-        assert call(f"/api/upload/launch-session?project={key}&launch=nope")[0] == 404
-
-
 # -- SFTP: the default transport, against a stand-in server ------------------------
 
 
@@ -700,7 +668,12 @@ class TestSftpTransport:
 
 
 class TestSftpThroughTheDashboard:
-    def test_login_and_upload_from_the_page(self, http, workspace, tmp_path):  # noqa: F811
+    def test_login_with_the_saved_password_and_upload_from_the_data_page(
+        self,
+        http,  # noqa: F811
+        workspace,
+        tmp_path,
+    ):
         call, server_ = http
         key = pid(workspace)
         session(Path(workspace.project(key)["path"]))
@@ -710,34 +683,45 @@ class TestSftpThroughTheDashboard:
         server_.uploads.sftp.key_files = []
         server_.uploads.sftp.use_agent = False
         with StandIn() as server:
-            status, _ = call(
-                "/api/upload/settings",
+            status, out = call(
+                "/api/upload/servers/save",
                 {
-                    "settings": {
-                        "user": "alice",
+                    "server": {
+                        "name": "Vault",
+                        "protocol": "sftp",
+                        "username": "alice",
                         "host": "127.0.0.1",
                         "port": server.port,
-                        "base_path": remote_path(remote),
-                        "label": "Vault",
+                        "basePath": remote_path(remote),
+                        "password": server.password,
                     }
                 },
             )
-            assert status == 200
-            assert call("/api/upload/check")[1]["login"] is True
-            status, state = call("/api/upload/login", {"action": "connect"})
+            assert status == 200, out
+            sid = out["saved"]
+            assert server.password not in json.dumps(out)  # never sent back
+            assert out["servers"][0]["hasPassword"] is True
+            assert call(f"/api/upload/check?server={sid}")[1]["login"] is True
+            # Connect: the host key on first contact; the saved password answers the
+            # host's password question; only the second factor is asked on the page.
+            state = call("/api/upload/login", {"action": "connect", "server": sid})[1]
             assert state["state"] == "hostkey"
             state = call(
                 "/api/upload/login", {"action": "trust", "fingerprint": state["fingerprint"]}
             )[1]
-            state = call("/api/upload/login", {"action": "answer", "answers": [server.password]})[1]
+            assert state["state"] == "prompt" and state["prompts"][0]["echo"] is True, state
             state = call("/api/upload/login", {"action": "answer", "answers": [server.code]})[1]
             assert state["state"] == "connected"
-            assert call("/api/upload/check")[1]["ok"] is True
-            job = upload(call, key, [{"root": roots(call, key)["real"], "all": True}])
+            assert call(f"/api/upload/check?server={sid}")[1]["ok"] is True
+            job = upload(call, key, [{"root": roots(call, key)["real"], "runs": [RUN]}], server=sid)
             assert job["phase"] == "done", (job["error"], job["results"])
+            assert job["server"] == {"id": sid, "name": "Vault", "protocol": "sftp"}
             assert {r["status"] for r in job["results"].values()} == {"verified"}
             assert (remote / SLUG / RUN / "session.json").is_file()
-            assert (remote / SLUG / "people" / "people.sqlite3").is_file()
+            # The Data page marks the session as uploaded, to Vault.
+            runs = call(f"/api/data/runs?project={key}&root={roots(call, key)['real']}")[1]
+            row = next(r for r in runs["runs"] if r["id"] == RUN)
+            assert row["upload"]["status"] == "verified" and row["upload"]["server"] == "Vault"
             status, state = call("/api/upload/login", {"action": "disconnect"})
             assert state["state"] == "disconnected"
 

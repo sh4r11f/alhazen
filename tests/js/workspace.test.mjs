@@ -1644,7 +1644,7 @@ describe('the sidebar: Experiments, and the open experiment’s pages', () => {
     assert.equal(app.byId('view-eyebrow').textContent, 'DATA');
     assert.deepEqual(plain(pages(app)).map(([, , current]) => current),
       ['false', 'false', 'page', 'false']);
-    assert.deepEqual(calls(), [['show', 'p', 'api,error,node,token']]);
+    assert.deepEqual(calls(), [['show', 'p', 'api,error,link,node,token']]);
     /* A poll keeps the view as it is and does not show it again. */
     await app.run('refresh()');
     await settle();
@@ -1656,7 +1656,7 @@ describe('the sidebar: Experiments, and the open experiment’s pages', () => {
     assert.equal(app.byId('workspace').hidden, false);
     assert.equal(app.byId('data-view').hidden, true);
     assert.equal(app.byId('view-eyebrow').textContent, 'RUN');
-    assert.deepEqual(calls(), [['show', 'p', 'api,error,node,token'], ['hide']]);
+    assert.deepEqual(calls(), [['show', 'p', 'api,error,link,node,token'], ['hide']]);
   });
 
   it('says plainly when the data view’s script is not loaded', async () => {
@@ -1721,7 +1721,7 @@ describe('the sidebar: Experiments, and the open experiment’s pages', () => {
     await settle();
     assert.equal(sidebarTitle(app), 'Other task');
     assert.equal(app.byId('workspace').hidden, false);
-    assert.deepEqual(calls(), [['show', 'p', 'api,error,node,token'], ['hide']]);
+    assert.deepEqual(calls(), [['show', 'p', 'api,error,link,node,token'], ['hide']]);
     app.back();
     await settle();
     await settle();

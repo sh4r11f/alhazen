@@ -6,7 +6,7 @@
   the contract with workspace.js, which finds every control by id and never
   walks the page's nesting; rename an id in both places or the script fails
   at load. Structure: a sidebar (the logo; Experiments, the workspace's home;
-  Rigs, this machine's rig configs; the open experiment's pages General /
+  Rigs, this machine's rig configs; Servers, where uploads go; the open experiment's pages General /
   Run / Data / History; the colour theme switch), then the main column
   holding one screen at a time, each a real address (?view=experiments,
   ?view=rigs, ?project=<id>&view=general|run|data|history; route() in
@@ -66,11 +66,13 @@
        calls it to draw those pages and says so plainly when it is missing. -->
   <link rel="stylesheet" href="/workspace_manage.css">
   <script src="/workspace_manage.js" defer></script>
-  <!-- Upload to the archive: window.ArchiveUpload, mounted by workspace.js
-       on the Run page (the session a launch saved) and by the History and
-       Data pages (several sessions). -->
+  <!-- Upload to a server: window.ArchiveUpload, mounted by the Data page
+       (the checked sessions, to the chosen server). -->
   <link rel="stylesheet" href="/workspace_upload.css">
   <script src="/workspace_upload.js" defer></script>
+  <!-- The Servers page: window.UploadServers (workspace.js draws it at
+       ?view=servers). -->
+  <script src="/workspace_servers.js" defer></script>
   <!-- The library: the owner's copies on a platform, downloaded on demand
        (window.WorkspaceLibrary; workspace.js starts it and it draws
        #library-nav and #library-home). -->
@@ -131,6 +133,11 @@
         <a id="nav-rigs" class="nav-item" href="/?view=rigs" title="Rigs">
           <span class="nav-glyph" aria-hidden="true">▣</span>
           <span class="nav-label">Rigs</span>
+        </a>
+        <!-- Where the Data page uploads sessions: the account's upload servers. -->
+        <a id="nav-servers" class="nav-item" href="/?view=servers" title="Servers">
+          <span class="nav-glyph" aria-hidden="true">⇪</span>
+          <span class="nav-label">Servers</span>
         </a>
       </nav>
       <!-- A run in progress, wherever the reader is: its experiment and a
@@ -227,6 +234,10 @@
          experiment and chosen per session on the Run page (drawn by
          workspace_manage.js, showRigs). -->
     <section id="rigs-view" class="manage-page" hidden></section>
+
+    <!-- The Servers page: where uploads go (drawn by workspace_servers.js, which
+         keeps them in step with the account's upload servers). -->
+    <section id="servers-view" class="manage-page" hidden></section>
 
     <!-- The selected experiment's heading, above both of its views: its
          title (its pyproject's [tool.alhazen] title, else its name), then in
@@ -603,15 +614,11 @@
         </section>
 
         <!-- Right column, the instrument pane (Split): the selected run's
-             output, its upload, then the run history. The pane carries the
+             output, then the run history. The pane carries the
              darker surface down the page; the column inside it stays in
              the window while the form scrolls. -->
         <div class="instrument-pane">
         <div class="results-column">
-          <!-- Upload to the archive, for the session the selected launch saved, once
-               it has finished (workspace_upload.js mountSession; hidden for
-               a launch that saved no session). -->
-          <section id="upload-card" class="card upload-card" aria-label="Upload to the archive" hidden></section>
           <section id="output-card" class="card output-card">
             <div class="card-heading">
               <h2>Run output</h2>

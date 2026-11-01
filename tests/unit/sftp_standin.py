@@ -159,7 +159,28 @@ class _Server(paramiko.ServerInterface):
         )
 
     def get_allowed_auths(self, username):
-        return "keyboard-interactive"
+        allowed = []
+        if self.standin.public_key is not None:
+            allowed.append("publickey")
+        if self.standin.password_method:
+            allowed.append("password")
+        allowed.append("keyboard-interactive")
+        return ",".join(allowed)
+
+    def check_auth_password(self, username, password):
+        if (
+            self.standin.password_method
+            and username == self.standin.user
+            and password == self.standin.password
+        ):
+            return paramiko.AUTH_SUCCESSFUL
+        return paramiko.AUTH_FAILED
+
+    def check_auth_publickey(self, username, key):
+        wanted = self.standin.public_key
+        if wanted is not None and username == self.standin.user and key == wanted:
+            return paramiko.AUTH_SUCCESSFUL
+        return paramiko.AUTH_FAILED
 
     def check_auth_interactive(self, username, submethods):
         if username != self.standin.user:
@@ -169,6 +190,8 @@ class _Server(paramiko.ServerInterface):
 
     def check_auth_interactive_response(self, responses):
         if self.round == 1 and list(responses) == [self.standin.password]:
+            if self.standin.code is None:
+                return paramiko.AUTH_SUCCESSFUL  # a host with a password only
             self.round = 2
             return paramiko.InteractiveQuery(
                 "Second factor",
@@ -203,9 +226,21 @@ class StandIn:
     """The server: ``with StandIn() as server:`` listens on ``server.port``."""
 
     def __init__(
-        self, *, user="alice", password="correct horse", code="246810", exec_ok=True, host_key=None
+        self,
+        *,
+        user="alice",
+        password="correct horse",
+        code="246810",
+        exec_ok=True,
+        host_key=None,
+        public_key=None,
+        password_method=False,
     ):
+        """``code=None``: no second factor; ``public_key``: a key it also accepts;
+        ``password_method``: it offers the plain password method too."""
         self.user, self.password, self.code, self.exec_ok = user, password, code, exec_ok
+        self.public_key = public_key
+        self.password_method = password_method
         self.host_key = host_key or paramiko.ECDSAKey.generate()
         self.commands: list[str] = []
         self._sock = socket.socket()

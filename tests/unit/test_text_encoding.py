@@ -38,7 +38,9 @@ SOURCE = ROOT / "src" / "alhazen"
 # an in-memory buffer): binary, with no text encoding to name.
 # `os.open` returns a raw file descriptor, which has no text mode at all (the
 # platform store opens a directory with it to fsync a rename).
-NOT_FILES = {"display", "webbrowser", "Image", "os"}
+# A store's `secret.open` decrypts a sealed credential (sealed.py: AI keys, GitHub tokens,
+# upload servers' passwords and keys): bytes in, text out, no file.
+NOT_FILES = {"display", "webbrowser", "Image", "os", "secret"}
 
 
 def _literal_mode(call: ast.Call) -> str | None:

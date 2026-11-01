@@ -21,6 +21,9 @@
 
 .data-body {
   display: grid;
+  /* One column no wider than the card: a wide table scrolls inside its own
+   * box and the toolbars wrap, on a phone too. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   min-width: 0;
   /* The workspace's cards pad their contents, not themselves. */
@@ -261,3 +264,13 @@
   padding-top: 14px;
   border-top: 1px solid var(--line);
 }
+
+/* Select every run the filters show, or none (for an upload or a pooled table). */
+.data-pick {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.data-upload-state { white-space: nowrap; }

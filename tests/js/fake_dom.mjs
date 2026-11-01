@@ -176,6 +176,13 @@ export class FakeElement {
     return this.parentNode;
   }
 
+  /* In the document: its topmost ancestor is the page's <html>. */
+  get isConnected() {
+    let node = this;
+    while (node.parentNode) node = node.parentNode;
+    return node === this.ownerDocument.documentElement;
+  }
+
   get firstChild() {
     return this.children[0] || null;
   }

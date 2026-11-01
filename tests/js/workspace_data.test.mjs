@@ -141,7 +141,7 @@ test('show() fills the view: folder picker, problems, missing folders, the runs'
   const rows = page.view.querySelectorAll('tr[data-run]');
   assert.deepEqual(rows.map((r) => r.getAttribute('data-run')), [RUN_A, RUN_B, RUN_C]);
   assert.deepEqual(texts(rows[0], 'td').slice(1),
-    ['1.0.0', '01 · HD', '1', '1', 'demo', 'run', '2026-09-29', '3', 'lab']);
+    ['1.0.0', '01 · HD', '1', '1', 'demo', 'run', '2026-09-29', '3', 'lab', '—']);
   const counted = rows[1].querySelectorAll('td')[8];
   assert.equal(counted.textContent, '≈4');
   assert.match(counted.getAttribute('title'), /counted lines of the trials file/);
