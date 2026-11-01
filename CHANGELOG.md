@@ -111,6 +111,10 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   keep off stimulus shapes and glyphs (a digit, a colour word, a letter array) and stay inside the
   panel; a timeline whose last label is longer than its phase grows to fit it; long undocumented
   parameter keys wrap on a phone instead of widening the page.
+- **Experiment Platform guides: panel labels and timeline scale.** Annotation text near a panel edge
+  stays inside the panel instead of being clipped (stimulus text never moves); a long parameter value
+  (a list of levels) wraps inside its chip on a phone; a timeline may grow by up to 30% (never past
+  1100 px) so short timed phases are drawn to scale rather than marked "not to scale".
 - **Experiment Platform: uploads name no host.** A dashboard's upload sends no machine or host
   name; the platform names the machine from the token's machine record (the name its owner gave
   it) and keeps it on the copy only. Publish never writes a machine's name or the upload key into
