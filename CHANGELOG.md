@@ -29,6 +29,12 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 ## Unreleased
 
 ### Added
+- **Experiment Platform: unlisted classics.** A collection folder whose `docs/listing.json` says
+  `"listed": false` stays in the repository but is no longer listed: `alhazen platform classics`
+  (and the sync `serve` runs at start) skips it and takes an earlier listing of it off Browse,
+  keeping its versions so copies people made keep working, and reports both. Expanding a
+  `[[collection]]` without `folders` and `refresh --all-folders` skip unlisted folders too; a
+  folder named explicitly is still refreshed.
 - **Experiment Platform: saved GitHub tokens.** Adding an experiment from a private repository
   offers *Remember this token* (on by default): the token is stored encrypted on the server
   (`<store>/tokens.sqlite3`, sealed under the same `secret.key` as AI provider keys, per person
