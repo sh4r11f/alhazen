@@ -26,6 +26,13 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## 3.9.3 - 2026-11-02
+
+### Fixed
+- Standalone AI New and Fork use model-aware generation output budgets and long-request streaming where required, rather than a fixed 16,384-token ceiling for complete experiments.
+- A draft stopped at a model output limit is refused with an explicit cut-off message before parsing or saving, including a response whose partial JSON happens to be complete. Refusals also save nothing.
+- Complete JSON draft/change objects may have surrounding prose or Markdown fences; file/path/byte/count and attached-source safeguards remain unchanged. Prompts request compact, complete files and one JSON object only.
+
 ## 3.9.2 - 2026-11-02
 
 ### Fixed
