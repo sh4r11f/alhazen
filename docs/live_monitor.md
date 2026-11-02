@@ -1341,3 +1341,7 @@ column). Only bools and numeric 0/1 values enter its denominator, and its
 confidence intervals are Wilson 95% intervals. With no `value`, the existing
 success/completion scoring is unchanged. Use `where` to choose the appropriate
 trials before grouping, for example catch trials only.
+
+### Response provenance (3.9.1)
+
+A key mapping in `plan.record` is not a report. The runner excludes initial plan and condition columns from response matching, keeps canonical response fields and collects response phases' `key_record_key` fields. A custom phase that writes another report column declares it with `TrialPlan(response_fields=("detect_key",))`. Arbitrary `_key` suffix guessing is not used. Standalone `trial_result(row, choices, response_fields=("detect_key",), planned_fields=tuple(plan.record))` and `match_choice` accept the same keyword arguments. Planned fields always win the exclusion, even if explicitly declared. A no-response trial with only planned mappings has null chosen fields and no filled alternative.

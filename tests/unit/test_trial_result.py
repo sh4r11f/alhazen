@@ -184,17 +184,26 @@ class TestResult:
         # Raymond: target_key / probe_key with their own _rt_ms columns.
         choices = (Choice("y", "Probe seen", True), Choice("n", "No probe", False))
         row = {"target_key": "k", "probe_key": "y", "probe_rt_ms": 640.0, "target_rt_ms": 900.0}
-        choice, key, _region, field = match_choice(row, choices)
+        choice, key, _region, field = match_choice(
+            row, choices, response_fields=("target_key", "probe_key")
+        )
         assert (choice.label, key, field) == ("Probe seen", "y", "probe_key")
-        assert trial_result(row, choices)["rt_ms"] == 640.0
+        assert (
+            trial_result(row, choices, response_fields=("target_key", "probe_key"))["rt_ms"]
+            == 640.0
+        )
 
     def test_start_and_early_presses_are_read_last(self):
         choices = (Choice("space", "Seen", True),)
         main = {"early_key": "space", "early_rt_ms": 50.0, "seen_key": "space", "seen_rt_ms": 700.0}
-        assert match_choice(main, choices)[3] == "seen_key"
-        assert trial_result(main, choices)["rt_ms"] == 700.0
+        assert (
+            match_choice(main, choices, response_fields=("early_key", "seen_key"))[3] == "seen_key"
+        )
+        assert (
+            trial_result(main, choices, response_fields=("early_key", "seen_key"))["rt_ms"] == 700.0
+        )
         only_early = {"early_key": "space", "early_rt_ms": 50.0}
-        assert match_choice(only_early, choices)[3] == "early_key"
+        assert match_choice(only_early, choices, response_fields=("early_key",))[3] == "early_key"
         # start_rt_ms is never the response's own time.
         assert response_time_ms({"start_rt_ms": 10.0}) is None
 
@@ -630,13 +639,50 @@ def test_answer_metadata_columns_are_never_responses():
     result = trial_result(row, choices)
     assert result["chosen_key"] is None and result["correct"] is None
     row["detect_key"] = "space"
-    assert trial_result(row, choices)["chosen_key"] == "space"
+    assert trial_result(row, choices, response_fields=("detect_key",))["chosen_key"] == "space"
 
 
 def test_uncompleted_trials_are_never_scored():
     from alhazen.task.choices import Choice, trial_result
 
     row = {"outcome": "ANTICIPATION", "completed": False, "success": None, "early_key": "space"}
-    result = trial_result(row, [Choice("space", "Seen", correct=True)])
+    result = trial_result(
+        row, [Choice("space", "Seen", correct=True)], response_fields=("early_key",)
+    )
     assert result["chosen_key"] == "space" and result["correct"] is None
     assert "ANTICIPATION" in result["line"].upper() or "anticipation" in result["line"].lower()
+
+
+@pytest.mark.parametrize("outcome,completed", [("NO_RESPONSE", True), ("ABORTED", False)])
+def test_planned_key_mappings_are_not_subject_responses(outcome, completed):
+    choices = [Choice("a", "Red", True), Choice("l", "Purple (competing)", False)]
+    planned = {"target_key": "a", "competing_key": "l", "correct_key": "a", "response_key": "l"}
+    row = {**planned, "outcome": outcome, "completed": completed, "success": False}
+    result = trial_result(
+        row, choices, planned_fields=tuple(planned), response_fields=("target_key",)
+    )
+    assert result["chosen_key"] is None
+    assert result["chosen_label"] is None
+    assert result["correct"] is None
+    assert "Purple" not in result["line"]
+
+
+def test_suffixes_are_not_reports_without_explicit_provenance():
+    row = {"target_key": "a", "competing_key": "l", "arbitrary_key": "l", "outcome": "NO_RESPONSE"}
+    choices = [Choice("a", "Red", True), Choice("l", "Purple", False)]
+    assert trial_result(row, choices)["chosen_key"] is None
+    assert (
+        trial_result({**row, "report_key": "a"}, choices, response_fields=("report_key",))[
+            "chosen_key"
+        ]
+        == "a"
+    )
+
+
+def test_response_fields_are_validated():
+    for bad in ["report_key", [None], [""], ["x" * 81]]:
+        with pytest.raises(ValueError, match="response_fields"):
+            TrialPlan(phases=[], response_fields=bad)
+    assert TrialPlan(phases=[], response_fields=["detect_key", "detect_key"]).response_fields == (
+        "detect_key",
+    )

@@ -87,8 +87,20 @@ class TrialPlan:
     stream: Sequence[StreamItem] | None = None
     readout: Readout | None = None
     result_line: Callable[[dict[str, Any]], str | None] | None = None
+    response_fields: Sequence[str] = ()
 
     def __post_init__(self) -> None:
+        if (
+            isinstance(self.response_fields, (str, bytes))
+            or not isinstance(self.response_fields, (list, tuple))
+            or any(
+                not isinstance(f, str) or not f.strip() or len(f) > 80 for f in self.response_fields
+            )
+        ):
+            raise ValueError(
+                "TrialPlan.response_fields must be a sequence of nonempty column names"
+            )
+        self.response_fields = tuple(dict.fromkeys(self.response_fields))
         if self.schematic is not None:
             self.schematic = check_shapes(self.schematic, "TrialPlan.schematic")
         if self.choices is not None:

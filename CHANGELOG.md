@@ -26,6 +26,12 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## 3.9.1 - 2026-11-01
+
+### Fixed
+- Live trial results no longer read planned key mappings such as `competing_key`, `target_key`, `present_key` or `absent_key` as subject responses. Arbitrary `_key` suffix guessing is removed. The runner excludes initial plan/condition columns and reads canonical response columns, response-phase `key_record_key` fields and explicitly declared `TrialPlan.response_fields` only.
+- Custom response phases declare their additional report columns with `TrialPlan(response_fields=("detect_key",))`. Standalone `trial_result` and `match_choice` accept `response_fields` and `planned_fields` keyword arguments for the same provenance contract.
+
 ## 3.9.0 - 2026-11-01
 
 ### Added

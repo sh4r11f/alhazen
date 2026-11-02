@@ -352,57 +352,33 @@ def _row_text(row: Mapping[str, Any], fields: Sequence[str]) -> str | None:
     return None
 
 
-# Words that mark a column as the trial's ANSWER, not the subject's report:
-# probe_correct_key, correct_key, target_answer_key, expected_key.
-def _is_answer_column(name: str) -> bool:
-    parts = name.lower().split("_")
-    return any(word in parts for word in ("correct", "answer", "expected", "solution"))
-
-
-def _suffix_key_fields(row: Mapping[str, Any]) -> list[str]:
-    """Row columns named ``<prefix>_key`` beyond the canonical ones, in a fixed
-    order: by name, with ``start_*`` and ``early_*`` keys (a key that starts a
-    trial, a premature press) after every other, so they are read only when
-    no main response matched."""
-    canonical = set(RESPONSE_KEY_FIELDS)
-    names = [
-        name
-        for name in row
-        if isinstance(name, str)
-        and name.endswith("_key")
-        and name not in canonical
-        and not _is_answer_column(name)
-    ]
-    late = tuple(f"{prefix}_" for prefix in _SECONDARY_PREFIXES)
-    return sorted(names, key=lambda name: (name.startswith(late), name))
-
-
 def match_choice(
-    row: Mapping[str, Any], choices: Sequence[Choice]
+    row: Mapping[str, Any],
+    choices: Sequence[Choice],
+    *,
+    response_fields: Sequence[str] = (),
+    planned_fields: Sequence[str] = (),
 ) -> tuple[Choice | None, str | None, str | None, str | None]:
     """The choice a row made: (matched choice or None, raw key, raw region,
     the column it was read from).
 
-    A key choice matches the first of RESPONSE_KEY_FIELDS that holds its key;
-    failing that, the first other ``<prefix>_key`` column (by name, ``start_``
-    and ``early_`` last) whose value is a declared key. A saccade choice
-    matches the first of REGION_FIELDS equal to its region; a typed choice
-    matches when the row holds a typed report (TYPED_FIELDS) and no key
-    choice matched. The raw key (canonical columns only) or region is kept
-    even when no choice matches, so the page can still say what was pressed."""
-    keys = [(name, row.get(name)) for name in RESPONSE_KEY_FIELDS]
+    Only canonical response fields and explicitly declared response fields are
+    read. Planned columns are excluded even when their names look like response
+    columns. The runner supplies its phases' key_record_key fields and the
+    plan's response_fields; arbitrary suffixes are never subject reports.
+    """
+    allowed = set(response_fields) - set(planned_fields)
+    fields = [f for f in RESPONSE_KEY_FIELDS if f not in planned_fields]
+    extra = sorted(allowed - set(fields), key=lambda f: (f.startswith(("start_", "early_")), f))
+    fields.extend(extra)
+    keys = [(name, row.get(name)) for name in fields]
     raw_key = next((k for _n, k in keys if _reported(k)), None)
-    regions_seen = [(name, row.get(name)) for name in REGION_FIELDS]
+    regions_seen = [(name, row.get(name)) for name in REGION_FIELDS if name not in planned_fields]
     raw_region = next((r for _n, r in regions_seen if _reported(r)), None)
     by_key = {c.key: c for c in choices if c.key not in (SACCADE, TYPED)}
     for name, value in keys:
         if isinstance(value, str) and value in by_key:
             return by_key[value], value, None, name
-    if by_key:
-        for name in _suffix_key_fields(row):
-            value = row.get(name)
-            if isinstance(value, str) and value in by_key:
-                return by_key[value], value, None, name
     saccades = [c for c in choices if c.key == SACCADE]
     for name, value in regions_seen:
         if not isinstance(value, str):
@@ -413,7 +389,7 @@ def match_choice(
     typed = next((c for c in choices if c.key == TYPED), None)
     if typed is not None:
         typed_field = next(
-            (f for f in TYPED_FIELDS if isinstance(row.get(f), str) and row[f].strip()), None
+            (f for f in TYPED_FIELDS if f not in planned_fields and _reported(row.get(f))), None
         )
         if typed_field is not None:
             return typed, TYPED, None, typed_field
@@ -476,6 +452,8 @@ def trial_result(
     *,
     result_line: Callable[[dict[str, Any]], str | None] | None = None,
     values: Mapping[str, Any] | None = None,
+    response_fields: Sequence[str] = (),
+    planned_fields: Sequence[str] = (),
 ) -> dict[str, Any]:
     """The result the Trial view prints under a trial's picture (see the wire
     document): outcome, success, completed, chosen_key, chosen_label,
@@ -489,7 +467,9 @@ def trial_result(
     success_value = row.get("success")
     success = success_value if isinstance(success_value, bool) else None
     completed = bool(row.get("completed")) if isinstance(row.get("completed"), bool) else False
-    choice, raw_key, raw_region, field = match_choice(row, choices or ())
+    choice, raw_key, raw_region, field = match_choice(
+        row, choices or (), response_fields=response_fields, planned_fields=planned_fields
+    )
     if choice is not None:
         chosen_key: str | None = choice.key
         chosen_label: str | None = choice.label

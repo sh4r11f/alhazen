@@ -389,6 +389,7 @@ class SessionRunner:
         # again with the trial's result once its row is written.
         self._trial_view: dict[str, Any] | None = None
         self._trial_plan: TrialPlan | None = None
+        self._trial_planned_fields: tuple[str, ...] = ()
         # Raw response name -> a Choice's label, from every published trial:
         # the responses panel shows them as display twins of the raw names.
         self._trial_choice_labels: dict[str, str] = {}
@@ -1061,6 +1062,7 @@ class SessionRunner:
         # stand-in, an experiment's own) simply gets no trial pictures.
         self._trial_view = None
         self._trial_plan = plan
+        self._trial_planned_fields = tuple(set(plan.record) | set(condition.params))
         publish_trial = getattr(self._live_monitor, "publish_trial", None)
         if publish_trial is None:
             return
@@ -1132,7 +1134,21 @@ class SessionRunner:
         if view is None or publish_trial is None:
             return
         try:
-            result = trial_result(record, plan.choices, result_line=plan.result_line, values=values)
+            response_fields = list(plan.response_fields)
+            for phase in plan.phases:
+                field = getattr(phase, "key_record_key", None) or getattr(
+                    phase, "_key_record_key", None
+                )
+                if isinstance(field, str):
+                    response_fields.append(field)
+            result = trial_result(
+                record,
+                plan.choices,
+                result_line=plan.result_line,
+                values=values,
+                response_fields=response_fields,
+                planned_fields=self._trial_planned_fields,
+            )
         except Exception:  # a view of the data must not end the recording of it
             log.exception(
                 "trial %s: its result could not be built for the live monitor", self._trial_index

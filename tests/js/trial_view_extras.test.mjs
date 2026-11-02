@@ -392,3 +392,18 @@ describe('grouped means on a log axis', () => {
     assert.ok(!host.querySelectorAll('text.axis-text').some((t) => /log scale/.test(t.textContent)));
   });
 });
+
+
+describe('no-response strip regression (Stroop NCWd)', () => {
+  it('does not fill a competing alternative for null chosen fields', () => {
+    const live = drawn({ ...VIEW, choices: [
+      { key: 'a', label: 'Red', correct: true },
+      { key: 'l', label: 'Purple (competing)', correct: false },
+    ], result: { outcome: 'NO_RESPONSE', completed: true, success: false,
+      chosen_key: null, chosen_label: null, chosen_region: null, correct: null,
+      line: 'No response · no response', rt_ms: null, values: {} } });
+    const strip = live.byId('trial-response');
+    assert.equal(strip.querySelectorAll('span.trial-choice').filter(c => c.dataset.chosen === 'true').length, 0);
+    assert.equal(strip.querySelector('p.trial-result-line').textContent, 'No response · no response');
+  });
+});
