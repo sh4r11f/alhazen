@@ -6,7 +6,8 @@
   the contract with workspace.js, which finds every control by id and never
   walks the page's nesting; rename an id in both places or the script fails
   at load. Structure: a sidebar (the logo; Experiments, the workspace's home;
-  Rigs, this machine's rig configs; Servers, where uploads go; the open experiment's pages General /
+  Rigs, this machine's rig configs; Servers, where uploads go; Account, the library's account (read
+  only); the open experiment's pages General /
   Run / Data / History; the colour theme switch), then the main column
   holding one screen at a time, each a real address (?view=experiments,
   ?view=rigs, ?project=<id>&view=general|run|data|history; route() in
@@ -73,6 +74,9 @@
   <!-- The Servers page: window.UploadServers (workspace.js draws it at
        ?view=servers). -->
   <script src="/workspace_servers.js" defer></script>
+  <!-- The Account page: window.WorkspaceAccount (workspace.js draws it at
+       ?view=account; read only, every change is made on the platform). -->
+  <script src="/workspace_account.js" defer></script>
   <!-- The library: the owner's copies on a platform, downloaded on demand
        (window.WorkspaceLibrary; workspace.js starts it and it draws
        #library-nav and #library-home). -->
@@ -138,6 +142,11 @@
         <a id="nav-servers" class="nav-item" href="/?view=servers" title="Servers">
           <span class="nav-glyph" aria-hidden="true">⇪</span>
           <span class="nav-label">Servers</span>
+        </a>
+        <!-- The account behind the library, read only: changes are made on the platform. -->
+        <a id="nav-account" class="nav-item" href="/?view=account" title="Account">
+          <span class="nav-glyph" aria-hidden="true">◉</span>
+          <span class="nav-label">Account</span>
         </a>
       </nav>
       <!-- A run in progress, wherever the reader is: its experiment and a
@@ -238,6 +247,11 @@
     <!-- The Servers page: where uploads go (drawn by workspace_servers.js, which
          keeps them in step with the account's upload servers). -->
     <section id="servers-view" class="manage-page" hidden></section>
+
+    <!-- The Account page: the library's account, read only (drawn by
+         workspace_account.js; each section links to where it is changed on the
+         platform). -->
+    <section id="account-view" class="manage-page" hidden></section>
 
     <!-- The selected experiment's heading, above both of its views: its
          title (its pyproject's [tool.alhazen] title, else its name), then in

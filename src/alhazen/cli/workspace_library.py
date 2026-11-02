@@ -240,6 +240,12 @@ class Library:
             "items": items,
         }
 
+    def read_state(self) -> dict[str, Any]:
+        """When the copies were last read from the platform (seconds, None before the first
+        read of this connection) and why the last read failed, without reading anything."""
+        with self._lock:
+            return {"fetched": self._fetched, "error": self._error}
+
     def _due(self, source: LibrarySource) -> bool:
         """Note the connection the page sees; True when its list should be read now: a
         connection not read yet (new, or changed since: the old list is dropped), or a

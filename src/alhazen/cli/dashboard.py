@@ -34,6 +34,7 @@ from alhazen.cli.workspace import (
     parse_parameters,
     path_inside,
 )
+from alhazen.cli.workspace_account import AccountView
 from alhazen.cli.workspace_data import DataView
 from alhazen.cli.workspace_estimate import DurationEstimator, EstimateRequest
 from alhazen.cli.workspace_library import Library, session_summaries
@@ -89,6 +90,7 @@ PAGE_ASSETS = {
     "/icon-history.svg": ("icon-history.svg", "image/svg+xml"),
     "/icon-rigs.svg": ("icon-rigs.svg", "image/svg+xml"),
     "/icon-servers.svg": ("icon-servers.svg", "image/svg+xml"),
+    "/icon-account.svg": ("icon-account.svg", "image/svg+xml"),
     # The Data view (workspace_data.py serves its reads).
     "/workspace_data.js": ("workspace_data.js", "text/javascript; charset=utf-8"),
     "/workspace_data.css": ("workspace_data.css", "text/css; charset=utf-8"),
@@ -102,6 +104,8 @@ PAGE_ASSETS = {
     "/workspace_upload.css": ("workspace_upload.css", "text/css; charset=utf-8"),
     # The Servers page (the upload servers, synced with the account).
     "/workspace_servers.js": ("workspace_servers.js", "text/javascript; charset=utf-8"),
+    # The Account page: the library's account, read only (workspace_account.py).
+    "/workspace_account.js": ("workspace_account.js", "text/javascript; charset=utf-8"),
     # The library: the owner's copies on a platform, downloaded on demand
     # (workspace_library.py serves /api/library).
     "/workspace_library.js": ("workspace_library.js", "text/javascript; charset=utf-8"),
@@ -257,6 +261,9 @@ class DashboardServer(ThreadingHTTPServer):
         self.uploads = Uploads(workspace, self.data, connection=self._rig_connection)
         # The owner's library on a platform (workspace_library.py).
         self.library = Library(workspace)
+        # The Account page: what the library's account is and holds, read only
+        # (workspace_account.py); every change is made on the platform.
+        self.account = AccountView(self.library)
         # This machine's rig configs, synced with the same library's platform
         # (machine_rig_sync.py); the timer starts with serving (_serve).
         workspace.rig_sync = self.rig_sync = RigSync(
@@ -487,6 +494,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(self.server.uploads.get(path.removeprefix("/api/upload/"), query))
             elif path == "/api/library":
                 self._json(self.server.library.get())
+            elif path == "/api/account":
+                self._json(self.server.account.get())
             elif path == "/api/library/upload":
                 # What an upload of a registered experiment would send (its last commit,
                 # or its files with uncommitted changes), before the person sends it.
@@ -619,6 +628,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(self.server.uploads.post(path.removeprefix("/api/upload/"), body))
             elif path == "/api/library/refresh":
                 self._json(self.server.library.refresh())
+            elif path == "/api/account/refresh":
+                self._json(self.server.account.get(refresh=True))
             elif path == "/api/ai/chat":
                 # The support chat, relayed to the platform with the library's machine
                 # token; the owner's AI key never reaches this machine.

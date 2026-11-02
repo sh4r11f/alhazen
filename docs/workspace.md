@@ -193,7 +193,8 @@ alhazen, PsychoPy), whether it can run, and its last launch, with a search
 box and the archive below. **Register experiment** adds a folder; a folder
 already registered is refused by name. Under Experiments, the sidebar's
 **Servers** page holds the upload servers the Data page uploads to (see
-*Upload to an archive*), and its
+*Upload to an archive*), its **Account** page shows the library's account,
+read only (see *Account*), and its
 **Rigs** page holds this machine's rig configs, which every experiment's
 sessions share ([Rigs §10](rigs.md#10-in-the-dashboard-this-machines-rig-configs)):
 add one (from a copy, an experiment's rig or a shared rig), edit (by section
@@ -1129,6 +1130,49 @@ terminal (the server's row on the Servers page shows the exact
 credentials are saved for it. Copies are `rsync -rt --ignore-existing
 --partial-dir .alhazen-partial`, never `--delete`; the rules above are the
 same.
+
+## Account
+
+The **Account** page (`?view=account`, after Servers in the sidebar) shows the
+account behind the dashboard's library. It is **read only**: every change is
+made on the platform, and each section ends in one link, *Change on the
+platform*, that opens the platform page where it is changed in a new tab.
+
+| Section | What it shows | Where it is changed |
+|---|---|---|
+| Library | The platform's name and address, its kind (server, local platform or Mana), the connection (connected, cannot be reached, signed out, token expired), when it last synced, when the copies were last read, and this machine's copies folder | The platform's Machines page (its tokens); the connection itself on the Experiments page |
+| Account | Name, username, email, lab, account id, when it was made, and a role where the platform has one | Account page, Profile |
+| This machine | Its name and id as the account knows it, and its token's name and when it was last used | Machines page |
+| Upload servers | Each server's name, protocol and host, and which is the default | Account page, Upload servers (editable here too, on the Servers page) |
+| AI providers | The providers a key is saved for, their model, and the default | Account page, AI providers |
+| GitHub tokens | What each saved token is for (an owner, or a repository) | Account page, GitHub tokens |
+| Rigs and experiments | Rig configs (how many, on how many machines), your copies, and your listings by who may see them | My experiments |
+
+**No secret reaches the page.** The dashboard asks the platform for
+`GET /api/account/summary` (alhazen 3.8.14 or newer), which answers with names
+only, and keeps only the fields in the table above, rebuilt one by one, so a
+password, a private key, an API key, a GitHub token or this machine's own token
+never appears, whatever a platform sends. Only the account's own machines (a
+machine token, or the local platform's token) may ask; a browser signed in to
+the platform is refused and has the Account page itself.
+
+**Not connected.** Without a library the page says so, and how to connect one
+(the Experiments page, with the platform's address and a machine token from its
+Machines page); it shows no account. When the platform cannot be reached, its
+token was revoked or the link expired, the page says which, and keeps showing
+what the platform said last, marked with when that was.
+
+**Mana.** Mana's library has no Account page. Its service answers with the
+identity it knows (the Mana account id, this machine's name and link) and what
+the account keeps there (copies, listings, rig configs); the page says account
+settings live on the Mana platform page and links there. Mana keeps no upload
+servers, AI keys or GitHub tokens for alhazen; upload servers stay on the
+machine (Servers page). Nothing about the account is written to Firebase by
+the dashboard.
+
+The answer is read when the page opens and again at most once a minute;
+*Check again* reads it now (`GET /api/account`, `POST /api/account/refresh`,
+`workspace_account.py`).
 
 ## Storage and local access
 

@@ -26,6 +26,28 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## 3.8.14 - 2026-11-01
+
+### Added
+- **Account page on the dashboard.** An *Account* entry after Servers in the sidebar
+  (`?view=account`) shows, read only, the account behind the library: the connection (platform,
+  address, kind, connected / cannot be reached / signed out / token expired, last synced), the
+  account (name, username, email, account id, created, role where there is one), this machine
+  as the account knows it (name, id, its token's name and last use), and what the account holds
+  by name: upload servers (protocol, host, default), AI providers, GitHub tokens, rig configs,
+  copies and listings. Each section has one *Change on the platform* link to the platform page
+  where it is changed (`?ehv=account&ehtab=profile|ai|github|servers`, `?ehv=machines`,
+  `?ehv=mine`), opened in a new tab. Without a library the page says so and how to connect one.
+  The Servers page stays editable.
+- **`GET /api/account/summary` on the platform.** Names only, never a password, key or token:
+  built from an explicit list of fields (`account_summary.py`) and cleaned again on the dashboard.
+  Only the account's own machines read it (a machine token, or the local platform's token); a
+  browser session is refused (403), a missing or revoked token too (401). A platform without it
+  (older than 3.8.14) is said plainly on the page.
+- **Section anchors on the platform's Account page.** Profile, AI providers, GitHub tokens and
+  Upload servers carry ids (`eh-account-<section>`) and the page scrolls to the one the address
+  names (`ehtab`).
+
 ## 3.8.13 - 2026-11-01
 
 ### Added

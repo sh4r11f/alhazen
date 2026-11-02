@@ -113,14 +113,15 @@ let editor = 'fields';
  * or 'history' (#history-view). With no experiment open, `homePage` says
  * which of the workspace's own pages is: 'experiments' (#home-view),
  * 'rigs' (#rigs-view, this machine's rig configs, which every experiment
- * shares) or 'servers' (#servers-view, the upload servers, workspace_servers.js). Each is an address (route()); the last page used for an
+ * shares), 'servers' (#servers-view, the upload servers, workspace_servers.js) or
+ * 'account' (#account-view, the library's account, read only, workspace_account.js). Each is an address (route()); the last page used for an
  * experiment is remembered in localStorage (VIEW_KEY) for a link that names
  * none. */
 let view = 'run';
 let homePage = 'experiments';
 /* The workspace's own pages besides Experiments: each is `?view=<page>` with
- * no experiment open (Rigs, and Servers: where uploads go). */
-const HOME_PAGES = ['rigs', 'servers'];
+ * no experiment open (Rigs; Servers, where uploads go; Account, read only). */
+const HOME_PAGES = ['rigs', 'servers', 'account'];
 const VIEWS = {general: 'General', run: 'Run', data: 'Data', history: 'History'};
 /* The sidebar's glyph for each page, drawn with the page's name. */
 const VIEW_GLYPHS = {general: '◇', run: '▶', data: '▦', history: '↺'};
@@ -2475,9 +2476,11 @@ function renderState() {
   const home = !p && homePage === 'experiments';
   const rigs = !p && homePage === 'rigs';
   const servers = !p && homePage === 'servers';
+  const account = !p && homePage === 'account';
   $('home-view').hidden = !home;
   $('rigs-view').hidden = !rigs;
   $('servers-view').hidden = !servers;
+  $('account-view').hidden = !account;
   $('empty').hidden = !home || state.projects.length > 0;
   $('project-heading').hidden = !p;
   $('general-view').hidden = !p || view !== 'general';
@@ -2490,6 +2493,7 @@ function renderState() {
   if (p) nameView(p);
   else if (rigs) nameRigs();
   else if (servers) nameServers();
+  else if (account) nameAccount();
   else nameHome();
   const signature = JSON.stringify([state.projects, selected, view, homePage, state.active]);
   if (signature !== projectSignature) {
@@ -2558,6 +2562,7 @@ async function applyRoute(target) {
   // The Rigs and Servers pages are told they were left.
   if (!selected && homePage === 'rigs') window.WorkspaceManage?.hide?.();
   if (!selected && homePage === 'servers') window.UploadServers?.hide?.();
+  if (!selected && homePage === 'account') window.WorkspaceAccount?.hide?.();
   if (target.project !== selected) {
     await chooseProject(target.project, target.view);
   } else {
@@ -2568,7 +2573,8 @@ async function applyRoute(target) {
 /** Close the open experiment's pages and show one of the workspace's own:
  *  `page` 'experiments' (the default) or 'rigs', drawn anew each time. */
 function leaveExperiment(page = 'experiments') {
-  for (const script of [window.WorkspaceData, window.WorkspaceManage, window.UploadServers]) {
+  for (const script of [window.WorkspaceData, window.WorkspaceManage, window.UploadServers,
+    window.WorkspaceAccount]) {
     script?.hide?.();
   }
   selected = null;
@@ -2579,6 +2585,19 @@ function leaveExperiment(page = 'experiments') {
   renderState();
   if (page === 'rigs') renderRigs();
   if (page === 'servers') renderServers();
+  if (page === 'account') renderAccount();
+}
+
+/** The Account page (workspace_account.js): the library's account, read only.
+ *  A plain message when that script is missing. */
+function renderAccount() {
+  const target = $('account-view');
+  const page = window.WorkspaceAccount;
+  if (typeof page?.show !== 'function') {
+    target.replaceChildren(node('p', 'data-unavailable', 'Account information is not available'));
+    return;
+  }
+  page.show(target, {api, node});
 }
 
 /** The Servers page (workspace_servers.js): the upload servers this machine and
@@ -2688,7 +2707,7 @@ function storeNavExpanded(ids) {
 function renderNav() {
   const p = project();
   for (const [id, page] of [['nav-experiments', 'experiments'], ['nav-rigs', 'rigs'],
-    ['nav-servers', 'servers']]) {
+    ['nav-servers', 'servers'], ['nav-account', 'account']]) {
     const here = !p && homePage === page;
     $(id).classList.toggle('selected', here);
     $(id).setAttribute('aria-current', here ? 'page' : 'false');
@@ -2861,6 +2880,12 @@ function nameServers() {
   $('breadcrumb').textContent = 'Servers';
   $('breadcrumb-view').textContent = '';
   document.title = 'Servers · Alhazen';
+}
+
+function nameAccount() {
+  $('breadcrumb').textContent = 'Account';
+  $('breadcrumb-view').textContent = '';
+  document.title = 'Account · Alhazen';
 }
 
 /**
@@ -3480,7 +3505,7 @@ options($('sex'), [['', 'Not recorded'], ...SUBJECT_SEXES], '');
 
 /* Back and Forward: show the screen the address now names. */
 window.addEventListener('popstate', () => guard(() => applyRoute(route()))());
-for (const id of ['nav-experiments', 'nav-rigs', 'nav-servers', 'nav-running']) {
+for (const id of ['nav-experiments', 'nav-rigs', 'nav-servers', 'nav-account', 'nav-running']) {
   $(id).addEventListener('click', (event) => {
     if (!plainClick(event)) return;
     event.preventDefault();

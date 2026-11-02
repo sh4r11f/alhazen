@@ -662,3 +662,58 @@
     min-width: 0;
   }
 }
+
+/* The Account page (workspace_account.js): the library's account, read only.
+ * Each section is a strip like a rig config, ending in one plain link to the
+ * platform page where it is changed. */
+.ac-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.ac-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+
+.ac-name { overflow-wrap: anywhere; }
+
+.ac-detail {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.ac-none { margin: 0 0 12px; }
+
+#ac-account .mrc-connection:last-child {
+  border-bottom: 0;
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+
+/* One label column across the sections, so their values line up (narrow
+ * panes stack label over value, workspace_manage.css). */
+@media (min-width: 761px) {
+  .ac-section .m-facts {
+    grid-template-columns: 9rem minmax(0, 1fr);
+  }
+}
+
+.ac-change {
+  margin: 0;
+  font-size: 14px;
+}
+
+.ac-change a {
+  color: var(--accent);
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
