@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "alhazen-vision"
-version = "3.9.1"
+version = "3.9.2"
 description = "A framework for building and running vision science experiments"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -30,6 +30,8 @@ dependencies = [
   # table an experimenter will open in a notebook is a DataFrame.
   "pandas>=2.0",
   "pyyaml>=6.0",
+  # Request image validation must also work without PsychoPy (e.g. Python 3.13).
+  "pillow>=10.1",
   "pydantic>=2.5",
   # alhazen.config.experiment reads each experiment's pyproject.toml for its
   # version, which names the data folder. tomllib is stdlib from 3.11; this

@@ -26,6 +26,13 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## 3.9.2 - 2026-11-02
+
+### Fixed
+- Photos and files can be attached to every AI request on the Experiment Platform: New, Change and Fork on Mana; New, Fork and support chat on standalone hosts. One Attach control also accepts drops and pasted images, shows removable file chips and refuses more than ten files or files larger than 20 MiB.
+- Standalone AI endpoints enforce bounded multipart attachments with legacy JSON compatibility. Supported providers receive validated image previews and bounded text excerpts; draft copies keep the original files at explicit, safe stimulus paths. Unsupported image models are labelled. Keys never leave the server.
+- Portable bundle binary ceilings now match request attachments (20 MiB per file, 200 MiB per bundle), so successful experiment drafts remain self-contained rather than silently losing an attached photograph.
+
 ## 3.9.1 - 2026-11-01
 
 ### Fixed

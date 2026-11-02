@@ -23,7 +23,7 @@ resolution-markers = [
 
 [[package]]
 name = "alhazen-vision"
-version = "3.9.1"
+version = "3.9.2"
 source = { editable = "." }
 dependencies = [
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -32,6 +32,7 @@ dependencies = [
     { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pandas", version = "3.0.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "paramiko" },
+    { name = "pillow" },
     { name = "psychopy", marker = "python_full_version < '3.12' or (python_full_version == '3.12.*' and sys_platform != 'win32')" },
     { name = "pydantic" },
     { name = "pyyaml" },
@@ -102,6 +103,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.24" },
     { name = "pandas", specifier = ">=2.0" },
     { name = "paramiko", specifier = ">=3.4" },
+    { name = "pillow", specifier = ">=10.1" },
     { name = "pillow", marker = "extra == 'movie'", specifier = ">=10.1" },
     { name = "psychopy", marker = "python_full_version < '3.12' or (python_full_version == '3.12.*' and sys_platform != 'win32')", specifier = ">=2026.2.4" },
     { name = "psychopy", marker = "(python_full_version == '3.12.*' and sys_platform != 'win32' and extra == 'psychopy') or (python_full_version < '3.12' and extra == 'psychopy')", specifier = ">=2026.2.4" },
