@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Mapping
 from typing import Any
 
 # Column names in this framework carry their unit as a suffix — ``rt_ms``,
@@ -203,7 +204,9 @@ def _stat_value(text: str) -> str:
     return display_value(text)
 
 
-def present(payload: dict[str, Any]) -> dict[str, Any]:
+def present(
+    payload: dict[str, Any], *, choice_labels: Mapping[str, str] | None = None
+) -> dict[str, Any]:
     """Write every string in a payload the way a journal figure does.
 
     The panel builders name things in the record's terms, because that is
@@ -236,7 +239,11 @@ def present(payload: dict[str, Any]) -> dict[str, Any]:
     # beside each one as a ``display_*`` field, and the page draws that.
     for item in payload.get("items") or []:
         if isinstance(item.get("label"), str):
-            item["display_label"] = display_value(item["label"])
+            item["display_label"] = (
+                choice_labels[item["label"]]
+                if choice_labels and item["label"] in choice_labels
+                else display_value(item["label"])
+            )
     for series in payload.get("series") or []:
         if isinstance(series.get("name"), str) and series["name"]:
             series["display_name"] = display_value(series["name"])

@@ -49,7 +49,7 @@ from __future__ import annotations
 import json
 import math
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -859,6 +859,16 @@ def _grouped_mean(panel: LiveMonitorPanel, rows: list[dict[str, Any]]) -> dict[s
             key = row.get(group_field)
             if key is not None:
                 buckets.setdefault((group_field, str(key)), []).append(float(row[field]))
+    if panel.x_scale == "log":
+        axis_levels = [key[0] if series_field is not None else key[1] for key in buckets]
+        try:
+            valid = all(math.isfinite(float(level)) and float(level) > 0 for level in axis_levels)
+        except (ValueError, TypeError, OverflowError):
+            valid = False
+        if not valid:
+            return _empty(
+                "Log x axis requires positive numeric group levels; check the recorded values"
+            )
     if not buckets:
         split = " / ".join(fields) if series_field is None else f"{fields[0]} and {series_field}"
         return _empty(f"No {field} by {split} yet")
@@ -918,6 +928,7 @@ def _grouped_mean(panel: LiveMonitorPanel, rows: list[dict[str, Any]]) -> dict[s
         "groups": groups,
         "style": panel.style or "dots",
         "x_label": x_label,
+        **({"x_scale": "log"} if panel.x_scale == "log" else {}),
         "y_label": axis_label(field, panel.unit),
         "error_label": "95% CI (Wilson)" if binary else "Mean ± s.e.m.",
         "stats": [
@@ -984,7 +995,19 @@ def _grouped_rate(panel: LiveMonitorPanel, rows: list[dict[str, Any]]) -> dict[s
     # now, and the spec already refuses more than one of them here.
     group_field = panel.group_fields[0]
     grouped = [row for row in rows if row.get(group_field) is not None]
-    source, hits, y_label, _ = _score(grouped)
+    if panel.value is not None:
+        # A task's own binary column (a false alarm, a hit). Only real 0/1
+        # values count: anything else is not a proportion and is left out.
+        source = [
+            row
+            for row in grouped
+            if isinstance(row.get(panel.value), bool)
+            or (isinstance(row.get(panel.value), (int, float)) and row.get(panel.value) in (0, 1))
+        ]
+        hits = [bool(row[panel.value]) for row in source]
+        y_label = "proportion " + split_unit(panel.value)[0]
+    else:
+        source, hits, y_label, _ = _score(grouped)
     if not source:
         return _empty(f"No scored trials by {group_field} yet")
 
@@ -1386,6 +1409,8 @@ def panel_payload(
     panel: LiveMonitorPanel,
     trials: list[dict[str, Any]],
     events: list[dict[str, Any]],
+    *,
+    choice_labels: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Everything the page needs to draw one panel, and nothing else."""
     if panel.kind == "rewards":
@@ -1403,4 +1428,4 @@ def panel_payload(
         window = f"most recent {panel.rolling_window} trials"
         existing = payload.get("note")
         payload["note"] = f"{window} · {existing}" if existing else window
-    return present(payload)
+    return present(payload, choice_labels=choice_labels if panel.kind == "responses" else None)

@@ -424,6 +424,8 @@ describe('the live page', () => {
         if (url.startsWith('/api/state')) {
           return response({ json: { ...SAVED_STATE, revision: 1, status: 'running' } });
         }
+        // Where the trial is now (/api/trial_state): not part of these tests.
+        if (url.startsWith('/api/trial_state')) return pending();
         if (url.startsWith('/api/trial')) return trials.length ? trials.shift() : pending();
         if (url.startsWith('/api/gaze')) return gazes.length ? gazes.shift() : pending();
         if (url.startsWith('/api/camera')) return cameras.length ? cameras.shift() : pending();

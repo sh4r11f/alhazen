@@ -79,7 +79,9 @@
       <div class="trial-head">
         <h2 id="trial-title">Trial</h2>
         <span id="trial-meta"></span>
-        <label class="trial-trail">Trail
+        <span id="trial-counter" class="trial-counter" hidden></span>
+        <span id="trial-set" class="trial-set" hidden></span>
+        <label id="trial-trail-label" class="trial-trail">Trail
           <select id="trial-trail">
             <option value="0.5">0.5 s</option>
             <option value="1">1 s</option>
@@ -92,11 +94,19 @@
         <figure class="trial-stage">
           <p id="trial-banner" class="trial-banner" role="status" hidden></p>
           <div id="trial-stage" class="trial-stage-box"></div>
+          <!-- Under the picture (live_monitor.js, "Trial view: choices, result,
+               frames, stream and readout"): the readout's scale, the trial's
+               frames, its stream, and the response strip, which stays up
+               through the inter-trial interval until the next picture. -->
+          <div id="trial-readout" class="trial-readout" hidden></div>
+          <div id="trial-frames" class="trial-frames" hidden></div>
+          <div id="trial-stream" class="trial-stream" hidden></div>
+          <div id="trial-response" class="trial-response" aria-live="polite" hidden></div>
           <div id="trial-legend" class="legend"></div>
           <figcaption id="trial-status"></figcaption>
           <p id="trial-note" class="note"></p>
         </figure>
-        <figure class="trial-camera">
+        <figure id="trial-camera-panel" class="trial-camera">
           <div id="trial-camera" class="trial-camera-box"></div>
           <figcaption id="trial-camera-note"></figcaption>
         </figure>

@@ -26,6 +26,26 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## 3.9.0 - 2026-11-01
+
+### Added
+- Task-defined live Trial view choices and a persistent recorded-result strip,
+  with readable response labels beside unchanged raw keys. Keyboard, typed and
+  saccade reports share one optional API.
+- Shape colour, phase visibility and true-size `Text` stimuli; reusable dva
+  helpers for fixation marks, arrows, corner marks, grating outlines, annuli,
+  letter grids, seeded dot samples and probe boxes.
+- Planned-frame filmstrips and marked streams, phase-event highlighting, and
+  non-blocking, rate-limited live adjustment values with grouped final history.
+- Optional true logarithmic x axes on numeric grouped-mean panels, and explicit
+  binary `value` columns on grouped-rate panels (Wilson 95% intervals).
+
+### Changed
+- Keyboard rigs hide eye-tracker-only chrome and omit only automatic gaze panels;
+  task-declared panels and tracker-required run validation are preserved.
+- All new trial metadata is optional. Display-frame publication uses a bounded
+  handoff with JSON serialization confined to the monitor child, never the loop.
+
 ## 3.8.15 - 2026-11-01
 
 ### Changed

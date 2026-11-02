@@ -136,6 +136,8 @@ class LiveMonitorPanel(Model):
     series: str | None = None
     # ``grouped_mean`` and ``grouped_rate``: dots-and-whiskers, or bars.
     style: GroupedStyle | None = None
+    # Numeric grouped means may use a true logarithmic x axis.
+    x_scale: Literal["linear", "log"] = "linear"
     # Which sidebar group this panel is filed under. Left unset, it follows
     # from the kind; name your own to file a task's panels together.
     section: str | None = None
@@ -210,6 +212,10 @@ class LiveMonitorPanel(Model):
                     f"series {self.series!r} is also the group column: one factor cannot "
                     "be both the axis and the colour"
                 )
+        if self.x_scale == "log" and (
+            self.kind != "grouped_mean" or len(self.group_fields) != 1 or self.cross
+        ):
+            raise ValueError("x_scale=log requires a grouped_mean panel with one group column")
         if self.rolling_window is not None and self.rolling_window < 1:
             raise ValueError("rolling_window must be >= 1")
         return self
@@ -291,7 +297,9 @@ class LiveMonitorSpec(Model):
     include_defaults: bool = True
     panels: tuple[LiveMonitorPanel, ...] = ()
 
-    def resolved_panels(self, condition_fields: Sequence[str] = ()) -> tuple[LiveMonitorPanel, ...]:
+    def resolved_panels(
+        self, condition_fields: Sequence[str] = (), *, has_eye_tracker: bool = True
+    ) -> tuple[LiveMonitorPanel, ...]:
         """Every panel this session shows, in the order it shows them.
 
         ``condition_fields`` are the columns the paradigm varies — the session
@@ -303,8 +311,17 @@ class LiveMonitorSpec(Model):
             return self.panels
         fields = tuple(condition_fields)[:CONDITION_PANEL_LIMIT]
         first = fields[0] if fields else None
-        defaults = tuple(_coloured_by(panel, first) for panel in DEFAULT_PANELS)
-        automatic = tuple(p for field in fields for p in _condition_panels(field))
+        defaults = tuple(
+            _coloured_by(panel, first)
+            for panel in DEFAULT_PANELS
+            if has_eye_tracker or panel.kind not in {"scatter", "vectors"}
+        )
+        automatic = tuple(
+            p
+            for field in fields
+            for p in _condition_panels(field)
+            if has_eye_tracker or p.value != "endpoint_error_dva"
+        )
         return (*defaults, *automatic, *self.panels)
 
 

@@ -39,6 +39,7 @@ from alhazen.live_monitor.heatmap import check_heatmap
 from alhazen.live_monitor.panels import panel_payload
 from alhazen.live_monitor.presentation import present
 from alhazen.live_monitor.spec import LiveMonitorSpec
+from alhazen.live_monitor.trial_state import TrialState, state_payload
 
 log = logging.getLogger(__name__)
 
@@ -194,6 +195,11 @@ class LiveMonitorController:
         # runs. Neither waits for the child (publish_trial, publish_gaze).
         self._trial: Any = ctx.Queue(maxsize=_TRIAL_VIEWS_QUEUED)
         self._gaze: Any = ctx.Queue(maxsize=1)
+        # The running trial's phase and live values (live_monitor/
+        # trial_state.py): one slot, the newest state supersedes an unread
+        # one at the source (publish_trial_state answers False when full).
+        self._trial_state: Any = ctx.Queue(maxsize=1)
+        self._trial_state_down_reported = False
         self._gaze_down_reported = False
         self._trial_full_reported = False
         # --- end Trial view -------------------------------------------------
@@ -234,6 +240,7 @@ class LiveMonitorController:
                 self._trial,
                 self._gaze,
                 self._streams,
+                self._trial_state,
             ),
             name="alhazen-live-monitor",
             daemon=True,
@@ -264,6 +271,8 @@ class LiveMonitorController:
         # thread start is not work for the middle of a trial's frames. An
         # empty batch adds no sample.
         self._gaze.put_nowait([])
+        # The same for the trial-state channel; the child skips the None.
+        self._trial_state.put_nowait(None)
         if self._auto_open and not webbrowser.open(self.url, new=1):
             log.warning("could not open live monitor browser; open %s", self.url)
         return self.url
@@ -445,6 +454,24 @@ class LiveMonitorController:
             return True
         try:
             self._gaze.put_nowait(samples)
+        except queue.Full:
+            return False
+        return True
+
+    def publish_trial_state(self, state: TrialState) -> bool:
+        """Offer the running trial's phase and live values
+        (live_monitor/trial_state.py ``TrialState``, a small tuple: the child
+        serialises it). True when taken, False when the child has not
+        collected the previous one: the feed keeps its state dirty and offers
+        the newer one next time, so states coalesce rather than queue. Never
+        blocks. A dead child takes nothing, so True, said once."""
+        if self._process is not None and not self._process.is_alive():
+            if not self._trial_state_down_reported:
+                log.error("live monitor process exited; the trial's phase is no longer sent")
+                self._trial_state_down_reported = True
+            return True
+        try:
+            self._trial_state.put_nowait(state)
         except queue.Full:
             return False
         return True
@@ -720,6 +747,32 @@ class _GazeState:
             }
 
 
+class _TrialStateState:
+    """The child's newest trial state (phase and live values), numbered.
+    Kept as the tuple the session sent; turned into JSON when a page asks."""
+
+    def __init__(self) -> None:
+        self.seq = 0
+        self.state: TrialState | None = None
+        self.condition = threading.Condition()
+
+    def set(self, state: TrialState | None) -> None:
+        if state is None:  # the controller's start-up put, not a state
+            return
+        with self.condition:
+            self.seq += 1
+            self.state = state
+            self.condition.notify_all()
+
+    def wait_after(self, seq: int, timeout: float) -> dict[str, Any] | None:
+        with self.condition:
+            if self.seq <= seq:
+                self.condition.wait(timeout)
+            if self.state is None or self.seq <= seq:
+                return None
+            return state_payload(self.seq, self.state)
+
+
 # --- end Trial view (child side) ----------------------------------------
 
 
@@ -825,6 +878,7 @@ def _serve(
     trial_updates: Any = None,
     gaze_updates: Any = None,
     streams: Any = None,
+    trial_state_updates: Any = None,
 ) -> None:
     state = _State()
     camera = _CameraState()
@@ -832,6 +886,7 @@ def _serve(
     # Trial view: the picture of the running trial, and its gaze.
     trial_view = _TrialViewState()
     gaze = _GazeState()
+    trial_state = _TrialStateState()
     # One memory of accepted request ids per queue (see _RecentRequestIds).
     seen_commands = _RecentRequestIds()
     seen_settings = _RecentRequestIds()
@@ -923,8 +978,9 @@ def _serve(
             # Long-polled channels, each answered like the camera: 204 when
             # nothing newer came in time. [workstream B] /api/commands carries
             # the session's acknowledgements; [trial view] /api/trial the
-            # picture of the running trial and /api/gaze its gaze samples.
-            if path in ("/api/commands", "/api/trial", "/api/gaze"):
+            # picture of the running trial and /api/gaze its gaze samples;
+            # /api/trial_state the running trial's phase and live values.
+            if path in ("/api/commands", "/api/trial", "/api/gaze", "/api/trial_state"):
                 if not self._authorized(params):
                     return
                 try:
@@ -956,6 +1012,15 @@ def _serve(
                         payload.encode(),
                         "application/json",
                         {"X-Trial-Seq": str(seq)},
+                    )
+                    return
+                if path == "/api/trial_state":
+                    newest_state = trial_state.wait_after(after, wait_s)
+                    if newest_state is None:
+                        self._send_bytes(HTTPStatus.NO_CONTENT, b"", "application/json")
+                        return
+                    self._send(
+                        HTTPStatus.OK, json.dumps(newest_state, allow_nan=False), "application/json"
                     )
                     return
                 newer = gaze.wait_after(after, wait_s)
@@ -1232,6 +1297,7 @@ def _serve(
         (acks_in, acks.set),
         (trial_updates, trial_view.set),
         (gaze_updates, gaze.add),
+        (trial_state_updates, trial_state.set),
     ):
         if slot is not None:
             threading.Thread(target=pump_slot, args=(slot, take), daemon=True).start()
@@ -1267,6 +1333,8 @@ def live_monitor_state(
     controls: Mapping[str, Any] | None = None,
     commands: Sequence[Mapping[str, Any]] = (),
     procedure: Mapping[str, Any] | None = None,
+    has_eye_tracker: bool = True,
+    choice_labels: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Construct the stable wire shape consumed by the bundled frontend.
 
@@ -1322,7 +1390,21 @@ def live_monitor_state(
     outcome, failure, check), published as ``state["procedure"]``; None —
     the default, and the saved copy's — when there is none, and the page
     then shows no guide panel.
+
+    ``has_eye_tracker`` says whether the session reads gaze (a simulated
+    tracker counts): False leaves out the default gaze panels
+    (``LiveMonitorSpec.resolved_panels``) and is published as
+    ``state["has_eye_tracker"]`` for the page's keyboard-rig layout.
+    ``choice_labels`` maps a raw response (a key, or a saccade's region) to
+    the label a task's ``Choice`` gave it, collected from the trials so far;
+    the responses panel shows them as display twins of the raw names.
+    Each is handed on only when it says something (no tracker, some labels),
+    so a spec or panel function without those arguments still works.
     """
+    resolve_options: dict[str, Any] = {} if has_eye_tracker else {"has_eye_tracker": False}
+    payload_options: dict[str, Any] = (
+        {"choice_labels": dict(choice_labels)} if choice_labels else {}
+    )
     for panel in extra_panels:
         missing = [key for key in ("title", "data") if key not in panel]
         if missing:
@@ -1343,9 +1425,9 @@ def live_monitor_state(
                 {
                     **panel.model_dump(mode="json"),
                     "section": panel.resolved_section,
-                    "data": panel_payload(panel, trials, events),
+                    "data": panel_payload(panel, trials, events, **payload_options),
                 }
-                for panel in spec.resolved_panels(condition_fields)
+                for panel in spec.resolved_panels(condition_fields, **resolve_options)
             ),
             # Extra panels last: the trial-record panels are the ones every
             # session has, and a reader scanning top-to-bottom meets the
@@ -1367,6 +1449,7 @@ def live_monitor_state(
         "commands": [dict(record) for record in commands],
         # The eye-tracker procedure guide (session/procedure_guide.py), or None.
         "procedure": dict(procedure) if procedure is not None else None,
+        "has_eye_tracker": bool(has_eye_tracker),
         "updated_at": time.time(),
     }
 

@@ -7,6 +7,7 @@ seconds and names in their constructors, and never see a config model, a
 device, or the bus.
 """
 
+from alhazen.task.choices import Choice, Frame, Readout, StreamItem
 from alhazen.task.plan import BuildTrial, TrialPlan, TrialSetup
 from alhazen.task.reward_policy import RewardPolicy
 from alhazen.task.subject_kind import SubjectKind, SubjectParams
@@ -20,7 +21,11 @@ from alhazen.task.task import Task, params_source
 # imports them this way, but are not exported.
 __all__ = [
     "BuildTrial",
+    "Choice",
+    "Frame",
+    "Readout",
     "RewardPolicy",
+    "StreamItem",
     "SubjectKind",
     "SubjectParams",
     "Task",

@@ -508,6 +508,9 @@ class _RecordingMonitor:
     def __init__(self) -> None:
         self.url = "http://127.0.0.1:0/"
         self.trial_views: list[dict] = []
+        # A trial's picture published again with its result once the row is
+        # written (task/choices.py): kept apart, so the pictures stay one per trial.
+        self.results: list[dict] = []
         self.states: list[dict] = []
 
     def publish(self, state: dict) -> None:
@@ -517,7 +520,7 @@ class _RecordingMonitor:
         pass
 
     def publish_trial(self, view: dict) -> None:
-        self.trial_views.append(view)
+        (self.results if "result" in view else self.trial_views).append(view)
 
     def publish_gaze(self, samples) -> bool:
         return True

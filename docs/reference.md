@@ -39,15 +39,15 @@ The names an experiment imports directly.
 ::: alhazen
     options:
       members: [ABORTED, DROPPED_FRAMES, PAUSED, TRIAL_RECORD_COLUMNS, AlhazenError,
-        build_session, BuildTrial, CircleRegion, Condition, ConfigError, Curriculum,
+        build_session, BuildTrial, Choice, CircleRegion, Condition, ConfigError, Curriculum,
         DataError, LiveMonitorConfig, DatabaseConfig, LiveMonitorPanel, LiveMonitorSpec,
         DevicesConfig, DisplayConfig, DisplayError, DeviceSample, Duration, Event,
-        EventBus, EventSchema, ExperimentDatabase, EyeTrackerConfig, FrameQAConfig,
+        EventBus, EventSchema, ExperimentDatabase, EyeTrackerConfig, Frame, FrameQAConfig,
         FrameQAError, InputFrame, Model, MonitorConfig, Outcome, outcomes, OutcomeSet,
-        Phase, PhaseAction, PhotodiodeConfig, QuitRequested, Ramp, RewardError,
+        Phase, PhaseAction, PhotodiodeConfig, QuitRequested, Ramp, Readout, RewardError,
         RewardHwConfig, RewardPolicy, RewardPulses, RewardRequestError, RigConfig,
         SchedulerConfig, Screen, section, SessionConfig, SessionError, SessionInfo,
-        SessionRunner, SimpleSequence, Stage, StageCriteria, SubjectKind, SubjectParams,
+        SessionRunner, SimpleSequence, Stage, StageCriteria, StreamItem, SubjectKind, SubjectParams,
         SyncError, SyncHwConfig,
         Task, TrackerError, TrialContext, TrialEngine, TrialPlan, TrialResult,
         TrialSetup, TrialSource, __version__]
@@ -139,6 +139,21 @@ explains each.
 ::: alhazen.task.plan
     options:
       members: [TrialSetup, TrialPlan, BuildTrial]
+
+::: alhazen.task.choices
+    options:
+      members: [Choice, Frame, StreamItem, Readout, trial_result, match_choice,
+        choice_labels, default_line]
+
+::: alhazen.task.schematic
+    options:
+      members: [region_shapes, fixation_mark, arrow, corner_marks, grating_bars,
+        annulus, letter_grid, dot_sample, probe_boxes]
+
+::: alhazen.display.schematic
+    options:
+      members: [Circle, Rect, Line, Polygon, Dots, Label, Text, psychopy_rgb_to_hex]
+
 
 ::: alhazen.task.reward_policy
     options:

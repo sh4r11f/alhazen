@@ -3,7 +3,7 @@
 The live monitor's Trial view draws the screen the subject is looking at — the
 fixation point, the stimuli, the windows a gaze is judged against — so the
 experimenter can see where the eye is relative to what is on it. This module
-is the vocabulary that picture is written in: six shapes, every coordinate in
+is the vocabulary that picture is written in: seven shapes, every coordinate in
 degrees of visual angle, centred on the screen, y up — the frame stimulus
 placement already uses, through ``Screen.deg2px``.
 
@@ -29,6 +29,20 @@ What a shape is for, and so how the page draws it, is its ``role``:
 position a moving stimulus starts from — and the page draws it dashed with
 the word "approximate" beside its name. A picture must never pass off a
 guess as a measurement.
+
+Two more fields every shape takes, both keyword-only and both optional:
+
+- ``color`` — the ink as the subject sees it, ``"#rrggbb"`` (stored lower
+  case). A task whose colours are PsychoPy rgb triples (-1..1) converts them
+  with ``psychopy_rgb_to_hex``. Absent, the page draws in its own ink.
+- ``phase`` — the name of the trial frame the shape is on the screen in, or a
+  tuple of names (a fixation point that stays up through several frames).
+  ``None``, the default, means the whole trial. The names are the trial's
+  frame names (``TrialPlan.frames``); this module checks only their form.
+
+``Text`` is a stimulus drawn at its true size (a letter, a digit, a colour
+word); ``Label`` stays the operator's annotation, drawn at a fixed size the
+page chooses.
 """
 
 from __future__ import annotations
@@ -46,6 +60,11 @@ ROLES = ("stimulus", "region", "annotation")
 MAX_POINTS = 5000
 # The longest label and shape name. A label names a thing on a small picture.
 MAX_TEXT = 80
+# The most frame names one shape can be visible in. A trial has a handful of
+# frames; a longer list is a task passing something other than names.
+MAX_PHASES = 32
+
+_HEX_DIGITS = frozenset("0123456789abcdef")
 
 Point = tuple[float, float]
 
@@ -94,6 +113,61 @@ def _text(value: object, what: str) -> str:
     return value
 
 
+def _color(value: object, what: str) -> str | None:
+    """``value`` as ``"#rrggbb"`` in lower case, or None; a ValueError naming
+    ``what`` otherwise."""
+    if value is None:
+        return None
+    if (
+        not isinstance(value, str)
+        or len(value) != 7
+        or value[0] != "#"
+        or not set(value[1:].lower()) <= _HEX_DIGITS
+    ):
+        raise ValueError(
+            f"{what} must be a '#rrggbb' hex string, got {value!r} "
+            "(PsychoPy rgb triples convert with psychopy_rgb_to_hex)"
+        )
+    return value.lower()
+
+
+def _phase(value: object, what: str) -> str | tuple[str, ...] | None:
+    """``value`` as one frame name, a tuple of distinct names, or None."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return _text(value, what)
+    if isinstance(value, bytes) or not isinstance(value, Sequence):
+        raise ValueError(f"{what} must be a frame name or a sequence of frame names, got {value!r}")
+    names = tuple(_text(name, f"{what}[{i}]") for i, name in enumerate(value))
+    if not names:
+        raise ValueError(f"{what} must name at least one frame (None means the whole trial)")
+    if len(names) > MAX_PHASES:
+        raise ValueError(f"{what} names {len(names)} frames; at most {MAX_PHASES}")
+    if len(set(names)) != len(names):
+        raise ValueError(f"{what} names a frame twice: {list(names)!r}")
+    return names
+
+
+def psychopy_rgb_to_hex(rgb: Sequence[float]) -> str:
+    """A PsychoPy ``rgb`` colour (three numbers, -1 to 1) as ``"#rrggbb"``.
+
+    -1 is 0 and 1 is 255 on each channel, rounded to the nearest step (half to
+    even, so PsychoPy's mid-grey 0 is 128). A value outside -1..1, or anything
+    but three finite numbers, raises ``ValueError``: a colour PsychoPy would
+    clip is a task bug, not something to draw quietly.
+    """
+    if isinstance(rgb, (str, bytes)) or not isinstance(rgb, Sequence) or len(rgb) != 3:
+        raise ValueError(f"a PsychoPy rgb colour is three numbers in -1..1, got {rgb!r}")
+    channels = []
+    for name, value in zip("rgb", rgb, strict=True):
+        number = _finite(value, f"psychopy rgb {name}")
+        if not -1.0 <= number <= 1.0:
+            raise ValueError(f"psychopy rgb {name} must be within -1..1, got {number!r}")
+        channels.append(int(round((number + 1.0) * 127.5)))
+    return "#" + "".join(f"{c:02x}" for c in channels)
+
+
 @dataclass(frozen=True)
 class _Shape:
     """What every shape carries besides its geometry."""
@@ -101,6 +175,8 @@ class _Shape:
     name: str | None = field(default=None, kw_only=True)
     role: str = field(default="stimulus", kw_only=True)
     approximate: bool = field(default=False, kw_only=True)
+    color: str | None = field(default=None, kw_only=True)
+    phase: str | tuple[str, ...] | None = field(default=None, kw_only=True)
 
     kind = ""
 
@@ -113,17 +189,36 @@ class _Shape:
             raise ValueError(
                 f"{self.kind} approximate must be True or False, got {self.approximate!r}"
             )
+        object.__setattr__(self, "color", _color(self.color, f"{self.kind} color"))
+        object.__setattr__(self, "phase", _phase(self.phase, f"{self.kind} phase"))
 
     def n_points(self) -> int:
         return 1
 
+    def phases(self) -> tuple[str, ...] | None:
+        """The frame names this shape is on the screen in, as a tuple, or
+        None for the whole trial."""
+        if self.phase is None:
+            return None
+        if isinstance(self.phase, str):
+            return (self.phase,)
+        return self.phase
+
     def payload(self) -> dict[str, Any]:
-        """The shape as the page reads it: plain JSON, its kind first."""
+        """The shape as the page reads it: plain JSON, its kind first.
+
+        ``color`` and ``phase`` appear only when set; ``phase`` is a string
+        when one name was given and a list when a sequence was.
+        """
         out: dict[str, Any] = {"kind": self.kind, "role": self.role}
         if self.name is not None:
             out["name"] = self.name
         if self.approximate:
             out["approximate"] = True
+        if self.color is not None:
+            out["color"] = self.color
+        if self.phase is not None:
+            out["phase"] = self.phase if isinstance(self.phase, str) else list(self.phase)
         out.update(self._geometry())
         return out
 
@@ -248,8 +343,33 @@ class Label(_Shape):
         return {"at": list(self.at), "text": self.text}
 
 
-Shape = Circle | Rect | Line | Polygon | Dots | Label
-SHAPE_TYPES: tuple[type, ...] = (Circle, Rect, Line, Polygon, Dots, Label)
+@dataclass(frozen=True)
+class Text(_Shape):
+    """A string drawn on the subject's screen at its true size: ``text``
+    centred on ``at`` (dva), its letters ``height_dva`` tall (the height of
+    the letter box the stimulus sets, PsychoPy's ``height``). A stimulus by
+    default; ``Label`` is for the operator's own notes. One line, at most 80
+    characters."""
+
+    at: Point
+    text: str
+    height_dva: float
+    kind = "text"
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "at", _point(self.at, "text at"))
+        _text(self.text, "text text")
+        if any(ch in self.text for ch in "\n\r\t"):
+            raise ValueError(f"text text must be one line, got {self.text!r}")
+        object.__setattr__(self, "height_dva", _positive(self.height_dva, "text height_dva"))
+        self._check_common()
+
+    def _geometry(self) -> dict[str, Any]:
+        return {"at": list(self.at), "text": self.text, "height_dva": self.height_dva}
+
+
+Shape = Circle | Rect | Line | Polygon | Dots | Label | Text
+SHAPE_TYPES: tuple[type, ...] = (Circle, Rect, Line, Polygon, Dots, Label, Text)
 
 
 def check_shapes(shapes: object, what: str = "schematic") -> tuple[Shape, ...]:
@@ -266,7 +386,7 @@ def check_shapes(shapes: object, what: str = "schematic") -> tuple[Shape, ...]:
         if not isinstance(shape, SHAPE_TYPES):
             raise ValueError(
                 f"{what}[{index}] is a {type(shape).__name__}; a schematic holds Circle, Rect, "
-                f"Line, Polygon, Dots and Label (alhazen.display.schematic)"
+                f"Line, Polygon, Dots, Label and Text (alhazen.display.schematic)"
             )
     total = sum(shape.n_points() for shape in checked)
     if total > MAX_POINTS:

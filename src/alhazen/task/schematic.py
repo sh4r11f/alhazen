@@ -23,12 +23,37 @@ first frame — never inside the frame loop.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from alhazen.core.trial import CircleRegion
 from alhazen.display.schematic import Circle, Shape
 from alhazen.display.screen import Screen
+from alhazen.task.choices import Choice, Frame, Readout, StreamItem
+from alhazen.task.schematic_helpers import (
+    annulus as annulus,
+)
+from alhazen.task.schematic_helpers import (
+    arrow as arrow,
+)
+from alhazen.task.schematic_helpers import (
+    corner_marks as corner_marks,
+)
+from alhazen.task.schematic_helpers import (
+    dot_sample as dot_sample,
+)
+from alhazen.task.schematic_helpers import (
+    fixation_mark as fixation_mark,
+)
+from alhazen.task.schematic_helpers import (
+    grating_bars as grating_bars,
+)
+from alhazen.task.schematic_helpers import (
+    letter_grid as letter_grid,
+)
+from alhazen.task.schematic_helpers import (
+    probe_boxes as probe_boxes,
+)
 
 log = logging.getLogger(__name__)
 
@@ -87,6 +112,11 @@ def trial_view(
     attempt: int,
     condition: Mapping[str, Any],
     t: float,
+    choices: Sequence[Choice] | None = None,
+    frames: Sequence[Frame] | None = None,
+    stream: Sequence[StreamItem] | None = None,
+    readout: Readout | None = None,
+    readout_history: Sequence[float] = (),
 ) -> dict[str, Any]:
     """The Trial view's payload for one trial: its picture and what it is.
 
@@ -97,6 +127,12 @@ def trial_view(
     task's, so a bad one is named on the page and in the log rather than
     ending the session over a picture. ``t`` is the session time it was built
     at, which is how the page says how old the last camera frame is.
+
+    ``choices``, ``frames``, ``stream`` and ``readout`` (task/choices.py) go
+    out as lists of their payloads and the readout's payload, each key only
+    when the task gave it, so an older task's picture is unchanged.
+    ``readout_history`` is the earlier final values of the readout's group,
+    oldest first, that the page draws beside the live value.
     """
     own: tuple[Shape, ...] = schematic if schematic is not None else ()
     windows: list[Shape] = []
@@ -111,7 +147,7 @@ def trial_view(
     # Windows over the task's shapes: the page draws in list order, and a
     # window is a dashed outline that must stay visible on a filled stimulus.
     shapes = own + tuple(windows)
-    return {
+    view: dict[str, Any] = {
         "trial_index": trial_index,
         "attempt": attempt,
         "t": t,
@@ -124,3 +160,12 @@ def trial_view(
         "undrawn": undrawn,
         "condition": {str(k): _json_value(v) for k, v in condition.items()},
     }
+    if choices is not None:
+        view["choices"] = [choice.payload() for choice in choices]
+    if frames is not None:
+        view["frames"] = [frame.payload() for frame in frames]
+    if stream is not None:
+        view["stream"] = [item.payload() for item in stream]
+    if readout is not None:
+        view["readout"] = readout.payload(readout_history)
+    return view

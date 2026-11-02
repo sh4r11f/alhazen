@@ -1180,18 +1180,31 @@ function drawDots(legendHost, host, data) {
    * their whiskers do not cross. */
   const slots = [];
   groups.forEach((g) => { if (!bySeries || !slots.includes(g.label)) slots.push(g.label); });
-  const step = (box.x1 - box.x0) / (bySeries ? slots.length : groups.length);
+  /* x_scale 'log' (a set size, a spatial frequency): the levels are placed
+   * by the log of their value rather than evenly, when every level is a
+   * distinct positive number; otherwise evenly, as any other panel. */
+  const logShares = data.x_scale === 'log' ? logSlotShares(slots) : null;
+  const even = (box.x1 - box.x0) / slots.length;
+  let step = even;
+  let slotCentre = (slot) => box.x0 + even * (slot + 0.5);
+  if (logShares) {
+    const pad = Math.min(even / 2, 40);
+    const span = box.x1 - box.x0 - 2 * pad;
+    slotCentre = (slot) => box.x0 + pad + logShares[slot] * span;
+    const centres = slots.map((_, slot) => slotCentre(slot)).sort((a, b) => a - b);
+    for (let i = 1; i < centres.length; i += 1) step = Math.min(step, centres[i] - centres[i - 1]);
+  }
   const dodge = bySeries ? Math.min(18, step / (series.length + 1)) : 0;
   const slotOf = (g, index) => (bySeries ? slots.indexOf(g.label) : index);
   const xAt = (g, index) => {
-    const centre = box.x0 + step * (slotOf(g, index) + 0.5);
+    const centre = slotCentre(slotOf(g, index));
     if (!bySeries) return centre;
     return centre + (series.indexOf(g.series) - (series.length - 1) / 2) * dodge;
   };
   const yScale = (v) => box.y1 - (v - yLo) / (yHi - yLo) * (box.y1 - box.y0);
 
   const svg = svgEl('svg', { width: width, height: chartHeight(width) }, host);
-  drawFrame(svg, box, { xScale: (i) => box.x0 + step * (i + 0.5), yScale, xTicks: [], yTicks, yLabel: data.y_label });
+  drawFrame(svg, box, { xScale: (i) => slotCentre(i), yScale, xTicks: [], yTicks, yLabel: data.y_label });
   if (yLo < 0 && yHi > 0) {
     /* Bars on both sides of zero need the baseline drawn, or a short negative
      * bar reads as a short positive one. */
@@ -1288,7 +1301,7 @@ function drawDots(legendHost, host, data) {
    * with an italic n, as it is set in print. A slot holding several series
    * lists each one's n in legend order, "n = 12 / 11". */
   slots.forEach((label, slot) => {
-    const x = box.x0 + step * (slot + 0.5);
+    const x = slotCentre(slot);
     const members = bySeries
       ? series.map((name) => groups.find((g) => g.label === label && g.series === name))
       : [groups[slot]];
@@ -1305,8 +1318,20 @@ function drawDots(legendHost, host, data) {
   if (data.x_label) {
     svgEl('text', {
       x: (box.x0 + box.x1) / 2, y: box.y1 + 42, class: 'axis-text', 'text-anchor': 'middle',
-    }, svg).textContent = data.x_label;
+    }, svg).textContent = data.x_label + (logShares ? ' (log scale)' : '');
   }
+}
+
+/** Where each level sits along a log axis, from 0 to 1, or null unless
+ *  every level is a distinct positive number. One level sits in the middle. */
+function logSlotShares(labels) {
+  const values = labels.map((label) => (typeof label === 'number' ? label : Number(String(label).trim())));
+  if (!values.length || values.some((v) => !Number.isFinite(v) || v <= 0)) return null;
+  if (new Set(values).size !== values.length) return null;
+  const logs = values.map(Math.log10);
+  const lo = Math.min(...logs);
+  const hi = Math.max(...logs);
+  return logs.map((v) => (hi > lo ? (v - lo) / (hi - lo) : 0.5));
 }
 
 /* ------------------------------------------------------------------ */
@@ -2978,6 +3003,7 @@ function render() {
   const wasHidden = byId('trial-view').hasAttribute('hidden');
   setShown(byId('trial-view'), trialViewShown());
   if (STATIC_STATE === null) {
+    applyKeyboardSet();
     if (wasHidden && trialViewShown()) drawTrialStage();
     paintTrialBanner();
     paintTrialCamera();
@@ -3121,6 +3147,8 @@ const trialView = {
   problem: '',     /* why a stream is failing, said in the status line */
   fit: null,       /* the px mapping the picture was drawn with */
   paintQueued: false,
+  live: null,      /* where the trial is now (/api/trial_state) */
+  stateSeq: 0,     /* that message's number on the server */
 };
 /* The most samples kept for one trial: 2 minutes at 60 Hz. A trail is a few
  * seconds; "whole trial" of a very long trial keeps its most recent part. */
@@ -3260,6 +3288,17 @@ function drawTrialShape(parent, fit, shape) {
       const [cx, cy] = trialMap(fit, x, y);
       svgEl('circle', { cx: cx, cy: cy, r: r }, element);
     });
+  } else if (shape.kind === 'text') {
+    /* A stimulus made of words (schematic Text), at its true size: the
+     * letters are height_dva tall on the subject's screen, so they are
+     * height_dva × px-per-degree here, however small that comes out. */
+    const [x, y] = trialMap(fit, shape.at[0], shape.at[1]);
+    const px = Math.max(1, (Number(shape.height_dva) || 0) * s);
+    element = svgEl('text', {
+      class: cls + ' trial-text', x: x, y: y, 'text-anchor': 'middle', 'dominant-baseline': 'central',
+      style: 'font-size: ' + px + 'px',
+    }, parent);
+    element.textContent = String(shape.text);
   } else if (shape.kind === 'label') {
     const [x, y] = trialMap(fit, shape.at[0], shape.at[1]);
     label = fitTrialLabel(shape.text, x, y, fit);
@@ -3281,6 +3320,50 @@ function drawTrialShape(parent, fit, shape) {
   let hover = shape.name ? shape.name + (shape.approximate ? ' (approximate)' : '') : '';
   if (label && label.shortened) hover = (shape.name ? shape.name + ': ' : '') + shape.text;
   if (element && hover) svgEl('title', {}, element).textContent = hover;
+  if (!element) return element;
+  /* The task's own colour, when it gave one (schematic `color`), over the
+   * role's theme colour; and the frames the shape is on screen in. */
+  const colour = trialColour(shape.color);
+  if (colour) {
+    const own = element.getAttribute('style');
+    element.setAttribute('style', (own ? own + '; ' : '') + colourStyle(shape, colour));
+    element.classList.add('coloured');
+  }
+  const phases = shapePhases(shape);
+  if (phases) element.setAttribute('data-phase', phases.join('|'));
+  return element;
+}
+
+/** A shape's colour if it is a plain '#rrggbb' (the schematic's form), else
+ *  null: nothing else is written into a style attribute. */
+function trialColour(value) {
+  return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value) ? value.toLowerCase() : null;
+}
+
+/** Where a shape's colour goes: the letters of words, the line of a line or
+ *  an outline (a gaze window, an annotation, an approximate outline), the
+ *  fill and edge of a drawn stimulus. */
+function colourStyle(shape, colour) {
+  if (shape.kind === 'text' || shape.kind === 'label') return 'fill: ' + colour;
+  if (shape.kind === 'line' || shape.approximate || shape.role === 'region' || shape.role === 'annotation') {
+    return 'stroke: ' + colour;
+  }
+  return 'fill: ' + colour + '; stroke: ' + colour;
+}
+
+/** The frames a shape is on screen in, as a list, or null for the whole
+ *  trial (schematic `phase`: a name, a list of names, or none). */
+function shapePhases(shape) {
+  const phase = shape && shape.phase;
+  if (phase === undefined || phase === null || phase === '') return null;
+  const list = (Array.isArray(phase) ? phase : [phase]).map(String).filter(Boolean);
+  return list.length ? list : null;
+}
+
+/** Is `shape` on screen in the frame called `name`? */
+function shapeInFrame(shape, name) {
+  const phases = shapePhases(shape);
+  return phases === null || phases.includes(name);
 }
 
 /* Words on the trial picture (a schematic Label). Their size follows the
@@ -3396,6 +3479,12 @@ function trialShapeBoxes(fit, shape) {
   if (shape.kind === 'polygon') return [around(shape.points.map(([x, y]) => trialMap(fit, x, y)), 0)];
   if (shape.kind === 'line') return [around([trialMap(fit, ...shape.start), trialMap(fit, ...shape.end)], 0)];
   if (shape.kind === 'dots') return shape.points.map(([x, y]) => around([trialMap(fit, x, y)], shape.radius * s));
+  if (shape.kind === 'text') {
+    const h = (Number(shape.height_dva) || 0) * s;
+    const [x, y] = trialMap(fit, shape.at[0], shape.at[1]);
+    const w = String(shape.text).length * 0.6 * h;
+    return [[x - w / 2, y - h / 2, x + w / 2, y + h / 2]];
+  }
   return [];
 }
 
@@ -3502,10 +3591,12 @@ function drawTrialStage() {
   host.replaceChildren();
   const view = trialView.view;
   drawTrialHead(view);
+  applyKeyboardSet();
   if (!view) {
     trialView.fit = null;
     htmlEl('div', 'empty', 'The picture of each trial appears here when it starts.', host);
     drawTrialLegend(null);
+    drawTrialExtras();
     return;
   }
   const width = host.clientWidth || 640;
@@ -3522,13 +3613,15 @@ function drawTrialStage() {
     width: fit.width,
     height: fit.height,
     role: 'img',
-    'aria-label': 'Trial ' + view.trial_index + ': the screen in degrees, with the gaze',
+    'aria-label': 'Trial ' + view.trial_index + ': the screen in degrees' + (keyboardSet() ? '' : ', with the gaze'),
   }, host);
   /* The page may show the drawing smaller than drawn (a narrow page holds it
    * under half the window's height): words on it are sized for what is seen. */
   const shown = svg.getBoundingClientRect ? svg.getBoundingClientRect().width : 0;
   fit.unit = shown > 0 ? fit.width / shown : 1;
-  svgEl('rect', { class: 'trial-screen', x: 0.5, y: 0.5, width: fit.width - 1, height: fit.height - 1 }, svg);
+  const screen = svgEl('rect', { class: 'trial-screen', x: 0.5, y: 0.5, width: fit.width - 1, height: fit.height - 1 }, svg);
+  const background = trialColour(view.screen.color);
+  if (background) screen.setAttribute('style', 'fill: ' + background);
   const all = view.shapes || [];
   const labelBoxes = all.filter((shape) => shape.kind === 'label').map((shape) => {
     const [x, y] = trialMap(fit, shape.at[0], shape.at[1]);
@@ -3545,6 +3638,7 @@ function drawTrialStage() {
     .forEach((shape) => drawTrialShape(shapes, fit, shape));
   svgEl('g', { class: 'trial-gaze-layer' }, svg);
   drawTrialLegend(view);
+  drawTrialExtras();
   paintGaze();
 }
 
@@ -3596,7 +3690,7 @@ function drawTrialLegend(view) {
   const marks = (view.shapes || []).filter((s) => s.kind !== 'label');
   const roles = new Set(marks.map((s) => (s.approximate ? 'approx' : s.role)));
   const items = [];
-  if (view.gaze) items.push(['gaze', 'Gaze'], ['trail', 'Trail']);
+  if (view.gaze && !keyboardSet()) items.push(['gaze', 'Gaze'], ['trail', 'Trail']);
   if (view.source === 'procedure') {
     if (roles.has('stimulus')) items.push(['stimulus', 'Target on screen']);
     if (roles.has('annotation')) items.push(['annotation', 'Other targets']);
@@ -3641,7 +3735,16 @@ function paintGaze() {
       svgEl('circle', { class: 'trial-gaze', cx: cx, cy: cy, r: 6 }, layer);
     }
   }
-  if (status) status.textContent = gazeStatus(view, own, current);
+  if (status) {
+    /* A keyboard set has no gaze to report: the line only says a failure. */
+    if (keyboardSet()) {
+      status.textContent = trialView.problem;
+      setShown(status, Boolean(trialView.problem));
+    } else {
+      status.textContent = gazeStatus(view, own, current);
+      setShown(status, true);
+    }
+  }
 }
 
 /** The status line under the picture: where the eye is, or why there is no
@@ -3781,13 +3884,8 @@ async function trialLoop() {
         '&after=' + trialView.seq + '&wait_ms=2000');
       if (response.status === 200) {
         trialView.seq = Number(response.headers.get('X-Trial-Seq')) || trialView.seq + 1;
-        const previous = trialView.view;
-        trialView.view = await response.json();
-        takeProcedureView(previous, trialView.view);
         if (trialView.problem.startsWith('Trial stream')) trialView.problem = '';
-        drawTrialStage();
-        paintTrialCamera();
-        renderStreamSwitches();
+        takeTrialMessage(await response.json());
       } else if (response.status !== 204) {
         throw new Error('the server answered ' + response.status + ': ' + await response.text());
       }
@@ -3866,6 +3964,432 @@ function trialViewShown() {
   return STATIC_STATE === null && (section === 'all' || section === 'trial');
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Trial view: choices, result, frames, stream and readout              */
+/* ------------------------------------------------------------------ */
+/*
+ * What the trial asks of the subject and what came of it, under the
+ * picture. All of it comes with the picture (/api/trial: choices, frames,
+ * stream, readout, and `result` once the trial's row is recorded) except
+ * where the trial is now, which a third long poll brings a few times a
+ * trial, never per frame:
+ *
+ *   /api/trial       ──▶ picture, then the same picture with `result`
+ *                        (or a small {trial_index, attempt, result} message)
+ *   /api/trial_state ──▶ {trial_index, attempt, phase, values, seq}
+ *                        lights the frame on screen; moves the readout
+ *
+ * The response strip stays up through the inter-trial interval: it is
+ * cleared only by the next trial's picture.
+ */
+
+/** The trial channel's message: a new picture, the same picture with its
+ *  result added, or a result alone to merge into the picture shown. */
+function takeTrialMessage(next) {
+  if (!next || typeof next !== 'object') return;
+  const previous = trialView.view;
+  if (!next.screen && next.result) {
+    const same = previous && !previous.procedure && previous.trial_index === next.trial_index &&
+      (next.attempt === undefined || next.attempt === null || previous.attempt === next.attempt);
+    if (!same) return;
+    trialView.view = Object.assign({}, previous, { result: next.result });
+    drawTrialResponse();
+    drawTrialReadout();
+    return;
+  }
+  trialView.view = next;
+  if (sameTrialPicture(previous, next)) {
+    drawTrialResponse();
+    drawTrialReadout();
+    return;
+  }
+  takeProcedureView(previous, next);
+  drawTrialStage();
+  paintTrialCamera();
+  renderStreamSwitches();
+}
+
+/** The same trial's picture again, differing at most in its result. */
+function sameTrialPicture(previous, next) {
+  if (!previous || !next || previous.procedure || next.procedure) return false;
+  if (previous.trial_index !== next.trial_index || previous.attempt !== next.attempt) return false;
+  const bare = (view) => JSON.stringify(Object.assign({}, view, { result: undefined }));
+  return bare(previous) === bare(next);
+}
+
+/* ---- keyboard sets ---- */
+
+/** A session with no eye tracker (state.has_eye_tracker false; an older
+ *  server that does not say is taken to have one). */
+function keyboardSet() {
+  return !!state && state.has_eye_tracker === false;
+}
+
+/** On a keyboard set nothing about gaze is shown: the gaze line, the Trail
+ *  menu and the camera box go, and the head says why. */
+function applyKeyboardSet() {
+  const keyboard = keyboardSet();
+  const section = byId('trial-view');
+  if (section) {
+    if (keyboard) section.dataset.keyboard = 'true';
+    else delete section.dataset.keyboard;
+  }
+  setShown(byId('trial-trail-label'), !keyboard);
+  setShown(byId('trial-camera-panel'), !keyboard);
+  const set = byId('trial-set');
+  if (set) {
+    set.textContent = keyboard ? 'Keyboard set: no eye tracker' : '';
+    setShown(set, keyboard);
+  }
+}
+
+/* ---- where the trial is now ---- */
+
+/** The newest trial state if it belongs to `view` (a state can arrive
+ *  before its picture; it is kept until the picture comes). */
+function liveFor(view) {
+  const live = trialView.live;
+  if (!live || !view || view.procedure) return null;
+  if (live.trial_index !== view.trial_index) return null;
+  if (live.attempt !== undefined && live.attempt !== null && view.attempt !== undefined &&
+      view.attempt !== null && live.attempt !== view.attempt) return null;
+  return live;
+}
+
+/** The frame on screen now, by name, if the trial has said and it is one of
+ *  the trial's frames; null otherwise (the picture then shows every shape). */
+function currentFrame(view) {
+  const live = liveFor(view);
+  const frames = (view && view.frames) || [];
+  if (!live || !live.phase) return null;
+  return frames.some((frame) => frame.name === live.phase) ? live.phase : null;
+}
+
+/** Show on the picture only what is on screen in the current frame (shapes
+ *  with no frames named are on all trial), and light that frame. */
+function applyTrialPhase() {
+  const view = trialView.view;
+  const frame = currentFrame(view);
+  const stage = byId('trial-stage');
+  const group = stage ? stage.querySelector('g.trial-shapes') : null;
+  if (group) {
+    Array.from(group.children).forEach((element) => {
+      const phases = element.getAttribute('data-phase');
+      const on = frame === null || phases === null || phases.split('|').includes(frame);
+      element.classList.toggle('off-phase', !on);
+    });
+  }
+  const strip = byId('trial-frames');
+  if (strip) {
+    strip.querySelectorAll('figure.trial-frame').forEach((item) => {
+      const active = frame !== null && item.dataset.frame === frame;
+      if (active) item.setAttribute('aria-current', 'step');
+      else item.removeAttribute('aria-current');
+    });
+  }
+}
+
+/** A message from /api/trial_state. */
+function takeTrialState(next) {
+  if (!next || typeof next !== 'object') return;
+  trialView.live = next;
+  applyTrialPhase();
+  drawTrialReadout();
+}
+
+/** The trial-state channel. An older server has none (404): the loop then
+ *  ends quietly, and the picture shows every shape as it always did. */
+async function trialStateLoop() {
+  for (;;) {
+    let retryMs = 0;
+    try {
+      const response = await fetch('/api/trial_state?token=' + encodeURIComponent(token) +
+        '&after=' + trialView.stateSeq + '&wait_ms=2000');
+      if (response.status === 200) {
+        const next = await response.json();
+        const seq = Number(next && next.seq) ||
+          Number(response.headers && response.headers.get && response.headers.get('X-Trial-State-Seq'));
+        trialView.stateSeq = seq || trialView.stateSeq + 1;
+        takeTrialState(next);
+      } else if (response.status === 404) {
+        return;
+      } else if (response.status !== 204) {
+        throw new Error('the server answered ' + response.status + ': ' + await response.text());
+      }
+    } catch (error) {
+      console.error('trial state stream failed', error);
+      retryMs = 1000;
+    }
+    if (retryMs) await new Promise((resolve) => setTimeout(resolve, retryMs));
+  }
+}
+
+/* ---- the strips under the picture ---- */
+
+function drawTrialExtras() {
+  drawTrialReadout();
+  drawTrialFrames();
+  drawTrialStream();
+  drawTrialResponse();
+  applyTrialPhase();
+}
+
+/* Frames are drawn as small pictures of the screen, this wide at most. */
+const TRIAL_FRAME_PX = { width: 96, height: 72 };
+
+/** The filmstrip: one small picture per frame of the trial with what is on
+ *  screen in it (gaze windows and words for the operator left out), its
+ *  name and how long it lasts. */
+function drawTrialFrames() {
+  const host = byId('trial-frames');
+  if (!host) return;
+  host.replaceChildren();
+  const view = trialView.view;
+  const frames = view && !view.procedure && Array.isArray(view.frames) ? view.frames : [];
+  setShown(host, frames.length > 0);
+  if (!frames.length) return;
+  const fit = trialFit(view.screen.width_dva, view.screen.height_dva, TRIAL_FRAME_PX.width, TRIAL_FRAME_PX.height);
+  const shapes = (view.shapes || []).filter((shape) => shape.role !== 'region' && shape.kind !== 'label');
+  const order = { stimulus: 0, annotation: 1 };
+  frames.forEach((frame, index) => {
+    const item = htmlEl('figure', 'trial-frame', null, host);
+    item.dataset.frame = String(frame.name);
+    const svg = svgEl('svg', {
+      viewBox: '0 0 ' + fit.width + ' ' + fit.height, width: fit.width, height: fit.height,
+      role: 'img', 'aria-label': 'Frame ' + (index + 1) + ': ' + frame.name,
+    }, item);
+    const screen = svgEl('rect', { class: 'trial-screen', x: 0.5, y: 0.5, width: fit.width - 1, height: fit.height - 1 }, svg);
+    const background = trialColour(view.screen.color);
+    if (background) screen.setAttribute('style', 'fill: ' + background);
+    const group = svgEl('g', { class: 'trial-shapes' }, svg);
+    shapes.filter((shape) => shapeInFrame(shape, frame.name))
+      .sort((a, b) => (order[a.role] || 0) - (order[b.role] || 0))
+      .forEach((shape) => drawTrialShape(group, fit, shape));
+    const caption = htmlEl('figcaption', null, null, item);
+    htmlEl('span', 'trial-frame-name', String(frame.name), caption);
+    if (frame.duration) htmlEl('span', 'trial-frame-duration', String(frame.duration), caption);
+  });
+}
+
+/** A stream of items (an RSVP list, a memory set): one strip, the target
+ *  and the probe marked. */
+function drawTrialStream() {
+  const host = byId('trial-stream');
+  if (!host) return;
+  host.replaceChildren();
+  const view = trialView.view;
+  const items = view && !view.procedure && Array.isArray(view.stream) ? view.stream : [];
+  setShown(host, items.length > 0);
+  if (!items.length) return;
+  htmlEl('span', 'trial-stream-title', 'Stream', host);
+  const list = htmlEl('ol', 'trial-stream-items', null, host);
+  items.forEach((entry) => {
+    const item = htmlEl('li', 'trial-stream-item', String(entry.text), list);
+    if (entry.mark === 'target' || entry.mark === 'probe') {
+      item.dataset.mark = entry.mark;
+      item.title = entry.mark === 'target' ? 'Target' : 'Probe';
+    }
+  });
+}
+
+/** A key as the strip prints it: arrows as arrows, a gaze choice as a
+ *  saccade, a typed report as typed, any other key as the controls print it. */
+const CHOICE_KEY_TEXT = { left: '←', right: '→', up: '↑', down: '↓', saccade: 'Saccade', typed: 'Typed' };
+function choiceKeyText(key) {
+  const text = String(key === undefined || key === null ? '' : key);
+  return CHOICE_KEY_TEXT[text.toLowerCase()] || keyLabel(text);
+}
+
+/** Which of `choices` the result names: by key (and by label when several
+ *  share a key, as gaze choices do), or by label alone; -1 if none. */
+function chosenChoice(choices, result) {
+  if (!result) return -1;
+  const has = (value) => value !== undefined && value !== null && value !== '';
+  const key = has(result.chosen_key) ? String(result.chosen_key) : null;
+  const label = has(result.chosen_label) ? String(result.chosen_label) : null;
+  const byLabel = (indices) => (label === null ? -1 : indices.find((i) => String(choices[i].label) === label) ?? -1);
+  const all = choices.map((c, i) => i);
+  if (key === null) return byLabel(all);
+  const byKey = all.filter((i) => String(choices[i].key) === key);
+  /* A typed answer is its own text: it is one of the alternatives only when
+   * it is that alternative's label. */
+  if (key === 'typed') return byLabel(byKey);
+  if (byKey.length === 1) return byKey[0];
+  return byLabel(byKey);
+}
+
+/** Right, wrong or neither, for the chosen alternative: the session's own
+ *  verdict when it gave one, the alternative's when it did not. */
+function choiceVerdict(choice, result) {
+  if (result && result.correct === true) return 'right';
+  if (result && result.correct === false) return 'wrong';
+  if (choice && choice.correct === true) return 'right';
+  if (choice && choice.correct === false) return 'wrong';
+  return 'neutral';
+}
+
+/** The result's line: the session's own, or one built from the choice, the
+ *  verdict and the reaction time. */
+function resultLine(result) {
+  if (!result) return '';
+  if (result.line) return String(result.line);
+  const parts = [];
+  const answer = result.chosen_label || (result.chosen_key ? choiceKeyText(result.chosen_key) : '');
+  if (answer) parts.push(String(answer));
+  if (result.correct === true) parts.push('correct');
+  else if (result.correct === false) parts.push('wrong');
+  if (Number.isFinite(Number(result.rt_ms)) && result.rt_ms !== null) {
+    parts.push('RT ' + Math.round(Number(result.rt_ms)) + ' ms');
+  }
+  if (!answer && result.outcome) parts.push(String(result.outcome).replace(/_/g, ' ').toLowerCase());
+  return sentenceStart(parts.join(' · '));
+}
+
+/** The response strip: the trial's alternatives as key caps with their
+ *  labels, the correct one marked for the operator, then, once the trial is
+ *  over, the chosen one filled (red when wrong) and the result's line. */
+function drawTrialResponse() {
+  const host = byId('trial-response');
+  if (!host) return;
+  host.replaceChildren();
+  const view = trialView.view;
+  const choices = view && !view.procedure && Array.isArray(view.choices) ? view.choices : [];
+  const result = view && !view.procedure ? view.result || null : null;
+  setShown(host, choices.length > 0 || !!result);
+  if (!choices.length && !result) return;
+  host.dataset.state = result ? 'answered' : 'waiting';
+  const list = htmlEl('div', 'trial-choices', null, host);
+  const chosen = chosenChoice(choices, result);
+  const cap = (keyText, label, choice, isChosen) => {
+    const item = htmlEl('span', 'trial-choice', null, list);
+    if (choice && choice.correct === true) item.dataset.correct = 'true';
+    if (isChosen) {
+      item.dataset.chosen = 'true';
+      item.dataset.verdict = choiceVerdict(choice, result);
+    }
+    htmlEl('kbd', null, keyText, item);
+    if (label !== undefined && label !== null && label !== '') htmlEl('span', 'trial-choice-label', String(label), item);
+    if (choice && choice.correct === true) {
+      const mark = htmlEl('span', 'trial-choice-mark', '✓', item);
+      mark.title = 'The correct answer';
+    }
+    const words = [keyText, label, choice && choice.correct === true ? 'correct answer' : '',
+      isChosen ? 'chosen' : ''].filter(Boolean);
+    item.setAttribute('aria-label', words.join(', '));
+    return item;
+  };
+  choices.forEach((choice, index) => {
+    cap(choiceKeyText(choice.key), choice.label, choice, index === chosen);
+  });
+  /* A choice the trial did not list (a typed answer, a key outside the
+   * alternatives): shown as chosen all the same, never dropped. */
+  if (result && chosen < 0 && (result.chosen_key || result.chosen_label)) {
+    const typed = result.chosen_key === 'typed' || !result.chosen_key;
+    cap(typed ? 'Typed' : choiceKeyText(result.chosen_key), result.chosen_label, null, true);
+  }
+  const line = htmlEl('p', 'trial-result-line', result ? resultLine(result) : 'Waiting for the response…', host);
+  if (result && result.outcome) line.dataset.outcome = String(result.outcome);
+}
+
+/** The readout's value now: the trial's final value once its result is in
+ *  (rows[record_key]), else the newest live one; null before either. */
+function readoutValue(view) {
+  const readout = view && view.readout;
+  if (!readout) return null;
+  const values = (view.result && view.result.values) || {};
+  for (const key of [readout.name, readout.record_key]) {
+    if (key && Number.isFinite(Number(values[key])) && values[key] !== null && values[key] !== '') {
+      return { value: Number(values[key]), final: true };
+    }
+  }
+  const live = liveFor(view);
+  const value = live && live.values ? live.values[readout.name] : undefined;
+  if (value !== undefined && value !== null && Number.isFinite(Number(value))) return { value: Number(value), final: false };
+  return null;
+}
+
+/** A readout's number as the panels print numbers, with its unit. */
+function readoutText(value, unit) {
+  const text = Number.isInteger(value) ? minus(String(value)) : minus(fmt(value));
+  return unit ? text + ' ' + unit : text;
+}
+
+/* The readout's scale, in px. */
+const READOUT = { height: 46, inset: 14, line: 24 };
+
+/** The readout: its value in the head (a counter needs nothing more) and,
+ *  when it has a range, a scale with where it started, where it is, and the
+ *  final values of earlier trials of the same group. */
+function drawTrialReadout() {
+  const host = byId('trial-readout');
+  const counter = byId('trial-counter');
+  const view = trialView.view;
+  const readout = view && !view.procedure ? view.readout || null : null;
+  const now = readoutValue(view);
+  if (counter) {
+    counter.textContent = readout && now ? (readout.label || readout.name) + ' ' + readoutText(now.value, readout.unit) : '';
+    setShown(counter, Boolean(readout && now));
+  }
+  if (!host) return;
+  host.replaceChildren();
+  const lo = readout ? Number(readout.lo) : NaN;
+  const hi = readout ? Number(readout.hi) : NaN;
+  const log = !!(readout && readout.log);
+  const ranged = readout && readout.lo !== null && readout.hi !== null && Number.isFinite(lo) &&
+    Number.isFinite(hi) && hi > lo && (!log || lo > 0);
+  setShown(host, Boolean(ranged));
+  if (!ranged) return;
+  const width = host.clientWidth || 420;
+  const x0 = READOUT.inset;
+  const x1 = Math.max(x0 + 40, width - READOUT.inset);
+  const share = (v) => {
+    const c = Math.min(hi, Math.max(lo, v));
+    return log ? (Math.log10(c) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo)) : (c - lo) / (hi - lo);
+  };
+  const at = (v) => x0 + share(v) * (x1 - x0);
+  const y = READOUT.line;
+  const svg = svgEl('svg', {
+    width: width, height: READOUT.height, role: 'img',
+    'aria-label': (readout.label || readout.name) + ' scale, ' + readoutText(lo, readout.unit) + ' to ' + readoutText(hi, readout.unit),
+  }, host);
+  svgEl('line', { class: 'spine', x1: x0, y1: y, x2: x1, y2: y }, svg);
+  const ticks = log ? logTicks(lo, hi, 5) : niceTicks(lo, hi, 5);
+  ticks.forEach((value) => {
+    svgEl('line', { class: 'tick-mark', x1: at(value), y1: y, x2: at(value), y2: y + 4 }, svg);
+    svgEl('text', { class: 'tick-text', x: at(value), y: y + 16, 'text-anchor': 'middle' }, svg).textContent =
+      log ? heatTickText(value) : tickText(value, ticks);
+  });
+  const history = (Array.isArray(readout.history) ? readout.history : []).map(Number).filter(Number.isFinite);
+  history.forEach((value) => {
+    svgEl('line', { class: 'readout-history', x1: at(value), y1: y - 7, x2: at(value), y2: y + 1 }, svg);
+  });
+  const start = readout.start === null || readout.start === undefined ? NaN : Number(readout.start);
+  if (Number.isFinite(start)) {
+    const sx = at(start);
+    svgEl('path', { class: 'readout-start', d: 'M' + sx + ',' + (y - 2) + 'l-4.5,-8h9z' }, svg);
+  }
+  if (now) {
+    const nx = at(now.value);
+    const mark = svgEl('circle', { class: 'readout-live', cx: nx, cy: y, r: 5 }, svg);
+    if (now.final) mark.dataset.final = 'true';
+    const anchor = nx < x0 + 30 ? 'start' : nx > x1 - 30 ? 'end' : 'middle';
+    svgEl('text', { class: 'value-text readout-value', x: nx, y: y - 10, 'text-anchor': anchor }, svg).textContent =
+      readoutText(now.value, readout.unit);
+  }
+  const keys = [];
+  if (Number.isFinite(start)) keys.push(['start', 'Start']);
+  if (now) keys.push(['live', now.final ? 'Final' : 'Now']);
+  if (history.length) keys.push(['history', 'Earlier trials' + (readout.group ? ' (' + readout.group + ')' : '') + ', ' + history.length]);
+  const legend = htmlEl('div', 'legend readout-legend', null, host);
+  htmlEl('span', 'legend-title', readout.label || readout.name, legend);
+  keys.forEach(([cls, text]) => {
+    const item = htmlEl('span', null, null, legend);
+    htmlEl('i', 'readout-' + cls, null, item);
+    htmlEl('span', null, text, item);
+  });
+}
+
 byId('trial-trail').value = String(trailSeconds);
 byId('trial-trail').onchange = (event) => {
   trailSeconds = Number(event.target.value) || 0;
@@ -3877,7 +4401,8 @@ new ResizeObserver(() => {
 }).observe(byId('trial-stage'));
 {
   const refit = new ResizeObserver(() => refitTrialStage());
-  ['procedure', 'trial-controls', 'trial-legend'].forEach((id) => {
+  ['procedure', 'trial-controls', 'trial-legend', 'trial-response', 'trial-frames', 'trial-stream',
+    'trial-readout'].forEach((id) => {
     const el = byId(id);
     if (el) refit.observe(el);
   });
@@ -3988,9 +4513,10 @@ function streamAvailable(name) {
 function renderStreamSwitches() {
   const host = byId('streams');
   if (!host) return;
-  setShown(host, STATIC_STATE === null);
+  const visible = STATIC_STATE === null && !keyboardSet();
+  setShown(host, visible);
   const title = byId('streams-title');
-  if (title) setShown(title, STATIC_STATE === null);
+  if (title) setShown(title, visible);
   STREAM_NAMES.forEach((name) => {
     const button = byId('stream-' + name);
     if (!button) return;
@@ -4340,6 +4866,7 @@ if (STATIC_STATE !== null) {
 } else {
   poll();
   trialLoop();
+  trialStateLoop();
   /* The gaze and camera loops start once the server has said which of the
    * two streams are on (syncStreams); a page that cannot ask starts both. */
   syncStreams();

@@ -64,6 +64,7 @@ from alhazen.paradigms.config import SchedulerConfig
 from alhazen.session.builder import build_session
 from alhazen.session.database import DeviceSample, ExperimentDatabase
 from alhazen.session.runner import SessionRunner
+from alhazen.task.choices import Choice, Frame, Readout, StreamItem
 from alhazen.task.plan import BuildTrial, TrialPlan, TrialSetup
 from alhazen.task.reward_policy import RewardPolicy
 from alhazen.task.subject_kind import SubjectKind, SubjectParams
@@ -81,6 +82,7 @@ __all__ = [
     "AlhazenError",
     "build_session",
     "BuildTrial",
+    "Choice",
     "CircleRegion",
     "Condition",
     "ConfigError",
@@ -97,6 +99,7 @@ __all__ = [
     "EventSchema",
     "ExperimentDatabase",
     "EyeTrackerConfig",
+    "Frame",
     "FrameQAConfig",
     "FrameQAError",
     "InputFrame",
@@ -112,6 +115,7 @@ __all__ = [
     "PhaseAction",
     "PhotodiodeConfig",
     "QuitRequested",
+    "Readout",
     "Ramp",
     "RewardError",
     "RewardHwConfig",
@@ -129,6 +133,7 @@ __all__ = [
     "SimpleSequence",
     "Stage",
     "StageCriteria",
+    "StreamItem",
     "SubjectKind",
     "SubjectParams",
     "SyncError",

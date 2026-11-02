@@ -44,7 +44,7 @@ from __future__ import annotations
 import logging
 import sys
 import time
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -89,6 +89,7 @@ from alhazen.live_monitor.runtime import (
     live_monitor_state,
 )
 from alhazen.live_monitor.spec import LiveMonitorSpec
+from alhazen.live_monitor.trial_state import TrialStateFeed
 from alhazen.paradigms.base import Condition, TrialSource
 from alhazen.session.database import ExperimentDatabase, FrameInputBuffer
 from alhazen.session.eyetracker import PROCEDURE_STATUS, EyeTrackerMonitor, eye_markers
@@ -106,6 +107,7 @@ from alhazen.session.recorder import DataRecorder
 from alhazen.session.reward_payer import RewardPayer
 from alhazen.session.startup_calibration import StartupCalibration
 from alhazen.session.streaks import DropoutStreak, FailureStreak, StreakMonitor
+from alhazen.task.choices import choice_labels, trial_result
 from alhazen.task.live import LiveAnalysis
 
 # Re-exported through this module as well as its own: experiment code and
@@ -118,6 +120,10 @@ from alhazen.training.history import stage_tally
 from alhazen.training.supervisor import TrainingSupervisor
 
 log = logging.getLogger(__name__)
+
+# How many earlier final values of one readout group travel with a trial's
+# picture: more than a staircase's reversals, few enough to stay small.
+_READOUT_HISTORY = 50
 
 
 def host_overlay_shapes(screen: Screen, regions: dict[str, CircleRegion]) -> list[HostShape]:
@@ -378,6 +384,27 @@ class SessionRunner:
         self._frame_inputs = frame_inputs or FrameInputBuffer()
         self._live_monitor = live_monitor
         self._live_monitor_spec = live_monitor_spec or LiveMonitorSpec()
+        # --- Trial view: result, readout, phase (task/choices.py) ---------
+        # The picture published for the running trial, kept to publish it
+        # again with the trial's result once its row is written.
+        self._trial_view: dict[str, Any] | None = None
+        self._trial_plan: TrialPlan | None = None
+        # Raw response name -> a Choice's label, from every published trial:
+        # the responses panel shows them as display twins of the raw names.
+        self._trial_choice_labels: dict[str, str] = {}
+        # Earlier final values of each readout, by (name, group), oldest
+        # first: the page draws them beside the live value.
+        self._readout_history: dict[tuple[str, str | None], deque[float]] = {}
+        # The running trial's phase and live values, on a channel of its own
+        # (live_monitor/trial_state.py). Only with a monitor that takes them;
+        # a frame's event lights its frame, so the feed hears the bus.
+        publish_state = getattr(live_monitor, "publish_trial_state", None)
+        self._trial_state: TrialStateFeed | None = (
+            TrialStateFeed(publish_state, clock.now) if publish_state is not None else None
+        )
+        if self._trial_state is not None:
+            bus.subscribe(self._trial_state.on_event)
+        # --- end Trial view ---------------------------------------------
         # [workstream B] The live monitor's buttons as the session reads them
         # (session/operator_commands.py): the builder makes one and hands the
         # same object to the engine's command source, so a click taken during
@@ -690,6 +717,10 @@ class SessionRunner:
                     if self._tracker is not None:
                         self._tracker.stop_trial()
 
+                if self._trial_state is not None:
+                    # The trial's final phase and values, before the
+                    # between-trials work (the feed stops taking values).
+                    self._trial_state.end()
                 outcome = result.outcome
                 self._log_trial(attempt, result.record, outcome)
                 # The system fault this trial was lost to — the display
@@ -749,6 +780,10 @@ class SessionRunner:
                     # this trial. It sees the SCORED record, like training.
                     if self._live is not None:
                         self._live.on_trial(record)
+                    # The result under the trial's picture, from the row as
+                    # written; before the state publish, so the page has
+                    # both by the time it redraws.
+                    self._publish_trial_result(record)
                     self._publish_live_monitor("running")
 
                 # Training hears about the trial after the row is written,
@@ -929,6 +964,9 @@ class SessionRunner:
             regions=plan.regions,
             record=record,
         )
+        if self._trial_state is not None:
+            ctx.value_sink = self._trial_state.set_value
+            self._trial_state.begin(self._trial_index, attempt, plan.frames)
         return ctx, plan.phases
 
     def _wait_at_instructions(self) -> bool:
@@ -1021,10 +1059,14 @@ class SessionRunner:
         # An optional capability of the live monitor, looked up here and
         # nowhere else: a monitor written before the Trial view (a harness's
         # stand-in, an experiment's own) simply gets no trial pictures.
+        self._trial_view = None
+        self._trial_plan = plan
         publish_trial = getattr(self._live_monitor, "publish_trial", None)
         if publish_trial is None:
             return
         self._note_stream_switches()
+        if plan.choices:
+            self._trial_choice_labels.update(choice_labels(plan.choices))
         view = trial_view(
             schematic=tuple(plan.schematic) if plan.schematic is not None else None,
             regions=plan.regions,
@@ -1033,6 +1075,11 @@ class SessionRunner:
             attempt=attempt,
             condition=condition.params,
             t=self._clock.now(),
+            choices=plan.choices,
+            frames=plan.frames,
+            stream=plan.stream,
+            readout=plan.readout,
+            readout_history=tuple(self._readout_finals(plan)),
         )
         view["gaze"] = self._tracker is not None
         if self._eyetracker is not None:
@@ -1045,7 +1092,57 @@ class SessionRunner:
                 if self._tracker is None
                 else "This eye tracker gives the session no camera image.",
             }
+        self._trial_view = view
         publish_trial(view)
+
+    def _readout_finals(self, plan: TrialPlan) -> deque[float]:
+        """The earlier final values of the plan's readout's group (created
+        empty on first use); an empty deque for a plan with no readout."""
+        readout = plan.readout
+        if readout is None:
+            return deque()
+        return self._readout_history.setdefault(
+            (readout.name, readout.group), deque(maxlen=_READOUT_HISTORY)
+        )
+
+    def _publish_trial_result(self, record: dict[str, Any]) -> None:
+        """Publish the running trial's picture again, with its result
+        (task/choices.py ``trial_result``): what was chosen, whether it was
+        right, the RT and the line to print. Between trials, from the row as
+        written; a no-op without a published picture. A readout's final value
+        (``record_key``) joins its group's history first, so this message's
+        history is retained for the next picture. Never raises: the live monitor is a view of
+        the data, and a malformed row or a task's failing ``result_line``
+        gives a plainer line, not a stopped session."""
+        plan, view = self._trial_plan, self._trial_view
+        if plan is None:
+            return
+        readout = plan.readout
+        values: dict[str, Any] = self._trial_state.values if self._trial_state is not None else {}
+        if readout is not None and readout.record_key is not None:
+            final = record.get(readout.record_key)
+            if (
+                isinstance(final, (int, float))
+                and not isinstance(final, bool)
+                and np.isfinite(final)
+            ):
+                self._readout_finals(plan).append(float(final))
+                values[readout.name] = float(final)
+        publish_trial = getattr(self._live_monitor, "publish_trial", None)
+        if view is None or publish_trial is None:
+            return
+        try:
+            result = trial_result(record, plan.choices, result_line=plan.result_line, values=values)
+        except Exception:  # a view of the data must not end the recording of it
+            log.exception(
+                "trial %s: its result could not be built for the live monitor", self._trial_index
+            )
+            return
+        message = {**view, "result": result}
+        # The picture's history contains earlier trials only. The new final
+        # is retained for the NEXT picture, and is drawn separately as the
+        # result's final marker now, never counted as an "earlier trial".
+        publish_trial(message)
 
     def _apply_stage_transition(self) -> bool:
         """Move the subject if the curriculum says so. Returns False when the
@@ -1389,6 +1486,10 @@ class SessionRunner:
             procedure=(
                 self._eyetracker.procedure if self._eyetracker is not None and not full else None
             ),
+            # A keyboard rig's page drops the gaze panels and says so; a
+            # simulated tracker is a tracker (it is wired like a real one).
+            has_eye_tracker=self._tracker is not None,
+            choice_labels=self._trial_choice_labels,
         )
         self._live_monitor_status = status
         self._live_monitor_message = message

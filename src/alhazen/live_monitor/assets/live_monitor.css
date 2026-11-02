@@ -775,6 +775,64 @@ line.trial-shape { fill: none; }
   grid-template-columns: repeat(auto-fill, minmax(max(150px, calc((100% - 18px) / 4)), 1fr));
 }
 
+/* What the trial asks and what came of it, under the picture
+ * (live_monitor.js, "Trial view: choices, result, frames, stream and
+ * readout"). Hidden parts stay hidden whatever display a rule gives them. */
+.trial-view [hidden] { display: none !important; }
+.trial-view[data-keyboard="true"] .trial-body { grid-template-columns: minmax(0, 1fr); }
+.trial-counter { color: var(--ink); font-size: 13.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.trial-set { color: var(--ink-2); font-size: 13px; }
+
+/* Words that are the stimulus, drawn at their true size and in their own
+ * colour; a hairline keeps a colour the theme's page shares readable. */
+.trial-stage-box text.trial-shape.trial-text { fill: var(--ink); font-weight: 500; }
+.trial-stage-box text.trial-shape.trial-text.coloured { stroke: var(--tick); stroke-width: 0.6px; paint-order: stroke; }
+.trial-shape.off-phase { display: none; }
+/* In a frame's small picture words are a few px tall: filled, never outlined. */
+.trial-frame text.trial-shape { stroke: none; }
+.trial-frame text.trial-shape:not(.coloured) { fill: var(--ink); }
+
+.trial-readout { margin-top: 12px; }
+.trial-readout svg { display: block; width: 100%; overflow: visible; }
+.readout-history { stroke: var(--muted); stroke-width: 1.5; stroke-opacity: 0.55; }
+.readout-start { fill: none; stroke: var(--ink-2); stroke-width: 1.25; }
+.readout-live { fill: var(--series-1); stroke: var(--surface); stroke-width: 1.5; }
+.readout-live[data-final="true"] { fill: var(--ink); }
+.readout-legend { margin-top: 2px; }
+.legend i.readout-start { width: 0; height: 0; border-left: 4.5px solid transparent; border-right: 4.5px solid transparent; border-top: 8px solid var(--ink-2); }
+.legend i.readout-live { width: 9px; height: 9px; border-radius: 50%; background: var(--series-1); }
+.legend i.readout-history { width: 2px; height: 10px; background: var(--muted); opacity: 0.55; }
+
+.trial-frames { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.trial-frame { margin: 0; padding: 4px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); }
+.trial-frame svg { display: block; border-radius: 3px; }
+.trial-frame[aria-current] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.trial-frame figcaption { display: flex; justify-content: space-between; gap: 6px; margin-top: 4px; min-height: 0; font-size: 11.5px; line-height: 1.3; }
+.trial-frame .trial-frame-name { color: var(--ink); font-weight: 600; }
+.trial-frame[aria-current] .trial-frame-name { color: var(--accent); }
+.trial-frame .trial-frame-duration { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.trial-stream { display: flex; align-items: baseline; gap: 10px; margin-top: 12px; }
+.trial-stream-title { color: var(--ink-2); font-size: 12.5px; font-weight: 600; }
+.trial-stream-items { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.trial-stream-item { min-width: 22px; padding: 2px 5px; border: 1px solid var(--rule); border-radius: 4px; color: var(--ink-2); font: 600 12.5px/1.3 var(--font); text-align: center; }
+.trial-stream-item[data-mark="target"] { color: var(--ink); border-color: var(--ink); }
+.trial-stream-item[data-mark="probe"] { color: var(--accent); border-color: var(--accent); }
+
+.trial-response { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.trial-choices { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.trial-choice { display: inline-flex; align-items: center; gap: 7px; color: var(--ink-2); font-size: 13.5px; }
+.trial-choice kbd {
+  min-width: 26px; padding: 2px 7px; border: 1px solid var(--rule); border-radius: 6px;
+  background: var(--page); color: var(--ink-2); font: 650 12px/1.3 var(--font); text-align: center;
+}
+.trial-choice-mark { color: var(--good); font-weight: 700; }
+.trial-choice[data-chosen="true"] { color: var(--ink); font-weight: 600; }
+.trial-choice[data-chosen="true"] kbd { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.trial-choice[data-verdict="wrong"] kbd { background: var(--critical); border-color: var(--critical); color: var(--on-critical); }
+.trial-result-line { margin: 8px 0 0; color: var(--ink); font-size: 13.5px; font-weight: 600; }
+.trial-response[data-state="waiting"] .trial-result-line { color: var(--muted); font-weight: 400; }
+
 .legend i.trail { width: 16px; height: 2.5px; border-radius: 2px; background: var(--series-2); opacity: 0.7; }
 .legend i.gaze  { width: 9px; height: 9px; border-radius: 50%; background: var(--series-2); }
 .legend i.window { width: 14px; height: 10px; border: 1.25px dashed var(--ink-2); border-radius: 50%; }

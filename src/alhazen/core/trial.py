@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
@@ -480,6 +480,24 @@ class TrialContext:
     # changing what on_frame returns. Not part of the constructor, and not
     # for phases to touch except through end_undrawn.
     _undrawn_then: Any = field(default=None, init=False, repr=False, compare=False)
+    # Where ctx.publish_value sends a live value: set by the session runner
+    # when a live monitor takes them (live_monitor/trial_state.py), None
+    # otherwise, and then publish_value does nothing. A plain callable, so the
+    # core layer knows nothing of the monitor.
+    value_sink: Callable[[str, float], None] | None = field(default=None, repr=False, compare=False)
+
+    def publish_value(self, name: str, value: float) -> None:
+        """Show a live value on the live monitor's Trial view: the readout a
+        subject is adjusting (``TrialPlan.readout``, by its ``name``) or a
+        count a phase keeps (flicker alternations). Call it whenever the value
+        changes, even on every frame: it costs a dictionary write, the page is
+        sent at most ten values a second and the last one at the trial's end.
+        Never blocks, never raises for the monitor, and does nothing in a
+        session without a live monitor. Not recorded: put the value on
+        ``ctx.record`` too if it is a measurement."""
+        sink = self.value_sink
+        if sink is not None:
+            sink(name, value)
 
     def time_up(self, since: float, duration_s: float) -> bool:
         """Has a duration that started at ``since`` run out — counted in

@@ -899,7 +899,7 @@ the sidebar's, rendered into `<div data-controls-host>`). The saved copy in
 ### The picture
 
 Every coordinate is in dva, centred on the screen, y up: the frame stimulus
-placement already uses through `Screen.deg2px`. Six shapes, in
+placement already uses through `Screen.deg2px`. Seven shapes, in
 `alhazen.display.schematic`:
 
 | Shape | Geometry |
@@ -909,9 +909,11 @@ placement already uses through `Screen.deg2px`. Six shapes, in
 | `Line(start, end)` | a segment |
 | `Polygon(points)` | a closed outline through three or more points |
 | `Dots(points, radius)` | a dot field |
-| `Label(at, text)` | a short label (an annotation by default) |
+| `Label(at, text)` | a short operator label at the page’s own size |
+| `Text(at, text, height_dva)` | a stimulus string at its true size in dva |
 
-Each also takes `name=` (shown on hover), `role=` and `approximate=`. The
+Each also takes keyword-only `name=` (shown on hover), `role=`, `approximate=`,
+`color=` (six-digit hex ink) and `phase=` (a frame name or tuple of names). The
 role says how it is drawn: `stimulus` (on the subject's screen, filled),
 `region` (a window a gaze is judged against, a dashed outline, never filled:
 nothing is on the screen there) or `annotation` (the operator's mark, on no
@@ -1239,3 +1241,103 @@ stats strip. Both axis titles carry the unit. The same numbers go into
 session.json as `reward.delivered`, written at teardown from the same events
 (`alhazen.live_monitor.juice`), and the workspace's History session details
 draw the same plot.
+
+
+## Trial view: choices, sequences and adjustment (3.9)
+
+These are optional operator-only annotations. A task that supplies none keeps
+its existing regions-only view; none changes the stimulus, response rules or
+recorded measurements. A disabled live monitor makes value publication a no-op.
+
+`TrialPlan.choices` takes `Choice(key, label, correct=None, region=None)` objects.
+Use the **recorded key name** (`"left"`, `"f"`, `"space"`), `"typed"` for a typed
+report, or `"saccade"` plus a named plan region. `correct=None` is a judgment, not
+a wrong answer. The response strip marks the correct alternative for the operator,
+fills the chosen one, and keeps the result through the inter-trial interval.
+The Responses panel gains display labels while its raw keys remain unchanged.
+A task may supply `result_line(row)` for its own brief result sentence; otherwise
+the monitor combines the reported alternative, outcome and reaction time.
+
+`TrialPlan.frames` takes `Frame(name, duration=None, event=None)` objects. Names
+are matched by a shape's optional `phase="Cue"` or `phase=("Cue", "Target")`;
+`phase=None` means visible throughout the schematic. The filmstrip draws the
+picture for each named frame. Emitting its `event` lights that frame. This is a
+small state update on phase entry, not a publish per display frame.
+`TrialPlan.stream` takes `StreamItem(text, mark=None)` objects; `mark` is `"target"`
+or `"probe"`, for example in an RSVP series. The strip is the planned sequence,
+not a claim to be the current display pixel image.
+
+`TrialPlan.readout` takes
+`Readout(name, label, unit, lo, hi, log=False, start=None, group=None, record_key=None)`.
+An adjustment phase calls `ctx.publish_value(name, value)` as it changes its
+setting. Values must be finite; updates are capped at 10 Hz and never block the
+frame loop. The scale marks the start, current setting and the bounded history
+of final settings in the same group. Set `record_key` to the measured column in
+the trial row to retain the final setting. A counter can use the same method.
+For logarithmic scales, bounds and values must be positive.
+
+Pictures and results use `/api/trial`; the independent `/api/trial_state` channel
+carries phase names and latest values. Both use `after` and `wait_ms` long-poll
+parameters. Matching trial index **and attempt** prevents a delayed message from
+updating a later trial. IPC only hands off bounded Python objects in the frame
+loop; JSON encoding and HTTP live in the monitor child process.
+
+### Keyboard rigs
+
+A rig without an eye tracker says **Keyboard set: no eye tracker**. Its gaze
+status, Trail control and camera are hidden; automatic landing/vector/error
+panels are omitted. Explicit task-declared spatial panels are retained. A
+simulated tracker is still a tracker. A task's tracker-required validation is
+unchanged and can still refuse a keyboard-only set before trial one.
+
+### Logarithmic grouped means
+
+`LiveMonitorPanel(kind="grouped_mean", title="Sensitivity", value="sensitivity",
+group="frequency_cpd", x_scale="log")` spaces numeric group levels on a true
+logarithmic x axis. It takes one grouping column (optional `series` remains
+available). Nonpositive or nonnumeric levels produce an explanatory empty
+panel rather than silently dropping observations. Linear categorical grouping
+is unchanged.
+
+### Colour and true-size schematic text
+
+Every shape accepts keyword-only `color="#rrggbb"` and `phase=None` (all frames),
+a frame name, or a tuple of frame names. `Text((x, y), text, height_dva, ...)`
+places a stimulus with height in degrees of visual angle; `Label` remains a
+fixed-size operator annotation. Both are bounded to 80 characters. Colour is
+the stimulus ink, not a new statistical colour mapping. Use
+`psychopy_rgb_to_hex((r, g, b))` to convert a PsychoPy signed RGB triplet in
+[-1, 1]; it does not accept a luminance or assume display calibration.
+
+The helpers in `alhazen.task.schematic` all take geometry in dva and return
+shapes: `fixation_mark`, `arrow`, `corner_marks`, `grating_bars`, `annulus`,
+`letter_grid`, `dot_sample`, `probe_boxes`. Grating outlines preserve the given
+period and orientation, but are explicitly approximate, bounded samples rather
+than a reconstructed luminance image. Seed dot samples for repeatable pictures;
+they are not the trial's stochastic movie. The existing 5000-point schematic
+limit still applies to the sum of helper output and other shapes.
+
+### Helper call signatures
+
+Common keyword arguments are `name`, `role`, `phase`, and `color`.
+For `letter_grid`, `color` accepts one colour or a per-cell grid.
+
+- `fixation_mark(at=(0, 0), *, size_dva, style="dot", ...)`: `dot`, `cross`, `square`, `cross_dot`.
+- `arrow(start, end, *, head_length_dva=None, head_width_dva=None, ...)`.
+- `corner_marks(center, size, length_dva, *, offset_dva=0, angle_deg=0, ...)`.
+- `grating_bars(center=(0, 0), *, cycles_per_degree, ori_deg=0, size=None, radius=None, aperture_angle_deg=0, spatial_phase_deg=0, draw="centres", max_bars=40, ...)`.
+  Give exactly one of `size` or `radius`; `ori_deg` is PsychoPy’s clockwise grating orientation.
+- `annulus(center, inner_radius, outer_radius, *, cycles=None, spatial_phase_deg=0, segments=96, ...)`.
+- `letter_grid(rows, *, height_dva, spacing_dva, center=(0, 0), color=None, ...)`.
+- `dot_sample(n_dots, *, dot_radius_dva, seed, center=(0, 0), radius=None, size=None, hole_radius=0, max_dots=300, ...)`.
+- `probe_boxes(centers, size, *, labels="numbers", label_height_dva=None, approximate=False, ...)`.
+
+Each helper stays within 1000 points, leaving room for composition; the full
+schematic still validates the combined 5000-point budget. Gratings are capped
+without changing their period, and their hover names state the sample size.
+
+A `grouped_rate` panel may set `value="false_alarm"` (or another binary record
+column). Only bools and numeric 0/1 values enter its denominator, and its
+confidence intervals are Wilson 95% intervals. With no `value`, the existing
+success/completion scoring is unchanged. Use `where` to choose the appropriate
+trials before grouping, for example catch trials only.

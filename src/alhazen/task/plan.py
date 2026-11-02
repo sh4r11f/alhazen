@@ -20,6 +20,17 @@ from alhazen.display.backend import DisplayBackend
 from alhazen.display.schematic import Shape, check_shapes
 from alhazen.display.screen import Screen
 from alhazen.paradigms.base import Condition
+from alhazen.task.choices import (
+    Choice,
+    Frame,
+    Readout,
+    StreamItem,
+    check_choices,
+    check_frames,
+    check_readout,
+    check_shape_phases,
+    check_stream,
+)
 
 
 @dataclass(frozen=True)
@@ -54,17 +65,46 @@ class TrialPlan:
     carries a shape with role "region" itself. Left None, the session draws
     only the regions, nothing derived from the stimuli (task/schematic.py).
     Checked here, so a malformed one fails at ``build_trial`` rather than as
-    a blank picture."""
+    a blank picture.
+
+    The rest describe the trial to the operator and change nothing it does
+    or records (task/choices.py): ``choices``, the alternatives, matched
+    against the row after the trial to say what was chosen and whether it
+    was right; ``frames``, the trial's sequence for the filmstrip (a shape's
+    ``phase`` must name one of them); ``stream``, the items of a rapid
+    stream; ``readout``, a value phases publish live with
+    ``ctx.publish_value``; ``result_line``, the line printed under the
+    picture, from the trial's row (None, or a callback that fails, gives the
+    default line). All optional, all checked here."""
 
     phases: list[Any]
     stimuli: dict[str, Any] = field(default_factory=dict)
     regions: dict[str, CircleRegion] = field(default_factory=dict)
     record: dict[str, Any] = field(default_factory=dict)
     schematic: Sequence[Shape] | None = None
+    choices: Sequence[Choice] | None = None
+    frames: Sequence[Frame] | None = None
+    stream: Sequence[StreamItem] | None = None
+    readout: Readout | None = None
+    result_line: Callable[[dict[str, Any]], str | None] | None = None
 
     def __post_init__(self) -> None:
         if self.schematic is not None:
             self.schematic = check_shapes(self.schematic, "TrialPlan.schematic")
+        if self.choices is not None:
+            self.choices = check_choices(self.choices, self.regions)
+        if self.frames is not None:
+            self.frames = check_frames(self.frames)
+            if self.schematic is not None:
+                check_shape_phases(self.schematic, self.frames)
+        if self.stream is not None:
+            self.stream = check_stream(self.stream)
+        if self.readout is not None:
+            self.readout = check_readout(self.readout)
+        if self.result_line is not None and not callable(self.result_line):
+            raise ValueError(
+                f"TrialPlan.result_line must be callable (row -> str), got {self.result_line!r}"
+            )
 
 
 BuildTrial = Callable[[TrialSetup], TrialPlan]
