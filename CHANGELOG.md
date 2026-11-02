@@ -26,6 +26,23 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## 3.9.4 - 2026-11-02
+
+### Fixed
+
+- Standalone AI drafts no longer serialize an entire experiment into one model reply.
+  New starts with the deterministic `alhazen new` scaffold; a bounded manifest plans
+  experiment-specific files, which are written in separate requests. Fork applies the
+  same staged change pipeline. Cut-off batches split and retry down to one file; a file
+  that still cannot fit is refused, with no partial experiment saved.
+- Keep generated documentation and tests proportionate; preserve attached originals and
+  all final bundle safeguards. Bound the complete draft's request, token and time use.
+  The synchronous New and Fork dialogs explain the waiting state and atomic save.
+- Generated Python is parsed as each file arrives and literal parameter `section(...)`
+  names are checked against alhazen's closed list, which the prompt now states; a bad
+  file stops the draft early instead of saving a project that cannot be imported.
+- Provider reads are bounded by the remaining whole-request time, not only an idle timer.
+
 ## 3.9.3 - 2026-11-02
 
 ### Fixed
