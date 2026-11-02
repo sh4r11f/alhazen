@@ -9,12 +9,15 @@ needed — everything here works on a laptop.
 pip install alhazen-vision
 ```
 
-That is the hardware-free core: enough to build an experiment, run complete
-simulated sessions, and analyse what they produce. Two extras exist for when
-you need them:
+That is everything needed to build an experiment, run complete simulated
+sessions, analyse what they produce, and open a real window: PsychoPy, the
+renderer, is a core dependency since 3.8.15, so every demo, run and rig
+measurement finds it. It installs on Python 3.10 to 3.12 (3.10 to 3.11 on
+Windows, where PsychoPy needs pyWinhook); on a newer Python alhazen installs
+without it and can only simulate. (`alhazen-vision[psychopy]` still works and
+adds nothing.) One extra exists for rig hardware:
 
 ```bash
-pip install "alhazen-vision[psychopy]"   # a real window, on the rig or for development
 pip install "alhazen-vision[nidaq]"      # reward and TTL sync hardware (Windows rigs)
 ```
 

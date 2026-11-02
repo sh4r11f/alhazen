@@ -1,6 +1,6 @@
 # A machine with a real window: the subject answers with the left and right
 # arrow keys, read from the same window the stimulus is drawn in. Needs
-# alhazen's [psychopy] extra.
+# PsychoPy (a core dependency of alhazen since 3.8.15).
 monitor:
   width_px: 1280
   height_px: 720

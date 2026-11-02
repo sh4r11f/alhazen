@@ -2528,7 +2528,7 @@ and the import-layering contract.
 Four examples double as acceptance tests, each a `Task` subclass:
 `minimal_fixation` (a duration-based trial, no devices), `gaze_fixation` (a
 gaze-contingent trial driven by `ScriptedTracker` in the default suite, by
-`mouse_sim` under `[psychopy]`, and by nothing at all on the headless rig —
+`mouse_sim` with a real PsychoPy window, and by nothing at all on the headless rig —
 where every trial simply times out), `saccade_to_target` (the four-phase
 saccade trial, built from library phases only), and `staircase_detection`
 (key responses on interleaved staircases — this one needs a subject, so its

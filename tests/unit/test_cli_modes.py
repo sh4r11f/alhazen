@@ -635,6 +635,8 @@ class TestAWindowThatCannotOpenIsReportedNotTracedBack:
         from alhazen.display import psychopy_backend
 
         monkeypatch.setitem(sys.modules, "psychopy", None)
+        # A Python PsychoPy installs on, whichever runs the suite.
+        monkeypatch.setattr(psychopy_backend, "psychopy_supports_this_python", lambda: True)
         # The DPI declaration touches the real Windows process; it is tested
         # with a stand-in in test_display.py.
         monkeypatch.setattr(psychopy_backend, "declare_dpi_awareness", lambda: "stub")
@@ -666,7 +668,7 @@ class TestAWindowThatCannotOpenIsReportedNotTracedBack:
         err = capsys.readouterr().err
         assert err.startswith(f"{prefix}: PsychoPy is not installed"), err
         assert sys.executable in err
-        assert 'pip install "alhazen-vision[psychopy]"' in err
+        assert 'pip install --upgrade "alhazen-vision"' in err
         assert "Traceback" not in err
 
     def test_demo(self, tmp_path, capsys, no_psychopy):

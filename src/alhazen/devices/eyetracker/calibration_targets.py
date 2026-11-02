@@ -191,7 +191,8 @@ def decode_picture(name: str) -> Any:
     except ImportError as e:
         raise TrackerError(
             "calibration pictures need Pillow, which PsychoPy installs; this Python has "
-            "neither. Install alhazen-vision[psychopy], or use `appearance: standard`."
+            "neither. Update alhazen-vision (PsychoPy comes with it from 3.8.15), or use "
+            "`appearance: standard`."
         ) from e
     try:
         data = verified_bytes(name)

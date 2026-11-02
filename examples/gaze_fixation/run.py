@@ -1,6 +1,6 @@
 """Run the gaze-contingent fixation example.
 
-    python examples/gaze_fixation/run.py                      # mouse as gaze (needs [psychopy])
+    python examples/gaze_fixation/run.py                      # mouse as gaze (needs PsychoPy)
     python examples/gaze_fixation/run.py --rig rig-sim.yaml   # headless, no gaze at all
 
 With ``rig-mouse.yaml`` the mouse cursor is the subject's eye: move it into

@@ -1,6 +1,6 @@
 """Run the saccade example.
 
-    python examples/saccade_to_target/run.py     # mouse as gaze (needs [psychopy])
+    python examples/saccade_to_target/run.py     # mouse as gaze (needs PsychoPy)
 
 Move the mouse into the fixation window, hold it while the foreperiod runs,
 then move it onto the target when it appears.

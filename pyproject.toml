@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "alhazen-vision"
-version = "3.8.14"
+version = "3.8.15"
 description = "A framework for building and running vision science experiments"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -41,13 +41,30 @@ dependencies = [
   # the rig that collects the data is the one that must upload it. 3.4 is
   # the first with the Terrapin (CVE-2023-48795) mitigation.
   "paramiko>=3.4",
+  # PsychoPy, the renderer: every demo, run, test and rig measurement opens
+  # its window. A core dependency since 3.8.15, so an alhazen environment
+  # always has it (it was the `psychopy` extra, and an environment built
+  # without it failed at the first window). The modules that use it still
+  # import it lazily, so importing alhazen, the platform server, analysis
+  # and the headless test suite never start it. The markers are PsychoPy's
+  # own limits, not choices: it supports Python 3.10 to 3.12 (pip honours
+  # its Requires-Python <3.13, so without the marker installs on 3.13 would
+  # fail), and on Windows it needs pyWinhook, whose wheels stop at 3.11
+  # (3.12 would build it from source with SWIG and a C compiler). 2026.2.4 is
+  # the floor because it is the first PsychoPy without wxPython, which has
+  # no Linux wheels on PyPI; it is also what uv.lock had resolved for the
+  # extra. Outside these markers alhazen installs without it, and opening a
+  # window says so (display.psychopy_backend.psychopy_missing).
+  "psychopy>=2026.2.4; python_version < '3.13' and (sys_platform != 'win32' or python_version < '3.12')",
 ]
 
 [project.optional-dependencies]
-# The PsychoPy display backend + stimuli. An extra (not a core dependency) so
-# CI and analysis machines never pay for it; alhazen.display.psychopy_backend
-# imports it lazily and raises a DisplayError naming this extra if missing.
-psychopy = ["psychopy>=2024.1.0"]
+# Kept so `alhazen-vision[psychopy]` (experiment pyprojects, their locks, old
+# instructions) still resolves: PsychoPy is a core dependency since 3.8.15
+# and this extra names the same requirement, adding nothing.
+psychopy = [
+  "psychopy>=2026.2.4; python_version < '3.13' and (sys_platform != 'win32' or python_version < '3.12')",
+]
 # NI-DAQ reward and TTL sync, on the rig only (Windows). Neither eye tracker
 # SDK has an extra, on purpose, because neither is on PyPI: pylink ships with
 # SR Research's EyeLink Developer's Kit (and the PyPI project of that name is
@@ -127,8 +144,8 @@ dev = [
 # extra stays the source because it is what pip reads; a group is not package
 # metadata, so moving the list here would leave pip users with no dev tools.
 #
-# .python-version says 3.11, not newer, because of the psychopy extra: on
-# Windows PsychoPy requires pyWinhook, whose PyPI wheels stop at Python 3.11,
+# .python-version says 3.11, not newer, because of PsychoPy (a core
+# dependency): on Windows PsychoPy requires pyWinhook, whose PyPI wheels stop at Python 3.11,
 # and building it needs SWIG and a C compiler no rig should need.
 #
 # Plus pip, which the conda environments had and a uv-made one does not. The

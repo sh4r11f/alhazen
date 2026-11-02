@@ -1525,6 +1525,57 @@ class TestInterpreters:
         project = workspace.add(str(root), sys.executable)
         assert project["psychopy_version"] == "2099.1.0"
 
+    def test_a_project_recorded_without_psychopy_is_checked_again(self, workspace, monkeypatch):
+        """PsychoPy comes with alhazen from 3.8.15, so an environment updated
+        after registration has it; the record follows the environment when
+        the dashboard starts (recheck_psychopy) instead of keeping the page's
+        "has no PsychoPy" warning until someone saves Project settings."""
+        key = workspace.projects[0]["id"]
+        workspace.projects[0]["psychopy_version"] = None
+        updated = {
+            "alhazen_version": "3.8.15",
+            "python_version": "stub",
+            "shared_rigs": [],
+            "psychopy_version": "2026.2.5",
+        }
+        monkeypatch.setattr(workspace_module, "probe_interpreter", lambda python, path: updated)
+        assert workspace.recheck_psychopy() == [key]
+        assert workspace.projects[0]["psychopy_version"] == "2026.2.5"
+        assert workspace.projects[0]["alhazen_version"] == "3.8.15"
+        # Saved, so a restart reads the new answer.
+        assert Workspace(workspace.directory).projects[0]["psychopy_version"] == "2026.2.5"
+
+    def test_rechecking_leaves_a_record_the_probe_cannot_improve(self, workspace, monkeypatch):
+        """Still none, or a probe that fails (the interpreter is gone): the
+        record stays as it was, and a record that has PsychoPy, or predates
+        the question, is never probed at all."""
+        workspace.projects[0]["psychopy_version"] = None
+        before = dict(workspace.projects[0])
+        asked = []
+
+        def still_none(python, path):
+            asked.append(python)
+            return {**before, "psychopy_version": None}
+
+        monkeypatch.setattr(workspace_module, "probe_interpreter", still_none)
+        assert workspace.recheck_psychopy() == []
+        assert workspace.projects[0] == before
+
+        def broken(python, path):
+            raise ValueError("Cannot run the Python interpreter")
+
+        monkeypatch.setattr(workspace_module, "probe_interpreter", broken)
+        assert workspace.recheck_psychopy() == []
+        assert workspace.projects[0] == before
+
+        workspace.projects[0]["psychopy_version"] = "2026.2.5"
+        asked.clear()
+        monkeypatch.setattr(workspace_module, "probe_interpreter", still_none)
+        assert workspace.recheck_psychopy() == []
+        workspace.projects[0].pop("psychopy_version")
+        assert workspace.recheck_psychopy() == []
+        assert asked == []
+
     def test_an_interpreter_without_alhazen_is_refused_at_registration(
         self, workspace, monkeypatch
     ):

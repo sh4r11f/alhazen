@@ -101,7 +101,9 @@ def find_uv() -> str | None:
 
 def declared_extras(root: Path, wanted: tuple[str, ...]) -> list[str]:
     """The extras in ``wanted`` that the experiment declares (an experiment without a
-    psychopy extra syncs without it rather than failing)."""
+    psychopy extra syncs without it rather than failing). PsychoPy is a core dependency of
+    alhazen from 3.8.15, so the extra matters only to copies pinned earlier, which all declare
+    it; a newer experiment may leave it out."""
     try:
         project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError):

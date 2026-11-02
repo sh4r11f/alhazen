@@ -26,6 +26,36 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## 3.8.15 - 2026-11-01
+
+### Changed
+- **PsychoPy is a core dependency.** `pip install alhazen-vision`, `uv sync --locked` in alhazen
+  and in every experiment that pins 3.8.15 or later now install PsychoPy, so Demo, Run, Test and
+  Measure rig no longer stop with "has no PsychoPy" in an environment built without the extra.
+  The requirement is `psychopy>=2026.2.4` (the first PsychoPy without wxPython, which has no
+  Linux wheels on PyPI; `uv.lock` resolves 2026.2.5) on the Pythons PsychoPy installs on:
+  3.10 to 3.12, and 3.10 to 3.11 on Windows, where it needs pyWinhook. Outside them alhazen
+  installs without it and opening a window says which Python it is and to choose another
+  interpreter. Everything that uses PsychoPy still imports it lazily: importing alhazen, the
+  platform server, analysis and the headless test suite never start it.
+- **The `psychopy` extra is kept as an alias.** It names the same requirement, so
+  `alhazen-vision[psychopy]`, the experiments' own `psychopy` extras and `--extra psychopy`
+  keep working and add nothing.
+- **Missing-PsychoPy guidance.** The error a launch prints and the dashboard's launch-footer
+  warning no longer say to install an extra: an environment without PsychoPy was built for an
+  older alhazen, so they name the interpreter and its alhazen and say to update it
+  (`uv sync --locked` in a project pinning 3.8.15 or later, or
+  `pip install --upgrade "alhazen-vision"`) or choose another interpreter in Project settings.
+  The platform's Run tab shows `uv sync --locked` for copies pinned to 3.8.15 or later and keeps
+  `--extra psychopy` for earlier pins.
+
+### Fixed
+- **The "has no PsychoPy" warning outlived the fix.** The dashboard recorded whether a project's
+  interpreter had PsychoPy only when the project was registered, so an environment updated
+  afterwards kept the warning until Project settings was saved again. Each time the dashboard
+  starts it now asks every project recorded without PsychoPy again
+  (`Workspace.recheck_psychopy`, in the background) and keeps the new answer.
+
 ## 3.8.14 - 2026-11-01
 
 ### Added

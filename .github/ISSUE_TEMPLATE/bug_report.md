@@ -13,7 +13,7 @@ session, the run's `config_snapshot.yaml` says exactly what was running.
 **Environment**
 - alhazen version (`alhazen --version`):
 - Python version and OS:
-- Installed extras (`psychopy`, `nidaq`, `analysis`):
+- PsychoPy version and installed extras (`nidaq`, `analysis`, `movie`):
 - Rig devices involved, if any:
 
 **Anything from the session log or the traceback**

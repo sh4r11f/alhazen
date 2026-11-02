@@ -77,11 +77,14 @@ const DRAWS_SEED = ['run', 'test', 'simulate', 'training'];
 /* What the seed field accepts, said when it holds anything else. */
 const SEED_RULE = 'The random seed must be a whole number of 0 or more, or empty for a new one';
 
-/* What installs PsychoPy for alhazen, word for word as the error a launch
- * without it prints (alhazen.display.psychopy_backend.PSYCHOPY_INSTALL; a
- * Python test holds the two together). The distribution is alhazen-vision:
- * a bare `alhazen` on PyPI is an unrelated project. */
-const PSYCHOPY_INSTALL = 'pip install "alhazen-vision[psychopy]"';
+/* What puts PsychoPy into an environment, word for word as the error a launch
+ * without it prints (alhazen.display.psychopy_backend.PSYCHOPY_INSTALL and
+ * PSYCHOPY_INSTALL_UV; a Python test holds them together). PsychoPy is a core
+ * dependency of alhazen-vision since 3.8.15, so the fix is updating alhazen in
+ * that environment. The distribution is alhazen-vision: a bare `alhazen` on
+ * PyPI is an unrelated project. */
+const PSYCHOPY_INSTALL = 'pip install --upgrade "alhazen-vision"';
+const PSYCHOPY_INSTALL_UV = 'uv sync --locked';
 
 /* The API token. The opening URL carries it in the fragment (#token=…), which
  * a browser never sends to a server, so it stays out of request logs; the
@@ -806,9 +809,15 @@ function psychopyWarning(p, mode, backend, headless) {
       + 'Project settings → Save.';
   }
   if (p.psychopy_version !== null) return null;
-  return `${opens}, and this project’s interpreter (${p.python}) has no PsychoPy, so the `
-    + `run will stop with an error. Install it there with ${PSYCHOPY_INSTALL}, or choose an `
-    + 'interpreter that has it in Project settings.';
+  /* PsychoPy comes with alhazen from 3.8.15, so an interpreter without it was
+   * built for an older alhazen or runs a Python PsychoPy does not install on.
+   * The dashboard checks again each time it starts (Workspace.recheck_psychopy). */
+  const which = p.alhazen_version ? ` with alhazen ${p.alhazen_version}` : '';
+  return `${opens}, and this project’s interpreter (${p.python}${which}) has no PsychoPy, so `
+    + 'the run will stop with an error. PsychoPy comes with alhazen from 3.8.15 (on Python '
+    + `3.10 to 3.12): update that environment (${PSYCHOPY_INSTALL_UV} in a project that pins `
+    + `alhazen 3.8.15 or later, or ${PSYCHOPY_INSTALL}), or choose another interpreter in `
+    + 'Project settings.';
 }
 
 /**

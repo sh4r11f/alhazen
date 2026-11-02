@@ -181,11 +181,11 @@ class TestDeviceIntegration:
 def test_mouse_sim_drives_the_same_task_on_a_real_window(tmp_path):
     """The rig path: a real PsychoPy window, gaze from the mouse cursor.
 
-    Excluded from the default suite (needs the [psychopy] extra and a
-    screen). It is the counterpart of the scripted tests above: same task,
-    same phases, same data files — only the source of gaze differs, which is
-    the whole point of putting the tracker behind a protocol. Nobody moves
-    the mouse during the run, so the trial ends however the cursor happens to
+    Excluded from the default suite (needs PsychoPy and a screen). It is the
+    counterpart of the scripted tests above: same task, same phases, same
+    data files — only the source of gaze differs, which is the whole point of
+    putting the tracker behind a protocol. Nobody moves the mouse during the
+    run, so the trial ends however the cursor happens to
     sit; what is asserted is that the gaze path was live end to end.
     """
     from alhazen import RewardPulses, build_session

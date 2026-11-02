@@ -784,6 +784,13 @@ def _serve(args: argparse.Namespace, directory: Path) -> int:
     workspace = Workspace(directory)
     for path in args.project:
         workspace.add(path)
+    # A project registered when its environment had no PsychoPy may have it
+    # now (it comes with alhazen from 3.8.15): asked again in the background,
+    # so the page's warning follows the environment rather than the day it
+    # was registered.
+    threading.Thread(
+        target=workspace.recheck_psychopy, name="psychopy-recheck", daemon=True
+    ).start()
     server = DashboardServer(workspace, args.port)
     # Now that the port is known, the holder record can carry the address a
     # second `alhazen dashboard` should open instead of starting its own.

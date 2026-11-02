@@ -645,10 +645,17 @@ installed version from its metadata. The project record keeps it as
 PsychoPy, or absent for a project registered before the dashboard asked —
 which means *unknown*, not *missing*.
 
-When the chosen launch will open a PsychoPy window and the record says the
-interpreter has none, the launch footer shows a warning naming the
-interpreter and the fix: `pip install "alhazen-vision[psychopy]"` in that
-environment, or another interpreter in Project settings. For an old record it
+PsychoPy is a core dependency of alhazen since 3.8.15, so an interpreter
+without it was built for an older alhazen or runs a Python PsychoPy does not
+install on (3.13 and later; 3.12 and later on Windows). When the chosen launch
+will open a PsychoPy window and the record says the interpreter has none, the
+launch footer shows a warning naming the interpreter, its alhazen and the fix:
+update that environment (`uv sync --locked` in a project that pins alhazen
+3.8.15 or later, or `pip install --upgrade "alhazen-vision"`), or choose
+another interpreter in Project settings. The dashboard asks every project
+recorded without PsychoPy again each time it starts
+(`Workspace.recheck_psychopy`), so an environment updated since registration
+loses the warning without a re-registration. For an old record it
 says the answer is unknown and asks for a re-registration. It warns and never
 blocks, because which launches need PsychoPy is inferred from the modes:
 
@@ -661,19 +668,20 @@ blocks, because which launches need PsychoPy is inferred from the modes:
 
 ```mermaid
 flowchart LR
-  save["Project settings → Save"] --> probe["INTERPRETER_PROBE<br/>(project's Python)"]
+  save["Project settings → Save<br/>(and dashboard start, if none)"] --> probe["INTERPRETER_PROBE<br/>(project's Python)"]
   probe -->|"psychopy_version"| record["project record<br/>(projects.json)"]
   record --> page["workspace.js<br/>psychopyWarning()"]
   rig["/api/session-rig<br/>display.backend"] --> page
   form["mode, Headless"] --> page
   page -->|"warning"| footer["launch footer"]
-  launch["the launch itself"] -->|"no PsychoPy"| error["CANNOT DEMO/RUN/MEASURE:<br/>interpreter + pip command"]
+  launch["the launch itself"] -->|"no PsychoPy"| error["CANNOT DEMO/RUN/MEASURE:<br/>interpreter + update command"]
 ```
 
 A launch that goes ahead anyway without PsychoPy stops at once with one
 message, whichever mode it is (`CANNOT DEMO:`, `CANNOT RUN:`,
 `CANNOT MEASURE:`, `CANNOT CALIBRATE:`), naming the interpreter and the
-command that installs PsychoPy into it — the same words the footer uses.
+command that updates alhazen (and so PsychoPy) in it — the same words the
+footer uses — or, on a Python PsychoPy does not install on, saying so.
 
 The six modes are **simulate**, **demo**, **movie**, **test**, **run** and
 **measure**. Demo, test, run and measure still use a physical display and its

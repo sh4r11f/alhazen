@@ -1333,6 +1333,11 @@ class TestAMissingPsychoPyIsNamedWithItsInterpreter:
         # raises ModuleNotFoundError naming psychopy, exactly as an
         # environment without it does, whether or not this one has it.
         monkeypatch.setitem(__import__("sys").modules, "psychopy", None)
+        # On a Python PsychoPy installs on, whichever runs the suite (CI's
+        # 3.13 job is outside them; that message has its own test).
+        from alhazen.display import psychopy_backend as pb
+
+        monkeypatch.setattr(pb, "psychopy_supports_this_python", lambda: True)
 
     def test_opening_a_window_without_psychopy_names_the_interpreter_and_the_install(
         self, monkeypatch
@@ -1354,20 +1359,26 @@ class TestAMissingPsychoPyIsNamedWithItsInterpreter:
             f"PsychoPy is not installed in the Python environment this runs in ({executable})"
         )
         assert "opening a window needs it" in message
-        # The install command runs pip through that same interpreter, under
-        # the distribution's real name (a bare `alhazen` is someone else's).
-        assert f'"{executable}" -m pip install "alhazen-vision[psychopy]"' in message
+        # PsychoPy comes with alhazen-vision from 3.8.15: the fix is updating
+        # alhazen through that same interpreter, under the distribution's real
+        # name (a bare `alhazen` is someone else's), never an extra.
+        assert "comes with alhazen-vision from 3.8.15" in message
+        assert f'"{executable}" -m pip install --upgrade "alhazen-vision"' in message
+        assert "[psychopy]" not in message
         # And the way for a uv-made environment, which has no pip and whose
-        # next `uv sync` would remove a pip-installed extra.
-        assert "uv sync --extra psychopy" in message
+        # next `uv sync` would undo a pip install: sync to a lock that has it.
+        assert "uv sync --locked" in message
         assert "Project settings" in message
         # The ImportError stays attached for whoever wants the traceback.
         assert isinstance(caught.value.__cause__, ModuleNotFoundError)
 
-    def test_a_psychopy_that_is_there_but_broken_is_told_apart(self):
+    def test_a_psychopy_that_is_there_but_broken_is_told_apart(self, monkeypatch):
         """A dependency of PsychoPy missing is not PsychoPy missing: the fix is
         to repair that install, and the import's own error says what broke."""
+        from alhazen.display import psychopy_backend as pb
         from alhazen.display.psychopy_backend import psychopy_missing
+
+        monkeypatch.setattr(pb, "psychopy_supports_this_python", lambda: True)
 
         broken = ModuleNotFoundError("No module named 'pyglet'", name="pyglet")
         message = str(psychopy_missing(broken, "registering a monitor"))
@@ -1375,7 +1386,7 @@ class TestAMissingPsychoPyIsNamedWithItsInterpreter:
         assert "could not be imported (ModuleNotFoundError: No module named 'pyglet')" in message
         assert "registering a monitor needs it" in message
         assert "Repair that installation" in message
-        assert "uv sync --extra psychopy" in message
+        assert "uv sync --locked" in message
         other = str(psychopy_missing(ImportError("DLL load failed")))
         assert "could not be imported (ImportError: DLL load failed)" in other
 
@@ -1388,7 +1399,44 @@ class TestAMissingPsychoPyIsNamedWithItsInterpreter:
         message = str(caught.value)
         assert __import__("sys").executable in message
         assert "reading or writing PsychoPy's monitor records needs it" in message
-        assert 'pip install "alhazen-vision[psychopy]"' in message
+        assert 'pip install --upgrade "alhazen-vision"' in message
+
+    def test_a_python_psychopy_does_not_install_on_says_so(self, monkeypatch):
+        """Outside PsychoPy's Pythons (3.13, or 3.12 on Windows) alhazen
+        installs without it and no install command can help: the message
+        names the Python and sends the person to another interpreter."""
+        import sys
+
+        from alhazen.display import psychopy_backend as pb
+
+        monkeypatch.setattr(pb, "psychopy_supports_this_python", lambda: False)
+        missing = ModuleNotFoundError("No module named 'psychopy'", name="psychopy")
+        message = str(pb.psychopy_missing(missing))
+        version = f"{sys.version_info[0]}.{sys.version_info[1]}"
+        assert f"That is Python {version}" in message
+        assert "PsychoPy installs on Python 3.10 to" in message
+        assert "Project settings" in message
+        assert "pip install" not in message
+
+    def test_which_pythons_psychopy_installs_on(self, monkeypatch):
+        """The same limits as pyproject.toml's marker."""
+        import sys
+
+        from alhazen.display import psychopy_backend as pb
+
+        cases = [
+            ("linux", (3, 10, 0), True),
+            ("linux", (3, 12, 4), True),
+            ("linux", (3, 13, 0), False),
+            ("darwin", (3, 12, 1), True),
+            ("win32", (3, 11, 9), True),
+            ("win32", (3, 12, 0), False),
+            ("linux", (3, 9, 18), False),
+        ]
+        for platform, info, expected in cases:
+            monkeypatch.setattr(sys, "platform", platform)
+            monkeypatch.setattr(sys, "version_info", info)
+            assert pb.psychopy_supports_this_python() is expected, (platform, info)
 
     def test_the_page_offers_the_same_install_command(self):
         """workspace.js warns before a launch with the same command the error
@@ -1401,8 +1449,11 @@ class TestAMissingPsychoPyIsNamedWithItsInterpreter:
         script = (Path(alhazen.cli.__file__).parent / "assets" / "workspace.js").read_text(
             encoding="utf-8"
         )
-        assert PSYCHOPY_INSTALL == 'pip install "alhazen-vision[psychopy]"'
+        from alhazen.display.psychopy_backend import PSYCHOPY_INSTALL_UV
+
+        assert PSYCHOPY_INSTALL == 'pip install --upgrade "alhazen-vision"'
         assert f"const PSYCHOPY_INSTALL = '{PSYCHOPY_INSTALL}';" in script
+        assert f"const PSYCHOPY_INSTALL_UV = '{PSYCHOPY_INSTALL_UV}';" in script
 
 
 class _FakeFunction:

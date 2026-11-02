@@ -1,6 +1,6 @@
 # A development machine with a real window and no tracker: the mouse cursor
 # stands in for gaze, so the whole gaze-contingent trial can be run and
-# watched by hand. Needs alhazen's [psychopy] extra.
+# watched by hand. Needs PsychoPy (a core dependency of alhazen since 3.8.15).
 monitor:
   width_px: 2560
   height_px: 1440

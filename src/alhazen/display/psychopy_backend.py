@@ -2,9 +2,10 @@
 
 PsychoPy is imported lazily, inside ``open()`` — importing this module (as
 every headless test and analysis machine transitively does) must never
-require the renderer to be installed. A missing PsychoPy raises DisplayError
-naming the interpreter and what to install into it (``psychopy_missing``),
-mirroring how vendor SDKs are handled everywhere in this package.
+require the renderer to be imported. PsychoPy is a core dependency since
+3.8.15, but an environment can still lack it (built for an older alhazen, or
+a Python PsychoPy does not install on); that raises DisplayError naming the
+interpreter and the fix (``psychopy_missing``).
 """
 
 from __future__ import annotations
@@ -25,19 +26,30 @@ from alhazen.version import DISTRIBUTION
 
 log = logging.getLogger(__name__)
 
-# What installs PsychoPy for alhazen, as pip spells it: this package's
-# `psychopy` extra (pyproject.toml), under its distribution name. That name is
-# alhazen-vision, never a bare `alhazen`, which on PyPI is an unrelated
-# project (alhazen.version). The experiment workspace's page says the same
-# command in the same words (workspace.js PSYCHOPY_INSTALL; a test holds the
-# two together).
-PSYCHOPY_INSTALL = f'pip install "{DISTRIBUTION}[psychopy]"'
-# The same install for a project developed with uv (a `.venv` built from a
-# lockfile, such as alhazen itself and the experiments that pin it from a
-# tag): there pip is usually absent from the environment, and a `pip install`
-# into it would be undone by the next `uv sync` anyway, so the extra is added
-# through uv, in the project folder.
-PSYCHOPY_INSTALL_UV = "uv sync --extra psychopy"
+# PsychoPy is a core dependency of alhazen-vision since 3.8.15 (pyproject.toml),
+# so what puts it into an environment is installing or updating alhazen itself,
+# under its distribution name. That name is alhazen-vision, never a bare
+# `alhazen`, which on PyPI is an unrelated project (alhazen.version). The
+# experiment workspace's page says the same command in the same words
+# (workspace.js PSYCHOPY_INSTALL; a test holds the two together).
+PSYCHOPY_INSTALL = f'pip install --upgrade "{DISTRIBUTION}"'
+# The same for a project developed with uv (a `.venv` built from a lockfile,
+# such as alhazen itself and the experiments that pin it from a tag): there pip
+# is usually absent from the environment, and a `pip install` into it would be
+# undone by the next `uv sync` anyway. A lock made for alhazen 3.8.15 or later
+# carries PsychoPy, so syncing to it installs it.
+PSYCHOPY_INSTALL_UV = "uv sync --locked"
+# The Pythons PsychoPy installs on, as pyproject.toml's marker says: 3.10 to
+# 3.12, and on Windows 3.10 to 3.11 (pyWinhook has no newer wheels). Outside
+# them alhazen installs without PsychoPy, and no install command can help.
+PSYCHOPY_PYTHONS = {"win32": (3, 11)}
+PSYCHOPY_NEWEST_PYTHON = (3, 12)
+
+
+def psychopy_supports_this_python() -> bool:
+    """Whether PsychoPy installs on the Python this runs in (pyproject.toml's marker)."""
+    newest = PSYCHOPY_PYTHONS.get(sys.platform, PSYCHOPY_NEWEST_PYTHON)
+    return (3, 10) <= sys.version_info[:2] <= newest
 
 
 def psychopy_missing(error: ImportError, needed_for: str = "opening a window") -> DisplayError:
@@ -49,43 +61,50 @@ def psychopy_missing(error: ImportError, needed_for: str = "opening a window") -
     wherever they meet it. It names the interpreter, because on a machine
     with several environments (a conda env per experiment, a dashboard that
     launches each project with its own Python) "install psychopy" alone does
-    not say WHERE, and the owner's first demo died on exactly that: a raw
-    ModuleNotFoundError from an environment that had alhazen but no PsychoPy.
+    not say WHERE.
 
-    Two cases, told apart because their fixes differ: PsychoPy absent from
-    this environment (install it there, or choose another interpreter), and
-    PsychoPy present but failing to import — a dependency it needs is
-    missing or broken, and the import's own error says which. ``needed_for``
-    finishes the sentence "... and <needed_for> needs it".
+    PsychoPy comes with alhazen-vision since 3.8.15, so an environment without
+    it is one of three things, each with its own fix: a Python PsychoPy does
+    not install on (choose another interpreter), an environment built for an
+    older alhazen (update it), or PsychoPy present but failing to import (a
+    dependency it needs is missing or broken; the import's own error says
+    which). ``needed_for`` finishes the sentence "... and <needed_for> needs it".
     """
     python = sys.executable
+    elsewhere = "(in the experiment dashboard: Project settings)"
+    if not psychopy_supports_this_python():
+        newest = PSYCHOPY_PYTHONS.get(sys.platform, PSYCHOPY_NEWEST_PYTHON)
+        version = ".".join(str(n) for n in sys.version_info[:2])
+        return DisplayError(
+            f"PsychoPy is not available in the Python environment this runs in ({python}), "
+            f"and {needed_for} needs it. That is Python {version}, and PsychoPy installs on "
+            f"Python 3.10 to {newest[0]}.{newest[1]} here, so alhazen was installed without "
+            f"it. Run the experiment with an interpreter on a supported Python {elsewhere}."
+        )
     # The command runs pip through that exact interpreter, so it installs
-    # into the environment named, whatever `pip` happens to be on PATH.
-    command = f'"{python}" -m {PSYCHOPY_INSTALL}'
-    # Both ways, because the error cannot tell a pip-made environment from a
+    # into the environment named, whatever `pip` happens to be on PATH. Both
+    # ways, because the error cannot tell a pip-made environment from a
     # uv-made one, and each way is wrong for the other.
     how = (
-        f"  {command}\n"
-        f"or, if the project is developed with uv (it has a uv.lock), in its folder\n"
+        f'  "{python}" -m {PSYCHOPY_INSTALL}\n'
+        f"or, if the project is developed with uv (it has a uv.lock), in its folder after\n"
+        f"pulling a version that pins alhazen 3.8.15 or later\n"
         f"  {PSYCHOPY_INSTALL_UV}\n"
-    )
-    elsewhere = (
-        "or run the experiment with an interpreter that has PsychoPy "
-        "(in the experiment dashboard: Project settings)"
     )
     if isinstance(error, ModuleNotFoundError) and error.name == "psychopy":
         return DisplayError(
             f"PsychoPy is not installed in the Python environment this runs in ({python}), "
-            f"and {needed_for} needs it. Install it into that environment with\n"
+            f"and {needed_for} needs it. PsychoPy comes with alhazen-vision from 3.8.15, so "
+            f"this environment was built for an older alhazen. Update it with\n"
             f"{how}"
-            f"{elsewhere}."
+            f"or choose an interpreter that has it {elsewhere}."
         )
     return DisplayError(
         f"PsychoPy is installed in the Python environment this runs in ({python}) but "
         f"could not be imported ({type(error).__name__}: {error}), and {needed_for} needs "
         f"it. Repair that installation, for example with\n"
         f"{how}"
-        f"{elsewhere}."
+        f"or choose another interpreter {elsewhere}."
     )
 
 
@@ -281,9 +300,9 @@ MENU_PANEL_FILL = (-0.55, -0.55, -0.55)
 
 def _bundled_font_files() -> dict[str, Path]:
     """The TTF each face can be registered from, for the packages importable
-    here. Resolved at open() rather than at import: neither package is a
-    dependency of alhazen itself, only of its psychopy extra, so a headless
-    machine has neither and must still import this module."""
+    here. Resolved at open() rather than at import: both come with PsychoPy
+    (a core dependency since 3.8.15), but an environment outside PsychoPy's
+    Pythons has neither and must still import this module."""
     files: dict[str, Path] = {}
     for face, (package, relative) in BUNDLED_FONT_FILES.items():
         try:

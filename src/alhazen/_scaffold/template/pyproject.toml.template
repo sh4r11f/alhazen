@@ -12,8 +12,9 @@ requires-python = ">=3.10"
 dependencies = ["alhazen-vision"]
 
 [project.optional-dependencies]
-# The renderer, needed only on a machine that opens a real window. The
-# simulated backend — and this package's whole test suite — needs none of it.
+# PsychoPy, the renderer, comes with alhazen-vision itself (a core dependency
+# since 3.8.15). This extra adds nothing and is kept so `--extra psychopy` in
+# older instructions and tools still works.
 psychopy = ["alhazen-vision[psychopy]"]
 # The movie mode's encoder (`python run.py --task $task_name --mode movie`),
 # for cutting distributable demos of the conditions. Separate because it ships

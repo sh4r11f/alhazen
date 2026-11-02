@@ -11,8 +11,9 @@ uv sync                         # Python 3.11 (.python-version), exactly as uv.l
 
 uv downloads the Python itself if the machine has none. `uv sync` installs
 alhazen editable with the `dev` dependency group, which is the `dev` extra
-in `pyproject.toml` plus pip and setuptools; an extra is added with
-`--extra`, e.g. `uv sync --extra psychopy` for a real window. Nothing needs
+in `pyproject.toml` plus pip and setuptools, and PsychoPy, which is a core
+dependency since 3.8.15 (on Python 3.10 to 3.12; 3.10 to 3.11 on Windows);
+an extra is added with `--extra`, e.g. `uv sync --extra movie`. Nothing needs
 activating: `uv run <command>` runs a command in that environment, and
 brings the environment up to date with `uv.lock` first.
 

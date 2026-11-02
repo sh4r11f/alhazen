@@ -2636,11 +2636,22 @@ describe('the PsychoPy warning in the launch footer', () => {
     const text = note(app).textContent;
     assert.match(text, /^Demo opens a PsychoPy window/);
     assert.match(text, /C:\/envs\/plain\/python\.exe/);
-    assert.match(text, /pip install "alhazen-vision\[psychopy\]"/);
+    /* PsychoPy comes with alhazen since 3.8.15: the fix is updating alhazen
+     * there, never an extra that no longer adds anything. */
+    assert.match(text, /PsychoPy comes with alhazen from 3\.8\.15/);
+    assert.match(text, /uv sync --locked/);
+    assert.match(text, /pip install --upgrade "alhazen-vision"/);
+    assert.doesNotMatch(text, /\[psychopy\]/);
     assert.match(text, /Project settings/);
     assert.equal(note(app).classList.contains('launch-warning'), true);
     /* A warning, not a refusal. */
     assert.equal(app.byId('launch').disabled, false);
+  });
+
+  it('names the alhazen the interpreter has, when the probe recorded it', async () => {
+    const app = await pageWith({ project: { ...WITHOUT, alhazen_version: '3.8.14' } });
+    chooseMode(app, 'demo');
+    assert.match(note(app).textContent, /python\.exe with alhazen 3\.8\.14\) has no PsychoPy/);
   });
 
   it('says nothing when the interpreter has PsychoPy', async () => {

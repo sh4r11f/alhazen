@@ -2065,6 +2065,46 @@ class Workspace:
             self._save_projects()
         return self.describe(project["id"])
 
+    def recheck_psychopy(self) -> list[str]:
+        """Ask again, of each project recorded with no PsychoPy, whether its
+        interpreter has one now; the ids of the records that changed.
+
+        The probe runs when a project is registered, and its answer used to
+        stand until someone saved Project settings again: an environment
+        updated afterwards (PsychoPy comes with alhazen from 3.8.15, so
+        `uv sync --locked` after pulling a repinned experiment installs it)
+        kept the launch footer's "has no PsychoPy" warning. The dashboard
+        calls this when it starts, in the background (a probe imports
+        alhazen in a child, seconds each). A probe that fails leaves the
+        record as it was; a project re-registered or given another
+        interpreter meanwhile keeps its newer record.
+        """
+        with self.lock:
+            stale = [
+                (p["id"], p["python"], p["path"])
+                for p in self.projects
+                if "psychopy_version" in p and p["psychopy_version"] is None
+            ]
+        changed: list[str] = []
+        for key, python, path in stale:
+            try:
+                report = probe_interpreter(python, path)
+            except ValueError as exc:
+                log.info("Could not check %s for PsychoPy again: %s", python, exc)
+                continue
+            if report["psychopy_version"] is None:
+                continue
+            with self.lock:
+                current = next((p for p in self.projects if p["id"] == key), None)
+                if current is None or current.get("python") != python:
+                    continue
+                if current.get("psychopy_version") is not None:
+                    continue
+                current.update(report)
+                self._save_projects()
+            changed.append(key)
+        return changed
+
     def register(self, path: str, python: str = "") -> dict[str, Any]:
         """Register a new experiment from the Experiments page. A folder that
         is registered already is refused, naming it, rather than silently

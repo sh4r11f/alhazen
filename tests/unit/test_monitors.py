@@ -309,10 +309,13 @@ class TestResolve:
 
 
 class TestWithoutPsychopy:
-    def test_every_entry_point_names_the_extra(self, monkeypatch):
+    def test_every_entry_point_names_the_install(self, monkeypatch):
         # No psychopy at all: importing it raises, and each entry point has to
         # say what to install rather than surfacing an ImportError.
+        from alhazen.display import psychopy_backend
+
         monkeypatch.setitem(sys.modules, "psychopy", None)
+        monkeypatch.setattr(psychopy_backend, "psychopy_supports_this_python", lambda: True)
         for call in (
             lambda: registry.register(MONITOR),
             lambda: registry.lookup("rig-a"),
@@ -320,11 +323,9 @@ class TestWithoutPsychopy:
             registry.registered_names,
             registry.monitor_folder,
         ):
-            # The distribution's real name: a bare `alhazen[psychopy]` would
-            # install an unrelated PyPI project. The interpreter is named too.
-            with pytest.raises(
-                DisplayError, match=r'pip install "alhazen-vision\[psychopy\]"'
-            ) as e:
+            # The distribution's real name: a bare `alhazen` would install an
+            # unrelated PyPI project. The interpreter is named too.
+            with pytest.raises(DisplayError, match=r'pip install --upgrade "alhazen-vision"') as e:
                 call()
             assert sys.executable in str(e.value)
 
