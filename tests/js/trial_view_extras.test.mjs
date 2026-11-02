@@ -407,3 +407,22 @@ describe('no-response strip regression (Stroop NCWd)', () => {
     assert.equal(strip.querySelector('p.trial-result-line').textContent, 'No response · no response');
   });
 });
+
+
+describe('no-response planned mappings, every channel', () => {
+  for (const [name, choices] of [
+    ['Stroop', [{key:'a',label:'Red',correct:true},{key:'l',label:'Purple (competing)',correct:false}]],
+    ['Treisman', [{key:'f',label:'Absent',correct:false},{key:'j',label:'Present',correct:true}]],
+    ['Sperling', [{key:'typed',label:'Expected: W1M8',correct:null}]],
+    ['saccade', [{key:'saccade',region:'left',label:'Left',correct:true}]],
+  ]) {
+    it(name + ' shows the outcome line without any filled choice', () => {
+      const live=drawn({...VIEW, choices, result:{outcome:'NO_RESPONSE',completed:true,success:false,
+        chosen_key:null,chosen_label:null,chosen_region:null,correct:null,rt_ms:null,
+        line:'No response · no response',values:{}}});
+      const strip=live.byId('trial-response');
+      assert.equal(strip.querySelectorAll('span.trial-choice').filter(c=>c.dataset.chosen==='true').length,0);
+      assert.equal(strip.querySelector('p.trial-result-line').textContent,'No response · no response');
+    });
+  }
+});

@@ -686,3 +686,36 @@ def test_response_fields_are_validated():
     assert TrialPlan(phases=[], response_fields=["detect_key", "detect_key"]).response_fields == (
         "detect_key",
     )
+
+
+@pytest.mark.parametrize(
+    "planned,choices",
+    [
+        (
+            {"competing_key": "l", "correct_key": "a"},
+            [Choice("a", "Red", True), Choice("l", "Purple (competing)", False)],
+        ),
+        (
+            {"absent_key": "f", "present_key": "j"},
+            [Choice("f", "Absent", False), Choice("j", "Present", True)],
+        ),
+        ({"report": "partial"}, [Choice("typed", "Expected: W1M8")]),
+        ({"chosen_region": "left"}, [Choice("saccade", "Left", region="left")]),
+    ],
+)
+def test_no_response_excludes_every_planned_channel(planned, choices):
+    row = {**planned, "outcome": "NO_RESPONSE", "completed": True, "success": False}
+    result = trial_result(row, choices, planned_fields=tuple(planned))
+    assert result["chosen_key"] is None
+    assert result["chosen_label"] is None
+    assert result["chosen_region"] is None
+    assert result["correct"] is None
+
+
+def test_excluding_planned_report_keeps_actual_typed_response():
+    result = trial_result(
+        {"report": "partial", "typed_response": "W1M8"},
+        [Choice("typed", "Expected: W1M8")],
+        planned_fields=("report",),
+    )
+    assert result["chosen_key"] == "typed"
