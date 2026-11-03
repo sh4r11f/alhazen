@@ -91,6 +91,7 @@ from alhazen.config.models import MonitorConfig
 from alhazen.devices.eyetracker.viewpixx import (
     RECORDED_COLUMNS,
     is_tracking_lost,
+    parse_calibrated_eye,
     parse_eye_used,
 )
 from alhazen.display.screen import Screen
@@ -545,6 +546,13 @@ def read_run(
             log.info(why)
     if eye not in ("left", "right", "average"):
         raise DataError(f"eye must be 'left', 'right' or 'average', got {eye!r}")
+    calibrated = _calibrated_eye(loaded.messages, loaded.messages_path)
+    if calibrated is not None and eye != calibrated:
+        raise DataError(
+            f"{loaded.messages_path.name}: this run was MONOCULAR (CALIBRATED_EYE "
+            f"{calibrated}): only the {calibrated} eye was calibrated, so the file's "
+            f"{RECORDED_COLUMNS.get(eye, eye)} positions are not gaze. Read eye={calibrated!r}."
+        )
 
     x_dva, y_dva, tracked, pupil = _eye_in_dva(loaded, eye, gaze_frame, check_bounds)
     data = {
@@ -597,6 +605,15 @@ def read_run_binocular(
     pick an eye.
     """
     loaded = _load_run(run_dir, columns, max_residual_s)
+    calibrated = _calibrated_eye(loaded.messages, loaded.messages_path)
+    if calibrated is not None:
+        # The device recorded both eyes, but calibrated one: the other eye's
+        # columns hold positions from a fit nobody made for this subject.
+        raise DataError(
+            f"{loaded.messages_path.name}: this run was MONOCULAR (CALIBRATED_EYE "
+            f"{calibrated}): only the {calibrated} eye was calibrated, so there is no "
+            f"binocular recording to read. Use read_run(..., eye={calibrated!r})."
+        )
     data: dict[str, np.ndarray] = {
         "t_session": loaded.fit.to_session(loaded.device_t),
         "t_device": loaded.device_t,
@@ -920,6 +937,33 @@ def _eye_used(messages: pd.DataFrame, path: Path) -> tuple[str, str | None]:
         f"session tracked the file's {RECORDED_COLUMNS[side]} columns, so those are read "
         f"(eye={side!r})."
     )
+
+
+def _calibrated_eye(messages: pd.DataFrame, path: Path) -> str | None:
+    """The one eye a monocular run calibrated (its CALIBRATED_EYE marks), or
+    None for a binocular run, which writes no such mark.
+
+    A mark the backend could not have written, or marks naming two eyes, is
+    refused: which eye has calibrated positions would then be unknown.
+    """
+    eyes: set[str] = set()
+    for message in messages["message"]:
+        text = str(message).strip()
+        if text.split()[:1] != ["CALIBRATED_EYE"]:
+            continue
+        try:
+            eyes.add(parse_calibrated_eye(text))
+        except ValueError as error:
+            raise DataError(
+                f"{path} has a CALIBRATED_EYE mark alhazen's viewpixx backend could not have "
+                f"written: {error}."
+            ) from error
+    if len(eyes) > 1:
+        raise DataError(
+            f"{path} says the calibrated eye changed mid-session ({', '.join(sorted(eyes))}). "
+            f"Split the run before analysing it."
+        )
+    return eyes.pop() if eyes else None
 
 
 def _normalise(name: str) -> str:

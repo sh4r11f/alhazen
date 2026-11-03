@@ -287,6 +287,8 @@ class EyeLinkTracker:
         # gaze has settled (YES). The Host PC's own pacing applies in auto.
         auto = "YES" if self._cfg.calibration_advance == "auto" else "NO"
         tracker.sendCommand(f"enable_automatic_calibration = {auto}")
+        # One eye or the Host PC's choice (eyetracker.monocular).
+        self._apply_eye_mode()
 
         if self._display is None:
             raise TrackerError(
@@ -311,6 +313,43 @@ class EyeLinkTracker:
         self._pylink.openGraphicsEx(graphics)
         if not self._cfg.calibration_target.is_default:
             log.info("EyeLink calibration target: %s", self._targets.style)
+
+    def _apply_eye_mode(self) -> None:
+        """On a monocular rig, tell the Host PC to track only ``eyetracker.eye``.
+
+        Two Host PC commands, sent over the link while the tracker is offline:
+        ``binocular_enabled = NO`` (monocular mode) and ``active_eye = LEFT``
+        or ``RIGHT`` (which eye that mode tracks). The Host PC's calibration,
+        validation, drift correction, EDF and link samples then all follow
+        that one eye. Sent at configure() and again before every calibration,
+        because the experimenter can switch eyes on the Host PC's setup screen
+        and a calibration must start from what the rig says. Whether the Host
+        PC took them is checked where it can be, at every start_trial(): the
+        recording must report that eye (eyeAvailable()).
+
+        A binocular rig (the default) sends nothing: the Host PC's own setting
+        decides, exactly as before.
+        """
+        if not self._cfg.monocular:
+            return
+        eye = self._cfg.eye.upper()
+        for command in ("binocular_enabled = NO", f"active_eye = {eye}"):
+            try:
+                error = self._tracker.sendCommand(command)
+            except RuntimeError as e:
+                raise TrackerError(
+                    f"EyeLink did not take {command!r} over the link ({e}); the rig is "
+                    f"monocular ({self._cfg.eye} eye). Check the link to the Host PC at "
+                    f"{self._cfg.host_ip}."
+                ) from e
+            # pylink returns 0 for a command it sent; anything else is the
+            # link refusing it. None (an SDK that returns nothing) is no error.
+            if error:
+                raise TrackerError(
+                    f"EyeLink refused {command!r} (code {error}); the rig is monocular "
+                    f"({self._cfg.eye} eye). Check the Host PC accepts monocular tracking."
+                )
+        log.info("EyeLink set to MONOCULAR, %s eye (binocular_enabled = NO, active_eye)", eye)
 
     def set_calibration_rng(self, rng: np.random.Generator) -> None:
         """Optional capability (protocol.py): the random generator a random
@@ -397,6 +436,10 @@ class EyeLinkTracker:
             return self._result(None, note, aborted=True)
         self._report("calibrating", "on the Host PC's setup screen")
         try:
+            # The setup screen opens on the rig's eye mode, whatever an earlier
+            # setup screen was switched to.
+            self._tracker.setOfflineMode()
+            self._apply_eye_mode()
             self._tracker.doTrackerSetup()
         except RuntimeError as e:
             log.warning("EyeLink calibration aborted by the experimenter: %s", e)
@@ -417,7 +460,12 @@ class EyeLinkTracker:
         start_line = "press SPACE to open the Host PC setup, ESC to skip"
         body = calibration_guide(
             tracker="EyeLink (the Host PC drives the procedure)",
-            eye="set on the Host PC; the session reads the eye the tracker reports",
+            eye=(
+                f"{cfg.eye.upper()} eye only (monocular, sent to the Host PC); "
+                "the Host PC calibrates and records only this eye"
+                if cfg.monocular
+                else "set on the Host PC; the session reads the eye the tracker reports"
+            ),
             layout=cfg.calibration_type,
             n_targets=target_count(cfg.calibration_type),
             area=cfg.calibration_area,
@@ -494,6 +542,12 @@ class EyeLinkTracker:
         if eye == pylink.LEFT_EYE:
             return "left (reported by the tracker)"
         if eye == pylink.BINOCULAR:
+            if self._cfg.monocular:
+                return (
+                    f"both, reported by the tracker, but the rig is monocular "
+                    f"({self._cfg.eye}): the Host PC did not take it, and trials will refuse "
+                    f"to start"
+                )
             return "both (reported by the tracker; the session reads the left)"
         return "set on the Host PC (the tracker reports it when recording starts)"
 
@@ -548,6 +602,26 @@ class EyeLinkTracker:
             # rather than assumed — reading a stale eye returns no data at
             # all, which looks exactly like a subject who never fixates.
             eye_used = tracker.eyeAvailable()
+            if self._cfg.monocular:
+                expected = (
+                    self._pylink.LEFT_EYE if self._cfg.eye == "left" else self._pylink.RIGHT_EYE
+                )
+                if eye_used != expected:
+                    reported = {
+                        self._pylink.LEFT_EYE: "the left eye",
+                        self._pylink.RIGHT_EYE: "the right eye",
+                        self._pylink.BINOCULAR: "both eyes",
+                    }.get(eye_used, f"no usable eye ({eye_used})")
+                    # Recording on the wrong eye would read gaze from an eye
+                    # the rig says is not tracked; the trial is refused, not
+                    # quietly switched.
+                    raise TrackerError(
+                        f"EyeLink is recording {reported} at trial {trial_index}, but the rig "
+                        f"is monocular on the {self._cfg.eye} eye. The Host PC did not keep "
+                        f"binocular_enabled = NO / active_eye = {self._cfg.eye.upper()} (was "
+                        f"the eye switched on its setup screen?). Calibrate again (C while "
+                        f"paused), which sends them again."
+                    )
             if eye_used == self._pylink.RIGHT_EYE:
                 self._eye_index = 1
             elif eye_used in (self._pylink.LEFT_EYE, self._pylink.BINOCULAR):

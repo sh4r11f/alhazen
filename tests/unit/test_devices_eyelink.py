@@ -26,7 +26,15 @@ from alhazen.devices.eyetracker.eyelink import (
 from alhazen.devices.eyetracker.guide import GUIDE_TITLE, TARGET_COUNTS, target_count
 from alhazen.errors import TrackerError
 from alhazen.testing import FakeClock
-from fake_sdk import ABORT_EXPT, MISSING_DATA, FakeEyeLinkHost, install_fake_pylink
+from fake_sdk import (
+    ABORT_EXPT,
+    BINOCULAR,
+    LEFT_EYE,
+    MISSING_DATA,
+    RIGHT_EYE,
+    FakeEyeLinkHost,
+    install_fake_pylink,
+)
 from support import SCREEN
 
 
@@ -910,3 +918,68 @@ class TestAFailedConnect:
         with caplog.at_level(logging.ERROR), pytest.raises(TrackerError, match="connect"):
             tracker.connect()
         assert "EyeLink close() failed as well" in caplog.text
+
+
+class TestMonocular:
+    """eyetracker.monocular on the EyeLink: sent to the Host PC over the link,
+    and checked against what the recording reports."""
+
+    def test_monocular_is_sent_to_the_host(self, fake_pylink, fake_psychopy):
+        _, connection, _ = configured(fake_pylink, monocular=True, eye="right")
+        assert "binocular_enabled = NO" in connection.commands
+        assert "active_eye = RIGHT" in connection.commands
+
+    def test_a_binocular_rig_sends_nothing_about_eyes(self, fake_pylink, fake_psychopy):
+        _, connection, _ = configured(fake_pylink)
+        assert not [c for c in connection.commands if "binocular" in c or "active_eye" in c]
+
+    def test_every_calibration_starts_from_the_rigs_eye(self, fake_pylink, fake_psychopy):
+        tracker, connection, _ = configured(fake_pylink, monocular=True, eye="left")
+        sent_before_setup: list[list[str]] = []
+        setup = connection.doTrackerSetup
+
+        def recording_setup() -> None:
+            sent_before_setup.append(list(connection.commands))
+            setup()
+
+        connection.doTrackerSetup = recording_setup  # type: ignore[method-assign]
+        fake_psychopy.keys.append("space")
+        tracker.calibrate()
+        (commands,) = sent_before_setup
+        assert commands.count("active_eye = LEFT") == 2  # configure, then this calibration
+        assert commands[-1] == "active_eye = LEFT"
+
+    def test_the_guide_names_the_one_eye(self, fake_pylink, fake_psychopy, caplog):
+        caplog.set_level(logging.INFO)
+        tracker, _, display = configured(fake_pylink, monocular=True, eye="right")
+        fake_psychopy.keys.append("escape")
+        tracker.calibrate()
+        assert "RIGHT eye only (monocular" in guide_body(caplog, display)
+
+    def test_a_refused_command_stops_the_session_set_up(self, fake_pylink, fake_psychopy):
+        cfg = EyeTrackerConfig(backend="eyelink", monocular=True, eye="right")
+        tracker = EyeLinkTracker(cfg, FakeDisplay(), SCREEN, FakeClock())
+        tracker.connect()
+        (connection,) = fake_pylink.connections
+        connection.sendCommand = lambda text: 1 if "binocular" in text else 0  # type: ignore[method-assign]
+        with pytest.raises(TrackerError, match="refused 'binocular_enabled = NO'"):
+            tracker.configure(SCREEN, FakeClock())
+
+    def _start(self, host_pylink, host_eye: int):
+        clock = host_pylink.clock
+        cfg = EyeTrackerConfig(backend="eyelink", monocular=True, eye="right")
+        tracker = EyeLinkTracker(cfg, None, SCREEN, clock)
+        tracker.connect()
+        (host,) = host_pylink.hosts
+        host.eye = host_eye
+        tracker.start_trial(1, "attempt 1")
+        return tracker, host
+
+    def test_a_recording_on_the_rigs_eye_reads_it(self, host_pylink):
+        tracker, host = self._start(host_pylink, RIGHT_EYE)
+        assert host.messages[-1] == "EYE_USED 1 RIGHT"
+
+    @pytest.mark.parametrize("host_eye", [LEFT_EYE, BINOCULAR])
+    def test_a_recording_on_any_other_eye_is_refused(self, host_pylink, host_eye):
+        with pytest.raises(TrackerError, match="monocular on the right eye"):
+            self._start(host_pylink, host_eye)

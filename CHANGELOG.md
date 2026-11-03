@@ -26,6 +26,23 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## Unreleased
+
+### Added
+
+- `eyetracker.monocular: true` tracks one eye, `eyetracker.eye` (left or right), end to
+  end, on the EyeLink and the TRACKPixx3. The EyeLink's Host PC is sent
+  `binocular_enabled = NO` and `active_eye = LEFT|RIGHT` over the link at set-up and
+  before every calibration, and a trial whose recording reports another eye is refused.
+  The TRACKPixx3 calibrates only that eye (VPixx's `eyeToVerify` 1 or 2 instead of 3), so
+  the other eye can no longer hold up a target; the eye line, camera circle and fitted
+  errors follow that eye, and every trial writes `CALIBRATED_EYE <eye>`, which
+  `read_run` and `read_run_binocular` use to refuse the uncalibrated eye. Off by default:
+  binocular rigs behave exactly as before. On the EyeLink, `eye` is now accepted with
+  `monocular: true` (it was refused on that backend). docs/eye-tracker.md, "Tracking one
+  eye". Not yet tested on either tracker.
+
+
 ## 3.9.5 - 2026-11-02
 
 ### Fixed

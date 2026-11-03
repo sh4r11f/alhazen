@@ -1058,3 +1058,34 @@ class TestBinocular:
         said = [r.getMessage() for r in caplog.records if "is tracked" in r.getMessage()]
         # Two eyes from the binocular read, one from the monocular.
         assert len(said) == 3
+
+
+class TestMonocularRun:
+    """A monocular run (CALIBRATED_EYE marks) has the other eye's columns in
+    the file, from a fit nobody made: read only the calibrated eye."""
+
+    def _run(self, tmp_path):
+        builder = RunBuilder(tmp_path, eye="right")
+        builder.trial_of(duration_s=0.25)
+        builder.mark("CALIBRATED_EYE right")
+        return builder.write()
+
+    def test_the_calibrated_eye_reads(self, tmp_path):
+        assert read_run(self._run(tmp_path)).eye == "right"
+
+    @pytest.mark.parametrize("eye", ["left", "average"])
+    def test_the_other_eye_is_refused(self, tmp_path, eye):
+        with pytest.raises(DataError, match="MONOCULAR"):
+            read_run(self._run(tmp_path), eye=eye)
+
+    def test_there_is_no_binocular_recording(self, tmp_path):
+        with pytest.raises(DataError, match="no binocular recording"):
+            read_run_binocular(self._run(tmp_path))
+
+    def test_a_mark_naming_two_eyes_is_refused(self, tmp_path):
+        builder = RunBuilder(tmp_path, eye="right")
+        builder.trial_of(duration_s=0.25)
+        builder.mark("CALIBRATED_EYE right")
+        builder.mark("CALIBRATED_EYE left")
+        with pytest.raises(DataError, match="changed mid-session"):
+            read_run(builder.write())

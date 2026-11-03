@@ -121,9 +121,12 @@ devices:
   eyetracker:
     backend: eyelink
     host_ip: 100.1.1.1
-    # No `eye:` here, unlike rig-vpixx.yaml, and alhazen rejects the file if it
-    # is added: which eye an EyeLink reports is set in camera setup on the Host
-    # PC, not by this config.
+    # No `eye:` here, unlike rig-vpixx.yaml: which eye an EyeLink reports is
+    # set in camera setup on the Host PC, and alhazen rejects `eye` alone. To
+    # track ONE eye, an experiment's rig says both, and alhazen sends them to
+    # the Host PC over the link (docs/eye-tracker.md, "Tracking one eye"):
+    #   monocular: true
+    #   eye: right
     #
     # No `edf_host_filename` either: alhazen's default, alhazen.EDF, is used
     # until an experiment names its own (top of this file), and every

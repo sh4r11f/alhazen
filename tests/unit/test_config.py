@@ -242,8 +242,12 @@ class TestDeviceModels:
         # something, and nothing at runtime would ever tell them otherwise.
         with pytest.raises(ValueError, match="ignores host_ip"):
             EyeTrackerConfig(backend="viewpixx", host_ip="100.1.1.1")
-        with pytest.raises(ValueError, match="ignores eye"):
+        # On the EyeLink, eye is read only with monocular (the Host PC chooses
+        # otherwise): alone it is refused, saying so.
+        with pytest.raises(ValueError, match="takes eye only with monocular"):
             EyeTrackerConfig(backend="eyelink", eye="right")
+        with pytest.raises(ValueError, match="ignores eye, monocular"):
+            EyeTrackerConfig(backend="mouse_sim", eye="left", monocular=True)
         with pytest.raises(ValueError, match="ignores led_intensity"):
             EyeTrackerConfig(backend="mouse_sim", led_intensity=4)
 
@@ -812,3 +816,31 @@ class TestExperimentRevision:
         head = self._committed_experiment(repo)
 
         assert self._recorded(tmp_path, repo) == head
+
+
+class TestMonocular:
+    """eyetracker.monocular: one eye, named, on a real tracker."""
+
+    def test_off_by_default(self):
+        assert EyeTrackerConfig(backend="viewpixx").monocular is False
+        assert EyeTrackerConfig(backend="eyelink").monocular is False
+
+    @pytest.mark.parametrize("backend", ["viewpixx", "eyelink"])
+    @pytest.mark.parametrize("eye", ["left", "right"])
+    def test_a_real_tracker_tracks_one_named_eye(self, backend, eye):
+        cfg = EyeTrackerConfig(backend=backend, monocular=True, eye=eye)
+        assert (cfg.monocular, cfg.eye) == (True, eye)
+
+    @pytest.mark.parametrize("backend", ["viewpixx", "eyelink"])
+    def test_the_eye_is_stated_not_guessed(self, backend):
+        with pytest.raises(ValueError, match="needs eye: left or eye: right"):
+            EyeTrackerConfig(backend=backend, monocular=True)
+
+    def test_one_eye_cannot_be_the_average_of_two(self):
+        with pytest.raises(ValueError, match="not average"):
+            EyeTrackerConfig(backend="viewpixx", monocular=True, eye="average")
+
+    @pytest.mark.parametrize("backend", ["mouse_sim", "scripted"])
+    def test_a_stand_in_has_no_eyes_to_choose(self, backend):
+        with pytest.raises(ValueError, match="ignores monocular"):
+            EyeTrackerConfig(backend=backend, monocular=True)

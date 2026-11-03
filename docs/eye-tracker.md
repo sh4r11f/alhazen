@@ -133,7 +133,9 @@ each backend from `devices/eyetracker/guide.py`:
 
 - **eye** — the TRACKPixx3 fits both eyes and the session reads
   `eyetracker.eye`; the EyeLink's eye is set on its Host PC and the session
-  reads whichever the tracker reports. The guide says which case this is.
+  reads whichever the tracker reports. With `eyetracker.monocular: true` it
+  is one eye on both trackers, and the guide says so (`RIGHT eye only
+  (monocular)`; see [Tracking one eye](#tracking-one-eye-monocular)).
 - **targets** — the layout (`calibration_type`) and how many targets it
   stands for, over what fraction of the screen (`calibration_area`), centre
   first.
@@ -456,6 +458,36 @@ The device keeps a calibration across runs. At `configure()` the log says
 whether it holds one from before the session — whose, it cannot say — so a
 session that ran on a previous subject's calibration is at least a session
 whose log says so. Validate it, or calibrate again, before trusting it.
+
+## Tracking one eye (monocular)
+
+For a subject whose second eye tracks badly (a droopy lid, a reflection off
+glasses, an amblyopic eye), tracking both eyes means that eye can hold up
+every calibration. `monocular: true` tracks only `eye`, end to end:
+
+```yaml
+devices:
+  eyetracker:
+    monocular: true
+    eye: right        # required with monocular: left or right, never average
+```
+
+| | EyeLink | TRACKPixx3 |
+|---|---|---|
+| What the tracker is told | `binocular_enabled = NO` and `active_eye = LEFT/RIGHT`, sent to the Host PC over the link at set-up and again before every calibration | each calibration target's `eyeToVerify` is 1 (left) or 2 (right) instead of 3: VPixx's "Calibration Mode: Left Eye Only / Right Eye Only" |
+| Calibration and validation | the Host PC's, on that eye | only that eye is fitted; a target is accepted when **that** eye is in the camera image, the other may be anywhere or nowhere |
+| Recording | the EDF and link samples carry that eye only | the device has no one-eye mode: its CSV keeps both eyes, the other **uncalibrated**. Every trial writes `CALIBRATED_EYE <eye>` beside `EYE_USED`, and `read_run` / `read_run_binocular` refuse the other eye of such a run |
+| Checked | every trial: the recording must report that eye (`eyeAvailable()`), or the trial is refused with what to do (recalibrate, which sends the commands again) | at set-up, in the log: `TRACKPixx3 is MONOCULAR ...` |
+| Live monitor | the result names the eye | the eye line and the camera circle are about that eye only |
+
+Off (the default), nothing about either tracker changes. `eye` on an EyeLink
+rig is accepted only with `monocular: true` (without it the Host PC chooses
+the eye). The stand-ins (`mouse_sim`, `scripted`) refuse both fields.
+
+**Not yet tested on hardware**: with the other eye covered, a
+TRACKPixx3 calibration should complete and validate; an EyeLink's Host PC
+should show monocular on its setup screen and record the configured eye. The
+cover-one-eye test below is the check.
 
 ## Which eye is which on a TRACKPixx3
 
@@ -836,6 +868,7 @@ devices:
   eyetracker:
     backend: viewpixx
     eye: left
+    monocular: false               # true: track only `eye` (both trackers; see "Tracking one eye")
     calibration_type: HV5          # H3 · HV3 · HV5 · HV9 · HV13 (EyeLink); HV5 · HV9 · HV13 (TRACKPixx3)
     calibration_area: 0.6          # fraction of the screen the grid spans
     calibration_advance: manual    # or auto

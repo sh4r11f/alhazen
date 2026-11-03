@@ -176,6 +176,53 @@ def split_by_eye(values: Sequence[float], width: int, what: str) -> dict[str, li
     }
 
 
+# VPixx's ``eyeToVerify`` argument to its per-target calibration call
+# (TPxGetEyePositionDuringCalib[_returnsRaw]): which eyes the device
+# calibrates at a target, and retries on when their data at that target is
+# invalid. Bit 0 is the left eye and bit 1 the right, in VPixx's own naming
+# (its docstring, and the comment in its TPxCalibrationTesting.py example:
+# "0 - ignore both eyes, 1 - calibrate left eye only, 2 - calibrate right eye
+# only, 3 - calibrate both eyes"), which is alhazen's naming since 2.2.1
+# (NATIVE_EYE_ORDER). pypixxlib's TRACKPixx3 starts at 3, both.
+EYES_TO_VERIFY: dict[str, int] = {"left": 1, "right": 2}
+BOTH_EYES_TO_VERIFY = 3
+
+# The mark a MONOCULAR run writes beside EYE_USED every trial: the one eye
+# the device calibrated. Only a monocular run writes it, so a binocular run's
+# message stream is what it always was. analysis/io/viewpixx.py reads it to
+# refuse the other eye, whose samples are in the CSV but were never
+# calibrated: positions from a fit nobody made.
+CALIBRATED_EYE_PREFIX = "CALIBRATED_EYE "
+
+
+def eyes_to_verify(cfg: EyeTrackerConfig) -> int:
+    """The ``eyeToVerify`` mask a calibration hands the device: only the
+    session's eye when the rig is monocular, both eyes otherwise."""
+    if cfg.monocular:
+        return EYES_TO_VERIFY[cfg.eye]
+    return BOTH_EYES_TO_VERIFY
+
+
+def calibrated_eye_message(eye: str) -> str:
+    """``CALIBRATED_EYE left``: the mark a monocular run writes every trial."""
+    if eye not in EYES_TO_VERIFY:
+        raise TrackerError(f"a monocular run calibrates left or right, not {eye!r}")
+    return f"{CALIBRATED_EYE_PREFIX}{eye}"
+
+
+def parse_calibrated_eye(text: str) -> str:
+    """The eye one CALIBRATED_EYE mark names. Raises ValueError, saying what is
+    wrong, for a mark this backend could not have written."""
+    parts = text.split()
+    if (
+        len(parts) != 2
+        or parts[0] != CALIBRATED_EYE_PREFIX.strip()
+        or parts[1] not in EYES_TO_VERIFY
+    ):
+        raise ValueError(f"{text!r} is not a 'CALIBRATED_EYE left|right' mark")
+    return parts[1]
+
+
 def eye_used_message(eye: str) -> str:
     """The mark every trial opens with: which eye the session reads, and the
     recording's columns that eye is in, in the file's own words —
@@ -512,8 +559,20 @@ def eyes_detected(libdpx: Any) -> tuple[bool, bool]:
     return sizes["left"][0] > 0.0, sizes["right"][0] > 0.0
 
 
-def eye_status_text(left: bool, right: bool) -> str:
-    """The calibration screen's one line of feedback."""
+def eye_status_text(left: bool, right: bool, only: str | None = None) -> str:
+    """The calibration screen's one line of feedback.
+
+    ``only`` is the eye a monocular rig tracks: then the line is about that
+    eye alone, since the other is neither calibrated nor read.
+    """
+    if only is not None:
+        seen = left if only == "left" else right
+        if seen:
+            return f"eye: {only} tracked (monocular)"
+        return (
+            f"NO {only.upper()} EYE IN THE CAMERA IMAGE — check position, focus and LED "
+            "(accept is refused)"
+        )
     if left and right:
         return "eyes: both tracked"
     if left or right:
@@ -1303,6 +1362,20 @@ class ViewPixxTracker:
                 "TRACKPixx3 pupil threshold set to %s (rig config)",
                 "automatic" if held == 0 else held,
             )
+        # Which eyes a calibration fits. Every calibration call passes the
+        # mask itself (_sample_calibration_target); it is also set on
+        # pypixxlib's tracker object, whose own calibration helpers read it,
+        # so nothing on this device calibrates the eye a monocular rig
+        # ignores.
+        self._tracker.eye_to_verify = eyes_to_verify(self._cfg)
+        if self._cfg.monocular:
+            log.info(
+                "TRACKPixx3 is MONOCULAR: only the %s eye is calibrated and read "
+                "(eyeToVerify %d). The camera still images both eyes and the device's CSV "
+                "keeps both, the other uncalibrated.",
+                self._cfg.eye,
+                self._tracker.eye_to_verify,
+            )
 
         # The device library picks its own filename inside whatever folder it
         # is given (``<folder>/data/TPx_<timestamp>.csv``), and the run
@@ -1443,10 +1516,14 @@ class ViewPixxTracker:
         """
         sample = getattr(self._libdpx, "TPxGetEyePositionDuringCalib_returnsRaw", None)
         with self._device_lock:
+            # Which eyes the device calibrates here: both, or only the
+            # session's eye on a monocular rig (eyes_to_verify), so that an
+            # eye nobody reads can never hold up a target.
+            verify = eyes_to_verify(self._cfg)
             if sample is None:
-                self._tracker.getEyePositionDuringCalib(x, y, self._tracker.eye_to_verify)
+                self._tracker.getEyePositionDuringCalib(x, y, verify)
                 return None
-            raw = [float(value) for value in sample(x, y, self._tracker.eye_to_verify)]
+            raw = [float(value) for value in sample(x, y, verify)]
             # libdpx's free functions do not raise; pypixxlib's wrapper for the
             # usual call does, so this one has to be checked by hand.
             fault = dpx_fault(self._libdpx)
@@ -1506,6 +1583,11 @@ class ViewPixxTracker:
             eyes: dict[str, tuple[tuple[float, float] | None, float | None]] = {}
             for eye in NATIVE_EYE_ORDER:
                 rx, ry = vectors[eye]
+                if self._cfg.monocular and eye != self._cfg.eye:
+                    # Not calibrated: whatever the device's coefficients for
+                    # this eye hold, they are not a fit to these targets.
+                    eyes[eye] = (None, None)
+                    continue
                 if not raw_eye_measured(rx, ry):
                     eyes[eye] = (None, None)
                     continue
@@ -1526,7 +1608,7 @@ class ViewPixxTracker:
         """One look at the camera: which eyes it sees, and the line that says so."""
         with self._device_lock:
             eyes = eyes_detected(self._libdpx)
-        return eyes, eye_status_text(*eyes)
+        return eyes, eye_status_text(*eyes, only=self._cfg.eye if self._cfg.monocular else None)
 
     def _report(self, stage: str, detail: str) -> None:
         """Tell the progress hook, if there is one — outside the device lock,
@@ -1554,10 +1636,15 @@ class ViewPixxTracker:
         _eyes, status = self._eye_status()
         body = calibration_guide(
             tracker="TRACKPixx3",
-            # The device fits both eyes whatever the session reads; what
-            # the experimenter has to know is which one the trial logic
+            # Binocular, the device fits both eyes whatever the session reads;
+            # what the experimenter has to know is which one the trial logic
             # (fixation windows, gaze contingency) will be judged on.
-            eye=f"{cfg.eye.upper()} eye read by the session; both eyes are calibrated",
+            # Monocular, only that eye is calibrated at all.
+            eye=(
+                f"{cfg.eye.upper()} eye only (monocular): only this eye is calibrated and read"
+                if cfg.monocular
+                else f"{cfg.eye.upper()} eye read by the session; both eyes are calibrated"
+            ),
             layout=cfg.calibration_type,
             n_targets=n_targets,
             area=cfg.calibration_area,
@@ -1643,7 +1730,11 @@ class ViewPixxTracker:
                 ok=ok,
                 layout=cfg.calibration_type,
                 n_targets=n,
-                eye=f"{cfg.eye} (both eyes calibrated)",
+                eye=(
+                    f"{cfg.eye} (monocular: only this eye calibrated)"
+                    if cfg.monocular
+                    else f"{cfg.eye} (both eyes calibrated)"
+                ),
                 advance=cfg.calibration_advance,
                 t=self._clock.now(),
                 note=note,
@@ -1723,14 +1814,19 @@ class ViewPixxTracker:
                 # accepted, not the one still on screen.
                 index = max(0, index - 1)
                 continue
-            if not any(eyes):
+            if not (eye_in_view(eyes, cfg.eye) if cfg.monocular else any(eyes)):
                 # A target accepted with no eye in the image fits the model
                 # to nothing, and the device reports the whole calibration as
                 # absent at the end (it did, on the rig). Stay on this one.
+                # Monocular, the one eye being calibrated is what must be
+                # there; the other may be anywhere, or nowhere.
                 log.warning(
-                    "target %d of %d not accepted: no eye in the camera image",
+                    "target %d of %d not accepted: %s",
                     index + 1,
                     n,
+                    f"no {cfg.eye} eye in the camera image"
+                    if cfg.monocular
+                    else "no eye in the camera image",
                 )
                 continue
             # Screen coordinates here are the device's own frame — centered
@@ -1904,6 +2000,11 @@ class ViewPixxTracker:
                 "TPxGetPupilCoordinatesInPixels()",
             )
             return None
+        if self._cfg.monocular:
+            # Only the eye being tracked is marked: a circle on the other eye
+            # would say it is tracked, and monocular it is not.
+            eyes = tuple(eye for eye in eyes if eye.eye == self._cfg.eye)
+            outside = {eye: at for eye, at in outside.items() if eye == self._cfg.eye}
         if outside:
             places = ", ".join(
                 f"{eye} eye at ({x:.0f}, {y:.0f})" for eye, (x, y) in outside.items()
@@ -2108,6 +2209,10 @@ class ViewPixxTracker:
             # what `left` meant changed in 2.2.1.
             self.send_message(f"TRIAL {trial_index} {status}")
             self.send_message(eye_used_message(self._cfg.eye))
+            if self._cfg.monocular:
+                # The other eye is in the CSV but was never calibrated; this
+                # is what tells analysis so (analysis/io/viewpixx.py).
+                self.send_message(calibrated_eye_message(self._cfg.eye))
         except Exception as e:  # pypixxlib's exception type cannot be named off the rig
             # The device answered the check a moment ago and not these. The
             # segment is open, and the runner's finally will drain it from

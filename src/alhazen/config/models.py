@@ -347,7 +347,6 @@ class DatabaseConfig(Model):
 # would ever tell them otherwise. Fields absent from both maps are shared.
 EYELINK_ONLY_FIELDS = ("host_ip", "edf_host_filename")
 VIEWPIXX_ONLY_FIELDS = (
-    "eye",
     "led_intensity",
     "camera_image",
     "iris_size_px",
@@ -385,6 +384,10 @@ EYELINK_CALIBRATION_TYPES = ("H3", "HV3", "HV5", "HV9", "HV13")
 # stop, so either field set on one of them would do nothing — a config error,
 # like every other field the chosen backend ignores.
 STREAMING_ONLY_FIELDS = ("max_sample_gap_ms", "max_consecutive_dropouts")
+# Which eye a real tracker reads, and whether it tracks only that eye. Both
+# real backends take them (the EyeLink only with monocular: _valid_eye_choice);
+# a stand-in has one cursor or one replayed trajectory and no eyes to choose.
+EYE_CHOICE_FIELDS = ("eye", "monocular")
 # The calibration target: only a backend that draws one reads it.
 TARGET_DRAWING_ONLY_FIELDS = ("calibration_target",)
 # The layouts the mouse stand-in walks: it lays its grid out itself, as the
@@ -643,10 +646,30 @@ class EyeTrackerConfig(Model):
     # shifting the whole gaze model by it would only hide that.
     drift_max_deg: float = 3.0
     edf_host_filename: str = "alhazen.EDF"  # what the EyeLink Host PC saves its recording as
-    # TRACKPixx3 is always binocular and a GazeSample carries one position, so
-    # which eye that is has to be stated rather than guessed. "average" needs
-    # both eyes tracked (devices/eyetracker/viewpixx.py explains why).
+    # Which eye the session reads. The TRACKPixx3 always images both eyes and
+    # a GazeSample carries one position, so on it this is always stated rather
+    # than guessed; "average" needs both eyes tracked (devices/eyetracker/
+    # viewpixx.py explains why). On the EyeLink the Host PC chooses the eye
+    # unless `monocular` is on, so `eye` is set there only together with it.
     eye: Literal["left", "right", "average"] = "left"
+    # Track ONE eye, `eye`, end to end: the tracker is told to calibrate only
+    # that eye, the session's validation, drift correction, fixation windows
+    # and live monitor read only it, and the run records that it was
+    # monocular. For a subject with one eye that tracks badly (a droopy lid,
+    # a reflection, an amblyopic eye), whose other eye would otherwise hold up
+    # every calibration.
+    #   - EyeLink: alhazen sends `binocular_enabled = NO` and
+    #     `active_eye = LEFT|RIGHT` to the Host PC over the link, before every
+    #     calibration and at session set-up, and refuses a trial whose
+    #     recording the Host PC reports on any other eye.
+    #   - TRACKPixx3: the camera still images both eyes (the device has no
+    #     one-eye mode), but its calibration verifies only `eye` (VPixx's
+    #     "Calibration Mode: Left Eye Only / Right Eye Only"), so the other eye
+    #     is never fitted and can never hold up a target. Its samples stay in
+    #     the device's CSV, uncalibrated, and the run is marked so that
+    #     analysis/io/viewpixx.py refuses to read that eye.
+    # False (the default) leaves both trackers exactly as before.
+    monocular: bool = False
     # TRACKPixx3 IR illuminator, 1-8. None leaves whatever VPixx's own tools
     # set on the device — the same division of labour as the EyeLink, whose
     # camera setup lives on its Host PC and not in this file.
@@ -714,6 +737,7 @@ class EyeTrackerConfig(Model):
         if self.drift_max_deg <= 0.0:
             raise ValueError("drift_max_deg must be > 0 (degrees of visual angle)")
         self._reject_other_backends_fields()
+        self._valid_eye_choice()
         if self.backend == "eyelink":
             self._valid_edf_filename()
             self._valid_eyelink_layout()
@@ -801,9 +825,13 @@ class EyeTrackerConfig(Model):
         wrong_for: dict[str, tuple[str, ...]] = {
             "eyelink": VIEWPIXX_ONLY_FIELDS,
             "viewpixx": EYELINK_ONLY_FIELDS,
-            # The mouse stand-in has no hardware fields and streams nothing
-            # that could drop out, but it draws the calibration target.
-            "mouse_sim": EYELINK_ONLY_FIELDS + VIEWPIXX_ONLY_FIELDS + STREAMING_ONLY_FIELDS,
+            # The mouse stand-in has no hardware fields, no eyes to choose and
+            # streams nothing that could drop out, but it draws the
+            # calibration target.
+            "mouse_sim": EYELINK_ONLY_FIELDS
+            + VIEWPIXX_ONLY_FIELDS
+            + STREAMING_ONLY_FIELDS
+            + EYE_CHOICE_FIELDS,
         }
         # The simulated backends have no hardware fields at all, so every
         # backend-specific key is wrong on them — and they stream nothing that
@@ -815,13 +843,39 @@ class EyeTrackerConfig(Model):
             EYELINK_ONLY_FIELDS
             + VIEWPIXX_ONLY_FIELDS
             + STREAMING_ONLY_FIELDS
-            + TARGET_DRAWING_ONLY_FIELDS,
+            + TARGET_DRAWING_ONLY_FIELDS
+            + EYE_CHOICE_FIELDS,
         )
         named = sorted(set(wrong) & self.model_fields_set)
         if named:
             raise ValueError(
                 f"eyetracker backend {self.backend!r} ignores {', '.join(named)} — "
                 f"remove {'them' if len(named) > 1 else 'it'}, or change the backend"
+            )
+
+    def _valid_eye_choice(self) -> None:
+        """``monocular`` names one eye, and the EyeLink takes ``eye`` only with it.
+
+        Monocular tracking of "average" is a contradiction: the average needs
+        both eyes. On the EyeLink, ``eye`` without ``monocular`` would be a
+        setting nothing reads (the Host PC chooses the eye then), so it is
+        refused like any other ignored field rather than believed.
+        """
+        if self.monocular:
+            if self.eye == "average":
+                raise ValueError(
+                    "monocular: true tracks one eye, so eye must be left or right, not average"
+                )
+            if "eye" not in self.model_fields_set:
+                raise ValueError(
+                    "monocular: true needs eye: left or eye: right, saying which eye to track "
+                    "(it is not guessed)"
+                )
+        elif self.backend == "eyelink" and "eye" in self.model_fields_set:
+            raise ValueError(
+                "eyetracker backend 'eyelink' takes eye only with monocular: true: otherwise "
+                "the Host PC chooses the eye and the session reads the one it reports. Add "
+                "monocular: true to track only that eye, or remove eye"
             )
 
     def _valid_edf_filename(self) -> None:

@@ -92,7 +92,9 @@ devices:
     # Monocular is sufficient for most designs, but the TRACKPixx3 always
     # reports both eyes, so which one a sample carries has to be stated rather
     # than guessed. An experiment that wants the other eye, or the average of
-    # both, says so in its own rig-vpixx.yaml.
+    # both, says so in its own rig-vpixx.yaml. One that wants ONLY that eye
+    # calibrated and read (the other tracks badly) adds `monocular: true`
+    # (docs/eye-tracker.md, "Tracking one eye").
     eye: left
     # Drawn in the session's own window: the TRACKPixx3 has no Host PC, so
     # alhazen lays out the target grid itself. HV5, HV9 and HV13 are the

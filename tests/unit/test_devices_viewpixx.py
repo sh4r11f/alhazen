@@ -2558,3 +2558,86 @@ class TestThePageDrivesTheWalk:
         tracker.set_command_source(None)
         fake_psychopy.keys.extend([START, "space", "p"])
         assert "target 2 of 5" in tracker.calibrate().note
+
+
+class TestMonocular:
+    """eyetracker.monocular on the TRACKPixx3: VPixx's "Calibration Mode:
+    Left Eye Only / Right Eye Only" (eyeToVerify 1 / 2), and everything the
+    session does with the eye that follows from it."""
+
+    def test_the_mask_names_one_eye_or_both(self):
+        def mask(**kwargs):
+            return viewpixx_module.eyes_to_verify(EyeTrackerConfig(backend="viewpixx", **kwargs))
+
+        assert mask() == 3
+        assert mask(eye="right") == 3  # reading one eye is not tracking one
+        assert mask(monocular=True, eye="left") == 1
+        assert mask(monocular=True, eye="right") == 2
+
+    def test_configure_sets_the_mask_on_the_device_object(self, fake_pypixxlib):
+        connected(monocular=True, eye="right")
+        assert fake_pypixxlib.eye_to_verify == 2
+
+    def test_a_binocular_rig_still_verifies_both(self, fake_pypixxlib, fake_psychopy):
+        tracker = calibrating(fake_pypixxlib, fake_psychopy, calibration_type="HV5")
+        fake_psychopy.keys.extend([START] + ["space"] * 5)
+        tracker.calibrate()
+        assert {eye for _, _, eye in fake_pypixxlib.calibration_points} == {3}
+
+    def test_every_target_calibrates_only_the_tracked_eye(self, fake_pypixxlib, fake_psychopy):
+        tracker = calibrating(
+            fake_pypixxlib, fake_psychopy, calibration_type="HV5", monocular=True, eye="right"
+        )
+        fake_psychopy.keys.extend([START] + ["space"] * 5)
+        result = tracker.calibrate()
+        assert [eye for _, _, eye in fake_pypixxlib.calibration_points] == [2] * 5
+        assert result.ok is True
+        assert result.eye == "right (monocular: only this eye calibrated)"
+
+    def test_the_other_eye_missing_does_not_hold_a_target_up(self, fake_pypixxlib, fake_psychopy):
+        tracker = calibrating(
+            fake_pypixxlib, fake_psychopy, calibration_type="HV5", monocular=True, eye="right"
+        )
+        fake_pypixxlib.libdpx.pupils = per_eye(right=(3.0, 2.0), left=(0.0, 0.0))
+        fake_psychopy.keys.extend([START] + ["space"] * 5)
+        assert tracker.calibrate().ok is True
+        assert len(fake_pypixxlib.calibration_points) == 5
+
+    def test_the_tracked_eye_missing_refuses_the_target(self, fake_pypixxlib, fake_psychopy):
+        tracker = calibrating(
+            fake_pypixxlib, fake_psychopy, calibration_type="HV5", monocular=True, eye="left"
+        )
+        fake_pypixxlib.libdpx.pupils = per_eye(right=(3.0, 2.0), left=(0.0, 0.0))
+        fake_psychopy.keys.extend([START] + ["space"] * 5)
+        result = tracker.calibrate()
+        assert fake_pypixxlib.calibration_points == []
+        assert result.aborted  # the keys ran out on the first target
+
+    def test_the_fit_reports_no_error_for_the_uncalibrated_eye(self, fake_pypixxlib, fake_psychopy):
+        tracker = calibrating(
+            fake_pypixxlib, fake_psychopy, calibration_type="HV5", monocular=True, eye="right"
+        )
+        fake_psychopy.keys.extend([START] + ["space"] * 5)
+        result = tracker.calibrate()
+        assert result.targets, "no fitted targets"
+        assert all(t.left_px is None and t.left_error_deg is None for t in result.targets)
+
+    def test_the_eye_line_is_about_the_tracked_eye(self, fake_pypixxlib):
+        tracker = connected(monocular=True, eye="right")
+        assert tracker.eye_status() == "eye: right tracked (monocular)"
+        fake_pypixxlib.libdpx.pupils = per_eye(right=(0.0, 0.0), left=(3.0, 2.0))
+        assert tracker.eye_status().startswith("NO RIGHT EYE IN THE CAMERA IMAGE")
+
+    def test_the_guide_says_only_one_eye_is_calibrated(self, fake_pypixxlib, fake_psychopy, caplog):
+        caplog.set_level(logging.INFO)
+        tracker = calibrating(fake_pypixxlib, fake_psychopy, monocular=True, eye="left")
+        fake_psychopy.keys.extend(["escape"])
+        tracker.calibrate()
+        assert "LEFT eye only (monocular)" in guide_body(tracker, caplog)
+
+    def test_a_monocular_trial_says_which_eye_was_calibrated(self, fake_pypixxlib):
+        tracker = connected(monocular=True, eye="right")
+        tracker.start_trial(7, "attempt 2")
+        texts = [text for _, _, text in tracker._messages]
+        assert texts == ["TRIAL 7 attempt 2", "EYE_USED right file:Right", "CALIBRATED_EYE right"]
+        assert viewpixx_module.parse_calibrated_eye(texts[-1]) == "right"
