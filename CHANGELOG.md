@@ -26,6 +26,34 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## 3.9.5 - 2026-11-02
+
+### Fixed
+
+- AI-drafted experiments (New and Fork on a standalone platform) are reviewed as a whole
+  before they are saved. Static contracts, run on every host without executing anything,
+  catch imports between generated files that do not resolve, alhazen names that do not
+  exist, simulated devices whose methods alhazen cannot call (a response device's
+  `poll(self)` written as `poll(self, ctx)`, the 3.9.4 live draft's simulate failure) and
+  overridden `Task` methods with other arguments. Where the host has a process sandbox
+  (bubblewrap, or Linux user namespaces) that passes a self-test, the draft's own tests and
+  a headless simulated session also run inside it, without network, home directory, store
+  or the server's environment. Failures go back to the model in at most two repairs; a
+  draft that still fails is not saved. Forks are not blamed for what the listing already
+  fails. The response's `checks` and the revision message state what ran; on macOS and
+  Windows only the static checks run, and the draft says so. A simulated session must
+  complete at least one trial: a session whose every attempt aborts fails the check.
+- The whole-draft deadline is 2,400 s (was 1,800 s) so the review and its repairs fit; a
+  reverse proxy in front of a standalone host must allow that long.
+- A plan or batch answer that is not accepted (a path the rules refuse; not the JSON asked
+  for, other files, a Python file that does not parse or names an unknown parameter
+  section) is asked for once more with the reason, instead of ending the draft. A plan cut
+  off at the output limit (8,000 tokens was too little for a real plan) is asked once more
+  with more room; the first plan request now gets 12,000 tokens.
+- Prompts state, from alhazen's own signatures, how alhazen calls an experiment's
+  simulated devices and task methods, and that tests of rounded record values keep a
+  tolerance that includes the rounding.
+
 ## 3.9.4 - 2026-11-02
 
 ### Fixed
