@@ -159,7 +159,23 @@ def record_holder(directory: Path, *, url: str | None = None) -> None:
     }
     if url is not None:
         record["url"] = url
-    (directory / HOLDER_RECORD).write_text(json.dumps(record, indent=2), encoding="utf-8")
+    # The record carries the page's URL, token included: owner-only, like the token itself.
+    _write_owner_only(directory / HOLDER_RECORD, json.dumps(record, indent=2))
+
+
+def _write_owner_only(path: Path, text: str) -> None:
+    """Write ``text`` to ``path`` atomically, readable by its owner only (mode 0600 from
+    creation; on Windows the folder's permissions apply)."""
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 def _holder_note(directory: Path) -> str:

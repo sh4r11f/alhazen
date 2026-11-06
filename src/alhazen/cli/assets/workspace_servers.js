@@ -90,6 +90,7 @@
   /** The saved credentials, in words (never their text). */
   function credentials(s) {
     if (s.protocol === 'local') return 'None needed';
+    if (s.secretProblem) return s.secretProblem;
     if (s.protocol === 'rsync') return 'Your SSH keys or the connection you open in a terminal';
     const parts = [];
     if (s.hasPassword) parts.push('password');
@@ -396,7 +397,7 @@
     key.setAttribute('autocomplete', 'off');
     key.setAttribute('placeholder', '-----BEGIN OPENSSH PRIVATE KEY-----');
     const phrase = input('', {type: 'password', autocomplete: 'new-password', spellcheck: 'false'});
-    const pw = field('Password', password, s?.hasPassword ? null : 'Optional: saved encrypted with your account.');
+    const pw = field('Password', password, s?.hasPassword ? null : 'Optional.');
     const kf = field('Private key', key, s?.hasPrivateKey ? null : 'Optional: paste the key file’s text.');
     const pf = field('Key passphrase', phrase, s?.hasPassphrase ? null : 'Only if the key has one.');
     for (const [box, note] of [[pw, savedNote(s?.hasPassword, 'password', 'password')],
@@ -404,7 +405,18 @@
       [pf, savedNote(s?.hasPassphrase, 'passphrase', 'passphrase')]]) {
       if (note) box.append(note);
     }
-    secret.append(el('p', 'm-eyebrow', 'CREDENTIALS'), pw, kf, pf);
+    secret.append(el('p', 'm-eyebrow', 'CREDENTIALS'));
+    const vault = answer?.credentials || {};
+    if (vault.available === false) {
+      // No secure store on this computer: nothing is saved, so nothing can be typed to save.
+      for (const box of [password, key, phrase]) box.disabled = true;
+      secret.append(message('note', vault.message || 'Credentials are not saved on this computer.'));
+    } else if (vault.store) {
+      secret.append(el('p', 'm-hint', `Saved encrypted; the key is kept in ${vault.store}. `
+        + 'Changing the protocol, host, port or login user removes saved credentials you do '
+        + 'not type again.'));
+    }
+    secret.append(pw, kf, pf);
     choose(protocol);
     const status = el('div');
     const save = el('button', 'primary', s ? 'Save' : 'Add server');

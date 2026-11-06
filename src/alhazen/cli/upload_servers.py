@@ -9,9 +9,16 @@ work offline and with no library connected at all.
 
 **On this machine.** ``upload_servers.json`` in the dashboard's state folder, written
 atomically and readable by its owner only (mode 0600, like ``library.json``, which holds
-the library's token). It holds the credentials' text: the dashboard needs it to log in.
-The page never receives a credential back: it sees that one is saved and may replace or
-clear it; a server edited without retyping its password keeps it.
+the library's token). Credentials are never written in clear: each is sealed with
+AES-256-GCM under a key the operating system's credential store keeps
+(credential_vault.py), and opened in memory only to log in. A computer with no such store
+keeps none (saving one is refused; the password is typed at each login). A file written
+by an alhazen before 3.9.7, which held credentials in clear, is rewritten sealed the first
+time it is read, or without them when there is no store. The page never receives a
+credential back: it sees that one is saved and may replace or clear it. A server edited
+without retyping its password keeps it, unless the edit changes where it logs in (protocol,
+host, port or login user): then every credential not typed again is removed, so a saved
+password is never sent to a host it was not saved for.
 
 **In step with the account.** A sync (``ServerSync``) runs in the background after every
 change here, every few minutes while the dashboard runs, when the Servers page is read and
@@ -38,6 +45,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from alhazen.cli.credential_vault import CredentialVault, VaultUnavailable
 from alhazen.cli.upload_transport import UploadError, UploadSettings, load_settings
 from alhazen.experiment_platform.errors import InvalidRequest
 from alhazen.experiment_platform.library import LibraryError, ServersUnsupported
@@ -54,6 +62,12 @@ SCHEMA = 1
 DUE_S = 60
 INTERVAL_S = 300
 FIELDS = ("name", "protocol", "host", "port", "basePath", "username", "localPath")
+# Where a server logs in: a change to any of these drops the credentials not typed again.
+DESTINATION = ("protocol", "host", "port", "username")
+REMOVED_NO_STORE = (
+    "The saved credentials were removed: this computer has no secure credential store, so "
+    "they are not kept here. Type the password when you connect"
+)
 
 
 def _now() -> str:
@@ -95,10 +109,11 @@ def _secrets_of(body: Any) -> dict[str, str | None]:
 class ServerStore:
     """The servers in ``<state folder>/upload_servers.json`` (see the module)."""
 
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, vault: CredentialVault | None = None) -> None:
         self.directory = Path(directory)
         self.path = self.directory / FILE
         self.lock = threading.RLock()
+        self.vault = vault if vault is not None else CredentialVault(self.directory)
 
     # ------------------------------------------------------------------ the file
     def _empty(self) -> dict[str, Any]:
@@ -118,11 +133,61 @@ class ServerStore:
                 raise UploadError(f"{self.path} is not a servers file this alhazen can read")
             for key, value in self._empty().items():
                 data.setdefault(key, copy.deepcopy(value))
+            if self._unseal(data):
+                # Credentials in clear from an alhazen before 3.9.7: sealed now, or dropped.
+                self.save(data)
             return data
 
+    def _unseal(self, data: dict[str, Any]) -> bool:
+        """Open each server's sealed credentials into ``secrets`` (memory only). One that
+        cannot be opened stays sealed in ``_unopened``, kept as it is, with the reason in
+        ``_secretProblem``. True when the file still held credentials in clear."""
+        legacy = False
+        for sid, server in data["servers"].items():
+            if not isinstance(server, dict):
+                continue
+            secrets = {
+                k: v
+                for k, v in (server.get("secrets") or {}).items()
+                if k in SECRET_FIELDS and isinstance(v, str) and v
+            }
+            legacy = legacy or bool(secrets)
+            unopened: dict[str, str] = {}
+            for key, token in (server.pop("sealed", None) or {}).items():
+                if key not in SECRET_FIELDS or key in secrets:
+                    continue
+                try:
+                    secrets[key] = self.vault.reveal(str(sid), key, token)
+                except VaultUnavailable as error:
+                    unopened[key] = token
+                    server["_secretProblem"] = str(error)
+            server["secrets"] = secrets
+            server["_unopened"] = unopened
+        return legacy
+
     def save(self, data: dict[str, Any]) -> None:
+        """Write ``data``: credentials sealed (credential_vault.py), never in clear. Without a
+        secure store they are left out, and the server says so (``secretNote``)."""
         with self.lock:
-            _write_private(self.path, json.dumps(data, indent=2))
+            out = copy.deepcopy(data)
+            for sid, server in out["servers"].items():
+                secrets = server.pop("secrets", None) or {}
+                sealed = dict(server.pop("_unopened", None) or {})
+                server.pop("_secretProblem", None)
+                dropped = False
+                for key, value in secrets.items():
+                    if key not in SECRET_FIELDS or not isinstance(value, str) or not value:
+                        continue
+                    try:
+                        sealed[key] = self.vault.seal(str(sid), key, value)
+                    except VaultUnavailable:
+                        dropped = True
+                if dropped:
+                    server["secretNote"] = REMOVED_NO_STORE
+                    data["servers"][sid]["secretNote"] = REMOVED_NO_STORE
+                if sealed:
+                    server["sealed"] = sealed
+            _write_private(self.path, json.dumps(out, indent=2))
 
     def _migrated(self) -> dict[str, Any]:
         """No servers file yet: the upload settings of an alhazen before 3.8.13
@@ -166,14 +231,15 @@ class ServerStore:
     @staticmethod
     def view(server: dict[str, Any]) -> dict[str, Any]:
         """A server as a page sees it: everything but the credentials' text."""
-        secrets = server.get("secrets") or {}
+        saved = {**(server.get("_unopened") or {}), **(server.get("secrets") or {})}
         sync = server.get("sync") or {}
         conflict = sync.get("conflict")
         return {
             **{k: server.get(k) for k in ("id", *FIELDS, "updated", "updatedBy")},
-            "hasPassword": bool(secrets.get("password")),
-            "hasPrivateKey": bool(secrets.get("privateKey")),
-            "hasPassphrase": bool(secrets.get("passphrase")),
+            "hasPassword": bool(saved.get("password")),
+            "hasPrivateKey": bool(saved.get("privateKey")),
+            "hasPassphrase": bool(saved.get("passphrase")),
+            "secretProblem": server.get("_secretProblem") or server.get("secretNote"),
             "sync": {
                 "revision": sync.get("revision"),
                 "dirty": bool(sync.get("dirty")),
@@ -194,7 +260,11 @@ class ServerStore:
             data["servers"].values(), key=lambda s: (str(s.get("name", "")).lower(), s["id"])
         )
         default = data.get("default") if data.get("default") in data["servers"] else None
-        return {"servers": [self.view(s) for s in servers], "default": default}
+        return {
+            "servers": [self.view(s) for s in servers],
+            "default": default,
+            "credentials": self.vault.describe(),
+        }
 
     def get(self, sid: str) -> dict[str, Any]:
         """One server with its credentials (for a login); UploadError when there is none."""
@@ -240,6 +310,15 @@ class ServerStore:
             raise ValueError("Send the server as an object")
         fields = _checked(body)
         changes = _secrets_of(body)
+        if any(v is not None for v in changes.values()) and fields["protocol"] == "sftp":
+            # Proved before anything is written: the store keeps the key and seals with it
+            # (a locked or refusing store says so here rather than dropping the password).
+            try:
+                for key, value in changes.items():
+                    if value is not None:
+                        self.vault.seal("check", key, value)
+            except VaultUnavailable as error:
+                raise ValueError(str(error)) from None
         with self.lock:
             data = self.load()
             sid = body.get("id")
@@ -265,23 +344,38 @@ class ServerStore:
             ]
             if clash:
                 raise ValueError(f"Another server is already called {fields['name']}")
+            moved = (
+                "id" in server
+                and "protocol" in server
+                and any(server.get(k) != fields.get(k) for k in DESTINATION)
+            )
             server.update(fields)
             secrets = server.setdefault("secrets", {})
+            unopened = server.setdefault("_unopened", {})
             sync = server.setdefault("sync", {})
             dirty = set(sync.get("secretsDirty") or [])
             for key, value in changes.items():
+                unopened.pop(key, None)
                 if value is None:
                     secrets.pop(key, None)
                 else:
                     secrets[key] = value
                 dirty.add(key)
-            if fields["protocol"] == "local":
+            if moved or fields["protocol"] != "sftp":
+                # A new place to log in (or none): credentials saved for the old one are not
+                # carried over unless typed again with the change.
                 for key in SECRET_FIELDS:
-                    if secrets.pop(key, None) is not None:
+                    if key in changes and fields["protocol"] == "sftp":
+                        continue
+                    had = secrets.pop(key, None) is not None
+                    had = unopened.pop(key, None) is not None or had
+                    if had:
                         dirty.add(key)
             sync.update(dirty=True, secretsDirty=sorted(dirty))
             server.update(updated=_now(), updatedBy="this machine")
             server.pop("migrated", None)
+            server.pop("secretNote", None)
+            server.pop("_secretProblem", None)
             data["servers"][sid] = server
             if data.get("default") not in data["servers"]:
                 data["default"] = sid
@@ -328,8 +422,11 @@ class ServerStore:
                 server["sync"] = {
                     "revision": conflict["revision"],
                     "dirty": True,
-                    # Every credential is sent again: the account's may differ.
-                    "secretsDirty": sorted(SECRET_FIELDS),
+                    # Every credential is sent again: the account's may differ. A computer
+                    # that keeps none sends none, rather than clearing the account's.
+                    "secretsDirty": sorted(
+                        SECRET_FIELDS if self.vault.available() else server.get("secrets") or {}
+                    ),
                 }
             elif conflict.get("deleted"):
                 del data["servers"][sid]
@@ -351,6 +448,9 @@ class ServerStore:
             if isinstance(p.get(key), str) and p.get(key):
                 secrets[key] = p[key]
         server["secrets"] = secrets
+        server["_unopened"] = {}
+        server.pop("_secretProblem", None)
+        server.pop("secretNote", None)
         server["updated"] = _now()
         server["updatedBy"] = p.get("updatedBy") or "your account"
         server["sync"] = {"revision": p["revision"], "dirty": False, "secretsDirty": []}
@@ -586,8 +686,11 @@ class ServerSync:
         body: dict[str, Any] = {k: server.get(k) for k in FIELDS}
         body["base"] = base
         secrets = server.get("secrets") or {}
+        unopened = server.get("_unopened") or {}
         names = SECRET_FIELDS if not sync.get("revision") else sync.get("secretsDirty") or []
         for key in names:
+            if key in unopened and key not in secrets:
+                continue  # sealed here but not openable now: the account's copy is kept
             body[key] = secrets.get(key)
         try:
             answer = client.upload_server_put(server["id"], body)

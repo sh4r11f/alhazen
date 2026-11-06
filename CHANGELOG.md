@@ -26,6 +26,32 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## 3.9.7 - 2026-11-06
+
+### Security
+
+- Saved upload credentials (the Servers page's password, private key and key passphrase)
+  are no longer written to `upload_servers.json` in clear. Each is sealed with AES-256-GCM
+  (a fresh nonce per value, bound to its server and field) under a 256-bit key kept by the
+  operating system's credential store through `keyring`: the macOS Keychain, the Windows
+  Credential Manager, or a Secret Service keyring on Linux. Plain-file keyring backends do
+  not count. A computer with no such store saves no credentials; the page says so and the
+  password is typed at each login, which is never stored. A file written by an earlier
+  alhazen is rewritten sealed the first time it is read, or without its credentials when
+  there is no store. New dependencies: `keyring>=24` and `cryptography>=42` (already
+  installed through paramiko).
+- A server edited to log in somewhere else (another protocol, host, port or login user)
+  drops every saved credential the edit does not type again, on the dashboard and on the
+  platform's Account page, so a saved password is never sent to a host it was not saved
+  for. Edits to the name or the remote base path keep them, as before.
+- The platform's `secret.key` is created owner-only (0600) from its first byte instead of
+  being narrowed after it is written, and an existing one others can read is narrowed when
+  read. `ALHAZEN_STORE_SECRET_FILE` keeps the key outside the store folder, so a backup of
+  the databases alone opens nothing.
+- The dashboard's `server.json`, which holds the page address with its token while the
+  dashboard runs, is written owner-only (0600).
+
+
 ## 3.9.6 - 2026-11-03
 
 ### Added

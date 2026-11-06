@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "alhazen-vision"
-version = "3.9.6"
+version = "3.9.7"
 description = "A framework for building and running vision science experiments"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -43,6 +43,12 @@ dependencies = [
   # the rig that collects the data is the one that must upload it. 3.4 is
   # the first with the Terrapin (CVE-2023-48795) mitigation.
   "paramiko>=3.4",
+  # Saved upload credentials (alhazen.cli.credential_vault): AES-256-GCM from cryptography
+  # (already installed through paramiko, named here because alhazen uses it directly), under
+  # a key kept by the operating system's credential store through keyring (the macOS
+  # Keychain, the Windows Credential Manager, a Secret Service keyring on Linux).
+  "cryptography>=42",
+  "keyring>=24",
   # PsychoPy, the renderer: every demo, run, test and rig measurement opens
   # its window. A core dependency since 3.8.15, so an alhazen environment
   # always has it (it was the `psychopy` extra, and an environment built

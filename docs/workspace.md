@@ -1049,13 +1049,30 @@ One server is the **default**, which the Data page preselects. *Add a server*,
 *Edit*, *Make default*, *Delete* (asked in place) and *Test connection* (logs
 in and checks the remote base path) are on each row.
 
-**Credentials are write-only.** The page shows that a password or key is
-saved, never its text. Editing a server without typing a password keeps the
-saved one; *Clear* removes it. On this machine they are kept in the
-dashboard's state folder, `upload_servers.json`, written atomically and
-readable by its owner only (mode 0600, like `library.json`); on the platform
-they are encrypted at rest with the store's secret, like AI provider keys and
-GitHub tokens. Trusted host keys stay in `upload_known_hosts`.
+**Credentials are write-only and never kept in clear.** The page shows that a
+password or key is saved, never its text. Editing a server without typing a
+password keeps the saved one, unless the edit changes where it logs in (the
+protocol, host, port or login user): then every credential not typed again is
+removed, so a saved password is never sent to a host it was not saved for.
+*Clear* removes one.
+
+On this machine they are kept in the dashboard's state folder,
+`upload_servers.json` (written atomically, mode 0600), as ciphertext only:
+AES-256-GCM, a fresh nonce per value, bound to its server and field, under a
+256-bit key that the operating system's credential store keeps (the macOS
+Keychain, the Windows Credential Manager, or a Secret Service keyring such as
+GNOME Keyring or KWallet on Linux). The key is never written beside the file,
+so a copy of the state folder opens nothing. A computer with no such store (a
+headless Linux rig, or only a plain-file keyring backend) keeps no credentials:
+the Servers page says so, and the password is typed at each login. If the store
+loses the key, the saved credentials are reported as unreadable, kept sealed,
+and never cleared on the account; type them again.
+
+On the platform they are encrypted at rest with the store's secret, like AI
+provider keys and GitHub tokens: `secret.key`, created owner-only, or a key
+file outside the store named by `ALHAZEN_STORE_SECRET_FILE` (recommended when
+the store folder is backed up). Only a machine of the owner reads their text,
+over https or loopback. Trusted host keys stay in `upload_known_hosts`.
 
 **Kept with your account.** With a library connected (*Your library*), the
 servers are kept with the account on that platform: its Account page lists
