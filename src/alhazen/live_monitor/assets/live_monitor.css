@@ -844,9 +844,9 @@ line.trial-shape { fill: none; }
 /* ---- Split (2026-10-09): the dashboard's chrome language ----
  * The monitor's chrome follows the workspace: plain sans labels (no mono,
  * no capitals or tracking), mono kept only for the trial and event counts,
- * the warm paper the workspace's instrument pane uses, and the brand
+ * the paper the workspace's instrument pane uses, and the brand
  * written "Alhazen". Chart tokens, colours and axes are untouched. */
-:root { --font: "Manrope", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; --page: #efe8dd; --wash: #ece5da; }
+:root { --font: "Manrope", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; --page: #efefec; --wash: #ebebe8; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) { --page: #08080a; --wash: #1b1b1e; }
 }

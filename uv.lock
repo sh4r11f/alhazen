@@ -23,7 +23,7 @@ resolution-markers = [
 
 [[package]]
 name = "alhazen-vision"
-version = "3.9.7"
+version = "3.9.8"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },

@@ -40,8 +40,8 @@
 }
 
 /* ---- Design tokens ----
- * The Hub's warm palette (hub/assets/hub.css), so the Hub and the
- * workspace read as one product: warm paper, ink, one oxblood accent.
+ * The Hub's palette, so the Hub and the workspace read as one product:
+ * near-white paper (2026-11-06, was warm beige), ink, one oxblood accent.
  * Split (2026-10-09): the Run page's right pane, the instrument, sits on
  * the --instrument surfaces, a step darker than the settings pane in light
  * and in dark. The rail tokens colour the sidebar. Text tokens keep 4.5:1
@@ -49,17 +49,17 @@
  */
 :root {
   color-scheme: light;
-  --paper: #fbf9f5;
-  --surface: #fffefc;
-  --surface-2: #f4f0e8;
-  --surface-3: #e9e3d8;
+  --paper: #fafaf9;
+  --surface: #ffffff;
+  --surface-2: #f3f3f1;
+  --surface-3: #e7e7e4;
   --ink: #1f1b17;
   --muted: #5e564d;
-  --line: #e3dccf;
-  --field: #fffefc;
-  --field-border: #8a8174;
-  --hover-border: #6f665a;
-  --hover-bg: #f4f0e8;
+  --line: #e3e3df;
+  --field: #ffffff;
+  --field-border: #84847e;
+  --hover-border: #6b6b65;
+  --hover-bg: #f3f3f1;
   --accent: #7f1d1d;
   --accent-hover: #5f1515;
   --accent-soft: #f4e4e0;
@@ -78,20 +78,20 @@
   --bad-line: #e6c0b8;
   --console-bg: #1c1915;
   --console-ink: #e9e2d6;
-  --media-bg: #e6dfd3;
+  --media-bg: #e5e5e1;
   --shadow: #1f1b171a;
   --backdrop: #1f1b1780;
-  --rail: #f4f0e8;
-  --rail-2: #ebe5da;
-  --rail-3: #e2dacd;
+  --rail: #f3f3f1;
+  --rail-2: #ebebe8;
+  --rail-3: #e0e0dc;
   --rail-ink: #1f1b17;
   --rail-muted: #5e564d;
-  --rail-line: #e2dacd;
-  --node: #fffefc;
+  --rail-line: #e0e0dc;
+  --node: #ffffff;
   --node-ink: #5e564d;
-  --instrument: #efe8dd;
-  --instrument-2: #e7dfd2;
-  --instrument-line: #dbd1c1;
+  --instrument: #efefec;
+  --instrument-2: #e6e6e2;
+  --instrument-line: #d8d8d3;
   --instrument-ink: #1f1b17;
   --instrument-muted: #5a5249;
   --sans: "Manrope","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;

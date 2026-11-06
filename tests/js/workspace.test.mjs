@@ -2396,8 +2396,8 @@ describe('the colour theme', () => {
     ];
     const light = palette(':root {');
     const dark = palette(':root[data-theme=dark]');
-    // Both palettes are the Hub's (hub/assets/hub.css): warm paper, oxblood.
-    assert.equal(light.paper.toLowerCase(), '#fbf9f5');
+    // Both palettes are the Hub's: near-white paper, oxblood.
+    assert.equal(light.paper.toLowerCase(), '#fafaf9');
     assert.equal(light.accent.toLowerCase(), '#7f1d1d');
     assert.equal(dark.paper.toLowerCase(), '#0c0c0e');
     const low = [];

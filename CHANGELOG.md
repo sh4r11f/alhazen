@@ -26,6 +26,18 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## 3.9.8 - 2026-11-06
+
+### Changed
+
+- The light theme of the Experiment Platform (standalone and Mana) and the dashboard,
+  including the live monitor, is near-white instead of warm beige: paper `#fafaf9`
+  (was `#fbf9f5`), white cards and fields, and neutral greys for the sidebar, hover,
+  instrument pane, media and borders. Text, the oxblood accent, status colours and the
+  dark theme are unchanged; every text and edge pair still meets the contrast floors
+  in `tests/js/workspace.test.mjs`.
+
+
 ## 3.9.7 - 2026-11-06
 
 ### Security
