@@ -10,7 +10,29 @@ through an in-place rewrite would destroy the only copy.
 from __future__ import annotations
 
 import os
+import sys
+import time
 from pathlib import Path
+
+# On Windows a rename onto a file fails with "Access is denied" (WinError 5)
+# while another process has that file open: Python's own open() does not
+# share delete access, so a dashboard polling a status file can block its
+# writer for the moment of a read. Such holds last milliseconds; antivirus
+# and the search indexer do the same. The rename is retried for about two
+# seconds before the error is let through.
+_REPLACE_ATTEMPTS = 20
+_REPLACE_PAUSE_S = 0.1
+
+
+def _replace(source: Path, target: Path) -> None:
+    for attempt in range(_REPLACE_ATTEMPTS):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if sys.platform != "win32" or attempt == _REPLACE_ATTEMPTS - 1:
+                raise
+            time.sleep(_REPLACE_PAUSE_S)
 
 
 def replace_atomically(path: Path, text: str, *, newline: str | None = None) -> None:
@@ -20,7 +42,8 @@ def replace_atomically(path: Path, text: str, *, newline: str | None = None) -> 
     Written and flushed to disk under a temporary name in the same folder (a
     rename is only atomic within one filesystem), then renamed over the
     target with `os.replace`, which replaces an existing file on Windows as
-    well as on POSIX.
+    well as on POSIX. On Windows the rename is retried for about two seconds
+    while another process holds the target open (see `_replace`).
 
     ``newline`` is passed to `open` as it is: None translates ``\\n`` to the
     platform's line ending, and ``""`` writes ``text`` byte for byte — what
@@ -34,7 +57,7 @@ def replace_atomically(path: Path, text: str, *, newline: str | None = None) -> 
             # Onto the disk before the rename: otherwise a power cut can
             # leave the real name pointing at data that was never written.
             os.fsync(f.fileno())
-        os.replace(temporary, path)
+        _replace(temporary, path)
     finally:
         # Still there only if something above failed. Removed so a stray,
         # half-written file is never mistaken for the real one; the error

@@ -639,8 +639,18 @@ class StatusFile:
             ],
             "updated": _stamp(),
         }
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        replace_atomically(self._path, json.dumps(payload, indent=2, default=_json_default))
+        text = json.dumps(payload, indent=2, default=_json_default)
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            replace_atomically(self._path, text)
+        except OSError:
+            # Only the dashboard's view of the queue: a write that fails (on
+            # Windows, the dashboard still holding the file open after the
+            # retries) must not end the measurement. The next change writes
+            # the file again; the report is saved separately.
+            log.warning(
+                "could not update the measurement status file %s", self._path, exc_info=True
+            )
 
 
 # What the rig's window asks once every job is done and the run has a live

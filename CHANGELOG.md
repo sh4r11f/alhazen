@@ -26,6 +26,21 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## 3.9.9 - 2026-11-11
+
+### Fixed
+
+- **Measure rig on Windows no longer fails with "Access is denied" on
+  `measure-status.json.tmp`.** The dashboard reads a measurement's status
+  file while the measurement rewrites it; on Windows a rename onto a file
+  another process has open fails (WinError 5). `replace_atomically` now
+  retries the rename for about two seconds on Windows, and a status-file
+  write that still fails is logged instead of ending the measurement (the
+  status file only feeds the dashboard's view; the report is saved
+  separately). Every other atomically rewritten file (participants, training
+  state, machine rigs) gets the same retry.
+
+
 ## 3.9.8 - 2026-11-06
 
 ### Changed
