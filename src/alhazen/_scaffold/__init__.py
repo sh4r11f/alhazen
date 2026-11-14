@@ -83,8 +83,13 @@ def scaffold(name: str, destination: Path, force: bool = False) -> Path:
         # path and off ruff's radar; the rendered file is a real .py.
         target = root / relative.removesuffix(".template")
         target.parent.mkdir(parents=True, exist_ok=True)
+        # newline="\n": the same bytes on every system. Written in text mode, Windows
+        # turned every line ending into \r\n, so an experiment made there differed from
+        # the same one made anywhere else (and from the platform's starter) byte for byte.
         target.write_text(
-            Template(source.read_text(encoding="utf-8")).substitute(substitutions), encoding="utf-8"
+            Template(source.read_text(encoding="utf-8")).substitute(substitutions),
+            encoding="utf-8",
+            newline="\n",
         )
         log.info("wrote %s", target.relative_to(root))
 

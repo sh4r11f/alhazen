@@ -301,6 +301,16 @@ module = [
 ]
 ignore_missing_imports = true
 
+# PyQt6 is not imported by alhazen; it arrives with PsychoPy (a core dependency
+# since 3.8.15), and mypy reaches it through typed third-party packages that
+# import Qt. PyQt6 6.12.0's own stubs are not valid
+# Python for mypy ("'/' parameter must appear before '*' parameter" in
+# QtGui.pyi), which stopped every CI job at the mypy step. Never follow it.
+[[tool.mypy.overrides]]
+module = ["PyQt6", "PyQt6.*", "PyQt5", "PyQt5.*"]
+follow_imports = "skip"
+follow_imports_for_stubs = true
+
 # Layering is enforced, not folklore: imports point only
 # downward. Modules on the same line are independent of each other.
 # alhazen.errors and alhazen.version sit outside the contract on purpose —

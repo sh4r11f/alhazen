@@ -26,6 +26,38 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## Unreleased
+
+### Fixed
+
+- **CI.** Every CI job had failed for two weeks:
+  - mypy stopped at PyQt6 6.12.0's own stubs (`QtGui.pyi`: "'/' parameter must
+    appear before '*' parameter"). PyQt6 arrives with PsychoPy, a core dependency
+    since 3.8.15, and alhazen never imports it: mypy no longer follows it.
+  - A machine renamed on the platform's Machines page was stamped with the clock
+    alone, which could be a millisecond behind the name it replaced (`offer_name`
+    stamps a taken name one past the row's), so a dashboard's stale offer could
+    win over the page's rename. A rename is now never stamped before the name it
+    replaces. The tests that hit it on fast runners now state their times.
+  - The same race on the dashboard's side: a rename made during the sync that
+    sent the previous name lost to it within one millisecond. Once the platform
+    took the name sent, the dashboard now offers the new one as a rename of that
+    naming (`machine_rig_sync`).
+  - The AI review's sandbox self-test called `~/.psychopy3` a leak: PsychoPy adds
+    its packages folder to the import path, and the sandbox binds the
+    interpreter's import path back on purpose. The probe now allows what the
+    sandbox keeps. The test says why when the sandbox is refused.
+  - mypy on Windows: the sandbox's POSIX-only calls (`resource`, `os.killpg`) are
+    behind `sys.platform` checks, which mypy narrows on.
+  - Windows, hidden behind the failing mypy step until now: the AI review's checks
+    started their Python with no `SYSTEMROOT`, so on Windows it could not start
+    ("Provider DLL failed to initialize correctly") and no test step ran; they now
+    get the system's own variables and a Windows PATH. `alhazen new` wrote CRLF
+    line endings on Windows (text mode); it now writes the same LF bytes on every
+    system. Tests that read UTF-8 files with the system's code page, or wrote
+    text-mode files and compared bytes, now say what they mean.
+
+
 ## 3.9.10 - 2026-11-13
 
 ### Fixed

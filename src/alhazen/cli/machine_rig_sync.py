@@ -399,7 +399,15 @@ class RigSync:
         with self.rigs.lock:
             current = self.rigs.machine_name()
             if current is not None and sent is not None and current != sent:
-                return  # renamed again here during the sync: sent at the next one
+                # Renamed again here during the sync: sent at the next one. When the
+                # platform took the name that was sent, the row's latest naming is this
+                # dashboard's own, so the next offer renames it (``base``) whatever either
+                # clock says: within one millisecond "later" cannot be told by time.
+                if name == sent.get("value") and named_at is not None and current.get("pending"):
+                    self.rigs.set_machine_name(
+                        current["value"], at=current.get("at"), pending=True, base=named_at
+                    )
+                return
             if (
                 current is not None
                 and current["value"] == name

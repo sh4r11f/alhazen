@@ -431,9 +431,9 @@ class TestRuntime:
         controller = LiveMonitorController(auto_open=False)
         state = _state(3, "complete")
         controller.save(tmp_path, state)
-        saved = json.loads((tmp_path / "live_monitor_state.json").read_text())
+        saved = json.loads((tmp_path / "live_monitor_state.json").read_text(encoding="utf-8"))
         assert saved["status"] == "complete"
-        html = (tmp_path / "live_monitor.html").read_text()
+        html = (tmp_path / "live_monitor.html").read_text(encoding="utf-8")
         assert "__STATIC_STATE__" not in html
         assert '"status": "complete"' in html
         # The two files, under the names 2.0 gave them and nothing else: the
@@ -1326,7 +1326,9 @@ class TestCameraThroughThePause:
     def test_the_saved_copy_leaves_the_pixels_out(self, tmp_path: Path):
         harness, tracker, live_monitor = self._run(tmp_path, [[], ["resume"]])
 
-        saved = json.loads((harness.paths.figures_dir / "live_monitor_state.json").read_text())
+        saved = json.loads(
+            (harness.paths.figures_dir / "live_monitor_state.json").read_text(encoding="utf-8")
+        )
         camera = self._camera(saved)
         assert camera["form"] == "image" and camera["pixels"] == ""
         assert camera["note"] == "Image left out of the saved copy"
@@ -1504,7 +1506,7 @@ class TestPage:
         """
         from alhazen.live_monitor import runtime
 
-        script = (runtime._ASSETS / "live_monitor.js").read_text()
+        script = (runtime._ASSETS / "live_monitor.js").read_text(encoding="utf-8")
         render = script[script.index("function render()") :]
         render = render[: render.index("\n}")]
 
