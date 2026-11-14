@@ -502,7 +502,11 @@ the light theme; the dark theme is unchanged.
    those jobs. In their place Measure rig lists its measurements, each with
    what it last said on the chosen rig config (and when the config has
    changed since), so you can tell whether to measure again before a
-   session. The report is kept with the config as well as under the
+   session. Under the checklist, **Answer prompts** chooses whether the
+   run's questions (arming the reward, a reading) are answered at the rig or
+   on this page, and **Parameters** takes the ticked measurements' inputs in
+   advance ([answering on the dashboard](measure-rig.md#answering-on-the-dashboard)).
+   The report is kept with the config as well as under the
    experiment's data root; **See them on Rigs** opens the config's
    measurements, where a config can also be measured with no experiment
    ([Measure rig](measure-rig.md#where-the-measurements-are-kept)).

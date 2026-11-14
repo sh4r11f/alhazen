@@ -146,6 +146,7 @@ export function response(json, status = 200) {
  *   machineRigs /api/machine-rigs's answer (Rigs: this machine's configs)
  *   templates /api/machine-rigs/templates's answer ({templates, suggested})
  *   rigWrites (path, body) => the answer to a POST /api/machine-rigs/<action>
+ *     (and to POST /api/measure/answer, a Measure rig prompt answered on the page)
  *             (create, save, rename, default, delete, resolve, sync, check),
  *             or undefined to refuse it; a `{status, json}` object answers
  *             with that status
@@ -221,7 +222,7 @@ function fakeServer() {
       if (path === '/api/parameters') return response({ values: JSON.parse(body.text) });
       if (path === '/api/projects') return response({ id: 'p' });
       if (path === '/api/projects/remove') return response({});
-      if (path.startsWith('/api/machine-rigs/')) {
+      if (path.startsWith('/api/machine-rigs/') || path === '/api/measure/answer') {
         const answer = server.rigWrites(path, body);
         if (answer === undefined) return response({ error: 'No ' + path + ' expected' }, 400);
         if (answer && answer.status && answer.json) return response(answer.json, answer.status);

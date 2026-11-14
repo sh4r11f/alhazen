@@ -210,10 +210,54 @@ describe('the Measure section on the Rigs page', () => {
     await settle();
     await settle();
     assert.deepEqual(plain(sent), { id: 'c-booth', measurements: ['tracker.calibration'], subject: 's07',
-      windowed: false });
+      windowed: false, answers: 'rig', inputs: {} });
     assert.match(section.textContent, /Measuring now/);
     assert.ok(buttonIn(section, 'Stop'));
     assert.ok(app.timers.length > 0, 'it polls while the run goes on');
+  });
+
+  it('declares parameters, then answers the run’s prompts on the page', async () => {
+    const { app, row } = await rigsWithMeasurements(view({ catalog: [...CATALOG.filter((e) => e.key !== 'reward.volume'),
+      { key: 'reward.volume', group: 'Reward', title: 'Juice per pulse', order: 70, requires: [],
+        needs: ['reward', 'operator', 'display'], subject: 'none',
+        inputs: ['trains (count)', 'volume_ml (mL)'], results: ['volume_ml'] }] }));
+    buttonIn(row, 'Measure').fire('click');
+    await settle();
+    await settle();
+    const section = row.querySelector('.rmx');
+    const box = section.querySelectorAll('input').find((i) => i.value === 'reward.volume');
+    box.checked = true;
+    box.fire('change');
+    const here = section.querySelectorAll('input').find((i) => i.type === 'radio' && i.value === 'dashboard');
+    here.checked = true;
+    here.fire('change');
+    const trains = section.querySelectorAll('input').find((i) => i.dataset.parameter);
+    assert.ok(trains, 'the trains are offered as a parameter');
+    assert.equal(section.querySelectorAll('input').filter((i) => i.dataset.parameter).length, 1,
+      'the beaker’s volume is not: it is read during the run');
+    trains.value = '3';
+    trains.fire('input');
+    const sent = [];
+    const waiting = view({ run: { id: 'r1', status: 'running', answers: 'dashboard', measurements: ['reward.volume'],
+      measurement: { answers: 'dashboard', current: 'reward.volume', done: 0, total: 1,
+        prompt: { id: 'p1', kind: 'confirm', text: 'ARM THE PUMP?' },
+        jobs: [{ key: 'reward.volume', title: 'Juice per pulse', state: 'waiting', waiting_for: 'ARM THE PUMP?' }] } },
+    measuring: 'c-booth' });
+    app.server.rigWrites = (path, body) => {
+      sent.push([path, plain(body)]);
+      return path === '/api/measure/answer' ? { id: 'p1', answer: true } : waiting;
+    };
+    app.server.rigMeasurements['c-booth'] = waiting;
+    buttonIn(section, 'Start').fire('click');
+    await settle();
+    await settle();
+    assert.deepEqual(sent[0], ['/api/machine-rigs/measure', { id: 'c-booth', measurements: ['reward.volume'],
+      subject: '', windowed: false, answers: 'dashboard', inputs: { 'reward.volume.trains': '3' } }]);
+    assert.match(section.textContent, /Answer needed/);
+    assert.match(section.textContent, /ARM THE PUMP\?/);
+    buttonIn(section, 'Yes').fire('click');
+    await settle();
+    assert.deepEqual(sent.find(([p]) => p === '/api/measure/answer'), ['/api/measure/answer', { run: 'r1', prompt: 'p1', answer: true }]);
   });
 
   it('refuses to start while a session holds the rig, saying why', async () => {

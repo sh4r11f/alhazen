@@ -59,9 +59,10 @@ There are two ways to measure, into the same store:
   only; an experiment package's (`alhazen.measurements` entry points, such as
   `kde.bead`) come with that experiment, on its Run page. One run at a time,
   never while a session runs, and a session cannot start while a config is
-  being measured. Prompts and arming happen at the rig's screen, as always:
-  nothing on the page arms the reward, and the page sends no
-  `--measure-input`. A tracker measurement's live monitor is linked from the
+  being measured. Prompts and arming happen where the page's **Answer
+  prompts** says ([below](#answering-on-the-dashboard)): at the rig's screen,
+  as always, or on the page; the parameters filled in under **Parameters**
+  are sent as `--measure-input`. A tracker measurement's live monitor is linked from the
   page (`--no-live-monitor-browser`). The run's own folder is
   `<state>/rig-measurements/<id>/` (record, console, status file, the report
   as written); its report is copied into the config's store when it ends, and
@@ -86,6 +87,44 @@ What is applied to the config:
 
 The platform shows the latest verdict per measurement with each config,
 read only (the sync sends it with the config's calibration).
+
+## Answering on the dashboard
+
+A measurement that needs a person asks for it: the trains to deliver, a
+reading off a beaker or a tape measure, a yes to arm the reward. By default
+the question is drawn on the rig's screen and typed on its keyboard. That
+suits a person sitting at the rig, and not a presentation monitor that faces
+a chair, sits in a booth, or is not where the experimenter is. Both of the
+dashboard's Measure rig forms (the Rigs page's and an experiment's Run page)
+offer, under the checklist:
+
+- **Answer prompts: At the rig / On this page.** On this page, the run's
+  questions appear in its queue as **Answer needed**, with the number's unit
+  and range or **Yes** / **No**; **Send** answers, **Stop this measurement**
+  cancels it as ESC does at the rig. The rig's screen, when it is already
+  open, says that the answer is awaited on the dashboard. Keys a measurement
+  itself listens to stay at the rig: the calibration targets, the response
+  keys, the SPACE that holds a luminance patch until it has been read.
+- **Parameters.** The inputs the ticked measurements take before they act
+  (Juice per pulse: trains, pulses per train, pulse width, gap) can be filled
+  in before **Start**; each one filled is sent as `--measure-input` and not
+  asked, each one left empty is asked during the run. A reading taken during
+  the run (the beaker's volume) is never offered here: a measurement lists it
+  as one of its `results`.
+
+Arming the reward is still a person's explicit yes, given on the page instead
+of with Y; a value given with `--measure-input` is still never taken as one.
+An experiment whose alhazen predates this (it does not report the
+`measure-answers` capability) asks at the rig only, and the Run page says so.
+
+On the command line this is `--measure-answers PATH` beside
+`--measure-status`: each prompt is written into the status file
+(`"answers": "dashboard"`, `"prompt": {id, key, kind, text, unit, low, high,
+problem}`) and the run waits for `PATH` to hold
+`{"id": <that id>, "value": ...}`, `{"id": ..., "answer": true|false}` or
+`{"id": ..., "cancel": true}`. An answer naming another prompt is never
+taken; a number that is not finite or is out of range is asked again with
+the reason, under a new id (`alhazen.modes.measure_answers`).
 
 ## States
 
@@ -112,7 +151,7 @@ selected measurement produced one and none failed.
 | `input.keys` | poll lag (software only) and flip-to-key time (panel + person + input path), kept apart | s | a single "key latency": end-to-end device latency needs loopback hardware |
 | `input.mouse` | pointer travel per cm the mouse moves on the desk, slow and fast passes over a known distance. The distance is measured with a real ruler laid beside the mouse; nothing is drawn on the screen for it | px/cm | sensor DPI (needs raw counts); a fast/slow ratio ≠ 1 shows OS acceleration |
 | `reward.connection` | read only: NI-DAQmx driver version, device present, its analog-output channel present | — | whether the valve opens or how much flows |
-| `reward.volume` | the trains the operator chose (count, pulses per train, width, gap; the rig's line and voltage) after explicit arming (Y at the rig; never from `--measure-input`), then the volume read off the beaker; stored as the rig's reward calibration for that width (`rig-<name>.reward.yaml` beside the rig file, earlier measurements kept) | µL/pulse, µL/ms | volume from command duration, or for any width, line or voltage it was not measured at; a failed train stops the run, is reported failed, records nothing and is **never retried** |
+| `reward.volume` | the trains the operator chose (count, pulses per train, width, gap; the rig's line and voltage) after explicit arming (Y at the rig, or Yes on the dashboard with [Answer prompts](#answering-on-the-dashboard) on this page; never from `--measure-input`), then the volume read off the beaker; stored as the rig's reward calibration for that width (`rig-<name>.reward.yaml` beside the rig file, earlier measurements kept) | µL/pulse, µL/ms | volume from command duration, or for any width, line or voltage it was not measured at; a failed train stops the run, is reported failed, records nothing and is **never retried** |
 | `neural.stream` | read only, bounded (default 2 s): SpikeGLX version, acquisition running, stream rate (reported vs observed), AP/LF/SY channel counts, RMS of up to 16 AP channels; or a sorted stream's announcements (check-rig's listen) | Hz, int16 ADC counts | µV (needs the probe gain), raw samples from a sorted stream; never starts/stops/reconfigures acquisition. Open Ephys is not supported: unavailable until `devices.spikes` names SpikeGLX |
 | `tracker.calibration` | the tracker's own calibration procedure and verdict | — | anything for a stand-in (unavailable) |
 | `tracker.accuracy` | fresh fixations on 5 targets after the calibration: bias, accuracy, precision (RMS sample-to-sample, as polled), dispersion (SD), gain (slope of gaze vs target) | degrees | device-rate precision (needs the native recording); runs only after `tracker.calibration` in the same run |

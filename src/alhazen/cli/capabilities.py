@@ -27,6 +27,10 @@ before a launch, what an older one will not record.
   stage of a training ladder run.py registers (``LADDERS``), filed under the
   stage's training root (alhazen.training.ladder); test and simulate take
   ``--stage`` to rehearse one.
+- ``measure-answers``: ``--measure-answers``, Measure rig's prompts answered on
+  the dashboard (alhazen.modes.measure_answers), and a measurement catalog that
+  says which inputs are readings taken during the run (``results``), so the
+  dashboard offers the others as parameters (``--measure-input``).
 
 Names are only ever added. A module without the file is an alhazen from
 before any of them.
@@ -39,6 +43,7 @@ CAPABILITIES: frozenset[str] = frozenset(
         "duration-estimate",
         "experimenter",
         "live-streams",
+        "measure-answers",
         "params-source",
         "rig-origin",
         "subject-demographics",

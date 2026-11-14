@@ -718,6 +718,19 @@ class TestCommandContract:
         request = request_for(workspace, mode="measure", measurements=["monitor.refresh"])
         command = workspace._command(request, workspace.directory / "job")
         emitted.update(token for token in command if token.startswith("--"))
+        # Its parameters given in advance and its prompts answered on the dashboard: for
+        # a project whose alhazen takes them (tests/unit/test_measure_answers.py).
+        project["measurements"][0]["inputs"] = ["flips (count)"]
+        monkeypatch.setitem(project, "capabilities", ["measure-answers"])
+        request = request_for(
+            workspace,
+            mode="measure",
+            measurements=["monitor.refresh"],
+            measure_inputs={"monitor.refresh.flips": "120"},
+            measure_answers="dashboard",
+        )
+        command = workspace._command(request, workspace.directory / "job")
+        emitted.update(token for token in command if token.startswith("--"))
         # The experimenter: emitted for a session whose project's alhazen
         # records one, from the people registry's record.
         request = request_for(workspace, mode="test", subject="s01", initials="HD")

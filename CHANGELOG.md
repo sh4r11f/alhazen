@@ -26,7 +26,23 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
-## Unreleased
+## 3.10.0 - 2026-11-13
+
+### Added
+
+- **Measure rig answered on the dashboard.** Both Measure rig forms (Rigs and
+  an experiment's Run page) take the ticked measurements' parameters before
+  **Start** (Juice per pulse: trains, pulses, width, gap; sent as
+  `--measure-input`, an empty one asked during the run) and offer **Answer
+  prompts: At the rig / On this page**. On this page the run's questions,
+  arming the reward and readings such as the beaker's volume appear in its
+  queue as a form; the rig's screen says the answer is awaited there. New
+  `--measure-answers PATH` (`alhazen.modes.measure_answers`): prompts go into
+  the status file, answers come back in `PATH`, each naming its prompt.
+  `MeasurementJob.results` names the inputs read during a run, which are never
+  offered in advance. New capability `measure-answers`; an older experiment
+  alhazen asks at the rig, and the page says so. The reward's arming and
+  storing prompts no longer name keys (each way of answering adds its own).
 
 ### Fixed
 

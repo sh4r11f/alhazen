@@ -623,6 +623,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(workspace.measure_rig(body), 201)
             elif path == "/api/machine-rigs/measure/stop":
                 self._json(workspace.stop_rig_measure(body))
+            elif path == "/api/measure/answer":
+                self._json(workspace.answer_measurement(body))
             elif path == "/api/machine-rigs/measurements/apply-gamma":
                 self._json(workspace.apply_rig_gamma(body))
             elif path == "/api/estimate":

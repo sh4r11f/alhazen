@@ -781,6 +781,16 @@ def add_mode_arguments(parser: argparse.ArgumentParser) -> None:
         metavar="PATH",
         help="measure mode: keep the progress of the selected measurements in this JSON file",
     )
+    # The experiment dashboard's "Answer on the dashboard" (modes/measure_answers.py):
+    # prompts go into the status file and their answers come back in this file,
+    # instead of being typed on the rig's window.
+    parser.add_argument(
+        "--measure-answers",
+        default=None,
+        metavar="PATH",
+        help="measure mode: ask the operator through the dashboard instead of the rig's "
+        "window; prompts go into --measure-status and answers are read from this JSON file",
+    )
     # Where the experiment workspace's Rigs page keeps a rig config's
     # measurements (cli/rig_measurements.py): a run measuring a config with no
     # experiment open has no experiment data folder to write under.
@@ -1396,7 +1406,7 @@ def _measure_selected(args: argparse.Namespace, rig: Any, beside: Path) -> int:
     """Run the measurements named with --measure, in their own order, into
     one report beside the rig config (alhazen.modes.measure_jobs)."""
     from alhazen.core.clock import MonotonicClock
-    from alhazen.modes.measure_builtin import WindowOperator, rig_devices
+    from alhazen.modes.measure_builtin import rig_devices
     from alhazen.modes.measure_jobs import (
         StatusFile,
         installed_jobs,
@@ -1422,12 +1432,22 @@ def _measure_selected(args: argparse.Namespace, rig: Any, beside: Path) -> int:
             file=sys.stderr,
         )
         return 2
+    answers = getattr(args, "measure_answers", None)
+    if answers and not args.measure_status:
+        print(
+            "CANNOT MEASURE: --measure-answers needs --measure-status, where the prompts go",
+            file=sys.stderr,
+        )
+        return 2
     destination = beside
     # One clock for the run: the tracker stamps its camera frames and its
     # calibration with it, and the live monitor reads those times.
     clock = MonotonicClock()
     devices = rig_devices(rig, windowed=args.windowed, clock=clock)
-    status = StatusFile(Path(args.measure_status) if args.measure_status else None)
+    status = StatusFile(
+        Path(args.measure_status) if args.measure_status else None,
+        answers="dashboard" if answers else "rig",
+    )
     try:
         live = _measure_live_view(args, rig, ordered, inputs, clock)
     except SessionError as e:
@@ -1449,7 +1469,7 @@ def _measure_selected(args: argparse.Namespace, rig: Any, beside: Path) -> int:
             devices=devices,
             # With a live monitor, every prompt's wait keeps it current (the
             # camera image, the panels), the wait at the end of the run too.
-            operator=WindowOperator(devices, idle=live.idle if live is not None else None),
+            operator=_measure_operator(devices, answers, status, live),
             inputs=inputs,
             output_dir=destination.with_suffix(""),
             status=status,
@@ -1468,6 +1488,28 @@ def _measure_selected(args: argparse.Namespace, rig: Any, beside: Path) -> int:
     # Non-zero unless every selected measurement produced a result and none
     # failed: an unavailable or cancelled one is not a clean bill of health.
     return 0 if report.ok else 1
+
+
+def _measure_operator(devices: Any, answers: str | None, status: Any, live: Any) -> Any:
+    """Who answers the measurements' prompts: the rig's window and keyboard, or with
+    --measure-answers the experiment dashboard (modes/measure_answers.py), which reads
+    each prompt from the status file and writes its answer to that file. Either way
+    the live monitor, when there is one, is kept current while a prompt waits."""
+    from alhazen.modes.measure_builtin import WindowOperator
+
+    idle = live.idle if live is not None else None
+    window = WindowOperator(devices, idle=idle)
+    if not answers:
+        return window
+    from alhazen.modes.measure_answers import AnswerFileOperator
+
+    def show(text: str) -> None:
+        # Only on a window that is already open: a prompt must not open the rig's
+        # display for a measurement that never needed it.
+        if devices.is_open("display"):
+            devices.get("display").show_message(text)
+
+    return AnswerFileOperator(Path(answers), status.prompt, window=window, show=show, idle=idle)
 
 
 def _measure_live_view(
@@ -1514,9 +1556,14 @@ def _measure_rig(args: argparse.Namespace, rig: Any, root: Callable[[], Path]) -
             )
             return 2
         return _measure_selected(args, rig, beside)
-    if getattr(args, "measure_input", None) or getattr(args, "measure_status", None):
+    if (
+        getattr(args, "measure_input", None)
+        or getattr(args, "measure_status", None)
+        or getattr(args, "measure_answers", None)
+    ):
         print(
-            "CANNOT MEASURE: --measure-input and --measure-status go with --measure",
+            "CANNOT MEASURE: --measure-input, --measure-status and --measure-answers go with "
+            "--measure",
             file=sys.stderr,
         )
         return 2

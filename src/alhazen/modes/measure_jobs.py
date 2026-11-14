@@ -177,6 +177,11 @@ class MeasurementJob:
     # The --measure-input names it reads, "<name> (<unit>)", for the
     # dashboard and the docs: what an operator will be asked for.
     inputs: tuple[str, ...] = ()
+    # The input names (among ``inputs``, bare: "volume_ml") that are readings
+    # taken after the job has acted (the volume in a beaker after the pulses):
+    # asked while it runs, so the dashboard never offers them as parameters to
+    # declare in advance. --measure-input still accepts them.
+    results: tuple[str, ...] = ()
     # Whether it measures the person or animal in the chair: "required" (a
     # calibration, an accuracy, a vergence check — refused without a subject
     # ID, recorded with it), "optional" (a person is needed, but it is the
@@ -200,6 +205,11 @@ class MeasurementJob:
         unknown = set(self.needs) - RESOURCES
         if unknown:
             raise ValueError(f"{self.key}: unknown resources {sorted(unknown)}")
+        named = {entry.split(" ", 1)[0] for entry in self.inputs}
+        if set(self.results) - named:
+            raise ValueError(
+                f"{self.key}: results {sorted(set(self.results) - named)} are not inputs"
+            )
 
     def describe(self) -> dict[str, Any]:
         """What the dashboard lists: everything but the callables."""
@@ -213,6 +223,7 @@ class MeasurementJob:
             "requires": list(self.requires),
             "provider": self.provider,
             "inputs": list(self.inputs),
+            "results": list(self.results),
             "subject": self.subject,
             "affects": list(self.affects),
         }
@@ -615,16 +626,32 @@ def provenance(
 
 class StatusFile:
     """The dashboard's view of a running measurement: the queue as JSON,
-    rewritten atomically after every change. ``None`` writes nothing."""
+    rewritten atomically after every change. ``None`` writes nothing.
 
-    def __init__(self, path: Path | None) -> None:
+    ``answers`` says where the operator answers: "rig" (the rig's window) or
+    "dashboard" (measure_answers.AnswerFileOperator, which puts the prompt
+    awaiting an answer here with :meth:`prompt`)."""
+
+    def __init__(self, path: Path | None, *, answers: str = "rig") -> None:
         self._path = path
+        self._answers = answers
+        self._prompt: dict[str, Any] | None = None
+        self._last: tuple[JobsReport, str | None] | None = None
+
+    def prompt(self, prompt: dict[str, Any] | None) -> None:
+        """The prompt awaiting an answer on the dashboard (None: none), written at once."""
+        self._prompt = dict(prompt) if prompt else None
+        if self._last is not None:
+            self.write(*self._last)
 
     def write(self, report: JobsReport, current: str | None) -> None:
+        self._last = (report, current)
         if self._path is None:
             return
         payload = {
             "schema": REPORT_SCHEMA,
+            "answers": self._answers,
+            "prompt": self._prompt,
             "current": current,
             "done": sum(r.state in FINAL_STATES for r in report.records),
             "total": len(report.records),

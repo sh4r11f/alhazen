@@ -115,3 +115,83 @@ test('the renderers draw into the container they are handed', () => {
   M.renderProgress(progress, null, {document});
   assert.equal(progress.hidden, true);
 });
+
+
+const VOLUME = {key: 'reward.volume', group: 'Reward', title: 'Juice per pulse', order: 70,
+  requires: [], needs: ['reward', 'operator'], subject: 'none',
+  inputs: ['trains (count)', 'pulse_ms (ms)', 'volume_ml (mL)'], results: ['volume_ml']};
+
+test('the parameters to declare leave out the readings taken during the run', () => {
+  const M = load();
+  const state = M.toggle(M.create([...CATALOG.filter((e) => e.key !== 'reward.volume'), VOLUME]),
+    'reward.volume', true).state;
+  const params = M.parameters(state);
+  assert.equal(params.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(params[0].fields.map((f) => [f.name, f.unit]))), [['trains', 'count'], ['pulse_ms', 'ms']]);
+  // Only the selected jobs' non-empty values are sent.
+  assert.deepEqual({...M.inputsToSend(state, {'reward.volume.trains': ' 3 ', 'reward.volume.pulse_ms': '',
+    'monitor.refresh.flips': '60'})}, {'reward.volume.trains': '3'});
+});
+
+test('the options say where prompts are answered and offer the parameters', () => {
+  const M = load();
+  const document = new FakeDocument();
+  const box = document.createElement('div');
+  const state = M.toggle(M.create([VOLUME]), 'reward.volume', true).state;
+  const changes = [];
+  M.renderOptions(box, state, {answers: 'rig', values: {'reward.volume.trains': '2'}},
+    {document, onChange: (next, how) => changes.push([next, how])});
+  assert.equal(box.hidden, false);
+  assert.match(box.textContent, /Answer prompts/);
+  assert.match(box.textContent, /typed on the rig/);
+  const [rig, dash] = box.querySelectorAll('input').filter((i) => i.type === 'radio');
+  assert.equal(rig.checked, true);
+  dash.checked = true;
+  dash.fire('change');
+  assert.equal(changes.at(-1)[0].answers, 'dashboard');
+  const fields = box.querySelectorAll('input').filter((i) => i.type !== 'radio');
+  assert.equal(fields.length, 2);
+  assert.equal(fields[0].value, '2');
+  fields[1].value = '40';
+  fields[1].fire('input');
+  assert.equal(changes.at(-1)[0].values['reward.volume.pulse_ms'], '40');
+  assert.equal(changes.at(-1)[1].quiet, true);
+  // An alhazen that cannot answer here says so and offers nothing.
+  M.renderOptions(box, state, {answers: 'dashboard', values: {}}, {document, available: false});
+  assert.equal(box.querySelectorAll('input').length, 0);
+  assert.match(box.textContent, /answered at the rig/);
+});
+
+test('the prompt a run waits on is a form, kept while the same prompt is up', async () => {
+  const M = load();
+  const document = new FakeDocument();
+  const progress = document.createElement('div');
+  const sent = [];
+  const status = (prompt) => ({answers: 'dashboard', prompt, current: 'reward.volume', done: 0, total: 1,
+    jobs: [{key: 'reward.volume', title: 'Juice per pulse', state: 'waiting', waiting_for: 'Volume (mL)'}]});
+  const asked = {id: 'p1', kind: 'number', text: 'Volume read', unit: 'mL', low: 0.001, high: 1000};
+  const onAnswer = async (answer) => { sent.push(answer); };
+  M.renderProgress(progress, status(asked), {document, onAnswer});
+  assert.match(progress.textContent, /Answer needed/);
+  assert.match(progress.textContent, /Waiting for your answer above/);
+  const input = progress.querySelector('input');
+  input.value = '1.25';
+  // The next poll, same prompt: the same form, with what was typed.
+  M.renderProgress(progress, status(asked), {document, onAnswer});
+  assert.equal(progress.querySelector('input'), input);
+  assert.equal(input.value, '1.25');
+  progress.querySelector('form').fire('submit', {preventDefault() {}});
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual({...sent.at(-1)}, {prompt: 'p1', value: '1.25'});
+  // A yes or no is two buttons; a new prompt is a new form.
+  M.renderProgress(progress, status({id: 'p2', kind: 'confirm', text: 'ARM THE PUMP?'}), {document, onAnswer});
+  assert.notEqual(progress.querySelector('input'), input);
+  const yes = progress.querySelectorAll('button').find((b) => b.textContent === 'Yes');
+  yes.fire('click');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual({...sent.at(-1)}, {prompt: 'p2', answer: true});
+  // Answered at the rig, or no prompt: no form.
+  M.renderProgress(progress, {...status(asked), answers: 'rig'}, {document, onAnswer});
+  assert.doesNotMatch(progress.textContent, /Answer needed/);
+  assert.match(progress.textContent, /At the rig: Volume/);
+});

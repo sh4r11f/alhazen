@@ -112,3 +112,60 @@
 .mx-last-bad { color: var(--bad-ink); }
 .rmx .mx-group { margin: 4px 0 14px; }
 #measurements-kept { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+
+
+/* Where prompts are answered and the parameters declared in advance
+ * (renderOptions), under the checklist on the Run page and on Rigs. */
+.mx-options { margin: 14px 0 4px; display: flex; flex-direction: column; gap: 8px; }
+.mx-where { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mx-where-label { font: 700 11px var(--mono); letter-spacing: 1.2px; text-transform: uppercase; color: var(--muted); margin-right: 4px; }
+
+.mx-where-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.mx-where-choice:hover { border-color: var(--hover-border); background: var(--hover-bg); }
+.mx-where-choice:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.mx-where-choice:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.mx-where-choice input { flex: none; width: 14px; height: 14px; margin: 0; padding: 0; accent-color: var(--accent); }
+.mx-where-choice span { white-space: nowrap; }
+.mx-opt-note { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.4; }
+.mx-params { margin-top: 4px; }
+.mx-param-job { margin: 0 0 10px; }
+.mx-param-title { display: block; font-weight: 750; color: var(--ink); margin-bottom: 6px; }
+.mx-param-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 12px; max-width: 760px; }
+.mx-param { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mx-param-name { display: flex; align-items: baseline; gap: 6px; font-size: 12.5px; font-weight: 650; color: var(--ink); }
+.mx-param input, .mx-ask-row input { width: 100%; min-width: 0; box-sizing: border-box; font: 600 14px var(--mono); }
+.mx-param-unit { font: 500 11.5px var(--mono); color: var(--muted); white-space: nowrap; }
+
+/* The prompt a run waits on, answered here (renderProgress with onAnswer). */
+.mx-ask {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--accent);
+  border-left-width: 4px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mx-ask-label { font: 700 11px var(--mono); letter-spacing: 1.2px; text-transform: uppercase; color: var(--accent); }
+.mx-ask-text { margin: 0; font-size: 14.5px; font-weight: 650; color: var(--ink); line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; }
+.mx-ask-problem { margin: 0; font-size: 13px; font-weight: 650; color: var(--bad-ink); }
+.mx-ask-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mx-ask-row { display: flex; align-items: center; gap: 6px; flex: 1 1 200px; max-width: 320px; }
+.mx-ask-status { margin: 0; font-size: 12.5px; color: var(--muted); min-height: 1em; }
+.mx-ask-status:empty { display: none; }

@@ -485,6 +485,77 @@ def check_selection(catalog: list[dict[str, Any]], selected: Any) -> list[str]:
     return [job["key"] for job in catalog if job["key"] in seen]
 
 
+# A value given in advance for one measurement's input (--measure-input): a number, a
+# word or a file name, on one line.
+MAX_INPUT_CHARS = 200
+ANSWERS = "measure-answers.json"
+
+
+def input_names(job: dict[str, Any], *, parameters_only: bool = True) -> list[str]:
+    """A catalog entry's input names ("volume_ml (mL)" -> "volume_ml"); without the readings
+    taken during the run (``results``) when ``parameters_only``."""
+    names = [str(entry).split(" ", 1)[0] for entry in job.get("inputs") or []]
+    if parameters_only:
+        readings = set(job.get("results") or [])
+        names = [name for name in names if name not in readings]
+    return names
+
+
+def check_inputs(catalog: list[dict[str, Any]], keys: list[str], inputs: Any) -> list[str]:
+    """Values declared in advance for the selected measurements, as ``--measure-input``
+    pairs (``<key>.<name>=<value>``): each names an input a selected measurement lists as
+    a parameter (never a reading taken during the run), once, on one line. Empty values
+    are dropped: the measurement then asks for them while it runs."""
+    if inputs is None:
+        return []
+    if not isinstance(inputs, dict):
+        raise ValueError("Send the measurement parameters as an object")
+    by_key = {job["key"]: job for job in catalog}
+    pairs: list[str] = []
+    for name, raw in inputs.items():
+        if (
+            not isinstance(name, str)
+            or not isinstance(raw, (str, int, float))
+            or isinstance(raw, bool)
+        ):
+            raise ValueError("Each measurement parameter is a name and a value")
+        value = str(raw).strip()
+        if not value:
+            continue
+        key, _, field = name.rpartition(".")
+        if key not in keys or key not in by_key:
+            raise ValueError(f"{name}: {key or name} is not a selected measurement")
+        if field not in input_names(by_key[key]):
+            listed = ", ".join(input_names(by_key[key])) or "none"
+            raise ValueError(
+                f"{name}: {by_key[key]['title']} takes no parameter {field!r} in advance "
+                f"(its parameters: {listed})"
+            )
+        if len(value) > MAX_INPUT_CHARS or any(ch in value for ch in "\r\n\0"):
+            raise ValueError(f"{name}: one line of at most {MAX_INPUT_CHARS} characters")
+        pairs.append(f"{name}={value}")
+    return pairs
+
+
+def answer_prompt(
+    run_dir: Path, status: dict[str, Any] | None, body: dict[str, Any]
+) -> dict[str, Any]:
+    """Write the dashboard's answer to the prompt a measurement run is waiting on: only to
+    the prompt its status file shows now (an answer to one already answered, or to a run
+    whose prompts are answered at the rig, is refused), into the run's answers file."""
+    from alhazen.modes.measure_answers import write_answer
+
+    if not isinstance(body, dict):
+        raise ValueError("Send the answer as an object")
+    if (status or {}).get("answers") != "dashboard":
+        raise ValueError("This run's prompts are answered at the rig")
+    prompt = (status or {}).get("prompt")
+    if not isinstance(prompt, dict) or prompt.get("id") != body.get("prompt"):
+        raise ValueError("That question has been answered or has changed; look again")
+    answer: dict[str, Any] = {k: body[k] for k in ("value", "answer", "cancel") if k in body}
+    return write_answer(run_dir / ANSWERS, str(prompt["id"]), answer)
+
+
 class RigMeasureRuns:
     """Measure rig on the Rigs page: one of this machine's rig configs measured with the
     dashboard's own alhazen and no experiment, one run at a time, never while a session runs
@@ -549,12 +620,19 @@ class RigMeasureRuns:
         *,
         subject: str | None,
         windowed: bool,
+        inputs: list[str] | None = None,
+        answers: bool = False,
     ) -> list[str]:
         command = [self.python, "-u", "-m", "alhazen", "run", "--mode", "measure"]
         command += ["--rig", str(rig_file)]
         for key in keys:
             command += ["--measure", key]
+        for pair in inputs or []:
+            command += ["--measure-input", pair]
         command += ["--measure-status", str(run_dir / STATUS_FILE)]
+        if answers:
+            # The page answers the prompts (modes/measure_answers.py), not the rig's window.
+            command += ["--measure-answers", str(run_dir / ANSWERS)]
         command += ["--measure-out", str(run_dir)]
         # The live monitor, when a tracker measurement opens one, is linked from the Rigs
         # page; the child does not open a browser tab of its own.
@@ -582,6 +660,10 @@ class RigMeasureRuns:
             raise ValueError("A subject ID is letters, digits, dashes and underscores")
         sent_subject = subject if wants and subject else None
         windowed = bool(body.get("windowed"))
+        inputs = check_inputs(catalog, keys, body.get("inputs"))
+        answers = body.get("answers", "rig")
+        if answers not in {"rig", "dashboard"}:
+            raise ValueError("Say where the prompts are answered: at the rig or on the dashboard")
         with self.lock:
             reason = self.busy()
             if reason:
@@ -601,7 +683,13 @@ class RigMeasureRuns:
             run_dir = self.folder / key
             run_dir.mkdir(parents=True)
             command = self.command(
-                machine.path, keys, run_dir, subject=sent_subject, windowed=windowed
+                machine.path,
+                keys,
+                run_dir,
+                subject=sent_subject,
+                windowed=windowed,
+                inputs=inputs,
+                answers=answers == "dashboard",
             )
             run = {
                 "id": key,
@@ -610,6 +698,9 @@ class RigMeasureRuns:
                 "measurements": keys,
                 "subject": sent_subject,
                 "windowed": windowed,
+                # Where its prompts are answered, and the values declared in advance.
+                "answers": answers,
+                "inputs": inputs,
                 "command": command,
                 "started": _now(),
                 "finished": None,
@@ -729,6 +820,15 @@ class RigMeasureRuns:
                 self.runs[key]["stopped"] = "forced"
                 self._save(self.runs[key])
             _signal(process, force=True)
+
+    def answer(self, key: str | None, body: dict[str, Any]) -> dict[str, Any]:
+        """Answer the prompt the running measurement is waiting on (the page's form when its
+        prompts are answered on the dashboard)."""
+        with self.lock:
+            if not key or key != self.active:
+                raise ValueError("This measurement is no longer running")
+            run_dir = self.folder / key
+        return answer_prompt(run_dir, read_status(run_dir), body)
 
     def close(self) -> None:
         with self.lock:

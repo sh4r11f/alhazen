@@ -1252,6 +1252,42 @@ function usesMeasurements() {
     && !!window.MeasureChoice;
 }
 
+/** Whether the project's alhazen answers Measure rig's prompts on the
+ *  dashboard and takes parameters in advance (alhazen.cli.capabilities). */
+function measureAnswersAvailable() {
+  return (project()?.capabilities || []).includes('measure-answers');
+}
+
+/** Where Measure rig's prompts are answered and the parameters declared, per
+ *  project: kept in localStorage so a reload keeps them. */
+const MEASURE_OPTIONS_KEY = 'alhazen-workspace-measure-options:';
+let measureOptions = null;
+function measureOptionsFor(id) {
+  if (!measureOptions || measureOptions.project !== id) {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(MEASURE_OPTIONS_KEY + id) || '{}') || {}; } catch (e) { saved = {}; }
+    measureOptions = {project: id, answers: saved.answers === 'dashboard' ? 'dashboard' : 'rig',
+      values: saved.values && typeof saved.values === 'object' ? saved.values : {}};
+  }
+  return measureOptions;
+}
+
+function renderMeasureOptions() {
+  const p = project();
+  const box = $('measure-options');
+  if (!box || !p || !usesMeasurements() || !measureState) return;
+  MeasureChoice.renderOptions(box, measureState, measureOptionsFor(p.id), {
+    available: measureAnswersAvailable(),
+    idPrefix: 'mxo-run-',
+    onChange: (next, {quiet} = {}) => {
+      measureOptions = {project: p.id, answers: next.answers, values: next.values};
+      localStorage.setItem(MEASURE_OPTIONS_KEY + p.id,
+        JSON.stringify({answers: next.answers, values: next.values}));
+      if (!quiet) renderMeasureOptions();
+    },
+  });
+}
+
 /** Draw the measurement list for the selected project, remembering the
  *  ticks per project (localStorage) so a reload keeps them. */
 function renderMeasurements() {
@@ -1283,6 +1319,7 @@ function renderMeasurements() {
       modeChanged();
     },
   });
+  renderMeasureOptions();
   renderMeasureKept(config, kept);
   loadMeasureKept(config);
 }
@@ -3154,7 +3191,13 @@ async function refreshRun() {
   $('stop').disabled = run?.status === 'stopping';
   $('stop').textContent = run?.status === 'stopping' ? 'Stopping…' : 'Stop run';
   // A Measure rig run's queue, above the tabs.
-  if (window.MeasureChoice) MeasureChoice.renderProgress($('measure-progress'), run?.measurement || null);
+  if (window.MeasureChoice) {
+    MeasureChoice.renderProgress($('measure-progress'), run?.measurement || null, {
+      // Only the active run's prompt can be answered (POST /api/measure/answer).
+      onAnswer: run && run.id === state.active
+        ? (answer) => api('/api/measure/answer', {run: run.id, ...answer}) : null,
+    });
+  }
   // The Live monitor tab and its open-in-new-tab link.
   renderMonitor(run, active);
   // Why it failed, beside Start, when it is the experiment's last launch.
@@ -3623,6 +3666,13 @@ $('launch-form').addEventListener('submit', guard(async (event) => {
         gaze_traces: $('launch-gaze-traces').checked,
         camera: $('launch-eye-camera').checked,
       };
+    }
+    // Measure rig: where its prompts are answered and the parameters declared in
+    // advance, to a project whose alhazen takes them (measure-answers capability).
+    if (usesMeasurements() && measureAnswersAvailable()) {
+      const options = measureOptionsFor(project().id);
+      request.measure_answers = options.answers;
+      request.measure_inputs = MeasureChoice.inputsToSend(measureState, options.values);
     }
     const run = await api('/api/runs', request);
     runId = run.id;

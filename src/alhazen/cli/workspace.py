@@ -42,10 +42,13 @@ from alhazen.cli.launch_failure import launch_failure
 from alhazen.cli.machine_rig_sync import rig_sync_view
 from alhazen.cli.people import Conflict as PeopleConflict
 from alhazen.cli.people import PeopleError, PeopleRegistry
+from alhazen.cli.rig_measurements import ANSWERS as MEASURE_ANSWERS
 from alhazen.cli.rig_measurements import (
     RigMeasurementStore,
     RigMeasureRuns,
+    answer_prompt,
     applied_by_run,
+    check_inputs,
     companion_state,
     config_stamp,
     report_of,
@@ -395,6 +398,9 @@ def _measurement_offer(reported: Any) -> dict[str, Any]:
                 "requires": [str(r) for r in entry.get("requires", [])],
                 "provider": str(entry.get("provider", "alhazen")),
                 "inputs": [str(i) for i in entry.get("inputs", [])],
+                # The inputs read during the run (a beaker's volume), never offered as
+                # parameters to give in advance (an older catalog: not said).
+                "results": [str(r) for r in entry.get("results", [])],
                 # "required" / "optional" / "none": whether the measurement is
                 # of a person or animal in the chair (an older catalog: none).
                 "subject": str(entry.get("subject", "none")),
@@ -447,6 +453,27 @@ def check_measurements(project: dict[str, Any], mode: str, selected: list[str] |
         if missing:
             titles = ", ".join(by_key[need]["title"] for need in missing)
             raise ValueError(f"{by_key[key]['title']} needs {titles} in the same run")
+
+
+def check_measure_options(project: dict[str, Any], request: Launch) -> None:
+    """Refuse Measure rig parameters or dashboard answers the project's alhazen cannot
+    take, or parameters its selected measurements do not list (rig_measurements
+    .check_inputs, the Rigs page's check)."""
+    wants = bool(request.measure_inputs) or request.measure_answers != "rig"
+    if request.measure_answers not in {"rig", "dashboard"}:
+        raise ValueError("Say where the prompts are answered: at the rig or on the dashboard")
+    if not wants:
+        return
+    if request.mode != Mode.MEASURE.value or not request.measurements:
+        raise ValueError("Only Measure rig takes measurement parameters and answers")
+    if "measure-answers" not in (project.get("capabilities") or []):
+        raise ValueError(
+            f"{project['name']}'s alhazen asks at the rig and takes no parameters in advance; "
+            "update its alhazen, then open Project settings and save"
+        )
+    check_inputs(
+        project.get("measurements") or [], list(request.measurements), request.measure_inputs
+    )
 
 
 def measurement_subject(project: dict[str, Any], request: Launch) -> str | None:
@@ -1211,6 +1238,13 @@ class Launch(BaseModel):
     # The measurements Measure rig runs, by key (check_measurements); None
     # for every other mode, and for a project whose alhazen predates them.
     measurements: list[str] | None = None
+    # Measure rig: values declared in advance for the selected measurements'
+    # parameters, "<key>.<name>" -> value (sent as --measure-input; an empty one
+    # is asked during the run), and where its prompts are answered: "rig" (the
+    # rig's window, as always) or "dashboard" (--measure-answers). Both only to a
+    # project whose alhazen has the "measure-answers" capability.
+    measure_inputs: dict[str, str] | None = None
+    measure_answers: str = "rig"
     # The subject and the experimenter by their people-registry record ids
     # (cli/people.py), as the Run page selects them. The server resolves the
     # subject's ID and initials from the record — `subject` and `initials`
@@ -1274,6 +1308,10 @@ MODE_FLAGS = frozenset(
         "--sex",
         "--measure",
         "--measure-status",
+        # Measure rig's parameters given in advance and its prompts answered on
+        # the dashboard, to a project whose alhazen takes them (measure-answers).
+        "--measure-input",
+        "--measure-answers",
         # Sent for a training launch (--mode training, or its rehearsal):
         # the ladder and the stage the Training panel chose.
         "--ladder",
@@ -1596,7 +1634,12 @@ def _mode_command(
     if mode is Mode.MEASURE and request.measurements:
         for key in request.measurements:
             command += ["--measure", key]
+        for name, value in sorted((request.measure_inputs or {}).items()):
+            if str(value).strip():
+                command += ["--measure-input", f"{name}={str(value).strip()}"]
         command += ["--measure-status", str(run_dir / "measure-status.json")]
+        if request.measure_answers == "dashboard":
+            command += ["--measure-answers", str(run_dir / MEASURE_ANSWERS)]
         if measure_subject is not None:
             command += ["--sub", measure_subject]
     command += _calibration_arguments(request.calibration_target)
@@ -2379,6 +2422,7 @@ class Workspace:
         self._check_registered_initials(root, request, checked)
         self._check_calibration_choice(project, request, checked)
         check_measurements(project, request.mode, request.measurements)
+        check_measure_options(project, request)
         task = None if training is not None else self._task_for(project, request)
         base = [project["python"], "-u"]
         if training is not None:
@@ -2875,6 +2919,19 @@ class Workspace:
         one config now, with no experiment. Answers the config's view, the run in it."""
         run = self.rig_measure.start(body)
         return {**self.rig_measure.view(run["config"]["id"]), "started": run["id"]}
+
+    def answer_measurement(self, body: dict[str, Any]) -> dict[str, Any]:
+        """POST /api/measure/answer {run, prompt, value | answer | cancel}: answer the prompt
+        a Measure rig run is waiting on, when its prompts are answered on the dashboard:
+        the Run page's run or the Rigs page's, by run id."""
+        if not isinstance(body, dict) or not body.get("run"):
+            raise ValueError("Say which run this answers")
+        key = str(body["run"])
+        with self.lock:
+            run_dir = self.directory / "runs" / key if key == self.active else None
+        if run_dir is not None:
+            return answer_prompt(run_dir, measurement_status(run_dir), body)
+        return self.rig_measure.answer(key, body)
 
     def stop_rig_measure(self, body: dict[str, Any]) -> dict[str, Any]:
         """POST /api/machine-rigs/measure/stop: stop the Rigs page's run (as Stop run does)."""

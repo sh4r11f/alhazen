@@ -22,7 +22,16 @@
  *   MeasureChoice.subjectNeed(state)         -> 'required' | 'optional' | 'none'
  *   MeasureChoice.rigHint(entry, rig)        -> what the rig file says is missing, or ''
  *   MeasureChoice.renderChecklist(el, state, {rig, onToggle, idPrefix, last, document})
- *   MeasureChoice.renderProgress(el, status, {document})
+ *   MeasureChoice.parameters(state)          -> the selected jobs' parameters to declare
+ *   MeasureChoice.inputsToSend(state, values) -> {"<key>.<name>": value} for a launch
+ *   MeasureChoice.renderOptions(el, state, options, {available, onChange, idPrefix, document})
+ *   MeasureChoice.renderProgress(el, status, {onAnswer, document})
+ *
+ * Where the prompts are answered ("rig" or "dashboard") and the parameters
+ * declared in advance are the launch's `measure_answers` and `measure_inputs`
+ * (Rigs page: `answers`, `inputs`); with "dashboard" the queue shows the
+ * prompt the run waits on (status.prompt) as a form, and `onAnswer` sends it
+ * (POST /api/measure/answer, alhazen.modes.measure_answers).
  */
 'use strict';
 
@@ -237,10 +246,201 @@ const MeasureChoice = (() => {
     if (note) container.append(el(doc, 'p', 'mx-note', note));
   }
 
-  function renderProgress(container, status, {document: doc = globalThis.document} = {}) {
+
+  /* -------------------------------------------------------------- */
+  /* Parameters declared in advance, and where prompts are answered.  */
+  /* -------------------------------------------------------------- */
+
+  /* "pulse_ms (ms)" -> {name: 'pulse_ms', unit: 'ms'} */
+  function splitInput(text) {
+    const raw = String(text || '');
+    const space = raw.indexOf(' ');
+    if (space < 0) return {name: raw, unit: ''};
+    return {name: raw.slice(0, space), unit: raw.slice(space + 1).replace(/^\((.*)\)$/, '$1')};
+  }
+
+  /* The selected jobs' parameters, in run order: every input the job lists
+   * except the readings it takes while it runs (`results`, e.g. the volume
+   * in the beaker). An empty one is asked during the run. */
+  function parameters(state) {
+    const out = [];
+    for (const key of selection(state)) {
+      const job = entry(state, key);
+      const readings = new Set(job.results || []);
+      const fields = (job.inputs || []).map(splitInput).filter((f) => f.name && !readings.has(f.name));
+      if (fields.length) out.push({key, title: job.title, fields});
+    }
+    return out;
+  }
+
+  /* What a launch sends as measure_inputs: the non-empty values of the
+   * selected jobs' parameters only (a value kept for a job since unticked
+   * is not sent). */
+  function inputsToSend(state, values) {
+    const out = {};
+    for (const job of parameters(state)) {
+      for (const field of job.fields) {
+        const id = `${job.key}.${field.name}`;
+        const value = String((values || {})[id] ?? '').trim();
+        if (value) out[id] = value;
+      }
+    }
+    return out;
+  }
+
+  /* Where prompts are answered and the parameters to declare, for the
+   * selected jobs. `options` is {answers: 'rig'|'dashboard', values}; every
+   * change calls onChange({answers, values}). `available` false: the
+   * experiment's alhazen asks at the rig and takes nothing in advance. */
+  function renderOptions(container, state, options, {available = true, onChange = () => {},
+    idPrefix = 'mxo-', document: doc = globalThis.document} = {}) {
     container.replaceChildren();
+    const answers = options?.answers === 'dashboard' ? 'dashboard' : 'rig';
+    const values = {...(options?.values || {})};
+    container.hidden = !selection(state).length;
+    if (container.hidden) return;
+    if (!available) {
+      container.append(el(doc, 'p', 'mx-opt-note',
+        'Prompts are answered at the rig. Update this experiment’s alhazen to answer them '
+        + 'here and declare parameters in advance.'));
+      return;
+    }
+    const where = el(doc, 'div', 'mx-where');
+    where.setAttribute('role', 'radiogroup');
+    where.setAttribute('aria-label', 'Where prompts are answered');
+    where.append(el(doc, 'span', 'mx-where-label', 'Answer prompts'));
+    for (const [value, word] of [['rig', 'At the rig'], ['dashboard', 'On this page']]) {
+      const label = el(doc, 'label', 'mx-where-choice');
+      const radio = el(doc, 'input');
+      radio.type = 'radio';
+      radio.name = `${idPrefix}answers`;
+      radio.value = value;
+      radio.checked = answers === value;
+      radio.addEventListener('change', () => {
+        if (radio.checked) onChange({answers: value, values});
+      });
+      label.append(radio, el(doc, 'span', '', word));
+      where.append(label);
+    }
+    container.append(where);
+    container.append(el(doc, 'p', 'mx-opt-note', answers === 'dashboard'
+      ? 'Questions, arming the reward and readings appear here while the run goes. '
+        + 'Keys a measurement itself uses (calibration targets, response keys) stay at the rig.'
+      : 'Questions and readings are typed on the rig’s screen.'));
+    const jobs = parameters(state);
+    if (!jobs.length) return;
+    const box = el(doc, 'div', 'mx-params');
+    box.append(el(doc, 'h4', 'mx-group-title', 'Parameters'));
+    box.append(el(doc, 'p', 'mx-opt-note', 'Fill in what you know now; an empty one is asked during the run.'));
+    for (const job of jobs) {
+      const group = el(doc, 'div', 'mx-param-job');
+      group.append(el(doc, 'span', 'mx-param-title', job.title));
+      const grid = el(doc, 'div', 'mx-param-grid');
+      for (const field of job.fields) {
+        const id = `${job.key}.${field.name}`;
+        const label = el(doc, 'label', 'mx-param');
+        const domId = `${idPrefix}${id.replace(/[^a-z0-9-]/gi, '-')}`;
+        label.htmlFor = domId;
+        const name = el(doc, 'span', 'mx-param-name', field.name.replace(/_/g, ' '));
+        if (field.unit) name.append(el(doc, 'span', 'mx-param-unit', field.unit));
+        label.append(name);
+        const input = el(doc, 'input');
+        input.id = domId;
+        input.value = values[id] ?? '';
+        input.placeholder = '—';
+        input.setAttribute('autocomplete', 'off');
+        input.dataset.parameter = id;
+        input.addEventListener('input', () => {
+          values[id] = input.value;
+          onChange({answers, values}, {quiet: true});
+        });
+        label.append(input);
+        grid.append(label);
+      }
+      group.append(grid);
+      box.append(group);
+    }
+    container.append(box);
+  }
+
+  /* The prompt a run waits on, as a form. Built once per prompt id and kept
+   * across redraws, so what is being typed survives the next status poll. */
+  function promptBox(doc, prompt, onAnswer) {
+    const box = el(doc, 'form', 'mx-ask');
+    box.setAttribute('aria-label', 'Answer needed');
+    box.append(el(doc, 'span', 'mx-ask-label', 'Answer needed'));
+    box.append(el(doc, 'p', 'mx-ask-text', prompt.text || ''));
+    if (prompt.problem) box.append(el(doc, 'p', 'mx-ask-problem', prompt.problem));
+    const status = el(doc, 'p', 'mx-ask-status', '');
+    const actions = el(doc, 'div', 'mx-ask-actions');
+    const send = async (answer, buttons) => {
+      buttons.forEach((b) => { b.disabled = true; });
+      status.textContent = 'Sending…';
+      try {
+        await onAnswer({prompt: prompt.id, ...answer});
+        status.textContent = 'Sent. Waiting for the measurement…';
+      } catch (e) {
+        status.textContent = e?.message || String(e);
+        buttons.forEach((b) => { b.disabled = false; });
+      }
+    };
+    if (prompt.kind === 'confirm') {
+      const yes = el(doc, 'button', 'primary', 'Yes');
+      const no = el(doc, 'button', 'quiet', 'No');
+      yes.type = 'button';
+      no.type = 'button';
+      yes.addEventListener('click', () => send({answer: true}, [yes, no]));
+      no.addEventListener('click', () => send({answer: false}, [yes, no]));
+      actions.append(yes, no);
+    } else {
+      const row = el(doc, 'span', 'mx-ask-row');
+      const input = el(doc, 'input');
+      input.inputMode = 'decimal';
+      input.setAttribute('autocomplete', 'off');
+      input.setAttribute('aria-label', prompt.text || 'Value');
+      const range = prompt.low !== undefined && prompt.high !== undefined
+        ? `${prompt.low} to ${prompt.high}` : '';
+      input.placeholder = range;
+      row.append(input, el(doc, 'span', 'mx-param-unit', prompt.unit || ''));
+      const ok = el(doc, 'button', 'primary', 'Send');
+      ok.type = 'submit';
+      const stop = el(doc, 'button', 'quiet', 'Stop this measurement');
+      stop.type = 'button';
+      box.addEventListener('submit', (event) => {
+        event?.preventDefault?.();
+        const value = String(input.value || '').trim();
+        if (!value) {
+          status.textContent = 'Type the value first.';
+          return;
+        }
+        send({value}, [ok, stop]);
+      });
+      stop.addEventListener('click', () => send({cancel: true}, [ok, stop]));
+      actions.append(row, ok, stop);
+      box.mxFocus = input;
+    }
+    box.append(actions, status);
+    return box;
+  }
+
+  function renderProgress(container, status, {onAnswer = null,
+    document: doc = globalThis.document} = {}) {
+    const prompt = status && status.answers === 'dashboard' && onAnswer ? status.prompt : null;
+    const kept = container.mxAsk && prompt && container.mxAsk.id === prompt.id ? container.mxAsk : null;
+    if (kept) {
+      [...container.children].forEach((child) => { if (child !== kept.node) child.remove(); });
+    } else {
+      container.replaceChildren();
+      container.mxAsk = null;
+    }
     container.hidden = !status;
     if (!status) return;
+    if (prompt && !kept) {
+      const node = promptBox(doc, prompt, onAnswer);
+      container.mxAsk = {id: prompt.id, node};
+      container.append(node);
+      node.mxFocus?.focus?.({preventScroll: true});
+    }
     const head = el(doc, 'div', 'mx-progress-head');
     head.append(el(doc, 'h3', 'mx-progress-title', 'Measurements'),
       el(doc, 'span', 'mx-progress-count', summary(status)));
@@ -257,7 +457,11 @@ const MeasureChoice = (() => {
       const top = el(doc, 'div', 'mx-job-top');
       top.append(el(doc, 'span', 'mx-job-title', job.title), el(doc, 'span', `mx-state mx-${lamp}`, word));
       item.append(top);
-      if (job.waiting_for) item.append(el(doc, 'p', 'mx-wait', `At the rig: ${job.waiting_for}`));
+      if (job.waiting_for) {
+        const here = status.answers === 'dashboard' && status.prompt && job.key === status.current;
+        item.append(el(doc, 'p', 'mx-wait', `${here ? 'Waiting for your answer above' : 'At the rig'}: `
+          + job.waiting_for));
+      }
       if (job.summary) item.append(el(doc, 'p', 'mx-summary', job.summary));
       list.append(item);
     }
@@ -267,7 +471,8 @@ const MeasureChoice = (() => {
 
   return {
     STATES, create, toggle, selection, problem, subjectNeed, rigHint, groups, summary,
-    stateWord, renderChecklist, renderProgress,
+    stateWord, renderChecklist, renderProgress, parameters, inputsToSend, renderOptions,
+    splitInput,
   };
 })();
 

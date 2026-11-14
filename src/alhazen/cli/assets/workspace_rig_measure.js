@@ -190,6 +190,17 @@ const RigMeasure = (() => {
     let disposed = false;
     const prefix = `rmx-${String(config.id).replace(/[^A-Za-z0-9-]/g, '-')}-`;
     const memory = `alhazen-rig-measurements:${config.id}`;
+    // Where the prompts are answered and the parameters declared in advance
+    // (MeasureChoice.renderOptions), kept per config like the ticks.
+    let options = {answers: 'rig', values: {}};
+    try {
+      const saved = JSON.parse(globalThis.localStorage?.getItem(`${memory}:options`) || '{}') || {};
+      options = {answers: saved.answers === 'dashboard' ? 'dashboard' : 'rig',
+        values: saved.values && typeof saved.values === 'object' ? saved.values : {}};
+    } catch (e) { /* private mode, or nothing kept */ }
+    // The running queue's container, kept across redraws: the prompt form in it
+    // (and what is being typed into it) survives the 1.5 s poll.
+    const progress = el(doc, 'div', 'rmx-progress');
 
     const section = el(doc, 'section', 'rmx');
     section.dataset.config = config.id;
@@ -217,6 +228,8 @@ const RigMeasure = (() => {
     }
 
     function draw() {
+      const focused = doc.activeElement;
+      const refocus = focused && progress.contains?.(focused) ? focused : null;
       section.replaceChildren();
       const head = el(doc, 'div', 'rmx-head');
       const titles = el(doc, 'div');
@@ -231,6 +244,7 @@ const RigMeasure = (() => {
         return;
       }
       section.append(latestBlock(), runBlock(), historyBlock());
+      if (refocus) refocus.focus?.({preventScroll: true});
     }
 
     function latestBlock() {
@@ -277,8 +291,16 @@ const RigMeasure = (() => {
       const elsewhere = view.measuring && view.measuring !== config.id;
       if (active) {
         box.append(el(doc, 'h5', 'rmx-sub', 'Measuring now'));
-        const progress = el(doc, 'div', 'rmx-progress');
-        if (Choice) Choice.renderProgress(progress, run.measurement || {jobs: [], done: 0, total: (run.measurements || []).length}, {document: doc});
+        if (Choice) {
+          Choice.renderProgress(progress, run.measurement
+            || {jobs: [], done: 0, total: (run.measurements || []).length}, {
+            document: doc,
+            onAnswer: async (answer) => {
+              await api('/api/measure/answer', {run: run.id, ...answer});
+              load();
+            },
+          });
+        }
         box.append(progress);
         if (run.live) {
           const link = el(doc, 'a', 'rmx-live', 'Open the live monitor');
@@ -287,8 +309,10 @@ const RigMeasure = (() => {
           link.rel = 'noopener';
           box.append(link);
         }
-        box.append(el(doc, 'p', 'm-hint', 'Prompts appear on the rig’s screen; answer them there. '
-          + 'Arming the reward is always a key press at the rig.'));
+        box.append(el(doc, 'p', 'm-hint', run.answers === 'dashboard'
+          ? 'Questions, arming the reward and readings appear here. Keys a measurement itself '
+            + 'uses (calibration targets, response keys) stay at the rig.'
+          : 'Prompts appear on the rig’s screen; answer them there, arming the reward too.'));
         const stop = button(doc, run.status === 'stopping' ? 'Stopping…' : 'Stop', 'danger', async () => {
           stop.disabled = true;
           try {
@@ -322,7 +346,18 @@ const RigMeasure = (() => {
         },
       });
       box.append(list);
-      const options = el(doc, 'div', 'rmx-options');
+      const where = el(doc, 'div', 'mx-options rmx-where');
+      Choice.renderOptions(where, state, options, {
+        idPrefix: `${prefix}o-`,
+        document: doc,
+        onChange: (next, {quiet} = {}) => {
+          options = {answers: next.answers, values: next.values};
+          try { globalThis.localStorage?.setItem(`${memory}:options`, JSON.stringify(options)); } catch (e) { /* private mode */ }
+          if (!quiet) draw();
+        },
+      });
+      box.append(where);
+      const choices = el(doc, 'div', 'rmx-options');
       const need = Choice.subjectNeed(state);
       if (need !== 'none') {
         const field = el(doc, 'label', 'rmx-field');
@@ -332,7 +367,7 @@ const RigMeasure = (() => {
         input.setAttribute('autocomplete', 'off');
         input.addEventListener('input', () => { subject = input.value; });
         field.append(input);
-        options.append(field);
+        choices.append(field);
       }
       const win = el(doc, 'label', 'rmx-check');
       const box2 = el(doc, 'input');
@@ -340,8 +375,8 @@ const RigMeasure = (() => {
       box2.checked = windowed;
       box2.addEventListener('change', () => { windowed = box2.checked; });
       win.append(box2, el(doc, 'span', '', 'In a window'));
-      options.append(win);
-      box.append(options);
+      choices.append(win);
+      box.append(choices);
       const problem = Choice.problem(state) || (elsewhere ? 'Another config is being measured.' : '')
         || view.busy || (config.problem ? 'This config does not load, so it cannot be measured.' : '');
       const actions = el(doc, 'div', 'rmx-actions');
@@ -354,7 +389,8 @@ const RigMeasure = (() => {
         start.disabled = true;
         try {
           view = await api('/api/machine-rigs/measure', {id: config.id,
-            measurements: Choice.selection(state), subject: subject.trim(), windowed});
+            measurements: Choice.selection(state), subject: subject.trim(), windowed,
+            answers: options.answers, inputs: Choice.inputsToSend(state, options.values)});
           error = '';
         } catch (e) {
           error = e.message;

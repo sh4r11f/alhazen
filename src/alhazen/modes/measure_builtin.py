@@ -664,7 +664,7 @@ def _reward_volume(ctx: JobContext) -> Measurement:
         "arm",
         f"ARM THE {thing}? {trains} train(s) of {n_pulses} pulses × {pulse_ms} ms on {where} "
         f"({held} {open_s:g} s in total, about {plan['run_s']:.0f} s).{expect} "
-        "An empty beaker must be under the spout. Y delivers once; N or ESC cancels.",
+        "An empty beaker must be under the spout. Yes delivers once; no cancels.",
     )
     if not armed:
         raise OperatorCancelled("not armed: no pulse was sent")
@@ -740,8 +740,8 @@ def _reward_volume(ctx: JobContext) -> Measurement:
         keep = ctx.confirm(
             "store_off_expected",
             f"The reading is {comparison['percent']:.0f}% of the expected "
-            f"{expected_ul:.0f} µL. Store it as the rig's calibration anyway? Y stores the "
-            "reading; N keeps it in this report only.",
+            f"{expected_ul:.0f} µL. Store it as the rig's calibration anyway? Yes stores "
+            "the reading; no keeps it in this report only.",
         )
     if _inside_alhazen(ctx.rig_path):
         notes.append(
@@ -1197,8 +1197,10 @@ def builtin_jobs() -> list[MeasurementJob]:
                 "inter_pulse_ms (ms)",
                 "volume_ml (mL)",
             ),
+            results=("volume_ml",),
             duration=JobDuration(
-                operator="trains chosen, armed with Y at the rig, delivered and the beaker read"
+                operator="trains chosen, armed (at the rig or on the dashboard), delivered and "
+                "the beaker read"
             ),
         ),
         MeasurementJob(
