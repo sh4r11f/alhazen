@@ -26,6 +26,27 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## 3.9.10 - 2026-11-13
+
+### Fixed
+
+- **pypixxlib on VPixx rigs.** pypixxlib is not on PyPI, so no `uv.lock` can
+  carry it and `uv sync --locked` builds an environment without it (and takes it
+  out of one that had it). On a rig the Measure rig's Reward connection then
+  failed with "pypixxlib is not installed … (docs/eye-tracker.md says how)".
+  - The reward gate, its Measure rig connection check and the DATAPixx3 sync
+    lines now give the same message as the tracker: the environment that failed
+    the import, the Software Tools archive found on the machine, and the exact
+    `pip` and `uv pip install --python` commands (`devices/vpixx.py`,
+    `pypixxlib_missing_message`).
+  - Experiment copies the dashboard downloads: after `uv sync --locked`, on a
+    machine with VPixx's Software Tools, pypixxlib is installed into the copy's
+    `.venv` from that archive. A failure goes to the build log and does not stop
+    the download.
+  - The PsychoPy install hint is now `uv sync --locked --inexact`, which keeps
+    pypixxlib; the README says to sync a rig's clone with `uv sync --inexact`.
+
+
 ## 3.9.9 - 2026-11-11
 
 ### Fixed

@@ -37,8 +37,10 @@ PSYCHOPY_INSTALL = f'pip install --upgrade "{DISTRIBUTION}"'
 # such as alhazen itself and the experiments that pin it from a tag): there pip
 # is usually absent from the environment, and a `pip install` into it would be
 # undone by the next `uv sync` anyway. A lock made for alhazen 3.8.15 or later
-# carries PsychoPy, so syncing to it installs it.
-PSYCHOPY_INSTALL_UV = "uv sync --locked"
+# carries PsychoPy, so syncing to it installs it. --inexact keeps what no lock
+# can name: on a VPixx rig, the pypixxlib installed from Software Tools, which
+# a plain sync removes (devices/vpixx.py).
+PSYCHOPY_INSTALL_UV = "uv sync --locked --inexact"
 # The Pythons PsychoPy installs on, as pyproject.toml's marker says: 3.10 to
 # 3.12, and on Windows 3.10 to 3.11 (pyWinhook has no newer wheels). Outside
 # them alhazen installs without PsychoPy, and no install command can help.

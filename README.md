@@ -46,7 +46,10 @@ device channels can be queried together.
 Working on alhazen itself: install [uv](https://docs.astral.sh/uv/), then
 `uv sync` in the clone builds the locked development environment (Python
 3.11, `uv.lock`) and `uv run pytest` runs the suite; CONTRIBUTING.md has
-every gate.
+every gate. On a rig with VPixx hardware, sync with `uv sync --inexact`: a
+plain `uv sync` removes pypixxlib, which is not on PyPI and so not in the
+lock ([getting started](docs/getting-started.md#install) says how to install
+it).
 
 ## What it gives an experiment
 

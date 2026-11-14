@@ -48,8 +48,11 @@ test inherits another's holders.
 from __future__ import annotations
 
 import logging
+import re
+import sys
 import threading
 import weakref
+from pathlib import Path
 from typing import Any
 
 from alhazen.config.models import DATAPIXX_DEVICE
@@ -91,8 +94,83 @@ PIXEL_MODE_B_FIRMWARE = 27
 
 PYPIXXLIB_HELP = (
     "install the pypixxlib that VPixx's Software Tools installer ships for this DATAPixx3's "
-    "firmware (docs/eye-tracker.md says how)"
+    "firmware (docs/getting-started.md, Install, says how)"
 )
+
+# Where VPixx's Software Tools installer leaves pypixxlib on Windows: a source
+# archive named pypixxlib-<version>.tar.gz, on no Python path. pypixxlib is not
+# on PyPI, so no lockfile can name it: every environment that drives a VPixx
+# device has it installed from this file, and a plain ``uv sync`` removes it.
+VPIXX_ARCHIVE_DIR = Path(r"C:\Program Files\VPixx Technologies\Software Tools\pypixxlib")
+# What the missing-pypixxlib error names when no archive is found there (not
+# Windows, or Software Tools not installed). Spelled with backslashes whatever
+# machine builds the message, because it is a Windows path.
+VPIXX_ARCHIVE_PATTERN = (
+    r"C:\Program Files\VPixx Technologies\Software Tools\pypixxlib\pypixxlib-<version>.tar.gz"
+)
+_ARCHIVE_NAME = re.compile(r"pypixxlib-(\d+(?:\.\d+)*)\.tar\.gz")
+
+
+def vpixx_archive(directory: Path = VPIXX_ARCHIVE_DIR) -> Path | None:
+    """The pypixxlib archive Software Tools left in ``directory``, or None.
+
+    The newest version when an update has left more than one. None when the
+    directory is absent or holds no such archive: Software Tools is not
+    installed on this machine, or this is not Windows.
+    """
+    if not directory.is_dir():
+        return None
+    found: list[tuple[tuple[int, ...], Path]] = []
+    for path in directory.iterdir():
+        match = _ARCHIVE_NAME.fullmatch(path.name)
+        if match:
+            # Compared as numbers, part by part: 1.10.0 is newer than 1.9.2,
+            # which the names sorted as text would get backwards.
+            found.append((tuple(int(part) for part in match.group(1).split(".")), path))
+    if not found:
+        return None
+    return max(found)[1]
+
+
+def pypixxlib_missing_message(directory: Path = VPIXX_ARCHIVE_DIR) -> str:
+    """Why pypixxlib failed to import, with the commands that install it here.
+
+    One message for every VPixx user (the tracker, the reward gate, the sync
+    lines, the Measure rig's connection check), so none of them sends the
+    operator to the docs while another names the command. It names the
+    interpreter and runs both commands through it: on a machine with several
+    environments "pip install it" does not say WHERE. A bare ``pip`` is
+    whichever one is first on PATH, and an environment made by uv has no pip
+    of its own at all.
+
+    Both commands are given because the message cannot tell a pip-made
+    environment from a uv-made one. The uv one comes with a warning: the SDK
+    is in no lockfile, so the next plain ``uv sync`` removes it.
+
+    The file to install is looked for in ``directory``, where Software Tools
+    puts it; when it is not there the message gives the pattern and says so.
+    Callers add the simulated backend they offer instead.
+    """
+    python = sys.executable
+    archive = vpixx_archive(directory)
+    if archive is None:
+        where = f"on Windows, {VPIXX_ARCHIVE_PATTERN}. No such file was found on this machine"
+        target = VPIXX_ARCHIVE_PATTERN
+    else:
+        where = f"on this machine, {archive}"
+        target = str(archive)
+    return (
+        f"pypixxlib is not installed in the Python environment this runs in ({python}). "
+        "It is NOT on PyPI: VPixx's Software Tools installer (vpixx.com/software-tools) "
+        f"leaves it on the rig as a source archive — {where}. Install that file into "
+        "this environment with\n"
+        f'  "{python}" -m pip install "{target}"\n'
+        "or, if the environment was made by uv (a project's .venv, which has no pip), "
+        "with\n"
+        f'  uv pip install --python "{python}" "{target}"\n'
+        "A plain `uv sync` removes it again, because it is not in uv.lock: sync with "
+        "`uv sync --inexact`, or install it again after each sync."
+    )
 
 
 def missing_calls(lib: Any, names: tuple[str, ...]) -> list[str]:
@@ -125,7 +203,7 @@ def load_libdpx() -> Any:
     """pypixxlib's libdpx wrapper, imported only when a VPixx device is used.
 
     pypixxlib ships with VPixx's Software Tools installer, not PyPI
-    (docs/eye-tracker.md says how to install it); importing it at module
+    (pypixxlib_missing_message says how to install it); importing it at module
     level would break ``import alhazen`` on every machine that is not the rig.
     Raises ImportError for the caller to turn into its own device error.
     """

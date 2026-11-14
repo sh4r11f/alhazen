@@ -29,6 +29,7 @@ from alhazen.devices.vpixx import (
     load_libdpx,
     missing_calls,
     pixel_mode_b,
+    pypixxlib_missing_message,
 )
 from alhazen.errors import SyncError
 
@@ -224,8 +225,7 @@ class DatapixxSync:
         except ImportError as e:
             # Loud, never a silent no-op (NidaqSync says why).
             raise SyncError(
-                "pypixxlib is not installed — it ships with VPixx's Software Tools installer, "
-                "not PyPI (docs/eye-tracker.md); or use sync backend 'simulated' / 'none'"
+                pypixxlib_missing_message() + " Or use sync backend 'simulated' or 'none'."
             ) from e
         missing = missing_calls(libdpx, SYNC_CALLS)
         if missing:

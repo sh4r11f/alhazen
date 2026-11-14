@@ -53,6 +53,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from alhazen.devices.vpixx import VPIXX_ARCHIVE_DIR, vpixx_archive
 from alhazen.experiment_platform import library, outgoing
 from alhazen.experiment_platform.library import (
     CopyConflict,
@@ -69,6 +70,8 @@ else:  # pragma: no cover - exercised on the 3.10 CI job
 # A copy's environment build is the slow part (PsychoPy and its wheels); past this the
 # job is reported failed and uv is stopped.
 SYNC_TIMEOUT_S = 1800
+# Installing pypixxlib from its local archive (a small pure-Python package).
+SDK_TIMEOUT_S = 300
 # A failed background read of the list is tried again when the page next asks, at most
 # this often (the Refresh button asks at once).
 RETRY_S = 60
@@ -113,7 +116,8 @@ def declared_extras(root: Path, wanted: tuple[str, ...]) -> list[str]:
 
 
 def default_sync(root: Path, extras: list[str], log: Path) -> None:
-    """``uv sync --locked`` in the copy's folder, into its own ``.venv``."""
+    """``uv sync --locked`` in the copy's folder, into its own ``.venv``, then pypixxlib
+    from VPixx's Software Tools when this machine has it (install_vpixx_sdk)."""
     uv = find_uv()
     if uv is None:
         raise LibraryError(
@@ -145,6 +149,51 @@ def default_sync(root: Path, extras: list[str], log: Path) -> None:
     if done.returncode != 0:
         tail = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-6:]
         raise LibraryError("Building the environment failed: " + " / ".join(tail))
+    install_vpixx_sdk(uv, root / ".venv", env, log)
+
+
+def install_vpixx_sdk(
+    uv: str,
+    venv: Path,
+    env: dict[str, str],
+    log: Path,
+    directory: Path | None = None,
+) -> bool:
+    """Install pypixxlib into ``venv`` from the archive VPixx's Software Tools left on
+    this machine, when there is one. Returns whether it was installed.
+
+    pypixxlib is not on PyPI, so no uv.lock names it, and ``uv sync --locked`` builds an
+    environment without it (and removes it from one that had it). On a VPixx rig every
+    session that opens the TRACKPixx3, a DATAPixx3 reward gate or DATAPixx3 sync lines
+    then failed with "pypixxlib is not installed". Software Tools on the machine is the
+    sign that it is a VPixx machine, so the SDK is installed whenever its archive is
+    there. A failure is written to the build log and does not fail the download: an
+    experiment that drives no VPixx device runs without it, and one that does says
+    exactly how to install it when it opens the device.
+    """
+    archive = vpixx_archive(VPIXX_ARCHIVE_DIR if directory is None else directory)
+    if archive is None:
+        return False
+    command = [uv, "pip", "install", "--python", str(venv), str(archive)]
+    with log.open("ab") as out:
+        out.write(f"\n$ {' '.join(command[1:])}  (VPixx SDK, not on PyPI)\n".encode())
+        out.flush()
+        try:
+            done = subprocess.run(
+                command,
+                env=env,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                timeout=SDK_TIMEOUT_S,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            out.write(f"pypixxlib was not installed: {error}\n".encode())
+            return False
+        if done.returncode != 0:
+            out.write(f"pypixxlib was not installed (uv exited {done.returncode})\n".encode())
+            return False
+    return True
 
 
 Sync = Callable[[Path, list[str], Path], None]

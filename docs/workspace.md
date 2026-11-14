@@ -89,7 +89,10 @@ the first time it sees a new connection (a failure is shown on the Experiments p
 The sidebar then lists every copy that is not registered here, with *Download*; the
 Experiments page shows the whole library and what is on this machine. Downloading fetches the
 copy's current revision into `<copies>/<copy id>`, builds its environment with `uv sync
---locked` and registers it. Nothing is downloaded twice: a folder already at that revision is
+--locked` and registers it. On a machine with VPixx's Software Tools it then installs
+pypixxlib into that environment from the archive Software Tools left (pypixxlib is not on
+PyPI, so no lock can carry it); a failure there is written to the build log and does not
+stop the download. Nothing is downloaded twice: a folder already at that revision is
 used as it is, and a folder holding another revision and saved sessions is updated only when
 you answer *Update the files, keep the data* (files are written over the old ones, nothing is
 deleted). Copies already on this machine with saved sessions are registered when the library

@@ -33,7 +33,8 @@ pip install "C:\Program Files\VPixx Technologies\Software Tools\pypixxlib\pypixx
 
 — with whatever version your Software Tools shipped (it depends only on
 numpy and pypng). alhazen will tell you which SDK is missing, and where it
-comes from, if you try to use a tracker without it.
+comes from, if you try to use a tracker, a DATAPixx3 reward gate or DATAPixx3
+sync lines without it: the message names the exact file and the environment.
 
 **In a uv project** (a `.venv` built from a `uv.lock`, like the experiments
 that pin alhazen from a tag) that `pip` is the wrong one: the `.venv` has no
@@ -48,7 +49,9 @@ uv pip install --python .venv "C:\Program Files\VPixx Technologies\Software Tool
 The SDK is not in `uv.lock` (it cannot be: the archive exists only on
 machines with Software Tools), so a plain `uv sync` removes it again. Sync
 with `uv sync --inexact`, or run the install again after each sync. `uv run`
-leaves it alone.
+leaves it alone. The dashboard does this itself for the experiment copies it
+downloads: on a machine with Software Tools it installs pypixxlib into each
+copy's environment after building it.
 
 ## Scaffold an experiment
 

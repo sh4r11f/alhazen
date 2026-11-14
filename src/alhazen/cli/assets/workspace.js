@@ -84,7 +84,7 @@ const SEED_RULE = 'The random seed must be a whole number of 0 or more, or empty
  * that environment. The distribution is alhazen-vision: a bare `alhazen` on
  * PyPI is an unrelated project. */
 const PSYCHOPY_INSTALL = 'pip install --upgrade "alhazen-vision"';
-const PSYCHOPY_INSTALL_UV = 'uv sync --locked';
+const PSYCHOPY_INSTALL_UV = 'uv sync --locked --inexact';
 
 /* The API token. The opening URL carries it in the fragment (#token=…), which
  * a browser never sends to a server, so it stays out of request logs; the

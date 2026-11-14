@@ -57,6 +57,7 @@ from alhazen.devices.vpixx import (
     load_libdpx,
     missing_calls,
     pixel_mode_b,
+    pypixxlib_missing_message,
 )
 from alhazen.errors import RewardError, RewardUncertainError
 
@@ -870,7 +871,7 @@ def probe_datapixx_gate(cfg: RewardHwConfig) -> dict[str, Any]:
     try:
         libdpx = load_libdpx()
     except ImportError as e:
-        raise RewardError(f"pypixxlib is not installed — {PYPIXXLIB_HELP}") from e
+        raise RewardError(pypixxlib_missing_message()) from e
     output = _output_for(cfg)
     missing = missing_calls(libdpx, output.calls)
     if missing:
@@ -985,8 +986,7 @@ class DatapixxReward:
         except ImportError as e:
             # Loud at construction, never a silent no-op backend (NidaqReward).
             raise RewardError(
-                f"pypixxlib is not installed — it ships with VPixx's Software Tools installer, "
-                f"not PyPI; {PYPIXXLIB_HELP}; or use reward backend 'simulated'"
+                pypixxlib_missing_message() + " Or use reward backend 'simulated'."
             ) from e
         self._out = _output_for(cfg)
         missing = missing_calls(libdpx, self._out.calls)

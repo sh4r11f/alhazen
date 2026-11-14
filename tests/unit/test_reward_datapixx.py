@@ -271,8 +271,30 @@ class TestOpen:
         import sys
 
         monkeypatch.setitem(sys.modules, "pypixxlib", None)
-        with pytest.raises(RewardError, match="pypixxlib is not installed"):
+        with pytest.raises(RewardError, match="pypixxlib is not installed") as excinfo:
             make_reward(GATE)
+        # The same install commands the tracker gives, not a pointer to the docs.
+        message = str(excinfo.value)
+        assert f"this runs in ({sys.executable})" in message
+        assert "uv pip install --python" in message
+        assert "uv sync --inexact" in message
+        assert "reward backend 'simulated'" in message
+
+    def test_the_measure_rig_connection_check_names_the_install_commands(self, monkeypatch):
+        # The Measure rig's Reward connection job on a rig whose environment
+        # lost pypixxlib (a plain `uv sync`) said only "docs/eye-tracker.md
+        # says how"; it now gives the commands for this environment.
+        import sys
+
+        from alhazen.devices.reward import probe_datapixx_gate
+
+        monkeypatch.setitem(sys.modules, "pypixxlib", None)
+        with pytest.raises(RewardError) as excinfo:
+            probe_datapixx_gate(GATE)
+        message = str(excinfo.value)
+        assert f"this runs in ({sys.executable})" in message
+        assert f'"{sys.executable}" -m pip install' in message
+        assert "uv sync --inexact" in message
 
 
 # ----------------------------------------------------------------------
