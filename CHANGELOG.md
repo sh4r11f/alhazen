@@ -26,6 +26,15 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## 3.10.1 - 2026-11-16
+
+### Changed
+
+- Experiment Platform: the count on the My experiments tab is the number of
+  copies in your library. It used to count every listing and copy on that page,
+  so it read 23 with three copies.
+
+
 ## 3.10.0 - 2026-11-13
 
 ### Added
