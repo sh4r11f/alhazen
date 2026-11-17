@@ -156,7 +156,7 @@ alhazen machine start-at-login --apply       # ... and runs that command (--remo
 and the machine's row on the Machines page says *Agent running*. Its buttons then work there:
 *Open dashboard* starts the dashboard of the connection's state folder (`--state-dir`, as for
 `alhazen dashboard`) when it is not running and opens it in this machine's browser; *Shut down*
-stops it, refused while a session runs; *Run on…* beside each copy in your library (My experiments,
+stops it, refused while a session runs; *Run on…* beside each copy in your library (My library,
 the copy's page) gets the copy ready here exactly as *Download* on the Experiments page does
 (the same folder checks, `uv sync --locked`, registering) and opens its Run page with the rig config
 you picked. You start the session at the rig. A folder holding another revision and saved sessions
@@ -1178,7 +1178,7 @@ platform*, that opens the platform page where it is changed in a new tab.
 | Upload servers | Each server's name, protocol and host, and which is the default | Account page, Upload servers (editable here too, on the Servers page) |
 | AI providers | The providers a key is saved for, their model, and the default | Account page, AI providers |
 | GitHub tokens | What each saved token is for (an owner, or a repository) | Account page, GitHub tokens |
-| Rigs and experiments | Rig configs (how many, on how many machines), your copies, and your listings by who may see them | My experiments |
+| Rigs and experiments | Rig configs (how many, on how many machines), your copies, and your listings by who may see them | My library |
 
 **No secret reaches the page.** The dashboard asks the platform for
 `GET /api/account/summary` (alhazen 3.8.14 or newer), which answers with names

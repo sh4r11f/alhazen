@@ -260,7 +260,7 @@
       ].filter(Boolean).join(', ');
       sections.append(section('experiments', 'Rigs and experiments', [facts([
         ['Rig configs', rigs.kept ? `${plural(rigs.configs || 0, 'config', 'configs')} on ${plural(rigs.machines || 0, 'machine', 'machines')}` : 'Not kept'],
-        ['My experiments', plural(s.copies || 0, 'copy', 'copies')],
+        ['My library', plural(s.copies || 0, 'copy', 'copies')],
         ['Listings', `${listed.total || 0}${shared ? ` (${shared})` : ''}`],
       ])], links.experiments));
     } else if (answer.state === 'connected' || answer.state === 'unsupported') {

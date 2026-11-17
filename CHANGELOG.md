@@ -26,6 +26,35 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## 3.12.0 - 2026-11-16
+
+### Changed
+
+- Experiment Platform: *My experiments* is now **My library**, everywhere (the address
+  `?ehv=mine` still works). It lists the copies in your library, each marked and grouped as
+  *Made by you* (started here, uploaded from a machine, or copied from an experiment of yours
+  that is not on the marketplace) or *From the marketplace* (yours included), plus *Shared with
+  you* when there is one; a copy whose listing is gone says so. Every item has *Remove from
+  library*, with a confirmation saying what goes and what stays. Your experiments with no copy
+  are in a folded section with Add to library, Publish and Delete experiment.
+- Experiment Platform: My library and My machines show a list or a grid, remembered per page
+  (`ehlay` in the address and local storage).
+- Experiment Platform: each machine has its own page (`?ehv=machines&ehm=<machine>`) with its
+  history, newest first: runs, dashboards, shutdowns, closing reports, its agent's jobs and rig
+  measurements. The page-wide Runs (Mana) and Recent activity (standalone) lists are gone; records
+  of machines no longer listed have their own page.
+
+### Added
+
+- Experiment Platform: **Delete** a machine, with a confirmation listing what goes and what
+  stays and *Shut down first* when its dashboard reads open. Standalone hosts:
+  `POST /api/machines/<machine>/delete {rigs?}` removes the machine, its tokens, reports, rig
+  bindings and agent jobs, and the rig configs only when asked (`Machines.delete`,
+  `MachineJobs.forget_machine`; capability `deleteMachine`). Mana: unpairs the Mana Terminal
+  device and, when asked, revokes its library links and deletes its rig configs, through
+  `hubkit.forget_machine`. `GET /api/machines` returns the newest 100 reports (was 20).
+
+
 ## 3.11.0 - 2026-11-16
 
 ### Added
