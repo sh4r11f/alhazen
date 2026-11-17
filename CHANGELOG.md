@@ -26,6 +26,22 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## 3.11.0 - 2026-11-16
+
+### Added
+
+- Experiment Platform in Mana: what the standalone hosts already had.
+  *Add experiment* from a GitHub repository (read through your GitHub
+  connection in Mana, so no token is asked for) or a zip, with *Check for
+  updates* on a listing added from GitHub; each add makes a listing only you
+  can see and a copy in your library, built with alhazen's own catalogue
+  builder by a job in your own Mana. *Delete experiment* for your own listings
+  that are not on the marketplace, with the choice of which library copies go
+  too. *Download this revision (.zip)* beside Run, and *Upload a changed copy*
+  folded under Change with Mana; both are built and checked in the browser by
+  a port of `bundles.py` that gives the same bundle ids.
+
+
 ## 3.10.1 - 2026-11-16
 
 ### Changed
