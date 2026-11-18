@@ -571,8 +571,8 @@ the whole default test suite work with none of them installed.
 | Protocol | Backends | Notes |
 |---|---|---|
 | `EyeTracker` | `eyelink`, `viewpixx`, `mouse_sim`, `scripted` | screen-px gaze on the session clock; Host-PC overlay where one exists; the native recording landed in the run directory at teardown |
-| `RewardDispenser` | `nidaq`, `simulated` | pulse train (n, width, gap); the waveform always ends at 0 V. For a task that asks for reward mid-trial, `QueuedReward` wraps the backend and runs every delivery on one worker thread (§5.3); `alhazen.testing.ScriptedReward` holds and fails deliveries on the test's say-so |
-| `SyncOutput` | `nidaq`, `simulated`, `none` | one digital line per configured event name |
+| `RewardDispenser` | `nidaq`, `datapixx`, `simulated` | pulse train (n, width, gap); NI-DAQ waveforms end at 0 V. DATAPixx3 uses a DOUT (`dout<N>`) or DAC (`dac<N>`) gate and returns to its configured rest level; only a DOUT gate excludes DATAPixx3 sync. For a task that asks for reward mid-trial, `QueuedReward` wraps the backend and runs every delivery on one worker thread (§5.3); `alhazen.testing.ScriptedReward` holds and fails deliveries on the test's say-so |
+| `SyncOutput` | `nidaq`, `datapixx`, `simulated`, `none` | one digital line per configured event name |
 | `SpikeSource` | `spikeglx`, `simulated` | live threshold-crossing spikes on the session clock, drained between trials; a background fetch thread whose faults re-raise on the session's own thread. The simulated backend fires to a configured stimulus event from ground-truth receptive fields, so a live analysis runs — and is asserted on — with no probe in any brain ([live-spikes.md](live-spikes.md)) |
 
 `scripted` is test-only and is rejected by *both* `build_session` and

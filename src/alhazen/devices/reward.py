@@ -905,14 +905,12 @@ class DatapixxReward:
     timed by the device's own hardware schedule: a Digital Out bit (DOUT
     schedule, ``channel: dout<N>``) or an analog output on the Analog I/O
     port (DAC schedule, ``channel: dac<N>``, 0 V and ``voltage`` as its two
-    levels). The two differ only in what they drive (_DoutOutput,
-    _DacOutput); everything below holds for both.
+    levels), via _DoutOutput or _DacOutput respectively.
 
     A DAC gate uses no digital output: DATAPixx3 sync lines may share the
     device with it. A DOUT gate owns the whole digital-output port while
     open (its schedule writes DOUT 0-15 as a whole), so no DATAPixx3 sync
-    line may share the device with it. The two differ only in the output
-    strategy; this class is the same for both.
+    line may share the device with it.
 
     Built for the WPI SP220i's Gate input (TTL I/O pin 4 against ground on
     pin 3): ``polarity: active_low`` rests the line HIGH and holds it LOW
@@ -923,30 +921,37 @@ class DatapixxReward:
 
     What a delivery proves: the DATAPixx3 held the exact train in RAM (read
     back word for word), accepted and played the schedule, and the gate's
-    static register bit read back at rest before and after it. A register
-    read-back is not a measurement of the pin's voltage, and nothing here
+    static DOUT bit or DAC value read back at rest before and after it.
+    A register read-back is not a measurement of the pin's voltage, and nothing here
     shows the pump ran or liquid flowed (the pump's Run output is not read):
     the delivery is *commanded*; the volume is the reward calibration's.
 
     Safety, in order of what can be promised:
 
-    - **Refused before any output write.** Every condition that
-      would make the gate unsafe or the train wrong is read first
-      (``preflight``): any other output mode on the digital outputs — Pixel
+    - **Refused before any output write.** Preflight checks the selected
+      output. For DOUT gates (read_gate_state / gate_refusal): Pixel
       Mode (DOUT 0-23), Pixel Mode GB (8-23, inside the schedule's 0-15),
       Pixel Mode B (16-23: VPixx does not document whether a schedule leaves
       them alone), or a Pixel Mode B this pypixxlib cannot read on firmware
-      that has it — DOUT button schedules (they play stored waveforms from
+      that has it; DOUT button schedules (they play stored waveforms from
       this buffer region), the backlight pulse (DOUT 15, inside the schedule
-      word), another DOUT schedule already running, a buffer that would
-      overwrite the TRACKPixx3's sample ring or camera image or run past the
-      RAM, and a pypixxlib without one of the calls used (GATE_CALLS).
-      alhazen never turns any of those modes off: a recording may rely on
-      them.
-    - **Only its own bit.** Every static write has the gate's bit, and only
-      it, in its mask; a train's words carry every other low bit at the
-      level the static register already holds.
-    - **Rest first, the train exact.** The gate's static bit is set to rest
+      word), and another DOUT schedule already running are refused.
+      For DAC gates (read_dac_state / dac_refusal): a missing channel,
+      a range not containing 0 V and ``voltage``, quantized levels outside
+      the pump's LOW/HIGH bands, raw calibration mode, DAC-ADC loopback,
+      TRACKPixx3 analog output enabled or unreadable, a running DAC schedule,
+      or another DAC channel buffered for scheduling are refused. Neither
+      gate turns conflicting modes off. Both refuse a buffer overlapping
+      the TRACKPixx3 sample ring or camera image or extending past RAM.
+      Missing required SDK calls (GATE_CALLS for DOUT, DAC_GATE_CALLS for
+      DAC) are rejected before opening the device.
+    - **Only its own output.** DOUT static writes mask only the gate's bit;
+      train words preserve the other low bits from the static register.
+      DAC static writes use only the gate's channel; only that channel is
+      buffered for the DAC schedule, and the buffering is read back.
+    - **Rest first, the train exact.** Rest is written with DPxSetDoutValue
+      and its masked bit read back, or DPxSetDacValue and its channel's code
+      read back within one DAC code. The static output is set to rest
       and read back at open and before every train; the train is written in
       chunks pypixxlib transfers whole, read back word for word, and started
       only when it matches; rest is read back again after it.
@@ -956,7 +961,8 @@ class DatapixxReward:
       says so when it could not ask (the shared link stayed busy) rather
       than calling the schedule stuck.
     - **Faults:** once a train is started, any fault stops the schedule
-      (``DPxStopDoutSched``, never ``DPxStopAllScheds``), writes rest once
+      (``DPxStopDoutSched`` for DOUT, ``DPxStopDacSched`` for DAC, never
+      ``DPxStopAllScheds``), writes rest once
       and raises RewardUncertainError — the delivery is UNCERTAIN, never
       retried — with ``LINE STATE UNCERTAIN`` when rest could not be
       confirmed. A fault before the start (refusal, RAM write or read-back)
@@ -969,9 +975,8 @@ class DatapixxReward:
     Every libdpx call runs under the DATAPixx3 link's lock with the
     DATAPixx3 selected first (devices/vpixx.py), shared with a TRACKPixx3
     tracker; the lock is released between completion polls, and the device
-    is closed only by the link's last holder. While open, the gate owns the
-    whole digital-output port: no DATAPixx3 sync line may share it. A
-    TRACKPixx3 on the same DATAPixx3 must be connected first (the session
+    is closed only by the link's last holder. A TRACKPixx3 on the same
+    DATAPixx3 must be connected first (the session
     builder does so): pypixxlib's TRACKPixx3() would otherwise open the
     device a second time, and the tracker refuses that.
     """

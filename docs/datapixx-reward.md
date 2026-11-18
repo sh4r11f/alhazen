@@ -229,8 +229,9 @@ is proposed here.
 The DATAPixx3's digital outputs are shared, and a digital-output schedule
 writes the low 16 outputs (Digital Out 0–15) together for as long as it plays
 (documented: schedule words are 16 bits; the port returns to its resting
-value when the schedule ends). So every check covers that whole footprint,
-not just the gate. The backend refuses to claim the gate when:
+value when the schedule ends). For a DOUT gate, the digital-output checks
+cover that whole footprint, not just the gate. The backend refuses to claim
+a DOUT gate when:
 
 - **Pixel Mode** is on (documented: it drives all 24 outputs from the
   top-left pixel), or **Pixel Mode GB** is on (it drives outputs 8–23, which
@@ -252,7 +253,7 @@ not just the gate. The backend refuses to claim the gate when:
   or camera image, or run past the device's RAM.
 - The installed pypixxlib lacks one of the calls the backend uses. That is
   checked before the DATAPixx3 is opened, so nothing is touched.
-- **Any DATAPixx sync backend alongside DATAPixx reward**, including outputs
+- **Any DATAPixx sync backend alongside DOUT reward**, including outputs
   16–23. The rig validator and runtime ownership check both reject it.
 
 Reading these settings makes one register-cache round trip

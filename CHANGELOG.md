@@ -39,6 +39,9 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Fixed
 
+- The DATAPixx reward docs (`DatapixxReward`'s docstring and
+  `docs/datapixx-reward.md`) scope digital-output restrictions and the sync
+  exclusion to DOUT gates and describe DAC gate checks separately.
 - Experiment upload keys stay the same across Git URL rewrites and when a
   secondary remote URL is added.
 - The Live Monitor camera preview at the top of All panels and in Trial
