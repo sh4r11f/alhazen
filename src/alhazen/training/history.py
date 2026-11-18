@@ -100,27 +100,28 @@ def recommendation(criterion: StageCriteria, window: list[dict]) -> dict[str, An
     ``too few trials``. Never acted on: it is shown to the operator.
     """
     recent = window[-criterion.window :]
-    metrics: dict[str, float | None] = {}
-    for name in sorted({*criterion.promote_when, *criterion.demote_when}):
-        value = evaluate_metric(name, recent) if recent else float("nan")
-        metrics[name] = None if math.isnan(value) else round(value, 4)
+    # Judged on the metrics as computed, as training.criteria.decide judges
+    # them; only the copy shown is rounded. NaN fails every comparison, so a
+    # metric with no data neither demotes nor promotes.
+    values = {
+        name: evaluate_metric(name, recent) if recent else math.nan
+        for name in sorted({*criterion.promote_when, *criterion.demote_when})
+    }
     if len(recent) < criterion.min_trials:
         verdict = "too few trials"
-    elif any(
-        metrics.get(name) is not None and metrics[name] <= limit  # type: ignore[operator]
-        for name, limit in criterion.demote_when.items()
-    ):
+    elif any(values[name] <= limit for name, limit in criterion.demote_when.items()):
         verdict = "go back"
     elif criterion.promote_when and all(
-        metrics.get(name) is not None and metrics[name] >= limit  # type: ignore[operator]
-        for name, limit in criterion.promote_when.items()
+        values[name] >= limit for name, limit in criterion.promote_when.items()
     ):
         verdict = "advance"
     else:
         verdict = "stay"
     return {
         "verdict": verdict,
-        "metrics": metrics,
+        "metrics": {
+            name: None if math.isnan(value) else round(value, 4) for name, value in values.items()
+        },
         "trials": len(recent),
         "window": criterion.window,
         "min_trials": criterion.min_trials,

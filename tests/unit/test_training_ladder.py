@@ -50,6 +50,7 @@ from alhazen.modes import Mode, real_data_refusal
 from alhazen.modes.session import build_mode_session
 from alhazen.modes.simulation import Simulation
 from alhazen.paradigms.base import SimpleSequence
+from alhazen.training.criteria import decide
 from alhazen.training.history import ladder_history, recommendation, stage_tally
 from alhazen.training.ladder import find_ladder, load_ladder, resolve_stage, training_root
 from alhazen.training.stages import StageCriteria
@@ -507,6 +508,20 @@ class TestHistory:
         )
         broken = [{"completed": False, "success": False}] * 4
         assert recommendation(back, broken)["verdict"] == "go back"
+
+    def test_recommendation_judges_unrounded_metrics_as_the_criteria_do(self):
+        # 2 of 3 shows as 0.6667, but the rate itself is below 0.6667 and
+        # below 0.66668: the session's own criteria (training.criteria.decide)
+        # do not promote at the first and do demote at the second.
+        two_of_three = [{"completed": True, "success": i < 2} for i in range(3)]
+        promote = StageCriteria(window=3, min_trials=3, promote_when={"success_rate": 0.6667})
+        demote = StageCriteria(window=3, min_trials=3, demote_when={"success_rate": 0.66668})
+        assert decide(promote, two_of_three) is None
+        assert decide(demote, two_of_three) == "demote"
+        shown = recommendation(promote, two_of_three)
+        assert shown["verdict"] == "stay"
+        assert shown["metrics"]["success_rate"] == 0.6667
+        assert recommendation(demote, two_of_three)["verdict"] == "go back"
 
     def test_ladder_history_reads_the_sessions_back(self, tmp_path, daq):  # noqa: F811
         run_stage(tmp_path, "saccade", session=1)
