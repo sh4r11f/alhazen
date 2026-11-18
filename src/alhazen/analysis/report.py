@@ -334,7 +334,7 @@ def _dropped_by_trial(run: RunData, frames: Any, dropped_mask: Any) -> dict[int,
         # "no drops", so it is read as 0 rather than dropped from the table.
         rows = trials[["trial_index", "n_dropped_frames"]].fillna({"n_dropped_frames": 0})
         rows = rows.dropna(subset=["trial_index"])
-        for _, row in rows.iterrows():
-            index, count = int(row["trial_index"]), int(row["n_dropped_frames"])
+        counts = rows.astype(int).groupby("trial_index")["n_dropped_frames"].max()
+        for index, count in counts.items():
             per_trial[index] = max(per_trial.get(index, 0), count)
     return {index: per_trial[index] for index in sorted(per_trial) if per_trial[index]}

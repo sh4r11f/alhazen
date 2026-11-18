@@ -289,27 +289,28 @@ class RecordingViews:
         the last sample. Every trial the tracker was told about gets a row,
         including re-served attempts, so a trial index can appear twice.
         """
-        # Built as parallel lists: the open trial's end is patched in place
-        # when its close is found, and None marks a segment still open.
         indices: list[int] = []
         statuses: list[str] = []
         starts: list[float] = []
         ends: list[float | None] = []
-        for _, row in self.messages.iterrows():
-            text = str(row["message"])
-            t = float(row["session_time_s"])
-            if text.startswith("TRIAL "):
-                parts = text.split(maxsplit=2)
-                if ends and ends[-1] is None:
-                    ends[-1] = t  # the previous trial never closed: it ends here
-                indices.append(_trial_index(text, "the messages table"))
-                statuses.append(parts[2] if len(parts) > 2 else "")
-                starts.append(t)
-                ends.append(None)
-            elif text == "trial_end" and ends and ends[-1] is None:
-                ends[-1] = t
-        if ends and ends[-1] is None:
-            ends[-1] = float(self.samples["t_session"].iloc[-1]) if len(self.samples) else np.nan
+        if len(self.messages):
+            texts = self.messages["message"].astype(str)
+            times = self.messages["session_time_s"].to_numpy(dtype=float)
+            trial_mask = texts.str.startswith("TRIAL ")
+            positions = np.flatnonzero(trial_mask)
+            marks = texts[trial_mask]
+            indices = marks.map(lambda text: _trial_index(text, "the messages table")).tolist()
+            statuses = marks.str.split(n=2).str[2].fillna("").tolist()
+            starts = times[positions].tolist()
+            boundaries = np.flatnonzero(trial_mask | texts.eq("trial_end"))
+            # The next trial start or trial_end closes each trial.
+            next_positions = np.searchsorted(boundaries, positions, side="right")
+            closed = next_positions < len(boundaries)
+            end_times = np.full(len(positions), np.nan)
+            end_times[closed] = times[boundaries[next_positions[closed]]]
+            if len(positions) and not closed[-1] and len(self.samples):
+                end_times[-1] = float(self.samples["t_session"].iloc[-1])
+            ends = end_times.tolist()
         return pd.DataFrame(
             {"trial_index": indices, "status": statuses, "t_start": starts, "t_end": ends},
             columns=["trial_index", "status", "t_start", "t_end"],
@@ -821,15 +822,22 @@ def event_times(messages: pd.DataFrame, event: str) -> pd.DataFrame:
     shifting every later one by a place.
     """
     wanted = event.lower()
-    trial_index = -1
-    rows = []
-    for _, row in messages.iterrows():
-        text = str(row["message"])
-        if text.startswith("TRIAL "):
-            trial_index = _trial_index(text, "the messages table")
-        elif text == wanted:
-            rows.append({"trial_index": trial_index, "t_session": float(row["session_time_s"])})
-    return pd.DataFrame(rows, columns=["trial_index", "t_session"])
+    if not len(messages):
+        return pd.DataFrame(columns=["trial_index", "t_session"])
+    texts = messages["message"].astype(str)
+    trial_mask = texts.str.startswith("TRIAL ")
+    indices = texts[trial_mask].map(lambda text: _trial_index(text, "the messages table"))
+    event_positions = np.flatnonzero(texts.eq(wanted) & ~trial_mask)
+    if not len(event_positions):
+        return pd.DataFrame(columns=["trial_index", "t_session"])
+    segments = np.searchsorted(np.flatnonzero(trial_mask), event_positions, side="right")
+    trial_indices = np.asarray([-1, *indices.tolist()], dtype=object)[segments]
+    return pd.DataFrame(
+        {
+            "trial_index": trial_indices.tolist(),
+            "t_session": messages["session_time_s"].iloc[event_positions].astype(float).tolist(),
+        }
+    )
 
 
 # ----------------------------------------------------------------------

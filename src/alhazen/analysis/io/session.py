@@ -158,14 +158,16 @@ def event_payloads(events: pd.DataFrame, name: str) -> list[dict[str, Any]]:
     if events.empty or "event" not in events:
         return []
     payloads = []
-    for _, row in events.loc[events["event"] == name].iterrows():
-        raw = row.get("payload_json")
+    selected = events.loc[events["event"] == name]
+    raw_payloads = selected.get("payload_json", pd.Series(None, index=selected.index))
+    times = selected.get("t", pd.Series(None, index=selected.index))
+    for raw, t in zip(raw_payloads, times, strict=True):
         if raw is None or (isinstance(raw, float) and pd.isna(raw)):
             raw = "{}"
         try:
             payloads.append(json.loads(str(raw)))
         except json.JSONDecodeError as error:
             raise DataError(
-                f"event {name!r} at t={row.get('t')} has an unreadable payload: {error}"
+                f"event {name!r} at t={t} has an unreadable payload: {error}"
             ) from error
     return payloads
