@@ -35,7 +35,7 @@ from typing import Any
 
 import numpy as np
 
-from alhazen.display.backend import DisplayBackend
+from alhazen.display.backend import DisplayBackend, opened_display
 from alhazen.display.psychopy_backend import HEADING_FONT, MONO_FONT
 from alhazen.display.screen import Screen
 
@@ -645,8 +645,7 @@ def run_demo(
     # used to, met the same absence as a raw ModuleNotFoundError traceback —
     # which is what the dashboard's console showed for a project registered
     # with an environment that had alhazen but no PsychoPy.
-    display.open()
-    try:
+    with opened_display(display):
         from psychopy import core, event, visual
 
         setup = DemoSetup(
@@ -730,5 +729,3 @@ def run_demo(
                     # Restart the clock so an animated view begins at its
                     # start rather than resuming mid-cycle.
                     started = clock.getTime()
-    finally:
-        display.close()

@@ -10,7 +10,9 @@ is exactly one clock and one stamping site (photodiode reconciliation, phase
 
 from __future__ import annotations
 
-from typing import Any, Protocol, runtime_checkable
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any, Protocol, TypeVar, runtime_checkable
 
 
 @runtime_checkable
@@ -84,3 +86,16 @@ class DisplayBackend(Protocol):
         instead, so a simulated session still says what it would have used.
         """
         ...
+
+
+_Display = TypeVar("_Display", bound=DisplayBackend)
+
+
+@contextmanager
+def opened_display(display: _Display) -> Iterator[_Display]:
+    """Open a display and close it on exit, only if opening succeeded."""
+    display.open()
+    try:
+        yield display
+    finally:
+        display.close()

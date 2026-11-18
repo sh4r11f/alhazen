@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any
 
 from alhazen.config.models import RigConfig
+from alhazen.display.backend import opened_display
 from alhazen.display.ruler import draw_ruler_on, ruler_report
 from alhazen.display.screen import Screen
 
@@ -529,8 +530,7 @@ def run_measurements(
     report = MeasurementReport(rig_path=rig_path)
     screen = Screen.from_monitor(rig.monitor)
     display = PsychoPyDisplay(rig.monitor, windowed=windowed)
-    display.open()
-    try:
+    with opened_display(display):
         if "display" not in skip:
             echo(f"timing {n_flips} flips...")
             report.measurements.append(measure_display(rig, display, n_flips, echo=echo))
@@ -572,8 +572,6 @@ def run_measurements(
             echo(f"{measurement.summary}; any key when done")
             draw_ruler_on(display, rig, RULER_DVA)
             report.measurements.append(measurement)
-    finally:
-        display.close()
     return report
 
 

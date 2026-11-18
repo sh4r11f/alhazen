@@ -28,6 +28,7 @@ from alhazen.config.gamma import (
     write_gamma,
 )
 from alhazen.config.models import RigConfig
+from alhazen.display.backend import opened_display
 from alhazen.display.ruler import draw_ruler_on, ruler_report
 
 log = logging.getLogger(__name__)
@@ -69,9 +70,6 @@ def draw_ruler(rig: RigConfig, size_dva: float = 10.0, windowed: bool = False) -
     from alhazen.display.psychopy_backend import PsychoPyDisplay
 
     display = PsychoPyDisplay(rig.monitor, windowed=windowed)
-    display.open()
-    try:
+    with opened_display(display):
         draw_ruler_on(display, rig, size_dva)
-    finally:
-        display.close()
     return report

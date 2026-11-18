@@ -12,11 +12,44 @@ import pytest
 from alhazen.config.models import FrameQAConfig, MonitorConfig
 from alhazen.data.percents import threshold_percent
 from alhazen.display import simulated
+from alhazen.display.backend import opened_display
 from alhazen.display.frames import FrameMonitor
 from alhazen.display.screen import Screen, within_radius
 from alhazen.display.simulated import _SPIN_MARGIN_S, SimulatedDisplay, _wait_until
 from alhazen.errors import DisplayError, FrameQAError
-from alhazen.testing import FakeClock
+from alhazen.testing import FakeClock, FakeDisplay
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_opened_display_lifecycle(fail):
+    display = FakeDisplay(FakeClock())
+    display.close()
+
+    def use_display():
+        with opened_display(display) as opened:
+            assert opened is display
+            assert not display.closed
+            if fail:
+                raise ValueError("drawing failed")
+
+    if fail:
+        with pytest.raises(ValueError, match="drawing failed"):
+            use_display()
+    else:
+        use_display()
+    assert display.closed
+
+
+def test_opened_display_does_not_close_when_open_fails(monkeypatch):
+    display = FakeDisplay(FakeClock())
+
+    def fail_open():
+        raise ValueError("opening failed")
+
+    monkeypatch.setattr(display, "open", fail_open)
+    with pytest.raises(ValueError, match="opening failed"), opened_display(display):
+        pytest.fail("must not yield after opening fails")
+    assert not display.closed
 
 
 class TestScreen:
