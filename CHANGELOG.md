@@ -39,6 +39,8 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Fixed
 
+- The Live Monitor frame-interval histogram no longer also counts frames exactly
+  on its final bin edge in the off-axis overflow note.
 - The DATAPixx reward docs (`DatapixxReward`'s docstring and
   `docs/datapixx-reward.md`) scope digital-output restrictions and the sync
   exclusion to DOUT gates and describe DAC gate checks separately.

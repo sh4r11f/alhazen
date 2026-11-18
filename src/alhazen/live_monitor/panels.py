@@ -1337,7 +1337,7 @@ def frame_intervals_panel(
     edges = [index * width for index in range(21)]  # 0 .. 2.5 frame periods
     ms = values * 1000.0
     counts, _ = np.histogram(ms, bins=edges)
-    overflow = int(np.count_nonzero(ms >= edges[-1]))
+    overflow = int(np.count_nonzero(ms > edges[-1]))
     impossible = int(np.count_nonzero(values < 0.5 * expected_s))
     dropped = int(np.count_nonzero(values > threshold_s)) if n_dropped is None else int(n_dropped)
     n = int(values.size)

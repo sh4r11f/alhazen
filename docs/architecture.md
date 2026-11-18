@@ -2037,7 +2037,9 @@ of the page is described in [`live_monitor.md`](live_monitor.md):
   panel drawn from the frame log rather than the trials, because the
   *shape* is what tells a vsync miss from a flip that never waited for
   vsync (frames under half a period, impossible on a locked panel), and no
-  dropped-frame count can.
+  dropped-frame count can. Bins extend through 2.5 periods, including that
+  final edge in the last bin; only longer intervals count in the off-axis
+  note.
 
 The child starts before the display opens, inside a guard that covers the
 whole remainder of `build_session` — otherwise a tracker that will not connect

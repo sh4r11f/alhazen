@@ -930,6 +930,19 @@ class TestFrameIntervals:
         assert sum(b["count"] for b in data["bins"]) == 10
         assert "2 frames longer than 2.5 periods, off the axis (longest 500 ms)" in data["note"]
 
+    @pytest.mark.parametrize("tail", [[], [0.026]])
+    def test_last_histogram_edge_is_not_counted_as_overflow(self, tail):
+        from alhazen.live_monitor.panels import frame_intervals_panel
+
+        data = frame_intervals_panel([0.025, *tail], 0.010, 0.015)["data"]
+        assert data["bins"][-1]["x1"] == 25
+        assert data["bins"][-1]["count"] == 1
+        assert sum(b["count"] for b in data["bins"]) == 1
+        if tail:
+            assert "1 frame longer than 2.5 periods, off the axis" in data["note"]
+        else:
+            assert "off the axis" not in data["note"]
+
     def test_no_frames_yet_is_an_empty_panel(self):
         panel = self.panel([])
         assert panel["data"]["form"] == "empty"
