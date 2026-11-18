@@ -57,7 +57,7 @@ from typing import Any, Protocol
 from alhazen.config.models import RigConfig
 from alhazen.data.atomic import replace_atomically
 from alhazen.display.screen import Screen
-from alhazen.modes.measure import Measurement
+from alhazen.modes.measure import Measurement, write_new
 
 log = logging.getLogger(__name__)
 
@@ -578,19 +578,8 @@ class JobsReport:
     def save(self, path: Path) -> Path:
         """Write the report, never over an earlier one: a rig that drifted is
         only visible by comparing two of these."""
-        path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        target, index = path, 1
-        while True:
-            try:
-                handle = target.open("x", encoding="utf-8")
-                break
-            except FileExistsError:
-                target = path.with_name(f"{path.stem}-{index}{path.suffix}")
-                index += 1
+        target = write_new(path, json.dumps(self.as_dict(), indent=2, default=_json_default))
         self.report_path = str(target)
-        with handle:
-            handle.write(json.dumps(self.as_dict(), indent=2, default=_json_default))
         return target
 
 

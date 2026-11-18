@@ -251,6 +251,20 @@ class TestReport:
         assert saved["ok"] is True
         assert saved["measurements"][0]["measured_hz"] == 60.0
 
+    def test_a_second_report_in_the_same_second_keeps_the_first(self, tmp_path):
+        def report(hz: float) -> MeasurementReport:
+            return MeasurementReport(
+                "rig.yaml", [Measurement("display timing", "", True, {"measured_hz": hz})]
+            )
+
+        path = tmp_path / "rig-lab_20261118T000000.json"
+        first = report(60.0).save(path)
+        second = report(59.0).save(path)
+
+        assert first != second
+        assert json.loads(first.read_text())["measurements"][0]["measured_hz"] == 60.0
+        assert json.loads(second.read_text())["measurements"][0]["measured_hz"] == 59.0
+
 
 class TestTheDriverRefusesNonsense:
     def test_an_unknown_measurement_to_skip_is_named(self):

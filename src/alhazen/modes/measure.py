@@ -78,6 +78,23 @@ class Measurement:
         return f"{mark} {self.name}: {self.summary}"
 
 
+def write_new(path: Path | str, text: str) -> Path:
+    """Write ``text`` to ``path``, or beside it as ``<stem>-1``, ``<stem>-2``...
+    when that name is taken: a rig that drifted is only visible by comparing
+    two reports, so a later one never replaces an earlier one."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    target, index = path, 1
+    while True:
+        try:
+            with target.open("x", encoding="utf-8") as handle:
+                handle.write(text)
+            return target
+        except FileExistsError:
+            target = path.with_name(f"{path.stem}-{index}{path.suffix}")
+            index += 1
+
+
 @dataclass
 class MeasurementReport:
     rig_path: str
@@ -104,9 +121,8 @@ class MeasurementReport:
         worse than it was last month, is only visible against the last
         measurement.
         """
-        out = Path(path)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(
+        return write_new(
+            path,
             json.dumps(
                 {
                     "rig": self.rig_path,
@@ -119,9 +135,7 @@ class MeasurementReport:
                 indent=2,
                 default=str,
             ),
-            encoding="utf-8",
         )
-        return out
 
 
 # ----------------------------------------------------------------------
