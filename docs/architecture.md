@@ -1215,6 +1215,13 @@ Both call it at most once per target in a walk. The runner emits a session
 The juice ledger includes these deliveries in session totals and leaves the
 trial count based on trial rewards.
 
+Between monitor snapshots the runner passes only newly recorded events to a
+session-owned juice ledger. It parses each reward once and retains per-trial
+pulse and calibrated-volume sums, session totals and failures. An uncalibrated
+delivery permanently selects pulses for that session, including earlier trials.
+Rendering the complete plot still scales with the number of plotted trials,
+but accounting no longer rescans the event history.
+
 **A failed delivery is the one deliberate catch in the codebase.** Everywhere
 else a device fault aborts loudly, but here the measurement already exists,
 and losing a completed trial's data to report a juice-line problem would be

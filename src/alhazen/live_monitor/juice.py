@@ -182,17 +182,74 @@ def juice_payload(
 ) -> dict[str, Any]:
     """The live monitor's ``juice`` form: per-trial amounts by kind, and the
     cumulative total over the session, in the unit ``juice_totals`` uses."""
-    events = list(events)
-    found, failed = deliveries(events)
-    if not found and not failed:
+    ledger = JuiceLedger(ul)
+    ledger.update(events)
+    return ledger.payload()
+
+
+class JuiceLedger:
+    """Incremental session accounting; only the plot needs the past trials."""
+
+    def __init__(self, ul: Mapping[int, float] | None = None) -> None:
+        self._ul = dict(ul or {})
+        self._calibrated = bool(self._ul)
+        self._counts = dict.fromkeys(KINDS, 0)
+        self._pulses = 0
+        self._open_ms = 0
+        self._volume = 0.0
+        self._paid: set[int] = set()
+        self._failed: list[int] = []
+        self._last = 0
+        self._per_trial: dict[int, dict[str, float]] = {}
+        self._per_trial_ul: dict[int, dict[str, float]] = {}
+
+    def update(self, events: Iterable[Mapping[str, Any]]) -> None:
+        """Consume only new events, parsing each reward payload once."""
+        events = list(events)
+        self._last = max(self._last, max((_trial(e) for e in events), default=0))
+        found, failed = deliveries(events)
+        self._failed.extend(failed)
+        for delivery in found:
+            trial, kind = delivery["trial_index"], delivery["kind"]
+            n, width = delivery["n_pulses"], delivery["pulse_ms"]
+            self._counts[kind] += 1
+            self._pulses += n or 0
+            self._open_ms += (n or 0) * (width or 0)
+            if kind in ("outcome", "fault", "mid_trial"):
+                self._paid.add(trial)
+            self._calibrated &= width in self._ul and n is not None
+            volume = (n or 0) * self._ul.get(width, 0.0)
+            self._volume += volume
+            self._per_trial.setdefault(trial, dict.fromkeys(KINDS, 0.0))[kind] += n or 0
+            self._per_trial_ul.setdefault(trial, dict.fromkeys(KINDS, 0.0))[kind] += volume
+
+    def payload(self) -> dict[str, Any]:
+        """Render the session-wide plot (necessarily proportional to plotted trials)."""
+        unit = UL if self._calibrated and any(self._counts.values()) else PULSES
+        return _juice_payload(
+            self._per_trial_ul if unit == UL else self._per_trial,
+            self._failed,
+            self._last,
+            unit,
+            {
+                "volume_ul": round(self._volume, 3),
+                "pulses": self._pulses,
+                "open_ms": self._open_ms,
+                "trials_paid": len(self._paid),
+                "by_kind": {k: {"deliveries": n} for k, n in self._counts.items()},
+            },
+        )
+
+
+def _juice_payload(
+    per_trial: dict[int, dict[str, float]],
+    failed: list[int],
+    last: int,
+    unit: str,
+    totals: dict[str, Any],
+) -> dict[str, Any]:
+    if not per_trial and not failed:
         return {"form": "empty", "message": "No juice delivered yet"}
-    unit = _unit(found, ul)
-    per_trial: dict[int, dict[str, float]] = {}
-    for delivery in found:
-        amounts = per_trial.setdefault(delivery["trial_index"], dict.fromkeys(KINDS, 0.0))
-        amount = _amount(delivery, unit, ul)
-        amounts[delivery["kind"]] += 0.0 if math.isnan(amount) else amount
-    last = max([_trial(e) for e in events] + [0])
     trials = [
         {"x": x, **{k: round(v, 3) for k, v in amounts.items()}}
         for x, amounts in sorted(per_trial.items())
@@ -204,7 +261,6 @@ def juice_payload(
         cumulative.append([trial["x"], round(running, 3)])
     if last > cumulative[-1][0]:
         cumulative.append([last, round(running, 3)])
-    totals = juice_totals(events, ul)
     word = UL if unit == UL else "pulses"
     stats = [
         {

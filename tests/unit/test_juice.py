@@ -27,7 +27,13 @@ from tests.unit.test_system_faults import FAULT_PAY, PAID, clean, run_session, t
 from tests.unit.test_training_ladder import run_py, write_ladder  # noqa: F401
 
 from alhazen.devices.reward import SimulatedReward
-from alhazen.live_monitor.juice import deliveries, juice_payload, juice_totals, ul_by_width
+from alhazen.live_monitor.juice import (
+    JuiceLedger,
+    deliveries,
+    juice_payload,
+    juice_totals,
+    ul_by_width,
+)
 from support import SessionHarness
 
 
@@ -132,6 +138,58 @@ class TestTheLedger:
         assert juice_payload([event("TRIAL_START", 1)])["form"] == "empty"
 
 
+class TestIncrementalLedger:
+    @pytest.mark.parametrize("ul", [None, {200: 12.5}, {200: 12.5, 50: 3.0}])
+    def test_updates_match_the_session_wide_panel(self, ul):
+        ledger = JuiceLedger(ul)
+        assert ledger.payload() == {"form": "empty", "message": "No juice delivered yet"}
+        for end in range(1, len(EVENTS) + 1):
+            ledger.update(iter(EVENTS[end - 1 : end]))
+            assert ledger.payload() == juice_payload(EVENTS[:end], ul)
+        ledger.update([])
+        assert ledger.payload() == juice_payload(EVENTS, ul)
+        assert ledger.payload()["total"] == (65.5 if ul and 50 in ul else 6.0)
+
+    def test_uncalibrated_width_stays_in_pulses_across_later_trials(self):
+        ledger = JuiceLedger({200: 12.5})
+        ledger.update([event("REWARD", 1, pulses=TRAIN)])
+        assert ledger.payload()["unit"] == "µL"
+        ledger.update([event("REWARD_DELIVERED", 2, pulses=DROP)])
+        assert ledger.payload()["unit"] == "pulses"
+        assert ledger.payload()["trials"][0]["outcome"] == 2.0
+        ledger.update([event("REWARD", 3, pulses=TRAIN)])
+        assert ledger.payload()["unit"] == "pulses"
+        assert ledger.payload()["total"] == 5.0
+        assert ledger.payload()["stats"][0]["value"] == "5 pulses"
+
+    def test_missing_pulses_and_failed_deliveries(self):
+        ledger = JuiceLedger({200: 12.5})
+        ledger.update([event("REWARD_FAILED", 2)])
+        assert ledger.payload()["failures"] == [2]
+        assert ledger.payload()["cumulative"] == [[1, 0.0], [2, 0.0]]
+        ledger.update([{"event": "REWARD", "trial_index": 3, "payload_json": "invalid"}])
+        assert ledger.payload()["unit"] == "pulses"
+        assert ledger.payload()["total"] == 0.0
+        assert ledger.payload()["stats"][2]["value"] == "1"
+
+    def test_each_payload_is_parsed_once_and_rendering_does_not_parse(self, monkeypatch):
+        import alhazen.live_monitor.juice as juice
+
+        parsed = []
+        original = juice._payload
+
+        def parse(event):
+            parsed.append(event)
+            return original(event)
+
+        monkeypatch.setattr(juice, "_payload", parse)
+        ledger = JuiceLedger()
+        for item in EVENTS:
+            ledger.update([item])
+            ledger.payload()
+        assert parsed == [e for e in EVENTS if e["event"] in ("REWARD", "REWARD_DELIVERED")]
+
+
 class TestAWholeSession:
     def test_fault_and_outcome_payouts_match_what_the_pump_was_told(self, tmp_path):
         pump = SimulatedReward()
@@ -223,7 +281,7 @@ class TestAWholeSession:
         monitor = FakeLiveMonitor()
         paying = SessionHarness(
             tmp_path / "pay",
-            n_trials=1,
+            n_trials=3,
             reward=SimulatedReward(),
             reward_policy=__import__("alhazen").RewardPolicy(by_outcome={"COMPLETED": PAID}),
             live_monitor=monitor,
@@ -231,7 +289,11 @@ class TestAWholeSession:
         paying.runner.run()
         panels = {p["title"]: p for p in monitor.saved["panels"]}
         assert panels["Juice delivered"]["data"]["form"] == "juice"
-        assert panels["Juice delivered"]["data"]["total"] == PAID.n_pulses
+        assert panels["Juice delivered"]["data"]["total"] == 3 * PAID.n_pulses
+        assert paying.runner._juice_event_cursor == len(paying.runner._recorder.events)
+        assert paying.runner._juice_ledger.payload() == juice_payload(
+            paying.runner._recorder.events
+        )
         quiet_monitor = FakeLiveMonitor()
         quiet = SessionHarness(tmp_path / "none", n_trials=1, live_monitor=quiet_monitor)
         quiet.runner.run()

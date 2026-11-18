@@ -65,6 +65,10 @@ class DataRecorder:
     def events(self) -> list[dict[str, Any]]:
         return list(self._events)
 
+    def events_since(self, offset: int) -> list[dict[str, Any]]:
+        """Copy only the events appended since a consumer's last update."""
+        return self._events[offset:]
+
     def add_trial(self, record: dict[str, Any]) -> None:
         self._trials.append(dict(record))
 

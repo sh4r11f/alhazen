@@ -81,7 +81,7 @@ from alhazen.display.frames import FrameMonitor
 from alhazen.display.screen import Screen
 from alhazen.errors import ConfigError, RewardUncertainError, SessionError
 from alhazen.live_monitor.controls import status_refusal
-from alhazen.live_monitor.juice import juice_payload, juice_totals, ul_by_width
+from alhazen.live_monitor.juice import JuiceLedger, juice_totals, ul_by_width
 from alhazen.live_monitor.panels import frame_intervals_panel
 from alhazen.live_monitor.runtime import (
     STREAM_LABELS,
@@ -367,6 +367,8 @@ class SessionRunner:
                 voltage=hardware.voltage,
                 identity=hardware.calibration_identity(),
             )
+        self._juice_ledger = JuiceLedger(self._juice_ul)
+        self._juice_event_cursor = 0
         self._sync = sync
         # The pay rule and its delivery at the end of each trial
         # (session/reward_payer.py): what each outcome earns under
@@ -1492,11 +1494,14 @@ class SessionRunner:
         # A session that pays through the reward line (a monkey's, training
         # or experiment): what each trial paid and the juice so far.
         if self._reward is not None:
+            events = self._recorder.events_since(self._juice_event_cursor)
+            self._juice_ledger.update(events)
+            self._juice_event_cursor += len(events)
             extra_panels.append(
                 {
                     "title": "Juice delivered",
                     "section": "Reward",
-                    "data": juice_payload(self._recorder.events, self._juice_ul),
+                    "data": self._juice_ledger.payload(),
                 }
             )
         if self._live is not None:

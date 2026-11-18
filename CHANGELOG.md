@@ -39,6 +39,8 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Fixed
 
+- The live juice monitor accounts for new rewards incrementally instead of
+  rescanning the session's event history between trials.
 - The Live Monitor frame-interval histogram no longer also counts frames exactly
   on its final bin edge in the off-axis overflow note.
 - The DATAPixx reward docs (`DatapixxReward`'s docstring and
