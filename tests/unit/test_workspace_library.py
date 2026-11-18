@@ -280,6 +280,43 @@ def test_a_failed_background_read_is_shown_not_swallowed(setup):  # type: ignore
     assert lib.get()["refreshing"] is False  # not retried on every poll
 
 
+@pytest.mark.parametrize("wall_jump", [3600, -3600])
+@pytest.mark.parametrize("background", [False, True])
+def test_failed_read_retries_by_elapsed_time_not_wall_clock(
+    setup, monkeypatch, wall_jump, background
+):  # type: ignore[no-untyped-def]
+    lib, ws, client, synced, copies = setup
+    wall, elapsed = 10_000.0, 100.0
+    monkeypatch.setattr(workspace_library.time, "time", lambda: wall)
+    monkeypatch.setattr(workspace_library.time, "monotonic", lambda: elapsed)
+    attempts = []
+
+    def broken() -> dict[str, Any]:
+        attempts.append(elapsed)
+        raise LibraryError("Platform unavailable")
+
+    client.forks = broken  # type: ignore[method-assign]
+    if background:
+        lib.get()
+        wait(lib)
+    else:
+        assert lib._due(lib.source())
+        with pytest.raises(LibraryError, match="Platform unavailable"):
+            lib.refresh()
+    assert len(attempts) == 1
+
+    wall += wall_jump
+    elapsed += workspace_library.RETRY_S / 2
+    lib.get()
+    wait(lib)
+    assert len(attempts) == 1
+
+    elapsed += workspace_library.RETRY_S
+    lib.get()
+    wait(lib)
+    assert len(attempts) == 2
+
+
 def test_the_page_connects_with_a_token_checked_before_it_is_saved(tmp_path: Path):
     state = tmp_path / "state"
     state.mkdir()

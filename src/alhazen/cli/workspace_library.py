@@ -312,7 +312,7 @@ class Library:
                 return False
             if self._tried is None:
                 return True
-            return self._fetched is None and time.time() - self._tried > RETRY_S
+            return self._fetched is None and time.monotonic() - self._tried > RETRY_S
 
     def _refresh_in_background(self) -> None:
         with self._lock:
@@ -320,7 +320,7 @@ class Library:
                 return
             # Counted before the thread starts, so the answer that started it says so.
             self._refreshing += 1
-            self._tried = time.time()
+            self._tried = time.monotonic()
 
         def work() -> None:
             # Any failure is kept in _error by refresh, for the page to show.
@@ -364,7 +364,7 @@ class Library:
         if not counted:
             with self._lock:
                 self._refreshing += 1
-                self._tried = time.time()
+                self._tried = time.monotonic()
         try:
             self._refresh()
         finally:
@@ -668,7 +668,7 @@ class Library:
         library.save_source(self.directory, source)
         self._accept(source, forks, caps)
         with self._lock:
-            self._tried = time.time()
+            self._tried = time.monotonic()
         return self.get()
 
     # ------------------------------------------------------------------ the AI assistant
