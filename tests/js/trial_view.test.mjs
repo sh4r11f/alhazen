@@ -494,6 +494,57 @@ describe('the live page', () => {
       'Last frame, taken 30 s before this trial (paused or calibrating). Read while paused.');
   });
 
+  it('moves and clears the pupil markers with successive camera frames in All panels', async () => {
+    const gates = Array.from({ length: 3 }, () => {
+      let deliver;
+      const held = new Promise((resolve) => { deliver = resolve; });
+      return { held, deliver };
+    });
+    const withCamera = { ...VIEW, camera: { live: true, has_frames: true, reason: 'Read while paused.' } };
+    const live_monitor = await livePage({
+      trial: [response({ json: withCamera, headers: { 'X-Trial-Seq': '1' } })],
+      gaze: [],
+      camera: gates.map((gate) => gate.held),
+    });
+    const selected = live_monitor.byId('sections').querySelector('button[aria-current="true"]');
+    assert.match(selected.textContent, /^All panels/);
+    const preview = live_monitor.byId('trial-camera');
+    assert.equal(live_monitor.byId('trial-view').hasAttribute('hidden'), false);
+    const show = async (index, eyes) => {
+      gates[index].deliver(response({
+        bytes: [1, 2, 3, 4, 5, 6],
+        headers: {
+          'X-Frame-Width': '3',
+          'X-Frame-Height': '2',
+          'X-Frame-Seq': String(index + 1),
+          'X-Frame-Eyes': JSON.stringify(eyes),
+        },
+      }));
+      await settle();
+    };
+
+    await show(0, [{ eye: 'left', x: 0.5, y: 1, iris_px: 0.5 }]);
+    const overlay = preview.querySelector('svg.camera-eyes');
+    assert.equal(overlay.getAttribute('viewBox'), '0 0 3 2');
+    assert.equal(overlay.getAttribute('preserveAspectRatio'), 'xMidYMid meet');
+    const pupil = () => overlay.querySelector('circle.camera-eye');
+    assert.equal(pupil().getAttribute('cx'), '0.5');
+    assert.equal(pupil().getAttribute('cy'), '1');
+    assert.equal(pupil().getAttribute('r'), '0.25');
+    assert.equal(overlay.querySelector('text.camera-eye-label').textContent, 'L');
+    assert.equal(overlay.querySelectorAll('line.camera-eye').length, 2);
+
+    await show(1, [{ eye: 'right', x: 2, y: 1.5, iris_px: 1 }]);
+    assert.equal(pupil().getAttribute('cx'), '2');
+    assert.equal(pupil().getAttribute('cy'), '1.5');
+    assert.equal(overlay.querySelector('text.camera-eye-label').textContent, 'R');
+
+    await show(2, []);
+    assert.equal(preview.querySelector('svg.camera-eyes'), overlay);
+    assert.equal(overlay.children.length, 0);
+    assert.ok(preview.querySelector('canvas'));
+  });
+
   it('says a failing stream in the status line and the console, and retries', async () => {
     const live_monitor = await livePage({
       trial: [response({ status: 500, text: 'boom' })],

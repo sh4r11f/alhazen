@@ -2178,8 +2178,11 @@ function paintCamera() {
   /* The line is beside the picture's box, not in it (drawCameraStream). */
   const line = canvas.parentElement.parentElement.querySelector('.camera-live');
   if (line) line.textContent = cameraRateText();
-  if (!cameraFrame) return;
-  const { width, height, bytes, eyes } = cameraFrame;
+  if (cameraFrame) drawCameraFrame(canvas, cameraFrame);
+}
+
+/** Draw the image and the markers from the same frame in either camera view. */
+function drawCameraFrame(canvas, { width, height, bytes, eyes }) {
   if (canvas.width !== width) canvas.width = width;
   if (canvas.height !== height) canvas.height = height;
   const context = canvas.getContext('2d');
@@ -3846,19 +3849,12 @@ function paintTrialCamera() {
   if (!canvas) {
     host.replaceChildren();
     canvas = htmlEl('canvas', null, null, host);
+    /* Match the canvas's object-fit: contain, including the letterboxing. */
+    svgEl('svg', {
+      class: 'camera-eyes', preserveAspectRatio: 'xMidYMid meet', 'aria-hidden': 'true',
+    }, host);
   }
-  const { width, height, bytes } = cameraFrame;
-  if (canvas.width !== width) canvas.width = width;
-  if (canvas.height !== height) canvas.height = height;
-  const context = canvas.getContext('2d');
-  const image = context.createImageData(width, height);
-  for (let i = 0, j = 0; i < bytes.length; i += 1, j += 4) {
-    image.data[j] = bytes[i];
-    image.data[j + 1] = bytes[i];
-    image.data[j + 2] = bytes[i];
-    image.data[j + 3] = 255;
-  }
-  context.putImageData(image, 0, 0);
+  drawCameraFrame(canvas, cameraFrame);
   note.textContent = cameraAgeText(camera, cameraFrame, view, paused);
 }
 

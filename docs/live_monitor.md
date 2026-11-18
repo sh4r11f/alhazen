@@ -892,7 +892,9 @@ current gaze point, and a trail of the last 0.5, 1 or 2 seconds (or the whole
 trial; the *Trail* menu, remembered per browser). The trail starts again with
 every trial. A frame with no gaze sample (a blink, a lost eye) breaks the
 trail and hides the point, and the line under the picture says so. Beside the
-picture is the camera box, and under it the task controls (the same buttons as
+picture is the camera box. On TRACKPixx3, green circles with L or R mark the
+pupils found in the displayed camera frame. The camera is live while paused
+or calibrating. Under the picture are the task controls (the same buttons as
 the sidebar's, rendered into `<div data-controls-host>`). The saved copy in
 `figures/` has no Trial view: it has no trial running.
 

@@ -26,6 +26,13 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## Unreleased
+
+### Fixed
+
+- The Live Monitor camera preview at the top of All panels and in Trial
+  shows the green TRACKPixx3 pupil markers from each camera frame.
+
 ## 3.13.0 - 2026-11-18
 
 ### Added
