@@ -105,6 +105,13 @@ the workspace reads `participants.tsv` (import, a pre-launch initials check)
 and never writes it. The existing `live_monitor/`
 package remains the session monitor, with its own pause-only controls. See
 [Experiment workspace](workspace.md) for the launch and storage contracts.
+
+The Workspace worker waits for the child to exit before finalizing the run
+under the workspace lock. It releases the active run slot under that same
+lock even if final history I/O fails. The in-memory record keeps the child's
+exit status and a separate finalization error for the dashboard, and the
+server logs the error; the on-disk record may still reflect launch time.
+
 Parameter dropdowns read the task's Pydantic schema through an isolated
 `cli/workspace_schema.py` subprocess in the project's interpreter. The server
 does not import task modules itself. Rig measurement omits task parameters.

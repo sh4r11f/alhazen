@@ -41,6 +41,9 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 - The Live Monitor camera preview at the top of All panels and in Trial
   shows the green TRACKPixx3 pupil markers from each camera frame.
+- A finished Workspace run no longer blocks the next launch if its final
+  history record cannot be saved. The run details show the save error
+  separately from the experiment's exit status.
 
 ## 3.13.0 - 2026-11-18
 

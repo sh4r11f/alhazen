@@ -4196,14 +4196,17 @@ class Workspace:
             else:
                 status = "completed" if code == 0 else "failed"
             run.update(status=status, returncode=code, finished=now())
-            # The seed the session drew, kept in the record now that its
-            # console is complete, so the history shows it without reading
-            # the console again.
-            self._keep_drawn_seed(run)
-            recorded = self._keep_rig_measurement(run)
-            self._save_run(run)
-            self.active = None
-            self.process = None
+            recorded = False
+            try:
+                self._keep_drawn_seed(run)
+                recorded = self._keep_rig_measurement(run)
+                self._save_run(run)
+            except OSError as exc:
+                run["finalization_error"] = f"Could not finalize run history: {exc}"
+                log.exception("Could not finalize Workspace run %s", key)
+            finally:
+                self.active = None
+                self.process = None
         if recorded:
             self._changed_rigs()
 

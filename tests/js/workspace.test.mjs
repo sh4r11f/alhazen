@@ -2957,6 +2957,13 @@ describe('why the last launch failed, beside Start', () => {
     assert.equal(app.byId('launch-failure-reason').textContent, 'OSError: x');
   });
 
+  it('shows a history save error separately from the launch failure', async () => {
+    const message = 'Could not finalize run history: No space left on device';
+    const app = await pageWith({ run: failed({ finalization_error: message }) });
+    assert.ok(app.byId('run-info').textContent.includes(message));
+    assert.equal(app.byId('launch-failure-reason').textContent, REFUSED.reason);
+  });
+
   it('is hidden for a run that did not fail, and once the next launch runs', async () => {
     const app = await pageWith({ run: runDetail({ status: 'completed', returncode: 0 }) });
     assert.equal(app.byId('launch-failure').hidden, true);

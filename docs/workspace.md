@@ -837,6 +837,11 @@ after a crash. On Windows the break is delivered at the run's next Python
 statement (a blocking wait delays it), and a forced termination ends the direct
 child only; descendants may need to be stopped separately.
 
+If Workspace cannot save the final run record (for example, because the disk
+is full), it shows the error in the current run's details and logs it in the
+launcher terminal. The finished run does not block a new launch, but its saved
+record may still show **interrupted** after Workspace restarts.
+
 ## Live monitor
 
 The [live session monitor](live_monitor.md) is a separate loopback server that the

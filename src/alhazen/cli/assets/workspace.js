@@ -3184,6 +3184,7 @@ async function refreshRun() {
     if (seedText(run)) info += ' · ' + seedText(run);
     if (run.returncode !== null) info += ' · exit ' + run.returncode;
     if (run.error) info += ' · ' + run.error;
+    if (run.finalization_error) info += ' · ' + run.finalization_error;
   }
   $('run-info').textContent = info;
   // Only the active run can be stopped; while it stops, the button waits.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import errno
 import json
 import os
 import re
@@ -476,6 +477,41 @@ class TestLaunches:
         failed = workspace.start(request_for(workspace))
         assert failed["status"] == "failed" and failed["error"]
         assert workspace.active is None
+
+    @pytest.mark.parametrize("status", ["completed", "failed"])
+    def test_failed_final_save_leaves_the_run_slot_free(
+        self, workspace, monkeypatch, caplog, status
+    ):
+        save = workspace_module.replace_atomically
+
+        def fail_final_save(path, contents):
+            if path.name == "run.json" and json.loads(contents)["status"] == status:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return save(path, contents)
+
+        script = Path(workspace.projects[0]["path"]) / "run.py"
+        script_contents = script.read_bytes()
+        if status == "failed":
+            script.write_text("raise RuntimeError('bad parameter combination')")
+        request = request_for(workspace)
+        with monkeypatch.context() as patch:
+            patch.setattr(workspace_module, "replace_atomically", fail_final_save)
+            run = finish(workspace, workspace.start(request))
+
+        process = workspace.process
+        script.write_bytes(script_contents)
+        following = finish(workspace, workspace.start(request))
+        assert following["id"] != run["id"] and following["status"] == "completed"
+        assert process is None
+        assert run["status"] == status
+        assert run["returncode"] == (1 if status == "failed" else 0)
+        if status == "failed":
+            assert run["failure"]["reason"] == "RuntimeError: bad parameter combination"
+        assert "Could not finalize run history" in run["finalization_error"]
+        assert "No space left on device" in run["finalization_error"]
+        assert run["id"] in caplog.text and "No space left on device" in caplog.text
+        record = json.loads((Path(run["directory"]) / "run.json").read_text(encoding="utf-8"))
+        assert record["status"] == "running"
 
     def test_stop_and_overlapping_runs(self, workspace, monkeypatch):
         started, stopped = threading.Event(), threading.Event()
