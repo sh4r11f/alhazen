@@ -10,8 +10,8 @@ import yaml
 
 from alhazen.core.commands import Command
 from alhazen.devices.eyetracker.scripted import ScriptedTracker
-from alhazen.testing import FakeClock, ScriptedCommands, ScriptedReward
-from support import COMPLETED, SessionHarness
+from alhazen.testing import FakeClock, FakeDisplay, ScriptedCommands, ScriptedReward
+from support import COMPLETED, FRAME_S, SessionHarness
 
 
 def read_trials(harness):
@@ -459,6 +459,15 @@ class FailingShutdownTracker(ScriptedTracker):
         raise self.error
 
 
+class UnclosableDisplay(FakeDisplay):
+    """A display whose window refuses to close: a GPU driver that faults
+    tearing the context down."""
+
+    def close(self) -> None:
+        super().close()
+        raise RuntimeError("the window would not close")
+
+
 class InterruptedSync(ClosableSync):
     """A sync output whose close is interrupted by a Ctrl-C."""
 
@@ -617,6 +626,35 @@ class TestTheSessionEndAgreesWithTheRecord:
         assert live_monitor.states[-1]["status"] == "failed"
         assert "tracker.shutdown" in live_monitor.states[-1]["message"]
         assert live_monitor.stopped
+
+    def test_a_display_that_fails_to_close_fails_the_run(self, tmp_path):
+        """Closing the window is part of the verdict too: a display whose
+        close raises used to propagate out of run() while the database, the
+        saved live monitor and session.log, all written before it, said
+        `complete`."""
+        clock = FakeClock()
+        display = UnclosableDisplay(clock, FRAME_S)
+        live_monitor = StoppableLiveMonitor()
+        database = StatusDatabase()
+        harness = SessionHarness(
+            tmp_path,
+            n_trials=1,
+            clock=clock,
+            display=display,
+            live_monitor=live_monitor,
+            database=database,
+        )
+        with pytest.raises(RuntimeError, match="the window would not close"):
+            harness.runner.run()
+
+        assert database.statuses == ["failed"]
+        saved = harness.paths.figures_dir / "live_monitor_state.json"
+        assert saved.read_text() == "failed"
+        assert "display.close" in live_monitor.states[-1]["message"]
+        first, last = session_end_lines(harness)
+        assert "session end: complete" in first
+        assert "session end: FAILED in teardown" in last
+        assert "display.close (RuntimeError: the window would not close)" in last
 
     def test_a_clean_session_ends_on_one_line(self, tmp_path):
         harness = SessionHarness(tmp_path, n_trials=1, database=(database := StatusDatabase()))

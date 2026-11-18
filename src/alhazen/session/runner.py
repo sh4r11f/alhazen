@@ -1799,7 +1799,10 @@ class SessionRunner:
         # Devices release BEFORE the manifest is written: the tracker's
         # recording is retrieved into this run's directory during shutdown,
         # and a manifest written first would not cover the very file the
-        # session exists to produce.
+        # session exists to produce. The display closes with them, before
+        # anything records the verdict: a window that fails to close fails
+        # the run, and the saved live monitor, session.log and the database
+        # must say so.
         tracker, sync, reward = self._tracker, self._sync, self._reward
         if self._spikes is not None:
             step("spikes.close", self._spikes.close)
@@ -1819,6 +1822,7 @@ class SessionRunner:
             step("sync.close", sync.close)
         if reward is not None:
             step("reward.close", reward.close)
+        step("display.close", self._display.close)
         if self._live_monitor is not None:
             live_monitor = self._live_monitor
             # Saved after the devices are released, not when the state was
@@ -1882,7 +1886,6 @@ class SessionRunner:
                     experiment_version=self._identity.experiment.version,
                 ),
             )
-        step("display.close", self._display.close)
         if not snapshot_written:
             # Last, once nothing can write into it: a session refused before
             # its snapshot (the registry changed since the build, a snapshot
