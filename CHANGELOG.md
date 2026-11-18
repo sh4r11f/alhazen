@@ -39,6 +39,8 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Fixed
 
+- Experiment upload keys stay the same across Git URL rewrites and when a
+  secondary remote URL is added.
 - The Live Monitor camera preview at the top of All panels and in Trial
   shows the green TRACKPixx3 pupil markers from each camera frame.
 - A finished Workspace run no longer blocks the next launch if its final
