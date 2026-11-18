@@ -26,6 +26,15 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## 3.13.0 - 2026-11-18
+
+### Added
+
+- Monkey task configs can set `reward.on_calibration_target` to pay for each
+  accepted TRACKPixx3 calibration target and each Alhazen validation target
+  within the rig's accuracy limit. The amount uses the same pulse or volume
+  settings as trial rewards.
+
 ## 3.12.0 - 2026-11-16
 
 ### Changed

@@ -27,12 +27,13 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 # What a delivery was paid for, in the order the plot stacks them.
-KINDS = ("outcome", "fault", "manual", "mid_trial")
+KINDS = ("outcome", "fault", "manual", "mid_trial", "calibration")
 KIND_LABELS = {
     "outcome": "paid for the trial's outcome",
     "fault": "paid for a trial a device cut short (on_fault)",
     "manual": "manual reward (r)",
     "mid_trial": "mid-trial drop",
+    "calibration": "calibration or validation target",
 }
 UL = "µL"
 PULSES = "pulses"
@@ -104,6 +105,8 @@ def deliveries(events: Iterable[Mapping[str, Any]]) -> tuple[list[dict[str, Any]
             kind = "mid_trial"
         elif "fault" in payload:
             kind = "fault"
+        elif payload.get("procedure") in ("calibration", "validation"):
+            kind = "calibration"
         else:
             kind = "outcome"
         pulses = payload.get("pulses") or {}
@@ -165,7 +168,9 @@ def juice_totals(
     return {
         "unit": unit,
         **tally(found),
-        "trials_paid": len({d["trial_index"] for d in found if d["kind"] != "manual"}),
+        "trials_paid": len(
+            {d["trial_index"] for d in found if d["kind"] in ("outcome", "fault", "mid_trial")}
+        ),
         "failed": len(failed),
         "by_kind": {kind: tally([d for d in found if d["kind"] == kind]) for kind in KINDS},
         "ul_per_pulse": {str(k): v for k, v in sorted((ul or {}).items())} or None,
@@ -217,6 +222,13 @@ def juice_payload(
         )
     if totals["by_kind"]["manual"]["deliveries"]:
         stats.append({"label": "manual", "value": f"{totals['by_kind']['manual']['deliveries']:,}"})
+    if totals["by_kind"]["calibration"]["deliveries"]:
+        stats.append(
+            {
+                "label": "targets rewarded",
+                "value": f"{totals['by_kind']['calibration']['deliveries']:,}",
+            }
+        )
     if failed:
         stats.append({"label": "failed", "value": f"{len(failed):,}", "status": "critical"})
     payload: dict[str, Any] = {

@@ -45,6 +45,9 @@ today, and must go on doing so without growing methods it has no use for.
   calls from inside its blocking ``calibrate()`` with ``(stage, detail)`` —
   ``("calibrating", "target 3 of 9 · eyes: both tracked")`` — so the
   live monitor can follow a procedure the render thread is busy running.
+- ``set_calibration_target_hook(hook: TargetAcceptedHook | None)``: a callable
+  the backend calls after sampling a calibration point for the first time in
+  a walk. Only trackers that can confirm sampling a point offer this hook.
 - ``set_command_source(source: CommandSource | None)``: a callable the
   backend's own calibration walk reads between its key reads, for the live
   monitor's buttons: ``source(accepted)`` returns the commands it can act on
@@ -229,6 +232,9 @@ class CameraFrame:
 # What a backend calls, from inside a blocking procedure, to say how far it
 # has got: ``hook(stage, detail)``. See the module docstring.
 ProgressHook = Callable[[str, str], None]
+
+# Called with the one-based target index after a target is accepted.
+TargetAcceptedHook = Callable[[int], None]
 
 # What a backend's calibration walk reads the live monitor's commands from:
 # ``source(accepted)`` -> the names it can act on now. See the module docstring.

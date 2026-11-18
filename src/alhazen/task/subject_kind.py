@@ -92,16 +92,19 @@ class SubjectParams(Model):
                     "pays: add reward: {by_outcome: {<OUTCOME>: {n_pulses, pulse_ms, "
                     "inter_pulse_ms}}}"
                 )
-            if not self.reward.by_outcome and self.reward.on_fault is None:
+            entries = [*self.reward.by_outcome]
+            if self.reward.on_fault is not None:
+                entries.append("on_fault")
+            if self.reward.on_calibration_target is not None:
+                entries.append("on_calibration_target")
+            if not entries:
                 raise ValueError(
                     "subject_kind is monkey, but its reward block pays nothing (by_outcome is "
-                    "empty and on_fault unset)"
+                    "empty, on_fault and on_calibration_target unset)"
                 )
             # A scale that rounds every paying entry below one pulse is the
             # same mistake in another form: a monkey session that pays nothing.
-            entries = [*self.reward.by_outcome, *(["on_fault"] if self.reward.on_fault else [])]
-            pays = [name for name in self.reward.by_outcome if self.reward.pulses_for(name)]
-            if not pays and self.reward.pulses_for_fault() is None:
+            if not self.reward.has_payable_reward(volume_pending=True):
                 raise ValueError(
                     f"subject_kind is monkey, but at reward scale {self.reward.scale:g} none of "
                     f"its reward entries ({', '.join(entries)}) comes to a single pulse"

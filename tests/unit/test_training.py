@@ -8,6 +8,7 @@ import csv
 import pytest
 import yaml
 
+from alhazen.config.loader import load_model
 from alhazen.config.models import Model, RewardPulses
 from alhazen.core.commands import Command
 from alhazen.core.events import EventSchema
@@ -42,6 +43,16 @@ class Params(Model):
     timing: Timing = Timing()
     window_dva: float = 5.0
     n_trials: int = 3
+
+
+@pytest.mark.parametrize("scale", [float("nan"), float("inf"), float("-inf")])
+def test_a_nonfinite_reward_scale_names_the_invalid_stage(tmp_path, scale):
+    path = tmp_path / "curriculum.yaml"
+    path.write_text(
+        yaml.safe_dump({"stages": [{"name": "opening"}, {"name": "later", "reward_scale": scale}]})
+    )
+    with pytest.raises(ConfigError, match=r"stage 'later' reward_scale must be finite"):
+        load_model(path, Curriculum)
 
 
 class TestOverrides:

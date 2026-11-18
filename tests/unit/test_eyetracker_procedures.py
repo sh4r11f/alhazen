@@ -229,6 +229,24 @@ class TestManualValidation:
         assert not result.accepted
         assert "FAILED" in result.summary() and "worst 1.50°" in result.summary()
 
+    def test_only_accurate_targets_report_acceptance_before_the_next_target(self):
+        rig = Rig(calibration_type="HV5", accuracy_max_deg=1.0)
+        accepted = []
+
+        def mixed_gaze(position: tuple[float, float]) -> FakeStimulus:
+            index = len(rig.subject.shown) + 1
+            rig.subject.blink = index == 2
+            rig.subject.offset_px = (SCREEN.deg2px(2.0) if index == 3 else 0.0, 0.0)
+            return rig.subject.make_target(position)
+
+        rig.accept_each_target(5)
+        result = rig.validate(
+            make_target=mixed_gaze,
+            on_target_accepted=lambda index: accepted.append((index, len(rig.subject.shown))),
+        )
+        assert not result.accepted
+        assert accepted == [(1, 1), (4, 4), (5, 5)]
+
     def test_a_second_space_restarts_the_window(self):
         """SPACE pressed again before the window closes starts it over: the
         experimenter saw the subject move and wants the fixation after it,
@@ -353,11 +371,13 @@ class TestManualValidation:
         rig.experimenter.press(2.0, "space")  # 3
         rig.experimenter.press(2.5, "space")  # 4
         rig.experimenter.press(3.0, "space")  # 5
-        result = rig.validate()
+        accepted = []
+        result = rig.validate(on_target_accepted=accepted.append)
         grid = validation_targets(rig.cfg, SCREEN)
         assert rig.subject.shown == [grid[0], grid[1], grid[2], grid[1], grid[2], grid[3], grid[4]]
         assert [t.target_px for t in result.targets] == grid
         assert result.accepted
+        assert accepted == [1, 2, 3, 4, 5]
 
     def test_backspace_on_the_first_target_stays_on_it(self):
         rig = Rig(calibration_type="HV5")

@@ -15,6 +15,7 @@ rather than producing a session that runs at a difficulty nobody chose.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from pydantic import BaseModel, model_validator
@@ -103,6 +104,8 @@ class Stage(Model):
     def _valid(self) -> Stage:
         if not self.name:
             raise ValueError("a stage needs a name — it is recorded on every trial")
+        if not math.isfinite(self.reward_scale):
+            raise ValueError(f"stage {self.name!r} reward_scale must be finite")
         if self.reward_scale < 0:
             raise ValueError("reward_scale must be >= 0")
         ramped = [ramp.param for ramp in self.ramps]

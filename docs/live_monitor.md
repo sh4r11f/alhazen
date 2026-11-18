@@ -1230,10 +1230,10 @@ years later on a machine with no internet.
 
 A session that pays through the reward line (a monkey's: an experiment
 session or a training stage) gets one more panel, **Juice delivered**, in
-the Reward section, whatever the task's live monitor spec says. One bar per
-paid trial, stacked by what it was paid for — the trial's outcome, a trial a
-device cut short (`on_fault`), a manual `r`, a mid-trial drop — and the
-cumulative total as a step line on the right-hand axis. The amounts are in
+the Reward section, whatever the task's live monitor spec says. Bars stack
+payments at each trial index by what they paid for, including successful
+calibration or validation targets. The right-hand axis shows the cumulative
+total as a step line. The amounts are in
 µL when the rig's reward calibration (`rig-<name>.reward.yaml`, the Measure
 rig's Juice per pulse) covers every pulse width delivered, on the session's
 line and at its voltage; otherwise in pulses, with the valve-open time in the

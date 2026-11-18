@@ -2704,6 +2704,7 @@ const JUICE_COLORS = {
   fault: 'var(--series-2)',
   manual: 'var(--muted)',
   mid_trial: 'var(--series-3)',
+  calibration: 'var(--accent)',
 };
 
 function drawJuice(legendHost, host, data) {

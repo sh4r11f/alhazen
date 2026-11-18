@@ -45,7 +45,13 @@ from alhazen import (
     TrialSetup,
     outcomes,
 )
-from alhazen.config.models import DevicesConfig, DisplayConfig, Duration, RewardHwConfig
+from alhazen.config.models import (
+    DevicesConfig,
+    DisplayConfig,
+    Duration,
+    EyeTrackerConfig,
+    RewardHwConfig,
+)
 from alhazen.config.reward_calibration import (
     load_reward_calibration,
     record_reward_calibration,
@@ -53,14 +59,19 @@ from alhazen.config.reward_calibration import (
     ul_per_pulse,
 )
 from alhazen.core.events import EventSchema
+from alhazen.devices.eyetracker.protocol import GazeSample
+from alhazen.devices.eyetracker.scripted import ScriptedTracker
 from alhazen.devices.reward import SAMPLE_RATE_HZ, SimulatedReward, build_reward_waveform
-from alhazen.errors import ConfigError
+from alhazen.errors import ConfigError, RewardUncertainError, SessionError
 from alhazen.modes import Mode
 from alhazen.modes.session import build_mode_session
 from alhazen.modes.simulation import Simulation
 from alhazen.paradigms.base import SimpleSequence
 from alhazen.session.builder import build_session
+from alhazen.session.startup_calibration import CalibrationLedger, StartupCalibration
 from alhazen.task.subject_kind import opens_reward_line, reward_for, subject_kind_of
+from alhazen.testing import FakeClock
+from alhazen.training.stages import Curriculum, Stage
 from support import MONITOR, RunForFrames
 
 # Two completed outcomes, so no trial is served again and the trial list is
@@ -544,7 +555,7 @@ def rig_file(tmp_path: Path, reward: RewardHwConfig | None = LAB_LINE) -> Path:
     return path
 
 
-def build_on_file(path: Path, task: Task):
+def build_on_file(path: Path, task: Task, **kwargs):
     return build_session(
         rig=path,
         subject="t01",
@@ -555,6 +566,7 @@ def build_on_file(path: Path, task: Task):
         iti=Duration(ms=0),
         simulated_frame_period_s=0.0,
         date_yyyymmdd="20261008",
+        **kwargs,
     )
 
 
@@ -641,3 +653,195 @@ class TestRewardInMicrolitres:
         build_on_file(rig_file(tmp_path), OutcomeTask(monkey())).run()
         volumes = card(tmp_path)["reward"]["volumes"]["HIT"]
         assert volumes["ul_per_pulse"] is None and volumes["ul"] is None
+
+
+class TestCalibrationTargetReward:
+    @pytest.mark.parametrize("procedure", ["calibration", "validation"])
+    def test_a_failed_startup_target_stops_the_walk_and_session(
+        self, tmp_path, monkeypatch, procedure
+    ):
+        class TargetTracker(ScriptedTracker):
+            def set_calibration_target_hook(self, hook):
+                self.on_target = hook
+
+            def calibrate(self):
+                if procedure == "calibration":
+                    self.on_target(1)
+                    self.on_target(2)
+
+        class FailingPump(SimulatedReward):
+            def deliver(self, pulses):
+                self.deliveries.append(pulses)
+                raise RewardUncertainError("delivery could not be confirmed")
+
+        clock = FakeClock()
+        tracker = TargetTracker([(0.0, GazeSample(gx=960.0, gy=540.0, t=0.0))], clock)
+        pump = FailingPump()
+        task = OutcomeTask(monkey(by_outcome={"HIT": JUICE}, on_calibration_target=JUICE))
+        runner = build(tmp_path, task, clock=clock, tracker=tracker, reward=pump)
+        startup = StartupCalibration(
+            monitor=runner._eyetracker,
+            tracker=tracker,
+            cfg=EyeTrackerConfig(backend="viewpixx"),
+            screen_monitor=MONITOR,
+            ledger=CalibrationLedger(tmp_path / "ledger.jsonl"),
+            subject="t01",
+            session=1,
+            show=lambda *_: None,
+            poll_keys=list,
+        )
+        monkeypatch.setattr(StartupCalibration, "_key", lambda self: "return")
+        runner._startup_calibration = startup
+
+        with pytest.raises(SessionError, match=f"{procedure} target 1.*Check the pump"):
+            runner.run()
+        assert tracker.on_target is None
+        assert pump.deliveries == [JUICE]
+        assert not events(tmp_path, "TRIAL_START")
+        assert not events(tmp_path, "REWARD")
+        [failure] = events(tmp_path, "REWARD_FAILED")
+        payload = json.loads(failure["payload_json"])
+        assert (payload["procedure"], payload["target_index"], payload["uncertain"]) == (
+            procedure,
+            1,
+            True,
+        )
+        if procedure == "validation":
+            [validation] = events(tmp_path, "VALIDATION")
+            validation_payload = json.loads(validation["payload_json"])
+            assert validation_payload["aborted"] is True
+            assert validation_payload["n_targets"] == 1
+            assert validation_payload["targets"][0]["error_deg"] == pytest.approx(0.0)
+
+    @pytest.mark.parametrize("with_curriculum", [False, True])
+    def test_target_only_rewards_require_a_tracker(self, tmp_path, with_curriculum):
+        task = OutcomeTask(monkey(on_calibration_target=JUICE))
+        curriculum = (
+            Curriculum(stages=[Stage(name="silent", reward_scale=0), Stage(name="paid")])
+            if with_curriculum
+            else None
+        )
+        with pytest.raises(
+            ConfigError, match="reward.on_calibration_target.*requires an eye tracker"
+        ):
+            build(tmp_path, task, curriculum=curriculum)
+
+    def test_trial_and_target_rewards_can_share_a_config_on_a_trackerless_rig(self, tmp_path, daq):
+        task = OutcomeTask(monkey(by_outcome={"HIT": JUICE}, on_calibration_target=JUICE))
+        build(tmp_path, task).run()
+        payloads = [json.loads(row["payload_json"]) for row in events(tmp_path, "REWARD")]
+        assert [pay["outcome"] for pay in payloads] == ["HIT"] * PLAN.count("HIT")
+
+    def test_a_curriculum_stage_that_only_pays_targets_requires_a_tracker(self, tmp_path):
+        trial_reward = JUICE.model_copy(update={"n_pulses": 1})
+        task = OutcomeTask(monkey(by_outcome={"HIT": trial_reward}, on_calibration_target=JUICE))
+        curriculum = Curriculum(stages=[Stage(name="full"), Stage(name="half", reward_scale=0.5)])
+        with pytest.raises(
+            ConfigError, match="reward.on_calibration_target.*requires an eye tracker"
+        ):
+            build(tmp_path, task, curriculum=curriculum, reward=SimulatedReward())
+
+    @pytest.mark.parametrize("enabled", [True, False])
+    def test_the_task_controls_calibration_and_validation_pay_separately_from_trials(
+        self, tmp_path, daq, enabled
+    ):
+        path = rig_file(tmp_path)
+        measured(path, pulse_ms=50, ul=20.0)
+        clock = FakeClock()
+
+        class TargetTracker(ScriptedTracker):
+            def set_calibration_target_hook(self, hook):
+                self.on_target = hook
+
+            def calibrate(self):
+                if getattr(self, "on_target", None) is not None:
+                    self.on_target(1)
+
+        # The gaze hits the centre target in validation and misses the rest.
+        tracker = TargetTracker([(0.0, GazeSample(gx=960.0, gy=540.0, t=0.0))], clock)
+        target_reward = {"volume_ul": 20.0, "pulse_ms": 50} if enabled else None
+        task = OutcomeTask(monkey(by_outcome={"HIT": JUICE}, on_calibration_target=target_reward))
+        runner = build_on_file(path, task, clock=clock, tracker=tracker)
+        runner._eyetracker.calibrate()  # also runs the configured post-calibration validation
+        assert tracker.on_target is None
+        runner.run()
+
+        payloads = [json.loads(row["payload_json"]) for row in events(tmp_path, "REWARD")]
+        targets = [pay for pay in payloads if "procedure" in pay]
+        assert [(pay["procedure"], pay["target_index"]) for pay in targets] == (
+            [("calibration", 1), ("validation", 1)] if enabled else []
+        )
+        for pay in targets:
+            assert pay["pulses"]["n_pulses"] == 1  # 20 µL / 20 µL per pulse
+            assert pay["pulses"]["pulse_ms"] == 50
+        assert [pay["pulses"] for pay in payloads if "outcome" in pay] == [
+            JUICE.model_dump()
+        ] * PLAN.count("HIT")
+        actual_open_ms = [int(sum(np.asarray(ao.written) > 0)) for ao in daq.tasks]
+        assert actual_open_ms == ([50, 50] if enabled else []) + [
+            JUICE.n_pulses * JUICE.pulse_ms
+        ] * PLAN.count("HIT")
+        reward = card(tmp_path)["reward"]
+        assert reward["delivered"]["trials_paid"] == PLAN.count("HIT")
+        assert reward["delivered"]["by_kind"]["calibration"]["deliveries"] == len(targets)
+        if enabled:
+            assert reward["volumes"]["on_calibration_target"]["ul"] == 20.0
+
+    def test_an_unmeasured_target_volume_names_the_entry(self, tmp_path):
+        task = OutcomeTask(monkey(on_calibration_target={"volume_ul": 20.0, "pulse_ms": 50}))
+        with pytest.raises(ConfigError, match="on_calibration_target.*no measured"):
+            build_on_file(rig_file(tmp_path), task)
+
+    @pytest.mark.parametrize(
+        ("volume", "stage_scales", "expected_pulses"),
+        [
+            (40.0, None, None),
+            (200.0, None, 2),
+            (40.0, (0.0, 1.0), None),
+            (40.0, (5.0,), 2),
+            (40.0, (0.0, 5.0), 0),
+            (40.0, (0.0,), 0),
+        ],
+    )
+    def test_a_target_only_volume_is_checked_after_conversion(
+        self, tmp_path, daq, volume, stage_scales, expected_pulses
+    ):
+        path = rig_file(tmp_path)
+        measured(path, pulse_ms=50, ul=20.0)
+        task = OutcomeTask(
+            monkey(on_calibration_target={"volume_ul": volume, "pulse_ms": 50}, scale=0.2)
+        )
+        clock = FakeClock()
+        tracker = ScriptedTracker([(0.0, GazeSample(gx=960.0, gy=540.0, t=0.0))], clock)
+        curriculum = (
+            Curriculum(
+                stages=[
+                    Stage(name=f"stage-{index}", reward_scale=scale)
+                    for index, scale in enumerate(stage_scales)
+                ]
+            )
+            if stage_scales is not None
+            else None
+        )
+        if expected_pulses is None:
+            with pytest.raises(
+                ConfigError, match="none of its reward entries comes to a single pulse"
+            ):
+                build_on_file(path, task, clock=clock, tracker=tracker, curriculum=curriculum)
+        else:
+            runner = build_on_file(path, task, clock=clock, tracker=tracker, curriculum=curriculum)
+            runner._eyetracker.validate()
+            runner.run()
+            payloads = [json.loads(row["payload_json"]) for row in events(tmp_path, "REWARD")]
+            assert [pay["pulses"]["n_pulses"] for pay in payloads] == (
+                [expected_pulses] if expected_pulses else []
+            )
+
+    def test_a_curriculum_can_start_in_a_stage_that_turns_off_rewards(self, tmp_path):
+        task = OutcomeTask(monkey(on_calibration_target=JUICE))
+        curriculum = Curriculum(stages=[Stage(name="no-reward", reward_scale=0)])
+        pump = SimulatedReward()
+        runner = build(tmp_path, task, curriculum=curriculum, reward=pump)
+        runner.run()
+        assert len(rows(tmp_path)) == len(PLAN)
+        assert not pump.deliveries

@@ -243,6 +243,7 @@ reward:
   by_outcome:
     CORRECT: {n_pulses: 2, pulse_ms: 200, inter_pulse_ms: 200}
   on_fault: {n_pulses: 1, pulse_ms: 200, inter_pulse_ms: 200}   # optional
+  on_calibration_target: {n_pulses: 1, pulse_ms: 100, inter_pulse_ms: 0}  # optional
 ```
 
 The rig file says which line the juice goes out on (`devices.reward`:
@@ -257,6 +258,18 @@ Name the Task parameters entries so the kind is visible (`"Main (human)"`,
 `on_fault` is what a trial a device cut short (the eye tracker stopped
 mid-trial) pays; `{n_pulses: 0}` pays nothing for it.
 
+`on_calibration_target` sets the amount for each successfully sampled
+TRACKPixx3 calibration target and each Alhazen validation target within
+`eyetracker.accuracy_max_deg`. Each target can pay once per walk, including
+when moving back to redo a target. EyeLink sessions can pay during Alhazen's
+validation. The EyeLink Host PC reports the result of the whole calibration
+and does not provide Alhazen with individual target acceptance. Omit the
+entry to leave target rewards off. `reward.scale` also applies to these pulses.
+If a curriculum stage pays only for targets after scaling, the rig needs an
+eye tracker even when the session starts in a different stage.
+If a target delivery fails, the session stops and asks you to check the pump
+before starting another session.
+
 To give a reward in µL, measure the valve first: Measure rig, Reward, Juice
 per pulse delivers armed trains into a beaker and records the µL per pulse of
 that width beside the rig file (`rig-lab.yaml` → `rig-lab.reward.yaml`). Then
@@ -270,7 +283,10 @@ reward:
 
 The session turns it into pulses of that width from the measurement, and
 refuses to start when that width was never measured on the rig's line at its
-voltage. The Run page's Rig summary shows what was measured; session.json's
+voltage. If a monkey curriculum requests rewards with positive stage scales,
+at least one stage must yield a pulse after conversion and scaling. A
+curriculum with every stage scale set to zero can run without payouts.
+The Run page's Rig summary shows what was measured; session.json's
 `reward.volumes` says what each entry came to in µL, or null where nothing
 was measured.
 

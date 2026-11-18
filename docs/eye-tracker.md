@@ -208,6 +208,13 @@ not aborted and that the tracker did not itself call bad — there is nothing
 to measure against a calibration that did not take — unless
 `validate_after_calibration: false`.
 
+Monkey tasks can set [`reward.on_calibration_target`](how-to.md#run-a-task-for-humans-and-for-monkeys)
+to pay immediately after each TRACKPixx3 calibration target is sampled and
+after each Alhazen validation target whose error is within `accuracy_max_deg`.
+The validation reward is decided target by target, even if another target
+fails. A redo can earn the first reward for its target. EyeLink Host PC
+calibration and validation are outside this per-target reward path.
+
 A validation that does not pass is a **warning**, not a stop. The pause menu
 comes back headed, in amber, with how it fell short (*VALIDATION ABOVE THE 1°
 LIMIT — worst 1.32°*, or *INCOMPLETE* with the targets missed) and both ways

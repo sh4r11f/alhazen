@@ -144,9 +144,7 @@ class TrainingSupervisor:
         if self._base_reward is not None:
             # Compounding scales would make an early stage's generosity
             # multiply into a later one, so this scales the ORIGINAL policy.
-            self._task.reward = self._base_reward.model_copy(
-                update={"scale": self._base_reward.scale * stage.reward_scale}
-            )
+            self._task.reward = self._base_reward.scaled_by(stage.reward_scale)
 
     def stamp(self) -> dict[str, Any]:
         """What every trial's record carries about training.

@@ -94,6 +94,7 @@ from alhazen.devices.eyetracker.protocol import (
     GazeSample,
     HostShape,
     ProgressHook,
+    TargetAcceptedHook,
 )
 from alhazen.devices.vpixx import HOST_DEVICE as HOST_DEVICE
 from alhazen.devices.vpixx import LOCK_TIMEOUT_S as LINK_LOCK_TIMEOUT_S
@@ -1174,6 +1175,7 @@ class ViewPixxTracker:
         # Where the calibration walk reports its progress (set_progress_hook);
         # None until the session's eye-tracker monitor installs one.
         self._progress: ProgressHook | None = None
+        self._on_calibration_target: TargetAcceptedHook | None = None
         # True while calibrate() is walking the targets. The device's own
         # per-target call un-arms the sample ring for the whole walk
         # (recording_armed), and calibrate() re-arms it once at the end;
@@ -1389,6 +1391,10 @@ class ViewPixxTracker:
         """Optional capability (protocol.py): where the calibration walk says
         which target it is on. None switches the reports off."""
         self._progress = hook
+
+    def set_calibration_target_hook(self, hook: TargetAcceptedHook | None) -> None:
+        """Optional capability (protocol.py): report a successfully sampled target."""
+        self._on_calibration_target = hook
 
     def set_command_source(self, source: CommandSource | None) -> None:
         """Optional capability (protocol.py): where the calibration walk reads
@@ -1773,7 +1779,10 @@ class ViewPixxTracker:
             # Screen coordinates here are the device's own frame — centered
             # px, y up — which is the frame the targets were drawn in, so the
             # position passes through unconverted.
+            first_sample = index not in raw_by_target
             raw_by_target[index] = self._sample_calibration_target(x, y)
+            if first_sample and self._on_calibration_target is not None:
+                self._on_calibration_target(index + 1)
             index += 1
 
         target.hide()

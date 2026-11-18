@@ -290,7 +290,7 @@ def training_root(data_root: Path | str, ladder: str, stage: str, *, rehearsal: 
 
 
 def _stage_reward(stage: LadderStage, base: RewardPolicy | None, where: str) -> RewardPolicy:
-    """The stage's policy: its success alone, and the device-fault reward."""
+    """The stage's success and device-fault rewards, plus the task's target reward."""
     pulses = stage.reward.success
     if pulses is None and base is not None:
         pulses = base.by_outcome.get(stage.success) or next(iter(base.by_outcome.values()), None)
@@ -306,6 +306,7 @@ def _stage_reward(stage: LadderStage, base: RewardPolicy | None, where: str) -> 
     return RewardPolicy(
         by_outcome={stage.success: pulses},
         on_fault=on_fault,
+        on_calibration_target=base.on_calibration_target if base is not None else None,
         scale=base.scale if base is not None else 1.0,
     )
 

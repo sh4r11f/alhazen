@@ -39,7 +39,7 @@ import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from alhazen.config.models import (
     IRIS_SIZE_RANGE_PX,
@@ -62,7 +62,7 @@ from alhazen.devices.eyetracker.procedures import (
 from alhazen.devices.eyetracker.protocol import CalibrationResult, CameraFrame, EyeTracker
 from alhazen.display.backend import DisplayBackend
 from alhazen.display.screen import Screen
-from alhazen.errors import NoCameraImageYet, TrackerError
+from alhazen.errors import NoCameraImageYet, SessionError, TrackerError
 from alhazen.session.procedure_guide import (
     Kind,
     ProcedureGuide,
@@ -326,6 +326,9 @@ class EyeTrackerMonitor:
         # menu, the live monitor): the builder records it in the rig's
         # calibration ledger (session/startup_calibration.py).
         self.on_calibrated: Callable[[CalibrationResult], None] | None = None
+        self.on_target_accepted: (
+            Callable[[Literal["calibration", "validation"], int], None] | None
+        ) = None
         # The live monitor's guide to the procedure running now, or to the
         # last one if it failed or was stopped and nobody has resumed since
         # (``procedure``, ``dismiss_procedure``); None otherwise.
@@ -371,9 +374,15 @@ class EyeTrackerMonitor:
         set_source = getattr(self._tracker, "set_command_source", None)
         if set_source is not None and self.control is not None:
             set_source(self.control.walk_source)
+        set_target_hook = getattr(self._tracker, "set_calibration_target_hook", None)
+        on_target = self.on_target_accepted
+        if set_target_hook is not None and on_target is not None:
+            set_target_hook(lambda index: on_target("calibration", index))
         try:
             reported = self._tracker.calibrate()
         finally:
+            if set_target_hook is not None and on_target is not None:
+                set_target_hook(None)
             if set_hook is not None:
                 set_hook(None)
             if set_source is not None and self.control is not None:
@@ -467,6 +476,21 @@ class EyeTrackerMonitor:
             return self._validate(walk)
 
     def _validate(self, advance: Advance | None) -> ValidationResult:
+        on_target = self.on_target_accepted
+        target_failure: SessionError | None = None
+
+        def accept_target(index: int) -> bool:
+            nonlocal target_failure
+            assert on_target is not None
+            try:
+                on_target("validation", index)
+            except SessionError as error:
+                # Stop accepting targets, then record the partial walk
+                # before the runner unwinds the session.
+                target_failure = error
+                return False
+            return True
+
         result = validate(
             self._walk_tracker(),
             self._display,
@@ -478,6 +502,7 @@ class EyeTrackerMonitor:
             advance=advance,
             calibration_targets=self.calibration_targets,
             progress=self._on_progress,
+            on_target_accepted=accept_target if on_target is not None else None,
         )
         self.validation = result
         self._end_guide(ended_validation, result, result.summary())
@@ -496,6 +521,8 @@ class EyeTrackerMonitor:
             per_target or "none measured",
         )
         self._emit("VALIDATION", result.payload())
+        if target_failure is not None:
+            raise target_failure
         return result
 
     def drift_correct(self) -> DriftResult:

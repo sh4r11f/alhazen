@@ -47,7 +47,7 @@ import time
 from collections import Counter, deque
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
@@ -79,7 +79,7 @@ from alhazen.devices.sync import SyncOutput
 from alhazen.display.backend import DisplayBackend
 from alhazen.display.frames import FrameMonitor
 from alhazen.display.screen import Screen
-from alhazen.errors import ConfigError
+from alhazen.errors import ConfigError, RewardUncertainError, SessionError
 from alhazen.live_monitor.controls import status_refusal
 from alhazen.live_monitor.juice import juice_payload, juice_totals, ul_by_width
 from alhazen.live_monitor.panels import frame_intervals_panel
@@ -373,6 +373,8 @@ class SessionRunner:
         # `reward_policy`, paid through `reward`. The runner keeps `reward`
         # itself for its lifecycle (teardown closes it).
         self._payer = RewardPayer(reward, reward_policy, display, self._emit)
+        if eyetracker is not None and reward is not None:
+            eyetracker.on_target_accepted = self._pay_procedure_target
         # The curriculum, if this session runs under one. It owns the task's
         # current parameters; the runner only asks it what to stamp on a
         # record, tells it how each trial went, and applies its transitions
@@ -1259,6 +1261,41 @@ class SessionRunner:
             self._payer.describe_fault_pay(result, fault, pay_failed),
             fault,
         )
+
+    def _pay_procedure_target(
+        self, procedure: Literal["calibration", "validation"], target_index: int
+    ) -> None:
+        policy = self._payer.policy
+        if self._reward is None or policy is None:
+            return
+        pulses = policy.pulses_for_calibration_target()
+        if pulses is None:
+            return
+        payload = {
+            "procedure": procedure,
+            "target_index": target_index,
+            "pulses": pulses.model_dump(mode="json"),
+        }
+        try:
+            self._reward.deliver(pulses)
+        except Exception as error:
+            log.exception("reward failed for %s target %d", procedure, target_index)
+            self._emit_session_event(
+                "REWARD_FAILED",
+                {
+                    **payload,
+                    "error": str(error),
+                    "uncertain": isinstance(error, RewardUncertainError),
+                },
+            )
+            # The procedure has no pump-check pause of its own. Unwind it
+            # before another target (or trial) can attempt a delivery.
+            raise SessionError(
+                f"Reward failed during {procedure} target {target_index}. Check the pump "
+                "before starting another session."
+            ) from error
+        else:
+            self._emit_session_event("REWARD", payload)
 
     def _emit_session_event(self, name: str, payload: dict[str, Any]) -> None:
         """An event between trials, with no trial record to mirror it into."""

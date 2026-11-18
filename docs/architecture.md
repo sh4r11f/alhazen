@@ -1169,6 +1169,7 @@ flip — "50 ms after onset" is a wish, "frame 3" is what happens.
 RewardPolicy(
     by_outcome={"CORRECT": RewardPulses(n_pulses=2)},
     on_fault=RewardPulses(n_pulses=1),  # a trial the eye tracker cut short
+    on_calibration_target=RewardPulses(n_pulses=1, pulse_ms=100),
     scale=1.0,
 )
 ```
@@ -1184,6 +1185,14 @@ is scaled like everything else.
 The runner delivers after the trial ends and before the row is written, so
 `record["rewarded"]` says what happened at the pump rather than what was
 owed.
+
+`on_calibration_target` pays between trials through the same dispenser.
+The TRACKPixx3 calls the monitor's hook after a point is sampled. Alhazen's
+validation calls it when a point measures within the rig's accuracy limit.
+Both call it at most once per target in a walk. The runner emits a session
+`REWARD` or `REWARD_FAILED` with `procedure` and the one-based `target_index`.
+The juice ledger includes these deliveries in session totals and leaves the
+trial count based on trial rewards.
 
 **A failed delivery is the one deliberate catch in the codebase.** Everywhere
 else a device fault aborts loudly, but here the measurement already exists,

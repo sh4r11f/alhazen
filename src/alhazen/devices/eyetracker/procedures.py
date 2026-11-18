@@ -479,7 +479,11 @@ class _Walk:
 
 
 def _walk_targets(
-    walk: _Walk, positions: Sequence[tuple[float, float]]
+    walk: _Walk,
+    positions: Sequence[tuple[float, float]],
+    *,
+    threshold_deg: float,
+    on_target_accepted: Callable[[int], bool | None] | None,
 ) -> tuple[list[TargetError], bool]:
     """Measure every target in order; returns (measurements, aborted).
 
@@ -488,6 +492,7 @@ def _walk_targets(
     calibration walk. ESC keeps what was measured and stops.
     """
     results: list[TargetError] = []
+    accepted: set[int] = set()
     index = 0
     while index < len(positions):
         outcome = walk.measure(index, len(positions), positions[index])
@@ -500,6 +505,15 @@ def _walk_targets(
             continue
         assert isinstance(outcome, TargetError)
         results.append(outcome)
+        if (
+            on_target_accepted is not None
+            and index not in accepted
+            and outcome.error_deg is not None
+            and outcome.error_deg <= threshold_deg
+        ):
+            accepted.add(index)
+            if on_target_accepted(index + 1) is False:
+                return results, True
         index += 1
     return results, False
 
@@ -611,6 +625,7 @@ def validate(
     make_target: Callable[[tuple[float, float]], Stimulus] | None = None,
     calibration_targets: CalibrationTargets | None = None,
     progress: ProgressHook | None = None,
+    on_target_accepted: Callable[[int], bool | None] | None = None,
     timing: ProcedureTiming = DEFAULT_TIMING,
 ) -> ValidationResult:
     """Measure gaze error on every calibration target; see the module doc.
@@ -621,6 +636,9 @@ def validate(
     deck carries on), else one made from ``cfg.calibration_target``;
     ``make_target`` replaces it altogether (a test's). The result is
     returned, not acted on: the caller decides what a failed validation means.
+    ``on_target_accepted`` fires once per target whose measured error meets
+    ``cfg.accuracy_max_deg``, before showing the next target. Returning False
+    aborts the walk and keeps the measurements taken so far.
     """
     advance = cfg.calibration_advance if advance is None else advance
     positions = list(targets) if targets is not None else validation_targets(cfg, screen)
@@ -640,7 +658,12 @@ def validate(
     )
     close = _recording_segment(tracker, "validation")
     try:
-        measured, aborted = _walk_targets(walk, positions)
+        measured, aborted = _walk_targets(
+            walk,
+            positions,
+            threshold_deg=cfg.accuracy_max_deg,
+            on_target_accepted=on_target_accepted,
+        )
     finally:
         close()
         display.flip()  # the last target off the screen, whatever happened

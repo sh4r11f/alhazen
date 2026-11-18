@@ -478,6 +478,7 @@ def build_session(
         rig_cfg = rig_cfg.model_copy(update={"live_monitor": live_monitor_cfg})
 
     reward_policy = None
+    reward_policies: tuple[RewardPolicy, ...] = ()
     live_monitor_spec = LiveMonitorSpec()
     training: TrainingSupervisor | None = None
     if task is not None:
@@ -493,11 +494,39 @@ def build_session(
         # measured µL per pulse (config/reward_calibration.py), before the
         # training supervisor reads the policy it rescales. Bound back on the
         # task, which is what the supervisor and the estimate read.
-        if reward_policy is not None and reward_policy.asks_for_volume():
-            reward_policy = reward_in_pulses(
-                reward_policy, rig, rig_cfg, (sources or {}).get("rig"), task.name
+        if reward_policy is not None:
+            uses_volume = reward_policy.asks_for_volume()
+            if uses_volume:
+                reward_policy = reward_in_pulses(
+                    reward_policy, rig, rig_cfg, (sources or {}).get("rig"), task.name
+                )
+            # Check the same policies the supervisor can apply as the subject
+            # moves through the curriculum, including an unpaid opening stage.
+            reward_policies = (
+                tuple(reward_policy.scaled_by(stage.reward_scale) for stage in curriculum.stages)
+                if curriculum is not None
+                else (reward_policy,)
             )
-            task.reward = reward_policy  # type: ignore[misc]
+            if uses_volume:
+                # A curriculum can deliberately disable every payout with zero scales.
+                requests_payout = curriculum is None or any(
+                    stage.reward_scale > 0 for stage in curriculum.stages
+                )
+                if (
+                    subject_kind_of(task_params) is SubjectKind.MONKEY
+                    and requests_payout
+                    and not any(policy.has_payable_reward() for policy in reward_policies)
+                ):
+                    scale = (
+                        "at any curriculum stage's effective reward scale"
+                        if curriculum is not None
+                        else f"at reward scale {reward_policy.scale:g}"
+                    )
+                    raise ConfigError(
+                        f"task {task_name!r} runs with subject_kind: monkey, but {scale} none of "
+                        "its reward entries comes to a single pulse on this rig"
+                    )
+                task.reward = reward_policy  # type: ignore[misc]
     mid_trial_reward = task.mid_trial_reward if task is not None else False
     missing = [
         name
@@ -589,7 +618,8 @@ def build_session(
         instructions = task_instructions(task)
     # A monkey reads nothing: its session opens on no instruction screen,
     # whatever the task or the caller would show a human (task/subject_kind.py).
-    if subject_kind_of(task_params) is SubjectKind.MONKEY:
+    subject_kind = subject_kind_of(task_params)
+    if subject_kind is SubjectKind.MONKEY:
         instructions = None
 
     # Refused here, before a run directory exists or a window opens, rather
@@ -602,7 +632,6 @@ def build_session(
     # the rig has: refused when one is handed in, and the rig's own is never
     # opened below. A monkey session must have one to be paid through; test
     # and simulate modes stand a simulated one in (modes/session.py).
-    subject_kind = subject_kind_of(task_params)
     if subject_kind is SubjectKind.HUMAN and reward is not None:
         raise ConfigError(
             f"task {task_name!r} runs with subject_kind: human, which never opens a reward "
@@ -614,6 +643,21 @@ def build_session(
             f"rig's reward line, but the rig has none (devices.reward). Run it on a rig with "
             f"a reward line (lab), or rehearse with --mode simulate or --mode test, which "
             f"stand in a simulated one."
+        )
+    if (
+        subject_kind is SubjectKind.MONKEY
+        and tracker is None
+        and rig_cfg.devices.eyetracker is None
+        and any(
+            policy.pulses_for_calibration_target()
+            and not policy.pulses_for_fault()
+            and not any(policy.pulses_for(name) for name in policy.by_outcome)
+            for policy in reward_policies
+        )
+    ):
+        raise ConfigError(
+            f"task {task_name!r} only pays reward.on_calibration_target, which requires an "
+            "eye tracker (devices.eyetracker)"
         )
 
     if mid_trial_reward and reward is None and rig_cfg.devices.reward is None:

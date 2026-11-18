@@ -961,6 +961,10 @@ class TestCalibrationWalk:
         # The point an experimenter wants to redo is almost always the one
         # they just accepted, not the one still on screen.
         tracker = calibrating(fake_pypixxlib, fake_psychopy, calibration_type="HV5")
+        accepted = []
+        tracker.set_calibration_target_hook(
+            lambda index: accepted.append((index, len(fake_pypixxlib.calibration_points)))
+        )
         fake_psychopy.keys.extend(
             [START, "space", "space", "backspace", "space", "space", "space", "space"]
         )
@@ -970,6 +974,7 @@ class TestCalibrationWalk:
         sampled = [(x, y) for x, y, _ in fake_pypixxlib.calibration_points]
         # Two accepted, then back to target 2 and forward through the rest.
         assert sampled == [targets[0], targets[1], targets[1], targets[2], targets[3], targets[4]]
+        assert accepted == [(1, 1), (2, 2), (3, 4), (4, 5), (5, 6)]
         assert fake_pypixxlib.finished_calibration
 
     def test_redo_on_the_first_target_does_not_walk_off_the_grid(
@@ -1778,10 +1783,13 @@ class TestCalibrationRecording:
         fake_pypixxlib.libdpx.pupils = (0.0, 0.0, 0.0, 0.0)
         fake_psychopy.keys.extend([START, "space", "space", "escape"])
         reports: list[tuple[str, str]] = []
+        accepted = []
+        tracker.set_calibration_target_hook(accepted.append)
         tracker.set_progress_hook(lambda stage, detail: reports.append((stage, detail)))
         with caplog.at_level(logging.INFO, logger="alhazen.devices.eyetracker.viewpixx"):
             result = tracker.calibrate()
         assert fake_pypixxlib.calibration_points == []
+        assert accepted == []
         assert not fake_pypixxlib.finished_calibration
         # Said to the live monitor at the target (never on the subject's
         # screen), and by the guide in the log before the walk started.

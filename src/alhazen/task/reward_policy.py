@@ -28,10 +28,9 @@ from alhazen.config.sections import section
 
 
 class RewardPolicy(Model):
-    """What each outcome pays, and what a trial cut short by a device fault
-    pays, scaled by a single dial. Shown under Session on the Run page
-    (``section``): its pulse widths are a reward's size, not a trial's
-    timing."""
+    """What trial outcomes, device faults and successful calibration and
+    validation targets pay, scaled by a single dial. Shown under Session on
+    the Run page (``section``) because pulse widths set the reward amount."""
 
     model_config = ConfigDict(json_schema_extra=section("session"))
 
@@ -48,12 +47,19 @@ class RewardPolicy(Model):
     # Not paid on a trial frame QA recycled for dropped frames: that subject
     # did finish the trial, and is paid for the response, as on any trial.
     on_fault: RewardPulses | None = None
+    # One delivery for each successful eye-tracker calibration or validation
+    # target, independent of the amounts in the trial outcome table.
+    on_calibration_target: RewardPulses | None = None
     # Multiplier on the pulse count, so a training stage can thin or fatten
     # every delivery at once — `on_fault` included, since a stage that pays
     # half as much for a correct trial should not pay a fault in full. Applied
     # to n_pulses only: pulse width sets the volume per pulse and is a
     # property of the pump's calibration, not of how generous this session is.
     scale: float = 1.0
+
+    def scaled_by(self, multiplier: float) -> RewardPolicy:
+        """This policy with its pulse-count scale multiplied."""
+        return self.model_copy(update={"scale": self.scale * multiplier})
 
     def pulses_for(self, outcome_name: str) -> RewardPulses | None:
         """The delivery this outcome earns, scaled — or None if it earns
@@ -68,6 +74,21 @@ class RewardPolicy(Model):
         pulses at this scale."""
         return self._scaled(self.on_fault)
 
+    def pulses_for_calibration_target(self) -> RewardPulses | None:
+        """What a successful calibration or validation target earns, scaled."""
+        return self._scaled(self.on_calibration_target)
+
+    def has_payable_reward(self, *, volume_pending: bool = False) -> bool:
+        """Whether any entry can pay at this scale.
+
+        Before rig conversion, a positive scale may pay a volume entry even
+        if its placeholder pulse count rounds to zero.
+        """
+        if volume_pending and self.scale > 0 and self.asks_for_volume():
+            return True
+        entries = (*self.by_outcome.values(), self.on_fault, self.on_calibration_target)
+        return any(self._scaled(pulses) for pulses in entries)
+
     def _scaled(self, pulses: RewardPulses | None) -> RewardPulses | None:
         """``pulses`` with its count multiplied by ``scale`` and rounded, or
         None when there is nothing to scale or the count rounds below one."""
@@ -80,8 +101,8 @@ class RewardPolicy(Model):
 
     def asks_for_volume(self) -> bool:
         """Whether any entry is given in µL (``RewardPulses.volume_ul``)."""
-        entries = [*self.by_outcome.values(), *([self.on_fault] if self.on_fault else [])]
-        return any(pulses.volume_ul is not None for pulses in entries)
+        entries = (*self.by_outcome.values(), self.on_fault, self.on_calibration_target)
+        return any(pulses is not None and pulses.volume_ul is not None for pulses in entries)
 
     def in_pulses(self, ul_per_pulse: Callable[[int], float | None]) -> RewardPolicy:
         """This policy with every µL entry turned into a pulse count.
@@ -114,5 +135,10 @@ class RewardPolicy(Model):
                     name: convert(name, pulses) for name, pulses in self.by_outcome.items()
                 },
                 "on_fault": convert("on_fault", self.on_fault) if self.on_fault else None,
+                "on_calibration_target": (
+                    convert("on_calibration_target", self.on_calibration_target)
+                    if self.on_calibration_target is not None
+                    else None
+                ),
             }
         )
