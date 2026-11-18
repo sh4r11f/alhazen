@@ -13,7 +13,7 @@ function load() {
     document.body.appendChild(el);
   }
   // localStorage: the page reads the remembered colour theme when it loads.
-  const sandbox = {document, URLSearchParams, location:{hash:''}, sessionStorage:{getItem:()=>null, setItem(){}}, localStorage:{getItem:()=>null, setItem(){}}, window:{addEventListener(){}}, console};
+  const sandbox = {document, URLSearchParams, structuredClone, location:{hash:''}, sessionStorage:{getItem:()=>null, setItem(){}}, localStorage:{getItem:()=>null, setItem(){}}, window:{addEventListener(){}}, console};
   const context = vm.createContext(sandbox);
   vm.runInContext(readFileSync(new URL('workspace_parameters.js', assets),'utf8'),context);
   vm.runInContext(readFileSync(new URL('workspace_calibration.js', assets),'utf8'),context);
@@ -42,15 +42,17 @@ test('text fields use model choices, including nested schema references', () => 
   assert.equal(app.run('values.paradigm.kind'),'sequence');
 });
 
-test('multi-value dropdown keeps unselected model defaults available and preserves order', () => {
+test('list fields support adding, editing and removing individual items in order', () => {
   const app = load();
   app.run(`parameterSchema = ${JSON.stringify(schema)}; values = {stimuli:['kanizsa']}; renderEditor();`);
-  const checks = app.byId('parameter-fields').querySelectorAll('input');
-  assert.equal(checks.length,2);
-  assert.equal(checks[0].checked,false); assert.equal(checks[1].checked,true);
-  checks[0].checked = true; checks[0].fire('change');
+  const list = app.byId('param-0');
+  assert.equal(list.querySelector('input').value, 'kanizsa');
+  list.lastElementChild.fire('click');
+  const added = list.querySelectorAll('input')[1];
+  added.value = 'bars';
+  added.fire('input');
   assert.equal(app.run('JSON.stringify(values.stimuli)'), '["kanizsa","bars"]');
-  checks[1].checked = false; checks[1].fire('change');
+  list.children[0].querySelector('button').fire('click');
   assert.equal(app.run('JSON.stringify(values.stimuli)'), '["bars"]');
 });
 
@@ -81,12 +83,14 @@ test('scripts without parameter-file support hide parameters too', () => {
   assert.equal(app.byId('task-parameters').hidden,true);
 });
 
-test('keyboard strings use dropdowns and numeric arrays retain their numeric editor', () => {
+test('keyboard strings use dropdowns and numeric arrays render editable number rows', () => {
   const app = load();
   app.run(`values={flip_key:'space',color:[0.5,1,1]}; renderEditor();`);
   assert.equal(app.byId('param-0').localName,'select');
   assert.ok(app.byId('param-0').children.some(o=>o.value==='return'));
-  assert.equal(app.byId('param-1').localName,'textarea');
+  const first = app.byId('param-1').querySelector('input');
+  assert.equal(first.type, 'number');
+  assert.equal(first.value, '0.5');
 });
 
 /* ---- Sections: Stimulus, Timing, Session, Other (ParameterSections) ---- */

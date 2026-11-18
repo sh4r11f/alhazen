@@ -605,6 +605,8 @@ describe('choosing a Task parameters entry', () => {
       'Runs the task mib-search with configs/task-search-rdk.yaml.');
     assert.deepEqual(schemaRequests(app), ['/api/schema?project=p&task=mib-search']);
     /* The editor shows that file's values with that model's choices. */
+    assert.equal(app.byId('config-dialog').open, false);
+    app.byId('task-settings').fire('click');
     const field = app.byId('param-0');
     assert.equal(field.localName, 'select');
     assert.deepEqual(field.children.map((o) => o.value), ['static', 'moving']);
@@ -621,6 +623,7 @@ describe('choosing a Task parameters entry', () => {
         '/api/schema?project=p&task=mt-tuning',
       ]);
       /* The fields are the new task's: its file's value, its model's choices. */
+      app.byId('task-settings').fire('click');
       const field = app.byId('param-0');
       assert.equal(field.localName, 'select');
       assert.deepEqual(field.children.map((o) => o.value), ['slow', 'fast']);
@@ -635,7 +638,7 @@ describe('choosing a Task parameters entry', () => {
     const app = await taskedPage();
     await chooseSet(app, 'Search (base)');
     assert.deepEqual(schemaRequests(app), ['/api/schema?project=p&task=mib-search']);
-    assert.deepEqual(plain(app.run('values')), { motion: 'static' });
+    assert.deepEqual(plain(app.run('parameterValues')), { motion: 'static' });
   });
 
   it('runs an entry with no file on its task’s defaults, and one naming a missing file says so',
@@ -649,18 +652,14 @@ describe('choosing a Task parameters entry', () => {
         default_parameter_set: 'Search (RDK)',
       };
       const app = await taskedPage({ project: project });
-      assert.equal(app.run('values'), null);
-      assert.match(app.byId('parameter-fields').textContent, /configs\/gone\.yaml/);
-      assert.equal(app.byId('parameter-set-help').textContent,
-        'Runs the task mib-search on the defaults in its code.');
+      assert.equal(app.run('parameterValues'), null);
+      assert.match(app.byId('parameter-set-help').textContent, /configs\/gone\.yaml/);
       await chooseSet(app, 'Check');
-      assert.equal(app.run('values'), null);
+      assert.equal(app.run('parameterValues'), null);
       assert.equal(
-        app.byId('parameter-fields').textContent,
-        'Check has no parameter file: mt-tuning runs on the defaults in its code, and launches '
-        + 'without --params.',
+        app.byId('parameter-set-help').textContent,
+        'Runs the task mt-tuning on the defaults in its code.',
       );
-      assert.equal(app.byId('parameters-help').hidden, true);
       assert.equal(app.fetches.filter((f) => f.url.startsWith('/api/config')).length, 0);
       chooseMode(app, 'movie');
       await launch(app);
@@ -778,7 +777,7 @@ describe('the parameter text editor', () => {
     const app = await pageWith();
     assert.equal(app.byId('yaml-tab').textContent.trim(), 'Text (YAML or JSON)');
     /* Fields → text writes the edited values out as JSON. */
-    app.run("$('launch-form').reportValidity = () => true");
+    app.byId('task-settings').fire('click');
     app.byId('yaml-tab').fire('click');
     await settle();
     assert.equal(app.run('editor'), 'yaml');
@@ -788,20 +787,27 @@ describe('the parameter text editor', () => {
     assert.equal(app.byId('yaml-tab').getAttribute('aria-pressed'), 'true');
   });
 
-  it('sends the text as written for the server to parse, and reads it back the same way',
+  it('validates YAML and applies it only to the next run',
     async () => {
       const app = await pageWith();
       app.byId('mode').value = 'simulate';
       app.run('modeChanged()');
-      app.run("$('launch-form').reportValidity = () => true");
+      app.byId('task-settings').fire('click');
       app.byId('yaml-tab').fire('click');
       await settle();
       /* The reader types YAML that is not JSON; the page does not parse it. */
       app.byId('parameter-yaml').value = 'trials: 9\n';
+      assert.deepEqual(plain(app.run('launchDraft().parameters')), { trials: 4 });
+      app.server.reject = (url) => url === '/api/task-settings'
+        ? response({ values: { trials: 9 } }) : undefined;
+      app.byId('use-config').fire('click');
+      await settle();
       await launch(app);
       const body = app.server.posted.find((p) => p.path === '/api/runs').body;
-      assert.equal(body.parameters_yaml, 'trials: 9\n');
-      assert.equal('parameters' in body, false);
+      assert.deepEqual(body.parameters, { trials: 9 });
+      assert.deepEqual(plain(app.run('launchDraft().parameters')), { trials: 4 });
+      app.byId('task-settings').fire('click');
+      app.byId('yaml-tab').fire('click');
       /* Text → fields asks the server, whose YAML errors are the ones a launch
        * would raise (the fake accepts JSON, a subset of YAML). */
       app.byId('parameter-yaml').value = '{"trials": 12}';
@@ -1109,11 +1115,16 @@ describe('this machine’s rig configs in the Rig section', () => {
     .filter((r) => r.children[0].localName === 'td')
     .map((r) => [r.children[0].textContent, r.children[1].querySelector('input').value,
       r.children[2].querySelector('input').checked]);
+  async function useRigDraft(app) {
+    app.server.reject = (url) => url === '/api/rig-settings' ? response({ ok: true }) : undefined;
+    app.byId('use-config').fire('click');
+    await settle();
+  }
 
   it('lists this machine’s configs, the default chosen, and summarises it as the session will run it', async () => {
     const app = await labPage();
     assert.equal(app.byId('rig-machine').textContent, '3 configs on this machine');
-    assert.equal(app.byId('rig-machine-edit').hidden, false);
+    assert.equal(app.byId('rig-machine-edit').disabled, false);
     assert.equal(app.byId('rig').localName, 'input');
     const options = app.byId('rig-config').children;
     assert.deepEqual(options.map((o) => [o.value, o.textContent, o.disabled]), [
@@ -1140,11 +1151,13 @@ describe('this machine’s rig configs in the Rig section', () => {
 
   it('reads another config when chosen, saying the session’s changes were left behind', async () => {
     const app = await labPage();
+    app.byId('rig-machine-edit').fire('click');
     const input = app.byId('rig-fields').querySelectorAll('.parameter-row')
       .find((r) => r.dataset.key === 'monitor.distance_cm').querySelector('input');
     input.value = '61';
     input.fire('input');
     input.fire('change');
+    await useRigDraft(app);
     app.server.sessionRig = labRig({ config: { id: 'c-bench', name: 'bench' },
       machine: { name: 'bench', file: 'C:/state/machine-rig/configs/bench/rig-bench.yaml', sha256: 'sha-bench',
         values: JSON.parse(JSON.stringify(LAB)), problem: null } });
@@ -1156,7 +1169,9 @@ describe('this machine’s rig configs in the Rig section', () => {
     assert.equal(app.run('sessionRig.current.monitor.distance_cm'), 57);
     assert.match(app.byId('rig-note').textContent, /The 1 setting changed for this session on lab was left behind: the settings start over from bench\./);
     assert.match(app.location.search, /rig=bench/);
-    assert.equal(app.byId('rig-save').textContent, 'Save to bench');
+    app.byId('rig-machine-edit').fire('click');
+    assert.equal(app.byId('config-dialog-selection').textContent, 'bench');
+    app.byId('close-config').fire('click');
     chooseMode(app, 'simulate');
     await launch(app);
     assert.equal(launched(app).rig_config, 'c-bench');
@@ -1164,7 +1179,8 @@ describe('this machine’s rig configs in the Rig section', () => {
 
   it('lists the task’s own events first, with the lines carried from its last session', async () => {
     const app = await labPage();
-    assert.equal(app.byId('rig-events').hidden, false);
+    app.byId('rig-machine-edit').fire('click');
+    assert.equal(app.byId('rig-events-wrap').hidden, false);
     assert.deepEqual(rowsOf(app).slice(0, 2), [['FIX_ON', 'Dev1/port0/line0', false], ['TRIAL_END', '', false]]);
     assert.match(app.byId('rig-events').textContent, /1 event go out on a line|1 event goes|1 event go/);
     assert.match(app.byId('rig-events').textContent, /Started as in the last session of this task/);
@@ -1174,6 +1190,7 @@ describe('this machine’s rig configs in the Rig section', () => {
 
   it('sends the session’s rig, event lines and changes included, and marks each change', async () => {
     const app = await labPage();
+    app.byId('rig-machine-edit').fire('click');
     const line = app.byId('rig-events').querySelectorAll('tr')
       .find((r) => r.children[0].textContent === 'TRIAL_END').children[1].querySelector('input');
     line.value = 'Dev1/port0/line3';
@@ -1186,9 +1203,9 @@ describe('this machine’s rig configs in the Rig section', () => {
     input.fire('change');
     const marked = app.byId('rig-fields').querySelectorAll('.parameter-row.changed');
     assert.deepEqual(marked.map((r) => r.dataset.key), ['monitor.distance_cm']);
-    assert.equal(app.byId('rig-edit-count').textContent, '1 changed');
+    assert.equal(facts(app).Rig, 'lab · as saved');
+    await useRigDraft(app);
     assert.equal(facts(app).Rig, 'lab · 1 changed for this session');
-    assert.equal(app.byId('rig-save').disabled, false);
     chooseMode(app, 'simulate');
     await launch(app);
     const sent = launched(app);
@@ -1196,10 +1213,12 @@ describe('this machine’s rig configs in the Rig section', () => {
     assert.equal(sent.rig_values.monitor.distance_cm, 60);
     assert.deepEqual(sent.rig_values.devices.sync.event_lines,
       { FIX_ON: 'Dev1/port0/line0', TRIAL_END: 'Dev1/port0/line3' });
+    assert.equal(app.run('sessionRig.current.monitor.distance_cm'), 57);
   });
 
   it('resets one change, and all of them', async () => {
     const app = await labPage();
+    app.byId('rig-machine-edit').fire('click');
     const row = () => app.byId('rig-fields').querySelectorAll('.parameter-row')
       .find((r) => r.dataset.key === 'monitor.distance_cm');
     const input = row().querySelector('input');
@@ -1207,20 +1226,21 @@ describe('this machine’s rig configs in the Rig section', () => {
     input.fire('input');
     input.fire('change');
     row().querySelector('.rig-reset').fire('click');
-    assert.equal(app.run('sessionRig.current.monitor.distance_cm'), 57);
-    assert.equal(app.byId('rig-edit-count').textContent, 'as saved');
+    assert.equal(app.run('configDraft.rig.current.monitor.distance_cm'), 57);
+    assert.equal(app.byId('rig-reset-all').disabled, true);
     const again = row().querySelector('input');
     again.value = '71';
     again.fire('input');
     again.fire('change');
     app.byId('rig-reset-all').fire('click');
-    assert.equal(app.run('sessionRig.current.monitor.distance_cm'), 57);
+    assert.equal(app.run('configDraft.rig.current.monitor.distance_cm'), 57);
     /* The event lines go back to where the session started. */
-    assert.deepEqual(plain(app.run('sessionRig.current.devices.sync.event_lines')), { FIX_ON: 'Dev1/port0/line0' });
+    assert.deepEqual(plain(app.run('configDraft.rig.current.devices.sync.event_lines')), { FIX_ON: 'Dev1/port0/line0' });
   });
 
-  it('asks before saving the changes to the config, and leaves the event lines alone', async () => {
+  it('updates the selected rig with the revision opened by Settings', async () => {
     const app = await labPage();
+    app.byId('rig-machine-edit').fire('click');
     const input = app.byId('rig-fields').querySelectorAll('.parameter-row')
       .find((r) => r.dataset.key === 'monitor.distance_cm').querySelector('input');
     input.value = '58';
@@ -1230,54 +1250,60 @@ describe('this machine’s rig configs in the Rig section', () => {
       if (path !== '/api/machine-rigs/save') return undefined;
       const saved = JSON.parse(JSON.stringify(body.values));
       delete saved.devices.sync.event_lines;
-      return { configs: [{ id: 'c-lab', name: 'lab', default: true, file: 'C:/state/machine-rig/rig-lab.yaml',
-        sha256: 'sha-2', values: saved, problem: null, reward_calibration: null }] };
+      const configs = CHOICES.map((c) => c.id === 'c-lab' ? { ...c, sha256: 'sha-2' } : c);
+      app.server.state.projects[0].machine_rigs = { default: 'c-lab', configs };
+      const rig = labRig();
+      rig.machine.values = saved;
+      rig.machine.sha256 = 'sha-2';
+      rig.configs = configs;
+      rig.values.monitor.distance_cm = saved.monitor.distance_cm;
+      app.server.sessionRig = rig;
+      return { configs };
     };
-    assert.equal(app.byId('rig-save').textContent, 'Save to lab');
-    app.byId('rig-save').fire('click');
-    const confirm = app.byId('rig-save-confirm');
-    assert.equal(confirm.hidden, false);
-    assert.match(confirm.textContent, /Save 1 change to lab\?/);
-    assert.match(confirm.textContent, /monitor\.distance_cm: 57 → 58/);
-    confirm.querySelector('.primary').fire('click');
+    app.byId('update-config').fire('click');
     await settle();
     const post = app.server.posted.find((p) => p.path === '/api/machine-rigs/save');
     assert.equal(post.body.id, 'c-lab');
     assert.equal(post.body.sha256, 'sha-lab');
     assert.equal(app.run('sessionRig.machine.sha256'), 'sha-2');
-    assert.equal(app.byId('rig-edit-count').textContent, 'as saved');
+    assert.equal(facts(app).Rig, 'lab · as saved');
     assert.deepEqual(plain(app.run('sessionRig.current.devices.sync.event_lines')), { FIX_ON: 'Dev1/port0/line0' });
   });
 
   it('says plainly when the config changed since it was read, and saves nothing', async () => {
     const app = await labPage();
+    app.byId('rig-machine-edit').fire('click');
     const input = app.byId('rig-fields').querySelectorAll('.parameter-row')
       .find((r) => r.dataset.key === 'monitor.distance_cm').querySelector('input');
     input.value = '58';
     input.fire('input');
     input.fire('change');
     app.server.rigWrites = () => ({ status: 409, json: { error: 'rig-lab.yaml changed since it was read' } });
-    app.byId('rig-save').fire('click');
-    app.byId('rig-save-confirm').querySelector('.primary').fire('click');
+    app.byId('update-config').fire('click');
     await settle();
-    assert.match(app.byId('rig-save-confirm').textContent, /lab was changed since this page read it/);
+    assert.match(app.byId('config-save-error').textContent, /rig-lab.yaml changed since it was read/);
     assert.equal(app.run('sessionRig.machine.sha256'), 'sha-lab');
-    assert.equal(app.byId('rig-save-confirm').hidden, false);
+    assert.equal(app.byId('config-dialog').open, true);
   });
 
-  it('keeps a change across another mode, and makes Measure rig read only', async () => {
+  it('opens the saved config in Measure rig and offers persistent edits', async () => {
     const app = await labPage();
+    app.byId('rig-machine-edit').fire('click');
     const input = app.byId('rig-fields').querySelectorAll('.parameter-row')
       .find((r) => r.dataset.key === 'monitor.distance_cm').querySelector('input');
     input.value = '59';
     input.fire('input');
     input.fire('change');
+    await useRigDraft(app);
     chooseMode(app, 'measure');
     await settle();
     assert.equal(app.run('sessionRig.current.monitor.distance_cm'), 59);
-    assert.equal(app.byId('rig-events').hidden, true);
-    assert.equal(app.byId('rig-fields').querySelector('input').disabled, true);
-    assert.match(app.byId('rig-edit-help').textContent, /Measure rig measures lab as it is saved/);
+    assert.equal(app.run("'rig_values' in launchDraft()"), false);
+    app.byId('rig-machine-edit').fire('click');
+    assert.equal(app.byId('rig-events-wrap').hidden, true);
+    assert.equal(app.byId('use-config').hidden, true);
+    assert.equal(app.byId('update-config').hidden, false);
+    assert.match(app.byId('rig-edit-help').textContent, /Measure rig uses the saved config/);
     assert.equal(app.server.sessionRigQueries.at(-1).config, 'c-lab');
     assert.equal(app.server.sessionRigQueries.at(-1).mode, 'measure');
   });
@@ -1417,9 +1443,9 @@ describe('the launch form', () => {
     const order = [
       'id="mode"', 'id="identity"', 'id="seed-fields"', 'id="movie-options"',
       'id="extra-args"', 'id="rig-section"', 'id="rig"', 'id="rig-summary"', 'id="rig-note"',
-      'id="task-parameters"', 'id="params-config"', 'id="parameter-set-help"', 'id="fields-tab"',
-      'id="parameter-search"',
-      'id="parameter-fields"', 'class="launch-footer"',
+      'id="task-parameters"', 'id="params-config"', 'id="task-settings"', 'id="parameter-set-help"',
+      'class="launch-footer"', 'id="config-dialog"', 'id="fields-tab"',
+      'id="parameter-search"', 'id="parameter-fields"',
     ].map(at);
     assert.deepEqual(order, [...order].sort((a, b) => a - b));
     /* The file menu is inside the Task parameters fieldset, so hiding or
@@ -1499,10 +1525,8 @@ describe('the Task parameters menu', () => {
       ['presets/x', 'presets/x'],
       ['task', 'task'],
     ]);
-    assert.equal(app.byId('params-config').hidden, false);
-    assert.equal(app.byId('parameter-search').hidden, false);
-    assert.equal(app.byId('parameters-help').hidden, false);
-    assert.equal(app.byId('editor-switch').hidden, false);
+    assert.equal(app.byId('config-dialog').open, false);
+    assert.equal(app.byId('task-settings').disabled, false);
   });
 
   it('sorts numbers in number order: Block 2 before Block 10', async () => {
@@ -1534,27 +1558,48 @@ describe('the Task parameters menu', () => {
       configs: { 'configs/task-pilot.yaml': pilot },
     });
     assert.equal(without.byId('params-config').value, 'pilot');
-    assert.deepEqual(plain(without.run('values')), { trials: 2 });
+    assert.deepEqual(plain(without.run('parameterValues')), { trials: 2 });
     chooseMode(without, 'movie');
     await launch(without);
     assert.deepEqual(launched(without).parameters, { trials: 2 });
     assert.equal(launched(without).parameter_set, 'pilot');
   });
 
-  it('says so when the text editor is emptied, since a launch then sends no parameters',
+  it('discards changes when the task settings dialog is cancelled',
     async () => {
       const app = await pageWith();
-      app.run("$('launch-form').reportValidity = () => true");
+      app.byId('task-settings').fire('click');
       app.byId('yaml-tab').fire('click');
       await settle();
       app.byId('parameter-yaml').value = '  ';
-      app.byId('fields-tab').fire('click');
-      await settle();
-      assert.equal(app.run('values'), null);
-      assert.match(app.byId('parameter-fields').textContent, /text editor was left empty/);
+      app.byId('cancel-config').fire('click');
       chooseMode(app, 'movie');
       await launch(app);
-      assert.equal('parameters' in launched(app), false);
+      assert.deepEqual(launched(app).parameters, { trials: 4 });
+    });
+
+  it('loads a task’s effective defaults only when opening Settings and preserves unedited values',
+    async () => {
+      const app = await pageWith({
+        project: {
+          ...PROJECT, configs: [], default_parameter_set: 'Task defaults',
+          parameter_sets: [{label: 'Task defaults', task: null, params: null}],
+        },
+      });
+      assert.equal(app.server.posted.some((p) => p.path === '/api/task-settings'), false);
+      app.server.reject = (path, init) => {
+        if (path !== '/api/task-settings') return undefined;
+        const body = JSON.parse(init.body);
+        return response({values: body.action === 'defaults' ? {speed: 7, contrast: 0.4} : body.values});
+      };
+      app.byId('task-settings').fire('click');
+      await settle();
+      const field = app.byId('param-0');
+      field.value = '9';
+      field.fire('input');
+      app.byId('use-config').fire('click');
+      await settle();
+      assert.deepEqual(plain(app.run('parameterValues')), {speed: 9, contrast: 0.4});
     });
 
   it('says a project without parameter files runs on its code’s defaults, and sends none',
@@ -1562,19 +1607,12 @@ describe('the Task parameters menu', () => {
       const app = await pageWith({
         project: { ...PROJECT, configs: [], parameter_sets: [], default_parameter_set: null },
       });
-      /* No menu to choose from, and no request for a file. */
-      assert.equal(app.byId('params-config').hidden, true);
-      assert.equal(app.byId('params-config').children.length, 0);
+      assert.deepEqual(entries(app), [['', 'Task defaults']]);
       assert.equal(app.fetches.some((f) => f.url.startsWith('/api/config')), false);
-      const fields = app.byId('parameter-fields').textContent;
-      assert.match(fields, /No task parameter files in configs\//);
-      assert.match(fields, /defaults written in its code/);
-      assert.match(fields, /without --params/);
-      /* Nothing to search or switch, and no snapshot is promised: only the
-       * message remains. */
-      assert.equal(app.byId('parameter-search').hidden, true);
-      assert.equal(app.byId('parameters-help').hidden, true);
-      assert.equal(app.byId('editor-switch').hidden, true);
+      assert.match(app.byId('parameter-set-help').textContent, /Using the task defaults/);
+      app.byId('task-settings').fire('click');
+      assert.equal(app.byId('update-config').hidden, true);
+      app.byId('cancel-config').fire('click');
       assert.equal(app.byId('launch').disabled, false);
       chooseMode(app, 'movie');
       await launch(app);
@@ -2522,9 +2560,8 @@ describe('a task table with a task that has no parameter file', () => {
     assert.deepEqual(plain(menu.children.map((o) => o.value)), [
       'Pursuit', 'Pursuit (less trials)', 'Report', 'Report (less trials)', 'Vergence check',
     ]);
-    assert.match(app.byId('parameter-fields').textContent,
-      /^Vergence check has no parameter file: kde-vergence-check runs on the defaults/);
-    assert.equal(app.byId('parameters-help').hidden, true);
+    assert.match(app.byId('parameter-set-help').textContent,
+      /^Runs the task kde-vergence-check on the defaults/);
     const body = await launchBody(app);
     assert.equal(body.task, 'kde-vergence-check');
     assert.equal(body.parameter_set, 'Vergence check');
@@ -2536,14 +2573,13 @@ describe('a task table with a task that has no parameter file', () => {
     async () => {
       const app = await kdePage();
       await chooseSet(app, 'Pursuit');
-      assert.deepEqual(plain(app.run('values')), { speed: 2 });
-      assert.equal(app.byId('parameters-help').hidden, false);
+      assert.deepEqual(plain(app.run('parameterValues')), { speed: 2 });
       let body = await launchBody(app);
       assert.equal(body.task, 'kde-vergence-pursuit');
       assert.deepEqual(body.parameters, { speed: 2 });
 
       await chooseSet(app, 'Vergence check');
-      assert.equal(app.run('values'), null);
+      assert.equal(app.run('parameterValues'), null);
       body = await launchBody(app);
       assert.equal(body.task, 'kde-vergence-check');
       assert.equal('parameters' in body, false);
@@ -2589,7 +2625,7 @@ describe('a task whose parameter choices cannot be read', () => {
     assert.equal(details.open, false);
     assert.equal(details.querySelector('pre').textContent, TRACEBACK);
     /* Not a reason to block a launch: the file's values are still there. */
-    assert.deepEqual(plain(app.run('values')), { trials: 4 });
+    assert.deepEqual(plain(app.run('parameterValues')), { trials: 4 });
     assert.equal(app.byId('launch').disabled, false);
     /* A later read that works clears it. */
     app.server.reject = () => undefined;
@@ -2749,6 +2785,7 @@ describe('a development rig in the launch form', () => {
 
   it('shows real_data as the config’s, never as a setting a session can change', async () => {
     const app = await pageWith({ project: LAPTOP, rigs: { laptop: DEVELOPMENT } });
+    app.byId('rig-machine-edit').fire('click');
     const row = app.byId('rig-fields').querySelectorAll('.parameter-row')
       .find((r) => r.dataset.key === 'real_data');
     assert.equal(row.querySelector('input'), null);

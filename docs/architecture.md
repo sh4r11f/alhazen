@@ -810,6 +810,20 @@ because the two devices are not the same shape of thing.
 | Dropout detection | the newest link sample not replaced for `max_sample_gap_ms` (50 ms); `isRecording()` asked once it is, to say why | the gaze reader dead, or stalled past `max_sample_gap_ms` (100 ms); the reader asks the device every half limit whether free-run sampling still feeds the session's buffer |
 | Operator overlay | drawn on the Host PC's eye image | none — the only surface the device can draw on is the subject's screen |
 
+The Workspace reads the experiment's `configs/calibration.yaml` with the same
+loader as `--calibration-preset`. The session resolves the selected preset
+into the rig's `eyetracker.calibration_target` before constructing the
+tracker and snapshots the effective target settings. The shared presenter
+uses those settings for calibration and validation on both backends.
+
+Workspace Run settings dialogs edit drafts independently of the launch
+form. Applying a draft for one run uses the existing task and rig snapshot
+paths. A temporary calibration target is embedded in the run's rig copy.
+Named task copies are YAML files under `configs/task-presets/`, keyed by
+task and label, so they stay with the experiment and require no edit to
+`run.py`. Task settings are validated by the task's parameter model in
+the experiment's interpreter. Rig copies use the machine's config store.
+
 Two consequences are load-bearing rather than cosmetic:
 
 - **The buffer is drained every trial**, not once at teardown. The DATAPixx3's

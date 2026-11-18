@@ -28,6 +28,15 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ## Unreleased
 
+### Added
+
+- The Workspace Rig section offers a calibration preset dropdown with a live
+  preview. Experiments can define presets in `configs/calibration.yaml` to
+  set the dot's diameter, color and pulse or to use picture targets.
+- The Workspace Run page has Settings dialogs for task parameters, rig
+  configs and calibration presets. Edit structured fields and lists, apply
+  them to the next run, update the selected config or save a named copy.
+
 ### Fixed
 
 - The Live Monitor camera preview at the top of All panels and in Trial

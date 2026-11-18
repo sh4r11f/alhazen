@@ -31,11 +31,13 @@ from typing import Any
 from pydantic import ValidationError
 
 from alhazen.cli.console_break import interrupt_on_console_break
+from alhazen.config.calibration_presets import load_preset
 from alhazen.config.experiment import experiment_title
 from alhazen.config.loader import load_rig
 from alhazen.config.models import (
     CALIBRATION_APPEARANCES,
     CALIBRATION_MOTIONS,
+    RigConfig,
     normalize_initials,
     with_calibration_target,
     with_live_streams,
@@ -617,6 +619,12 @@ def add_mode_arguments(parser: argparse.ArgumentParser) -> None:
         "itself, nobody in the chair) or mouse (you play it, the cursor as your eye). "
         "Required then; there is no default",
     )
+    parser.add_argument(
+        "--calibration-preset",
+        metavar="NAME",
+        help="run, test and training: named target from configs/calibration.yaml "
+        "(or Alhazen's built-in presets if the file is absent)",
+    )
     # The calibration target for this run, over the rig's own setting
     # (eyetracker.calibration_target; docs/eye-tracker.md). Run and test only:
     # the modes that calibrate the rig's tracker (alhazen.modes.flag_refusal).
@@ -788,8 +796,8 @@ def add_mode_arguments(parser: argparse.ArgumentParser) -> None:
         "--measure-answers",
         default=None,
         metavar="PATH",
-        help="measure mode: ask the operator through the dashboard instead of the rig's "
-        "window; prompts go into --measure-status and answers are read from this JSON file",
+        help="measure mode: ask the operator in the Workspace. Prompts go into "
+        "--measure-status and answers are read from this JSON file",
     )
     # Where the experiment workspace's Rigs page keeps a rig config's
     # measurements (cli/rig_measurements.py): a run measuring a config with no
@@ -947,12 +955,7 @@ def _run_session(
         rig = load_rig(args.rig_ref.path)
         # The calibration target this run asked for, laid over the rig's own
         # and validated with it, so the snapshot records what was drawn.
-        rig = with_calibration_target(
-            rig,
-            appearance=args.calibration_target,
-            images=_calibration_images(args.calibration_images),
-            motion=args.calibration_motion,
-        )
+        rig = _apply_calibration_args(args, rig, root)
         # And the live monitor's streams as this launch asked to start them,
         # so the snapshot records how the session began.
         rig = with_live_streams(
@@ -1038,8 +1041,45 @@ def _calibration_flags(args: argparse.Namespace) -> bool:
     without them (an older caller's) has none."""
     return any(
         getattr(args, name, None) is not None
-        for name in ("calibration_target", "calibration_images", "calibration_motion")
+        for name in (
+            "calibration_preset",
+            "calibration_target",
+            "calibration_images",
+            "calibration_motion",
+        )
     )
+
+
+def _apply_calibration_args(
+    args: argparse.Namespace, rig: RigConfig, root: Callable[[], Path]
+) -> RigConfig:
+    preset = getattr(args, "calibration_preset", None)
+    target = (
+        load_preset(_calibration_preset_root(args, root), preset) if preset is not None else None
+    )
+    return with_calibration_target(
+        rig,
+        target=target,
+        appearance=args.calibration_target,
+        images=_calibration_images(args.calibration_images),
+        motion=args.calibration_motion,
+    )
+
+
+def _calibration_preset_root(args: argparse.Namespace, task_root: Callable[[], Path]) -> Path:
+    # Workspace runs the selected project's run.py. Its catalog belongs to
+    # that project even when the task or training stage imports a class.
+    invocation = getattr(args, "invocation", ())
+    if invocation and Path(invocation[0]).name == "run.py":
+        return Path(invocation[0]).absolute().parent
+    training = getattr(args, "training", None)
+    if training is not None:
+        # The standalone CLI can load a ladder without a project run.py.
+        for parent in training.ladder_file.resolve().parents:
+            if (parent / "pyproject.toml").is_file() or (parent / "run.py").is_file():
+                return parent
+        return Path.cwd()
+    return task_root()
 
 
 def _calibration_images(text: str | None) -> list[str] | None:

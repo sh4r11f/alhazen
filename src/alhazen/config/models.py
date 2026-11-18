@@ -19,7 +19,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from alhazen.config.sections import section
 from alhazen.errors import ConfigError
@@ -454,6 +454,8 @@ MIN_PULSE_SWING = 0.05
 # A picture's size, in degrees of visual angle, along its longer side when
 # still. Up to 10 deg: a calibration target is something to fixate.
 IMAGE_SIZE_RANGE_DVA = (0.1, 10.0)
+STANDARD_TARGET_DIAMETER_PX = 24.0
+STANDARD_TARGET_COLOR = "#000000"
 
 
 class CalibrationPulseConfig(Model):
@@ -501,8 +503,9 @@ class CalibrationTargetConfig(Model):
 
     ``appearance``:
 
-    - ``standard``: the disc with a hole every calibration has drawn (24 px
-      across); the default, so a rig that says nothing calibrates as before.
+    - ``standard``: a disc with a hole. ``dot_size_px`` is its diameter
+      before any pulse scaling, and ``dot_color`` is an sRGB hex color.
+      The default is the original 24 px black target.
     - ``images``: the pictures named in ``images``, one per target shown, in
       the order listed (and round again). One name shows that picture every
       time.
@@ -522,6 +525,8 @@ class CalibrationTargetConfig(Model):
     """
 
     appearance: Literal["standard", "images", "random_images"] = "standard"
+    dot_size_px: float = Field(default=STANDARD_TARGET_DIAMETER_PX, gt=0, allow_inf_nan=False)
+    dot_color: str = Field(default=STANDARD_TARGET_COLOR, pattern=r"^#[0-9a-fA-F]{6}$")
     images: tuple[str, ...] = ()
     image_size_dva: float = 2.5
     motion: Literal["still", "pulse"] = "still"
@@ -540,6 +545,20 @@ class CalibrationTargetConfig(Model):
                     "remove it, or choose `appearance: images` or `random_images`"
                 )
         else:
+            # Full run snapshots include default fields for either appearance.
+            ignored = [
+                name
+                for name, default in (
+                    ("dot_color", STANDARD_TARGET_COLOR),
+                    ("dot_size_px", STANDARD_TARGET_DIAMETER_PX),
+                )
+                if getattr(self, name) != default
+            ]
+            if ignored:
+                raise ValueError(
+                    f"calibration_target: pictures ignore {', '.join(ignored)} — "
+                    "remove it, or choose `appearance: standard`"
+                )
             low, high = IMAGE_SIZE_RANGE_DVA
             if not (math.isfinite(self.image_size_dva) and low <= self.image_size_dva <= high):
                 raise ValueError(
@@ -572,15 +591,27 @@ class CalibrationTargetConfig(Model):
         return self
 
     @property
+    def is_standard_dot(self) -> bool:
+        return (
+            self.appearance == "standard"
+            and self.dot_size_px == STANDARD_TARGET_DIAMETER_PX
+            and self.dot_color == STANDARD_TARGET_COLOR
+        )
+
+    @property
     def is_default(self) -> bool:
         """The standard target, still: what every calibration drew before
         the choice existed."""
-        return self.appearance == "standard" and self.motion == "still"
+        return self.is_standard_dot and self.motion == "still"
 
     def describe(self) -> str:
         """In words, for a log line, a result and the live monitor."""
         if self.appearance == "standard":
-            what = "standard target"
+            what = (
+                "standard target"
+                if self.is_standard_dot
+                else f"{self.dot_size_px:g} px dot ({self.dot_color})"
+            )
         elif self.appearance == "images":
             what = f"pictures {', '.join(self.images)} in turn ({self.image_size_dva:g} deg)"
         else:
@@ -1544,13 +1575,12 @@ class RigConfig(Model):
 def with_calibration_target(
     rig: RigConfig,
     *,
+    target: CalibrationTargetConfig | None = None,
     appearance: str | None = None,
     images: list[str] | tuple[str, ...] | None = None,
     motion: str | None = None,
 ) -> RigConfig:
-    """``rig`` with its calibration target chosen for one run, as the command
-    line's ``--calibration-target``, ``--calibration-images`` and
-    ``--calibration-motion`` (and the workspace's calibration controls) ask.
+    """Apply a complete preset or the legacy CLI's appearance and motion overrides.
 
     Nothing asked: the rig, unchanged. Otherwise the rig's own setting with
     what was asked laid over it and validated again, so the snapshot records
@@ -1561,15 +1591,25 @@ def with_calibration_target(
     list was chosen for its own appearance. Raises ConfigError, in the
     command line's words, for a rig with no tracker that draws a target.
     """
-    if appearance is None and images is None and motion is None:
+    if target is None and appearance is None and images is None and motion is None:
         return rig
     tracker = rig.devices.eyetracker
     if tracker is None or tracker.backend not in TARGET_DRAWING_BACKENDS:
         what = "no eye tracker" if tracker is None else f"the {tracker.backend} stand-in"
+        flags = (
+            "--calibration-preset"
+            if target is not None
+            else "--calibration-target/--calibration-images/--calibration-motion"
+        )
         raise ConfigError(
-            f"--calibration-target/--calibration-images/--calibration-motion choose what an "
+            f"{flags} choose what an "
             f"eye-tracker calibration draws, and this rig has {what}, which draws no "
             f"calibration target; use a rig with an eyelink, viewpixx or mouse_sim tracker"
+        )
+    if target is not None and any(value is not None for value in (appearance, images, motion)):
+        raise ConfigError(
+            "--calibration-preset cannot be combined with --calibration-target, "
+            "--calibration-images or --calibration-motion"
         )
     current = tracker.calibration_target
     values: dict[str, Any] = current.model_dump(mode="json", include=current.model_fields_set)
@@ -1580,6 +1620,9 @@ def with_calibration_target(
         if appearance == "standard":
             values.pop("images", None)
             values.pop("image_size_dva", None)
+        else:
+            values.pop("dot_size_px", None)
+            values.pop("dot_color", None)
     if images is not None:
         values["images"] = list(images)
     if motion is not None:
@@ -1587,7 +1630,7 @@ def with_calibration_target(
         if motion == "still":
             values.pop("pulse", None)
     settings = tracker.model_dump(mode="json", include=tracker.model_fields_set)
-    settings["calibration_target"] = values
+    settings["calibration_target"] = target if target is not None else values
     try:
         chosen = EyeTrackerConfig.model_validate(settings)
     except ValueError as e:

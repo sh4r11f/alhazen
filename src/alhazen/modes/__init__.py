@@ -142,7 +142,9 @@ _NOT_CALIBRATING = {
     Mode.MOVIE: "movie mode never calibrates",
     Mode.SIMULATE: "simulate mode stands the tracker down, so nothing is calibrated",
 }
-CALIBRATION_FLAGS = "--calibration-target/--calibration-images/--calibration-motion"
+CALIBRATION_FLAGS = (
+    "--calibration-preset/--calibration-target/--calibration-images/--calibration-motion"
+)
 
 
 # Why each mode that runs no trials cannot take --simulate.

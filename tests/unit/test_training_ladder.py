@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import csv
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -649,6 +650,69 @@ class TestCommandLine:
         assert code == 0, answer
         assert answer["mode"] == "training"
         assert answer["status"] in {"ok", "partial", "unknown"}
+
+    @pytest.mark.parametrize("estimate", [False, True])
+    def test_an_imported_stage_uses_the_launching_experiments_preset(
+        self, tmp_path, monkeypatch, estimate
+    ):
+        from alhazen.cli.modes import run_experiment
+
+        project = tmp_path / "experiment"
+        ladder = write_ladder(
+            project / "configs",
+            stages=[
+                {
+                    "id": "hold",
+                    "title": "Hold fixation",
+                    "success": "HELD",
+                    "task": "tests.unit.test_training_ladder:OtherTask",
+                }
+            ],
+        )
+        (project / "run.py").touch()
+        (project / "configs/calibration.yaml").write_text(
+            "presets:\n  amber:\n    label: Amber dot\n"
+            "    target: {dot_size_px: 42, dot_color: '#ff8000'}\n",
+            encoding="utf-8",
+        )
+        rig_file = lab_rig_file(tmp_path)
+        rig = yaml.safe_load(rig_file.read_text(encoding="utf-8"))
+        rig["devices"]["eyetracker"] = {"backend": "eyelink"}
+        rig_file.write_text(yaml.safe_dump(rig), encoding="utf-8")
+        monkeypatch.setattr(sys, "argv", [str(project / "run.py")])
+        targets = []
+
+        def remember(rig):
+            target = rig.devices.eyetracker.calibration_target
+            targets.append((target.dot_size_px, target.dot_color))
+
+        def build_session(mode, *, rig, **kwargs):
+            remember(rig)
+            raise SystemExit(0)
+
+        def estimate_trials(mode, task, params, rig, **kwargs):
+            remember(rig)
+            return {"status": "ok"}
+
+        monkeypatch.setattr("alhazen.modes.session.build_mode_session", build_session)
+        monkeypatch.setattr("alhazen.modes.estimate.estimate_trials", estimate_trials)
+        argv = ["--mode", "training", "--stage", "hold", "--calibration-preset", "amber"]
+
+        def run(extra):
+            return run_experiment(
+                tasks=TASKS,
+                ladders={"Shaping (monkey)": ladder},
+                default_rig=rig_file,
+                argv=[*argv, *extra],
+            )
+
+        if estimate:
+            assert run(["--estimate-duration"]) == 0
+        else:
+            with pytest.raises(SystemExit) as stopped:
+                run(["--sub", "m01", "--ses", "1", "--initials", "MK"])
+            assert stopped.value.code == 0
+        assert targets == [(42, "#ff8000")]
 
     def test_a_rehearsal_of_a_stage_from_run_py(self, tmp_path, recwarn):
         code = run_py(tmp_path, "--mode", "simulate", "--stage", "saccade", "--headless")

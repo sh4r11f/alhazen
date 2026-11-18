@@ -433,15 +433,14 @@ describe('the Rigs page in the workspace', () => {
     assert.ok(rowOf(machinePanel(app), 'c-booth'));
   });
 
-  it('opens the Run page’s config on the Rigs page from Edit this config, its editor open', async () => {
+  it('opens settings for the selected rig without leaving the Run page', async () => {
     const app = await pageAt('?project=p&view=run');
     const edit = app.byId('rig-machine-edit');
-    assert.equal(edit.hidden, false);
+    assert.equal(edit.disabled, false);
     await click(edit);
-    assert.equal(app.location.search, '?view=rigs');
-    assert.equal(app.byId('rigs-view').hidden, false);
-    assert.match(rowOf(machinePanel(app), 'c-booth').textContent, /Edit booth/);
-    assert.doesNotMatch(rowOf(machinePanel(app), 'c-bench').textContent, /Edit bench/);
+    assert.equal(app.location.search, '?project=p&view=run');
+    assert.equal(app.byId('config-dialog').open, true);
+    assert.equal(app.byId('config-dialog-selection').textContent, 'booth');
   });
 
   it('sends the Run page’s notes about a config to the Rigs page', async () => {

@@ -331,6 +331,15 @@ const RigEditor = (() => {
       span.title = 'Whether real data may be collected is decided in the rig config, not per session.';
       return span;
     }
+    if (Array.isArray(value) && typeof SettingsValue !== 'undefined') {
+      return SettingsValue.render(value, ParameterChoices.field(schema, path), {
+        node, root: schema || {}, label: path.join(' / '), id, disabled,
+        onInput: (next) => {
+          set(rig.current, path, next);
+          onChange({quiet: true});
+        },
+      });
+    }
     const choice = typeof value === 'string' && typeof ParameterChoices !== 'undefined' && schema
       ? ParameterChoices.describe(schema, path, value) : null;
     const write = (next) => {

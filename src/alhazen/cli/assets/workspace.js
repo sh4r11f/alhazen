@@ -110,6 +110,10 @@ let runId = null;
  * defaults in its code — and which editor shows them, 'fields' or 'yaml'. */
 let values = null;
 let editor = 'fields';
+let parameterValues = null;
+let parameterStamp = null;
+let parametersEdited = false;
+let configDraft = null;
 /* Which of the open experiment's pages is shown: 'general' (its notes and
  * people: #general-view), 'run' (the launch form, run output and
  * recent runs: #workspace), 'data' (#data-view, drawn by workspace_data.js)
@@ -204,10 +208,7 @@ const rigDevelopment = {};
 /* The run most recently started from this page, and the run whose monitor
  * tab has already been brought up on its own: the tab is switched once, for
  * the reader who is waiting on the run they launched, and never again. */
-/* The Rig section's calibration-target choice (renderCalibration): the
- * rig's own setting, the page's choice over it, the project's offer (its
- * pictures and the setting's defaults) and the monitor, for the preview's
- * size. Null while the selected rig has no tracker that draws a target. */
+/* The Rig section's calibration preset and the settings used to preview it. */
 let calibration = null;
 /* The preview's animation frame, while one is scheduled. */
 let calibrationFrame = null;
@@ -377,8 +378,8 @@ function presetMenu(p, previous = null) {
   const sets = parameterSets(p);
   const labels = sets.map((s) => s.label);
   const start = labels.includes(previous) ? previous : p.default_parameter_set;
-  options($('params-config'), sets.map((s) => [s.label, s.label]), start);
-  $('params-config').hidden = !sets.length;
+  const entries = sets.length ? sets.map((s) => [s.label, s.label]) : [['', 'Task defaults']];
+  options($('params-config'), entries, start || '');
   describeSet(p);
 }
 
@@ -397,6 +398,9 @@ function describeSet(p) {
     parts.push('run.py’s PARAMETERS could not be read, so the menu pairs each task with each '
       + `file instead: ${p.parameter_sets_error}`);
   }
+  if (set?.missing) parts.push(`Missing parameter file ${set.missing}.`);
+  if (!set?.params && !set?.task) parts.push('Using the task defaults.');
+  if (parametersEdited) parts.push('Using edits for this run.');
   $('parameter-set-help').textContent = parts.join(' ');
   $('parameter-set-help').hidden = !parts.length;
 }
@@ -578,7 +582,7 @@ function machineHeader(p, choices = rigChoices(p), chosen = null) {
   $('rig-machine').textContent = count
     ? `${count} config${count === 1 ? '' : 's'} on this machine`
     : 'This machine has no rig config yet';
-  $('rig-machine-edit').hidden = !chosen;
+  $('rig-machine-edit').disabled = !chosen || sessionRig?.config?.id !== chosen;
   $('rig-note').textContent = '';
   $('rig-note').hidden = true;
   $('rig-config-field').hidden = !count;
@@ -1131,24 +1135,23 @@ function launchDraft() {
   }
   // Measure rig's ticked measurements, in run order; the server checks them.
   if (usesMeasurements()) draft.measurements = MeasureChoice.selection(measureState);
-  // What differs from the rig's calibration target, for run and test;
-  // sent only when something does — without it the run uses the rig's
-  // own (renderCalibration).
-  const calibrationTarget = calibrationToSend();
-  if (calibrationTarget) draft.calibration_target = calibrationTarget;
+  const temporaryTarget = calibration?.project === selected && calibrationApplies()
+    ? calibration.temporary : null;
+  if (calibration?.project === selected && calibration.selected && calibrationApplies() && !temporaryTarget) {
+    draft.calibration_preset = calibration.selected;
+  }
   // The rig: this machine's, as the Rig section left it for this session
   // (its changes and event lines); the server records what differs.
   if (sessionRig) {
-    draft.rig_values = sessionRig.current;
+    if (mode !== 'measure') draft.rig_values = sessionRig.current;
+    if (temporaryTarget) {
+      draft.rig_values = structuredClone(sessionRig.current);
+      draft.rig_values.devices.eyetracker.calibration_target = temporaryTarget.target;
+    }
     draft.rig_config = sessionRig.config?.id ?? '';
   }
-  // Parameters travel as the editor shows them: the raw text from the text
-  // editor (the server parses and validates it) or the edited values from
-  // the fields. Modes that take no parameters send neither.
-  if (usesParameters() && editor === 'yaml' && $('parameter-yaml').value.trim()) {
-    draft.parameters_yaml = $('parameter-yaml').value;
-  } else if (usesParameters() && editor === 'fields' && values !== null) {
-    draft.parameters = values;
+  if (usesParameters() && parameterValues !== null) {
+    draft.parameters = parameterValues;
   }
   return draft;
 }
@@ -1173,13 +1176,13 @@ function updateLaunch() {
   if (durationEstimate) durationEstimate.update();
   const p = project();
   const waitingForParameters = usesParameters() && (loadingConfig || loadingSchema);
+  $('task-settings').disabled = !usesParameters() || waitingForParameters || !p?.available;
   $('launch').disabled = !!state.active
     || !sessionRig
     || launching
     || waitingForParameters
     || !p?.available
     || !!p?.tasks_error
-    || !!calibrationProblem()
     || !!identityProblem()
     || !!trainingProblem()
     || (usesMeasurements() && !!MeasureChoice.problem(measureState));
@@ -1209,8 +1212,6 @@ function updateLaunch() {
       + p.tasks_error;
   } else if (state.active) {
     note = 'One run at a time keeps the rig available to its active experiment.';
-  } else if (calibrationProblem()) {
-    note = calibrationProblem();
   } else if (identityProblem()) {
     note = identityProblem();
   } else if (trainingProblem()) {
@@ -1239,7 +1240,7 @@ function updateLaunch() {
   // help text.
   $('launch-note').classList.toggle(
     'launch-warning',
-    note === development || note === psychopy || note === calibrationProblem()
+    note === development || note === psychopy
       || noConfig || noUsable
       || note === identityProblem() || note === trainingProblem(),
   );
@@ -1431,7 +1432,7 @@ function modeChanged() {
     .includes(mode);
   $('movie-options').hidden = mode !== 'movie';
   renderLiveStreams();
-  // The calibration target applies to run and test only (renderCalibration).
+  // A mode change may enable or disable the calibration preset.
   if (calibration) renderCalibration();
   // The Rig section: read again for another kind of launch or task, else
   // redrawn (Measure rig runs the machine's rig as saved, read only).
@@ -1518,10 +1519,6 @@ async function chooseProject(id, nextView = null) {
   // The Task parameters entries by name, each pairing a file with the task
   // it runs, opening on the default task's own file (presetMenu).
   presetMenu(p);
-  // "Each launch saves a parameter snapshot" is untrue without a file, and
-  // with nothing to edit the Fields / Text switch goes too: only the
-  // message saying what runs instead remains (renderEditor).
-  $('editor-switch').hidden = !p.configs.length;
   // The server lists runs newest first, so the first match is the latest.
   runId = state.runs.find((r) => r.project === id)?.id || null;
   $('extra-args').value = '';
@@ -1569,7 +1566,6 @@ async function loadSchema(id) {
   } finally {
     if (current()) {
       loadingSchema = false;
-      renderEditor();
       updateLaunch();
     }
   }
@@ -1678,8 +1674,6 @@ async function loadRig() {
     machineHeader(p, choices, null);
     sessionRig = null;
     $('rig-summary').hidden = true;
-    $('rig-events').hidden = true;
-    $('rig-edit').hidden = true;
     $('rig-setup').hidden = false;
     setCalibrationRig(p, {});
     measureRig = null;
@@ -1708,8 +1702,6 @@ async function loadRig() {
     // Every config fails to load: listed, none chosen, nothing to launch.
     sessionRig = null;
     $('rig-summary').hidden = true;
-    $('rig-events').hidden = true;
-    $('rig-edit').hidden = true;
     $('rig-note').textContent = 'None of this machine’s rig configs loads, so no session can '
       + 'start. Fix one on the Rigs page.';
     $('rig-note').hidden = false;
@@ -1742,11 +1734,13 @@ async function loadRig() {
     source: data.events_source ?? null,
     dropped: data.dropped || [],
     rewardCalibration: data.reward_calibration ?? null,
+    calibrationCatalog: data.calibration_presets,
   };
   let leftBehind = null;
   if (editor && sessionRig && sessionRig.project === p.id) {
     if (sessionRig.config?.id === config.id && sessionRig.machine.sha256 === next.machine.sha256) {
       editor.carryChanges(sessionRig, next);
+      next.temporary = sessionRig.temporary;
     } else if (sessionRig.config?.id !== config.id) {
       const dropped = editor.settingChanges(sessionRig).length;
       if (dropped) leftBehind = {count: dropped, from: sessionRig.config?.name ?? sessionRig.machine.name};
@@ -1763,7 +1757,7 @@ async function loadRig() {
   $('live-streams-help').textContent = streams.problem
     ? 'Started from the rig: ' + streams.problem + '.' : '';
   $('live-streams-help').hidden = !streams.problem;
-  setCalibrationRig(p, sessionRig.current);
+  setCalibrationRig(p, sessionRig.current, data.calibration_presets);
   measureRig = sessionRig.current;
   renderMeasurements();
   if (editor && rigSchema === null) loadRigSchema();
@@ -1782,6 +1776,7 @@ function chooseRigConfig() {
   const id = $('rig-config').value;
   if (!id) return;
   rigConfigChoice = id;
+  if (calibration) calibration.temporary = null;
   const choice = rigChoices(project()).find((c) => c.id === id);
   const query = new URLSearchParams(location.search || '');
   query.set('rig', choice?.name || id);
@@ -1827,38 +1822,26 @@ function renderRig({fields = true} = {}) {
   if (!p || !sessionRig) return;
   describeRig(p, sessionRig);
   const editor = RigEditorOr();
-  if (!editor) {
-    $('rig-events').hidden = true;
-    $('rig-edit').hidden = true;
-    updateLaunch();
-    return;
-  }
+  $('rig-machine-edit').disabled = !editor || sessionRig.config?.id !== $('rig-config').value;
+  const draft = configDraft?.kind === 'rig' ? configDraft.rig : null;
+  if (!draft || !editor) return updateLaunch();
   const mode = $('mode').value;
   const measuring = mode === 'measure';
   const isScript = p.scripts.some((s) => s.id === mode);
-  $('rig-events').hidden = measuring || isScript;
-  if (!$('rig-events').hidden && fields) {
-    editor.renderEvents($('rig-events'), sessionRig, {node, onChange: rigChanged});
+  $('rig-events-wrap').hidden = measuring || isScript;
+  if (!$('rig-events-wrap').hidden && fields) {
+    editor.renderEvents($('rig-events'), draft, {node, onChange: rigChanged});
   }
-  $('rig-edit').hidden = false;
   if (fields) {
-    editor.renderFields($('rig-fields'), sessionRig, {
-      node, schema: rigSchema || null, query: $('rig-search').value, disabled: measuring,
+    editor.renderFields($('rig-fields'), draft, {
+      node, schema: rigSchema || null, query: $('rig-search').value,
       onChange: rigChanged,
     });
   }
-  const changed = editor.settingChanges(sessionRig).length;
-  $('rig-edit-count').textContent = changed ? `${changed} changed` : 'as saved';
-  $('rig-save').textContent = `Save to ${sessionRig.config?.name ?? sessionRig.machine.name}`;
-  $('rig-save').disabled = measuring || !changed;
-  $('rig-reset-all').disabled = measuring
-    || (!changed && editor.same(sessionRig.current, sessionRig.prefill));
-  const configName = sessionRig.config?.name ?? sessionRig.machine.name;
+  $('rig-reset-all').disabled = editor.same(draft.current, draft.prefill);
   $('rig-edit-help').textContent = measuring
-    ? `Measure rig measures ${configName} as it is saved, and keeps what it measures with it, `
-      + 'so it runs without this session’s changes.'
-    : 'Changes here are for this session only and are recorded with it. Save them to '
-      + `${configName} to keep them for every later session on it.`;
+    ? 'Measure rig uses the saved config and stores its measurements with it.'
+    : 'Event lines and tracker settings shown above are specific to this run.';
   if (rigSchemaError) {
     $('rig-edit-help').textContent += ` The settings’ choices could not be read (${rigSchemaError}), `
       + 'so every value is typed.';
@@ -1868,7 +1851,6 @@ function renderRig({fields = true} = {}) {
 
 /** An edit in the Rig section: redraw it (quietly while a field is typed in). */
 function rigChanged(options = {}) {
-  $('rig-save-confirm').hidden = true;
   renderRig({fields: !options.quiet});
 }
 
@@ -1919,95 +1901,29 @@ function describeRig(p, rigState) {
   }
 }
 
-/** Ask, in place, before a session's changes become its config's. */
-function askSaveRig() {
-  const editor = RigEditorOr();
-  if (!editor || !sessionRig) return;
-  const changes = editor.settingChanges(sessionRig);
-  if (!changes.length) return;
-  const name = sessionRig.config?.name ?? sessionRig.machine.name;
-  const box = $('rig-save-confirm');
-  box.replaceChildren();
-  box.append(node('p', '', `Save ${changes.length} change${changes.length === 1 ? '' : 's'} to `
-    + `${name}? Every later session on it, of every experiment, starts from it. Event lines stay `
-    + 'with this session.'));
-  const list = node('ul', 'rig-change-list');
-  for (const c of changes) {
-    list.append(node('li', '', `${c.path}: ${editor.show(c.absent === 'machine' ? undefined : c.machine)} → `
-      + `${editor.show(c.absent === 'session' ? undefined : c.session)}`));
-  }
-  const problem = node('p', 'rig-problem');
-  problem.hidden = true;
-  problem.setAttribute('role', 'alert');
-  const actions = node('div', 'rig-confirm-actions');
-  const yes = node('button', 'primary', `Save to ${name}`);
-  yes.type = 'button';
-  const no = node('button', 'quiet', 'Cancel');
-  no.type = 'button';
-  no.addEventListener('click', () => { box.hidden = true; });
-  yes.addEventListener('click', async () => {
-    yes.disabled = true;
-    problem.hidden = true;
-    try {
-      const rigs = await api('/api/machine-rigs/save', {
-        id: sessionRig.config.id, values: sessionRig.current, sha256: sessionRig.machine.sha256,
-      });
-      const saved = (rigs.configs || []).find((c) => c.id === sessionRig.config.id);
-      if (!saved) throw new Error(`${name} is no longer on this machine.`);
-      sessionRig.machine = {
-        id: saved.id, name: saved.name, file: saved.file, sha256: saved.sha256, values: saved.values,
-        problem: saved.problem,
-      };
-      sessionRig.config = {id: saved.id, name: saved.name};
-      sessionRig.rewardCalibration = saved.reward_calibration ?? sessionRig.rewardCalibration;
-      box.hidden = true;
-      renderRig();
-      guard(refresh)();
-    } catch (e) {
-      problem.textContent = e.status === 409 || /changed since/.test(e.message)
-        ? `${name} was changed since this page read it (on the Rigs page, in another tab or by a `
-          + 'sync), so nothing was saved. Choose it again to read the new version.'
-        : e.message;
-      problem.hidden = false;
-    } finally {
-      yes.disabled = false;
-    }
-  });
-  actions.append(yes, no);
-  box.append(list, problem, actions);
-  box.hidden = false;
-}
-
 /* ------------------------------------------------------------------ */
 /* Calibration target                                                  */
 /* ------------------------------------------------------------------ */
 
-/**
- * Take the selected rig's calibration target as the starting choice. Only a
- * rig whose tracker draws a target (an EyeLink or a TRACKPixx3) gets the
- * controls, and only for a project whose alhazen offers the choice — one
- * from before it is told so instead of being offered flags its run.py would
- * refuse (workspace.py _check_calibration_choice says the same).
- */
-function setCalibrationRig(p, rig) {
+function setCalibrationRig(p, rig, catalog = null) {
   if (!CalibrationChoice.drawsTarget(rig)) {
     calibration = null;
   } else {
     const offer = p.calibration_targets || null;
-    const setting = offer ? CalibrationChoice.fromRig(rig, offer.defaults) : null;
+    const presets = catalog?.presets || {};
+    const previous = calibration?.project === p.id ? calibration.selected : '';
     calibration = {
-      offer,
+      project: p.id,
+      pictures: offer?.images || [],
       monitor: rig.monitor || {},
-      backend: rig.devices.eyetracker.backend,
-      rig: setting,
-      current: setting ? structuredCloneOf(setting) : null,
+      rig: offer ? CalibrationChoice.fromRig(rig, offer.defaults) : null,
+      catalog,
+      presets,
+      selected: Object.hasOwn(presets, previous) ? previous : '',
+      temporary: calibration?.project === p.id ? calibration.temporary : null,
     };
   }
   renderCalibration();
-}
-
-function structuredCloneOf(setting) {
-  return {...setting, images: [...setting.images], pulse: {...setting.pulse}};
 }
 
 /** The page clock, in seconds, for the preview's pulse. */
@@ -2024,43 +1940,11 @@ function calibrationApplies() {
     && !(mode === 'training' && rehearsing());
 }
 
-/** The launch's `calibration_target`: what differs from the rig, or null. */
-function calibrationToSend() {
-  if (!calibration?.current || !calibrationApplies()) return null;
-  return CalibrationChoice.toSend(calibration.current, calibration.rig);
-}
-
-/** Why the calibration choice blocks a launch, or ''. */
-function calibrationProblem() {
-  if (!calibration?.current || !calibrationApplies()) return '';
-  return CalibrationChoice.problem(calibration.current) || '';
-}
-
-/** Two- or three-way switch: buttons with aria-pressed, as the editor's. */
-function segmented(container, options, chosen, onChoose, disabled) {
-  container.replaceChildren(...options.map(([value, text]) => {
-    const button = node('button', '', text);
-    button.type = 'button';
-    button.dataset.value = value;
-    button.setAttribute('aria-pressed', String(value === chosen));
-    button.disabled = disabled;
-    button.addEventListener('click', () => onChoose(value));
-    return button;
-  }));
-}
-
 function pictureUrl(p, name) {
   return `/calibration-picture?project=${encodeURIComponent(p.id)}`
     + `&name=${encodeURIComponent(name)}&token=${encodeURIComponent(token)}`;
 }
 
-/**
- * Draw the calibration-target controls from `calibration`: appearance and
- * motion switches, the picture grid when pictures are chosen, a preview of
- * the target, and what the choice means. Shown only for a rig whose tracker
- * draws a target; disabled, and said why, for a launch that does not
- * calibrate it.
- */
 function renderCalibration() {
   const section = $('calibration');
   const p = project();
@@ -2072,91 +1956,90 @@ function renderCalibration() {
   }
   section.hidden = false;
   const help = $('calibration-help');
-  if (!calibration.current) {
-    $('calibration-controls').hidden = true;
-    $('calibration-origin').textContent = '';
-    help.textContent = `${titleOf(p)}’s alhazen (${p.alhazen_version}) has no calibration-target `
-      + 'choice, or was registered before the workspace asked: update its alhazen, then open '
-      + 'Project settings and save.';
-    updateLaunch();
-    return;
-  }
-  $('calibration-controls').hidden = false;
-  const current = calibration.current;
+  const {catalog, presets, selected, rig} = calibration;
+  $('calibration-controls').hidden = !rig;
+  const current = calibration.temporary?.preview ?? (selected ? presets[selected].target : rig);
+  const menu = $('calibration-preset');
+  const options = [['', 'Use rig default'], ...Object.entries(presets)
+    .map(([name, preset]) => [name, preset.label])];
+  menu.replaceChildren(...options.map(([value, label]) => {
+    const option = node('option', '', label);
+    option.value = value;
+    return option;
+  }));
+  menu.value = selected;
   const applies = calibrationApplies();
-  const changed = CalibrationChoice.toSend(current, calibration.rig) !== null;
-  $('calibration-origin').textContent = changed ? 'changed for this run' : 'the rig’s setting';
-  segmented($('calibration-appearance'), CalibrationChoice.APPEARANCES, current.appearance,
-    (value) => {
-      if (value === current.appearance) return;
-      current.appearance = value;
-      // Each appearance starts from its own pictures: the rig's when it is
-      // the rig's appearance, else none (every picture, for random ones).
-      current.images = value === calibration.rig.appearance ? [...calibration.rig.images] : [];
-      renderCalibration();
-    }, !applies);
-  segmented($('calibration-motion'), CalibrationChoice.MOTIONS, current.motion, (value) => {
-    current.motion = value;
-    renderCalibration();
-  }, !applies);
-  renderPictureGrid(p, current, applies);
-  renderCalibrationPreview(p, current);
-  const problem = applies ? CalibrationChoice.problem(current) : null;
-  let text;
-  if (!applies) {
+  menu.disabled = !applies || (options.length === 1 && !calibration.temporary);
+  if (calibration.temporary) {
+    const temp = node('option', '', 'Edited for this run');
+    temp.value = '@temporary';
+    temp.disabled = true;
+    menu.append(temp);
+    menu.value = temp.value;
+  }
+  $('calibration-settings').disabled = !applies || !catalog || !!catalog.error;
+  if (current) renderCalibrationPreview(p, current);
+  let text = '';
+  if (!catalog) {
+    text = 'To use presets, update the project’s Alhazen, then open Project settings and save.';
+  } else if (catalog.error) {
+    text = catalog.error;
+  } else if (!applies) {
     text = $('mode').value === 'test'
-      ? 'Mouse as gaze replaces the eye tracker, so nothing is calibrated: the rig’s setting '
-        + 'stands and nothing is sent.'
-      : 'Applies to run and test, the modes that calibrate the rig’s eye tracker; this launch '
-        + 'sends nothing.';
-  } else if (problem) {
-    text = problem;
-  } else {
-    text = `Every calibration in this run: ${CalibrationChoice.describe(current)}. The target `
-      + 'layout, timing, sampling and fit are the rig’s, unchanged.';
+      && $('mouse').checked ? 'Mouse as gaze replaces the eye tracker.'
+        : 'Presets apply to runs, tests and training sessions that calibrate the rig’s tracker.';
+  } else if (calibration.temporary) {
+    text = 'Using edits for this run.';
   }
   help.textContent = text;
-  help.classList.toggle('launch-warning', !!problem);
+  help.hidden = !text;
+  help.classList.toggle('launch-warning', !!catalog?.error);
   updateLaunch();
 }
 
-/** The picture grid: every picture the project's alhazen ships, each a
- *  toggle. Chosen pictures show in the order picked (their number says
- *  which); a random set has no order, and none picked means all of them. */
-function renderPictureGrid(p, current, applies) {
-  const block = $('calibration-pictures-block');
-  block.hidden = current.appearance === 'standard';
-  if (block.hidden) return;
-  const random = current.appearance === 'random_images';
-  const count = current.images.length;
-  $('calibration-pictures-label').textContent = random
-    ? (count ? `${count} picture${count === 1 ? '' : 's'} to draw from` : 'Drawn from all pictures')
-    : (count ? `${count} picture${count === 1 ? '' : 's'}, shown in this order` : 'Pick pictures');
-  $('calibration-clear').hidden = !count;
-  $('calibration-clear').disabled = !applies;
-  const grid = $('calibration-pictures');
-  grid.replaceChildren(...calibration.offer.images.map((name) => {
-    const index = current.images.indexOf(name);
-    const button = node('button', 'picture');
-    button.type = 'button';
-    button.disabled = !applies;
-    button.title = name;
-    button.setAttribute('aria-label', name);
-    button.setAttribute('aria-pressed', String(index >= 0));
-    const img = node('img');
-    img.src = pictureUrl(p, name);
-    img.alt = '';
-    img.loading = 'lazy';
-    button.append(img);
-    if (index >= 0 && !random) button.append(node('span', 'picture-order', String(index + 1)));
-    button.addEventListener('click', () => {
-      const at = current.images.indexOf(name);
-      if (at >= 0) current.images.splice(at, 1);
-      else current.images.push(name);
-      renderCalibration();
+function renderCalibrationEditor(target) {
+  const host = $('calibration-edit');
+  host.replaceChildren();
+  function field(group, settings, key, caption, schema = {}) {
+    const row = node('div', 'parameter-row');
+    const label = node('label', '', caption);
+    label.htmlFor = `calibration-setting-${key}`;
+    const input = SettingsValue.render(settings[key], schema, {
+      node, label: caption, id: label.htmlFor, onInput: (value) => {
+        settings[key] = value;
+        showApplicableFields();
+      },
     });
-    return button;
-  }));
+    row.append(label, input);
+    group.append(row);
+  }
+  const dot = node('div', 'calibration-settings-group');
+  const pictures = node('div', 'calibration-settings-group');
+  const pulse = node('div', 'calibration-settings-group');
+  function showApplicableFields() {
+    dot.hidden = target.appearance !== 'standard';
+    pictures.hidden = !dot.hidden;
+    pulse.hidden = target.motion !== 'pulse';
+    for (const group of [dot, pictures, pulse]) {
+      for (const tag of ['input', 'select', 'textarea', 'button']) {
+        for (const control of group.querySelectorAll(tag)) control.disabled = group.hidden;
+      }
+    }
+  }
+  field(host, target, 'appearance', 'Appearance', {
+    enum: ['standard', 'images', 'random_images'],
+  });
+  field(dot, target, 'dot_size_px', 'Dot diameter (px)');
+  field(dot, target, 'dot_color', 'Dot color', {pattern: '^#[0-9a-fA-F]{6}$'});
+  field(pictures, target, 'images', 'Pictures', {items: {enum: calibration.pictures}});
+  field(pictures, target, 'image_size_dva', 'Picture size (degrees)');
+  host.append(dot, pictures);
+  field(host, target, 'motion', 'Motion', {enum: ['still', 'pulse']});
+  field(pulse, target.pulse, 'rate_hz', 'Pulse rate (Hz)');
+  field(pulse, target.pulse, 'min_scale', 'Minimum scale');
+  field(pulse, target.pulse, 'max_scale', 'Maximum scale');
+  host.append(pulse);
+  showApplicableFields();
 }
 
 /** Whether the browser asks for less motion: the preview then stands still
@@ -2181,11 +2064,14 @@ function renderCalibrationPreview(p, current) {
     : still * (current.motion === 'pulse' ? current.pulse.max_scale : 1);
   const fit = largest ? Math.min(1, STAGE_PX / largest) : 1;
   const pool = current.appearance === 'standard' ? []
-    : (current.images.length ? current.images : calibration.offer.images);
+    : (current.images.length ? current.images : calibration.pictures);
   const target = current.appearance === 'standard'
     ? node('span', 'standard-target')
     : node('img', 'picture-target');
-  if (current.appearance !== 'standard') {
+  if (current.appearance === 'standard') {
+    target.style.backgroundImage = 'radial-gradient(circle closest-side, '
+      + `transparent 0 33.3%, ${current.dot_color} 34% 100%)`;
+  } else {
     target.alt = '';
     if (pool.length) target.src = pictureUrl(p, pool[0]);
   }
@@ -2201,7 +2087,7 @@ function renderCalibrationPreview(p, current) {
   const sizeNote = still === null
     ? 'size unknown: the rig gives no monitor geometry'
     : current.appearance === 'standard'
-      ? '24 px across on the rig'
+      ? `${still} px across on the rig`
       : `${current.image_size_dva}° ≈ ${Math.round(still)} px on this rig`;
   const reduced = current.motion === 'pulse' && reducedMotion();
   $('calibration-caption').textContent = `${sizeNote}${motionNote}`
@@ -2248,21 +2134,19 @@ async function loadConfig() {
   const p = project();
   loadingConfig = true;
   updateLaunch();
-  values = null;
-  $('parameter-yaml').value = '';
-  $('parameter-fields').replaceChildren(node('p', 'help', 'Loading parameters…'));
+  parameterValues = null;
+  parameterStamp = null;
+  parametersEdited = false;
   try {
     if (path) {
       const query = `project=${encodeURIComponent(p.id)}&path=${encodeURIComponent(path)}`;
       const data = await api(`/api/config?${query}`);
       if (epoch !== configEpoch) return;
-      values = data.values;
-      $('parameter-yaml').value = data.text;
+      parameterValues = data.values;
+      parameterStamp = data.sha256;
     }
-    // A newly loaded file always opens in the fields editor.
-    editor = 'fields';
-    renderEditor();
     loadingConfig = false;
+    describeSet(p);
   } finally {
     // A failed config load must not enable a launch with unintended defaults.
     if (epoch === configEpoch) updateLaunch();
@@ -2324,9 +2208,10 @@ function renderEditor() {
   // Nothing to search while there are no values (a project without files).
   $('parameter-search').hidden = editor !== 'fields' || values === null;
   $('parameter-yaml').hidden = editor !== 'yaml';
-  // "Each launch saves a parameter snapshot" holds only with a file chosen.
-  $('parameters-help').hidden = !selectedParams();
-  if (editor !== 'fields') return;
+  if (editor !== 'fields') {
+    $('parameter-fields').replaceChildren();
+    return;
+  }
   const host = $('parameter-fields');
   host.replaceChildren();
   if (values === null) {
@@ -2368,86 +2253,13 @@ function renderEditor() {
       const lab = node('label', '', named.replaceAll('_', ' ') + (unit ? ` (${key})` : ''));
       lab.htmlFor = `param-${number++}`;
       if (group.length) lab.append(node('small', '', group.join(' / ')));
-      const selection = ParameterChoices.describe(parameterSchema, path, value);
-      if (selection) {
-        if (selection.multiple) {
-          // A list of strings: a <details> dropdown of checkboxes, its
-          // summary listing the current selection.
-          const dropdown = node('details', 'parameter-multiselect');
-          const summary = node('summary', '', value.join(', ') || 'Choose values…');
-          summary.id = lab.htmlFor;
-          summary.setAttribute('aria-label', path.join(' / '));
-          const choices = node('div', 'parameter-options');
-          for (const choice of selection.choices) {
-            const option = node('label');
-            const check = node('input');
-            check.type = 'checkbox';
-            check.checked = value.includes(choice);
-            check.addEventListener('change', () => {
-              // Retain existing order: switching one level must not reorder the others.
-              const current = path.reduce((v, k) => v[k], values);
-              const next = check.checked
-                ? [...current, choice]
-                : current.filter((v) => v !== choice);
-              setValue(path, next);
-              summary.textContent = next.join(', ') || 'Choose values…';
-            });
-            option.append(check, node('span', '', choice));
-            choices.append(option);
-          }
-          dropdown.append(summary, choices);
-          row.append(lab, dropdown);
-        } else {
-          // One string with a known set of values: a <select>.
-          const select = node('select');
-          select.id = lab.htmlFor;
-          options(select, selection.choices.map((v) => [v, v || '(empty)']), value);
-          select.addEventListener('change', () => setValue(path, select.value));
-          row.append(lab, select);
-        }
-        place(row, path);
-        continue;
-      }
-      // Everything else: a checkbox for a boolean, a number input for a
-      // number, a textarea holding JSON for an array or null, a text input
-      // for any other string.
-      const complex = Array.isArray(value) || value === null;
-      const input = node(complex ? 'textarea' : 'input');
-      input.id = lab.htmlFor;
-      if (typeof value === 'boolean') {
-        input.type = 'checkbox';
-        input.checked = value;
-      } else if (typeof value === 'number') {
-        input.type = 'number';
-        input.step = 'any';
-        input.value = value;
-        input.required = true;
-      } else {
-        input.value = complex ? JSON.stringify(value) : String(value);
-      }
-      input.addEventListener('input', () => {
-        // Parse back to the value's original type. Text that does not parse
-        // marks the field invalid — the form then refuses to submit and says
-        // why — and leaves `values` as it was.
-        input.setCustomValidity('');
-        try {
-          let next;
-          if (typeof value === 'boolean') next = input.checked;
-          else if (typeof value === 'number') next = Number(input.value);
-          else if (complex) next = JSON.parse(input.value);
-          else next = input.value;
-          if (typeof value === 'number' && (!input.value || !Number.isFinite(next))) {
-            throw new Error('Enter a finite number');
-          }
-          if (Array.isArray(value) && !Array.isArray(next)) {
-            throw new Error('Enter a JSON array, e.g. ["left", "right"]');
-          }
-          setValue(path, next);
-        } catch (e) {
-          input.setCustomValidity(e.message);
-        }
-      });
-      row.append(lab, input);
+      const schema = ParameterChoices.field(parameterSchema, path);
+      const choice = key.endsWith('_key') && typeof value === 'string'
+        ? ParameterChoices.describe(parameterSchema, path, value)?.choices : undefined;
+      row.append(lab, SettingsValue.render(value, schema, {
+        node, root: parameterSchema, label: lab.textContent, id: lab.htmlFor,
+        choices: choice, onInput: (next) => setValue(path, next),
+      }));
       place(row, path);
     }
   }
@@ -2498,14 +2310,202 @@ function filterParameters() {
 async function switchEditor(next) {
   if (editor === next) return;
   if (next === 'yaml') {
-    if (!$('launch-form').reportValidity()) return;
+    if (!$('config-form').reportValidity()) return;
     $('parameter-yaml').value = values === null ? '' : JSON.stringify(values, null, 2);
   } else {
     const text = $('parameter-yaml').value;
-    values = text.trim() ? (await api('/api/parameters', {text})).values : null;
+    const draft = configDraft;
+    const parsed = text.trim() ? (await api('/api/parameters', {text})).values : {};
+    if (draft !== configDraft) return;
+    values = parsed;
   }
   editor = next;
   renderEditor();
+}
+
+function configError(message = '') {
+  const notice = $('config-save-error');
+  notice.hidden = !message;
+  notice.textContent = message;
+}
+
+async function openConfig(kind) {
+  if (configDraft) return;
+  const draft = {kind, project: selected};
+  let name;
+  let canUpdate;
+  let canUse = true;
+  if (kind === 'task') {
+    const entry = selectedSet();
+    draft.selected = entry?.label ?? null;
+    draft.sha256 = parameterStamp;
+    name = draft.selected ?? 'Task defaults';
+    canUpdate = !!entry?.params;
+    editor = 'fields';
+    values = parameterValues !== null ? structuredClone(parameterValues) : Object.fromEntries(
+      Object.entries(parameterSchema.properties ?? {}).filter(([, schema]) => Object.hasOwn(schema, 'default'))
+        .map(([key, schema]) => [key, structuredClone(schema.default)]),
+    );
+    $('parameter-search').value = '';
+    renderEditor();
+  } else if (kind === 'rig') {
+    if (!sessionRig) return;
+    draft.rig = structuredClone(sessionRig);
+    name = draft.rig.config.name;
+    canUpdate = true;
+    canUse = $('mode').value !== 'measure';
+    if (!canUse) {
+      draft.rig.prefill = draft.rig.machine.values;
+      draft.rig.current = structuredClone(draft.rig.prefill);
+    }
+    $('rig-search').value = '';
+    $('rig-events-wrap').open = false;
+  } else {
+    draft.selected = calibration.selected;
+    draft.sha256 = calibration.catalog.sha256;
+    const preset = calibration.presets[draft.selected];
+    name = preset?.label ?? 'Rig default';
+    canUpdate = !!preset;
+    draft.calibration = structuredClone(calibration.temporary?.preview ?? preset?.target ?? calibration.rig);
+    renderCalibrationEditor(draft.calibration);
+  }
+  configDraft = draft;
+  $('config-dialog-title').textContent = {
+    task: 'Task parameter settings', rig: 'Rig settings', calibration: 'Calibration settings',
+  }[kind];
+  $('config-dialog-selection').textContent = name;
+  for (const type of ['task', 'rig', 'calibration']) {
+    const panel = $(`${type}-edit`);
+    panel.hidden = panel.disabled = type !== kind;
+  }
+  $('use-config').hidden = !canUse;
+  $('update-config').hidden = !canUpdate;
+  $('config-copy-fields').hidden = true;
+  $('config-copy-name').value = '';
+  $('copy-config').textContent = 'Save as new';
+  configError();
+  if (kind === 'rig') renderRig();
+  const loadDefaults = kind === 'task' && !!draft.selected && parameterValues === null;
+  const controls = ['config-editor-fields', 'use-config', 'copy-config'];
+  for (const id of controls) $(id).disabled = loadDefaults;
+  $('config-dialog').showModal();
+  if (!loadDefaults) return;
+  try {
+    const result = await api('/api/task-settings', {
+      action: 'defaults', project: draft.project, selected: draft.selected,
+    });
+    if (draft !== configDraft) return;
+    values = result.values ?? values;
+    renderEditor();
+  } catch (e) {
+    if (draft !== configDraft) return;
+    editor = 'yaml';
+    $('parameter-yaml').value = '';
+    renderEditor();
+    configError(e.message);
+  } finally {
+    if (draft === configDraft) for (const id of controls) $(id).disabled = false;
+  }
+}
+
+async function saveConfig(action) {
+  const draft = configDraft;
+  if (!draft || draft.saving) return;
+  const copy = $('config-copy-fields');
+  const nameField = $('config-copy-name');
+  if (action === 'copy' && copy.hidden) {
+    copy.hidden = false;
+    nameField.placeholder = draft.kind === 'rig' ? 'e.g. monkey-rig' : 'e.g. Short block';
+    $('copy-config').textContent = 'Save copy';
+    nameField.focus();
+    return;
+  }
+  if (action === 'copy' && !nameField.value.trim()) {
+    configError('Enter a name for the new configuration.');
+    nameField.focus();
+    return;
+  }
+  if (!$('config-form').reportValidity()) {
+    configError('Check the highlighted settings before continuing.');
+    return;
+  }
+  configError();
+  draft.saving = true;
+  const controls = ['close-config', 'cancel-config', 'use-config', 'update-config', 'copy-config',
+    'config-editor-fields', 'config-copy-name'];
+  for (const id of controls) $(id).disabled = true;
+  try {
+    const data = {
+      action, project: draft.project, selected: draft.selected || null,
+      sha256: draft.sha256, name: nameField.value.trim(),
+    };
+    if (draft.kind === 'task') {
+      Object.assign(data, editor === 'yaml' ? {text: $('parameter-yaml').value} : {values});
+      const result = await api('/api/task-settings', data);
+      if (draft.project !== selected) throw new Error('This experiment is no longer open.');
+      if (action === 'use') {
+        parameterValues = result.values;
+        parametersEdited = true;
+        describeSet(project());
+      } else {
+        const index = state.projects.findIndex((p) => p.id === draft.project);
+        if (index < 0 || selected !== draft.project) throw new Error('This experiment is no longer open.');
+        state.projects[index] = result.project;
+        presetMenu(project(), result.label);
+        await parameterSetChanged();
+      }
+    } else if (draft.kind === 'calibration') {
+      const {appearance, motion, pulse, dot_size_px, dot_color, image_size_dva, images} = draft.calibration;
+      data.target = {
+        appearance, motion,
+        ...(appearance === 'standard' ? {dot_size_px, dot_color} : {images, image_size_dva}),
+        ...(motion === 'pulse' ? {pulse} : {}),
+      };
+      const result = await api('/api/calibration-settings', data);
+      if (draft.project !== selected || !calibration) throw new Error('Reopen the calibration settings.');
+      if (action === 'use') {
+        calibration.temporary = {target: result.target, preview: draft.calibration};
+      } else {
+        calibration.temporary = null;
+        calibration.catalog = result.catalog;
+        sessionRig.calibrationCatalog = result.catalog;
+        calibration.presets = result.catalog.presets;
+        calibration.selected = result.selected;
+      }
+      renderCalibration();
+    } else {
+      const rig = draft.rig;
+      const values = rig.current;
+      const id = rig.config.id;
+      const sha256 = rig.machine.sha256;
+      if (action === 'use') {
+        await api('/api/rig-settings', {id, values, sha256});
+      } else {
+        const result = action === 'copy'
+          ? await api('/api/machine-rigs/create', {copy_of: id, values, sha256, name: data.name})
+          : await api('/api/machine-rigs/save', {id, values, sha256});
+        rigConfigChoice = result.created ?? id;
+        await refresh();
+        if (sessionRig?.config?.id !== rigConfigChoice) await loadRig();
+        const query = new URLSearchParams(location.search || '');
+        query.set('rig', sessionRig.config.name);
+        history.replaceState(null, '', `${location.pathname}?${query}`);
+      }
+      if (sessionRig?.config?.id === (action === 'copy' ? rigConfigChoice : id)) {
+        sessionRig.current = values;
+        sessionRig.temporary = action === 'use';
+        setCalibrationRig(project(), values, sessionRig.calibrationCatalog);
+      }
+    }
+    $('config-dialog').close();
+  } catch (e) {
+    configError(e.message);
+  } finally {
+    draft.saving = false;
+    for (const id of controls) $(id).disabled = false;
+    if (sessionRig) renderRig({fields: false});
+    updateLaunch();
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -3461,29 +3461,45 @@ $('mode').addEventListener('change', modeChanged);
 // machine's rig (asked in place first), and the way to its own editor.
 $('rig-search').addEventListener('input', () => renderRig());
 $('rig-reset-all').addEventListener('click', () => {
-  if (!sessionRig || !RigEditorOr()) return;
-  RigEditor.resetAll(sessionRig);
+  RigEditor.resetAll(configDraft.rig);
   rigChanged();
 });
-$('rig-save').addEventListener('click', askSaveRig);
 $('rig-config').addEventListener('change', guard(chooseRigConfig));
 $('measurements-kept-open').addEventListener('click', guard(async () => {
   const id = sessionRig?.config?.id;
   if (id) window.WorkspaceManage?.focusRig?.(id, 'measure');
   await navigate(null, 'rigs');
 }));
-$('rig-machine-edit').addEventListener('click', guard(async () => {
-  const id = sessionRig?.config?.id;
-  if (id) window.WorkspaceManage?.focusRig?.(id);
-  await navigate(null, 'rigs');
-}));
+for (const [id, kind] of [
+  ['task-settings', 'task'], ['rig-machine-edit', 'rig'], ['calibration-settings', 'calibration'],
+]) $(id).addEventListener('click', () => openConfig(kind));
+for (const [id, action] of [['use-config', 'use'], ['update-config', 'update'], ['copy-config', 'copy']]) {
+  $(id).addEventListener('click', () => saveConfig(action));
+}
+for (const id of ['close-config', 'cancel-config']) {
+  $(id).addEventListener('click', () => $('config-dialog').close());
+}
+$('config-dialog').addEventListener('close', () => { configDraft = null; });
+$('config-dialog').addEventListener('cancel', (event) => {
+  if (configDraft?.saving) event.preventDefault();
+});
+$('config-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+});
+$('config-copy-name').addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || event.isComposing) return;
+  event.preventDefault();
+  saveConfig('copy');
+});
 // Headless simulate opens no window, so the PsychoPy warning follows it.
 $('headless').addEventListener('change', updateLaunch);
 // Mouse as gaze takes the tracker away, and with it the calibration choice.
 $('mouse').addEventListener('change', () => (calibration ? renderCalibration() : updateLaunch()));
-$('calibration-clear').addEventListener('click', () => {
-  if (!calibration?.current) return;
-  calibration.current.images = [];
+$('calibration-preset').addEventListener('change', () => {
+  if (!calibration || !calibrationApplies()) return;
+  const selected = $('calibration-preset').value;
+  calibration.temporary = null;
+  calibration.selected = Object.hasOwn(calibration.presets, selected) ? selected : '';
   renderCalibration();
 });
 $('params-config').addEventListener('change', guard(parameterSetChanged));
@@ -3681,6 +3697,19 @@ $('launch-form').addEventListener('submit', guard(async (event) => {
     launchedRun = run.id;
     gallerySignature = '';
     outputTab('media');
+    if (request.project === selected) {
+      if (calibration?.temporary && calibrationApplies()) {
+        calibration.temporary = null;
+        renderCalibration();
+      }
+      if (sessionRig?.temporary && request.rig_values) {
+        sessionRig.current = structuredClone(sessionRig.prefill);
+        sessionRig.temporary = false;
+        setCalibrationRig(project(), sessionRig.current, sessionRig.calibrationCatalog);
+        renderRig();
+      }
+      if (parametersEdited && usesParameters()) await loadConfig();
+    }
     await refresh();
   } finally {
     launching = false;

@@ -1,0 +1,17 @@
+presets:
+  standard-dot:
+    label: Standard black dot
+    target: {}
+  large-amber-dot:
+    label: Large amber dot
+    target:
+      dot_size_px: 36
+      dot_color: "#ffb000"
+  pulsing-dot:
+    label: Pulsating black dot
+    target:
+      motion: pulse
+  random-pictures:
+    label: Random pictures
+    target:
+      appearance: random_images

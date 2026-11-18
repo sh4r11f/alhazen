@@ -100,6 +100,7 @@ def calibration_offer() -> dict:
         "dir": str(IMAGE_DIR.resolve()),
         "images": list(image_names()),
         "defaults": CalibrationTargetConfig().model_dump(mode="json"),
+        "presets": True,
     }
 
 
@@ -699,6 +700,11 @@ class TestCommandContract:
         )
         command = workspace._command(request, workspace.directory / "job")
         emitted.update(token for token in command if token.startswith("--"))
+        preset = request.model_copy(
+            update={"calibration_target": None, "calibration_preset": "standard-dot"}
+        )
+        command = workspace._command(preset, workspace.directory / "job")
+        emitted.update(token for token in command if token.startswith("--"))
         # The measurement flags: emitted for Measure rig by a project whose
         # alhazen lists its measurements.
         monkeypatch.setitem(
@@ -1214,6 +1220,133 @@ class TestHTTP:
         key = workspace.projects[0]["id"]
         assert call(f"/api/config?project={key}&path=configs/task.yaml")[0] == 200
         assert call(f"/api/config?project={key}&path=../../secret.yaml")[0] == 400
+
+    @pytest.mark.parametrize("explicit", [False, True])
+    def test_task_settings_reads_the_effective_default_file(self, http, workspace, explicit):
+        call, _ = http
+        project = workspace.projects[0]
+        root = Path(project["path"])
+        (root / "configs/task.yaml").unlink()
+        (root / "defaults.yaml").write_text("speed: 7\ncontrast: 0.4\n", encoding="utf-8")
+        override = ', default_params=HERE / "defaults.yaml"' if explicit else ""
+        hooked = "None" if explicit else 'HERE / "defaults.yaml"'
+        (root / "run.py").write_text(
+            "from pathlib import Path\n"
+            "from pydantic import BaseModel\n"
+            "HERE = Path(__file__).parent\n"
+            "class Params(BaseModel):\n"
+            "    speed: int = 2\n"
+            "    contrast: float = 0.1\n"
+            "class Task:\n"
+            "    params_model = Params\n"
+            "    @classmethod\n"
+            "    def default_params(cls):\n"
+            f"        return {hooked}\n"
+            "if __name__ == '__main__':\n"
+            f"    run_experiment(task_class=Task{override})\n",
+            encoding="utf-8",
+        )
+        code, _, result = call(
+            "/api/task-settings",
+            {"project": project["id"], "selected": "Task defaults", "action": "defaults"},
+        )
+        assert code == 200, result
+        assert json.loads(result)["values"] == {"speed": 7, "contrast": 0.4}
+
+    def test_task_settings_validate_and_save_to_the_selected_task(self, http, workspace):
+        call, _ = http
+        project = workspace.projects[0]
+        root = Path(project["path"])
+        (root / "run.py").write_text(
+            "from pydantic import BaseModel, ConfigDict, Field\n"
+            "class Params(BaseModel):\n"
+            "    model_config = ConfigDict(extra='forbid')\n"
+            "    levels: list[int] = Field(min_length=1)\n"
+            "class Task:\n"
+            "    params_model = Params\n"
+            "TASKS = {'pilot': (Task, 'configs/task.yaml'), 'main': (Task, None)}\n"
+            "PARAMETERS = {'Pilot': ('pilot', 'configs/task.yaml'), 'Main': ('main', None)}\n"
+            "if __name__ == '__main__':\n"
+            "    run_experiment(tasks=TASKS)\n",
+            encoding="utf-8",
+        )
+        original = root / "configs/task.yaml"
+        original.write_text("levels: [1, 2]\n", encoding="utf-8")
+        path = f"/api/config?project={project['id']}&path=configs/task.yaml"
+        sha256 = json.loads(call(path)[2])["sha256"]
+        body = {"project": project["id"], "selected": "Pilot", "sha256": sha256}
+        route = "/api/task-settings"
+        code, _, result = call(route, {**body, "action": "update", "values": {"typo": [3]}})
+        assert code == 400 and "configs/task.yaml" in json.loads(result)["error"]
+        assert yaml.safe_load(original.read_text(encoding="utf-8")) == {"levels": [1, 2]}
+
+        values = {"levels": [3, 1]}
+        code, _, result = call(
+            route, {**body, "action": "copy", "name": "Short block", "values": values}
+        )
+        assert code == 200, result
+        entry = next(
+            e
+            for e in json.loads(result)["project"]["parameter_sets"]
+            if e["label"] == "Short block"
+        )
+        assert entry["task"] == "pilot"
+        assert workspace.config(project["id"], entry["params"])["values"] == values
+        assert (
+            call(route, {**body, "action": "copy", "name": "short block", "values": values})[0]
+            == 400
+        )
+        assert call(route, {**body, "action": "update", "text": "levels: [4]\n"})[0] == 200
+        assert call(route, {**body, "action": "update", "values": values})[0] == 400
+        assert yaml.safe_load(original.read_text(encoding="utf-8")) == {"levels": [4]}
+
+    def test_task_settings_accept_a_mapping_for_a_locally_bound_task_class(self, http, workspace):
+        call, _ = http
+        project = workspace.projects[0]
+        root = Path(project["path"])
+        (root / "run.py").write_text(
+            "from pydantic import BaseModel\n"
+            "def main():\n"
+            "    class Params(BaseModel):\n"
+            "        levels: list[int]\n"
+            "    class Task:\n"
+            "        name = 'local-task'\n"
+            "        params_model = Params\n"
+            "    run_experiment(task_class=Task)\n"
+            "if __name__ == '__main__':\n"
+            "    main()\n",
+            encoding="utf-8",
+        )
+        body = {"project": project["id"], "selected": "task"}
+        route = "/api/task-settings"
+        code, _, result = call(route, {**body, "action": "use", "text": "levels: [2, 4]"})
+        assert code == 200, result
+        assert json.loads(result)["values"] == {"levels": [2, 4]}
+        assert call(route, {**body, "action": "use", "text": "[2, 4]"})[0] == 400
+        assert (
+            call(
+                route,
+                {**body, "action": "copy", "name": "Local settings", "text": "levels: [2, 4]"},
+            )[0]
+            == 200
+        )
+
+    def test_rig_settings_copy_keeps_the_source(self, http, workspace):
+        call, _ = http
+        source = workspace.machine.create(
+            "base", RIG.read_text(encoding="utf-8"), origin={}, by="test"
+        )
+        before = workspace.machine.require(source.id)
+        values = yaml.safe_load(before.text)
+        values["monitor"]["distance_cm"] += 1
+        code, _, result = call(
+            "/api/machine-rigs/create",
+            {"name": "copy", "copy_of": source.id, "sha256": before.sha256, "values": values},
+        )
+        assert code == 201, result
+        created = workspace.machine.require(json.loads(result)["created"])
+        assert created.values["monitor"]["distance_cm"] == values["monitor"]["distance_cm"]
+        assert workspace.machine.require(source.id).text == before.text
 
     def test_the_library_routes(self, http, workspace):
         """Without a connection the library is simply absent; with one that cannot be
@@ -1739,6 +1872,121 @@ class TestCalibrationTargetChoice:
         command = workspace._command(request, workspace.directory / "job")
         assert not any(token.startswith("--calibration") for token in command)
 
+    def test_settings_save_builtin_presets_and_validate_edits(self, http, workspace, monkeypatch):
+        call, _ = http
+        project = self.offered(workspace, monkeypatch)
+        root = Path(project["path"])
+        workspace.machine.create(
+            "booth",
+            (root / "configs/rig-eyelink.yaml").read_text(encoding="utf-8"),
+            origin={},
+            by="test",
+            make_default=True,
+        )
+        catalog = workspace.session_rig(project["id"])["calibration_presets"]
+        path = root / "configs/calibration.yaml"
+        route = "/api/calibration-settings"
+        body = {"project": project["id"], "sha256": catalog["sha256"], "selected": "standard-dot"}
+        target = {"dot_color": "#ff0000", "dot_size_px": 30}
+        assert call(route, {**body, "action": "use", "target": target})[0] == 200
+        assert not path.exists()
+        assert call(route, {**body, "action": "update", "target": {"dot_size_px": 0}})[0] == 400
+        code, _, result = call(
+            route, {**body, "action": "copy", "name": "Big red", "target": target}
+        )
+        assert code == 200, result
+        saved = json.loads(result)
+        assert saved["selected"] == "big-red"
+        assert set(saved["catalog"]["presets"]) == {*catalog["presets"], "big-red"}
+        assert saved["catalog"]["presets"]["big-red"]["target"]["dot_size_px"] == 30
+        assert call(route, {**body, "action": "update", "target": target})[0] == 400
+        code, _, result = call(
+            route,
+            {**body, "action": "update", "target": target, "sha256": saved["catalog"]["sha256"]},
+        )
+        assert code == 200, result
+        assert (
+            json.loads(result)["catalog"]["presets"]["standard-dot"]["target"]["dot_size_px"] == 30
+        )
+
+    def test_project_catalog_drives_the_rig_menu_and_launch(self, workspace, monkeypatch):
+        project = self.offered(workspace, monkeypatch)
+        root = Path(project["path"])
+        workspace.machine.create(
+            "booth",
+            (root / "configs/rig-eyelink.yaml").read_text(encoding="utf-8"),
+            origin={},
+            by="test",
+            make_default=True,
+        )
+        offered = workspace.session_rig(project["id"])["calibration_presets"]["presets"]
+        assert "large-amber-dot" in offered
+        path = root / "configs/calibration.yaml"
+        path.write_text(
+            "presets:\n  cyan:\n    label: Cyan dot\n"
+            "    target: {dot_size_px: 32, dot_color: '#00ffff'}\n",
+            encoding="utf-8",
+        )
+        offered = workspace.session_rig(project["id"])["calibration_presets"]["presets"]
+        assert list(offered) == ["cyan"]
+        assert offered["cyan"]["target"]["dot_color"] == "#00ffff"
+        request = request_for(
+            workspace,
+            mode="test",
+            subject="s01",
+            initials="HD",
+            rig="configs/rig-eyelink.yaml",
+            calibration_preset="cyan",
+        )
+        command = workspace._command(request, workspace.directory / "job")
+        assert command[-2:] == ["--calibration-preset", "cyan"]
+        with pytest.raises(ValueError, match="unknown calibration preset.*large-amber-dot"):
+            workspace._command(
+                request.model_copy(update={"calibration_preset": "large-amber-dot"}),
+                workspace.directory / "job",
+            )
+        path.write_text(
+            "presets:\n  cyan:\n    label: Cyan dot\n    target: {dot_color: nope}\n",
+            encoding="utf-8",
+        )
+        error = workspace.session_rig(project["id"])["calibration_presets"]["error"]
+        assert str(path) in error and "dot_color" in error
+        with pytest.raises(ValueError, match="invalid config.*calibration.yaml"):
+            workspace._command(request, workspace.directory / "job")
+
+    def test_the_launch_drafts_preset_reaches_the_duration_estimate(
+        self, http, workspace, monkeypatch
+    ):
+        call, server = http
+        project = self.offered(workspace, monkeypatch)
+        monkeypatch.setitem(project, "capabilities", ["duration-estimate"])
+        asked = []
+
+        def estimate_child(project, command, text, form):
+            asked.append(command)
+            return {"status": "ok"}
+
+        monkeypatch.setattr(server.estimates, "_ask", estimate_child)
+        draft = {
+            "project": project["id"],
+            "mode": "test",
+            "rig": "configs/rig-eyelink.yaml",
+            "calibration_preset": "large-amber-dot",
+        }
+        for preset, cached in (
+            ("large-amber-dot", False),
+            ("large-amber-dot", True),
+            ("standard-dot", False),
+        ):
+            draft["calibration_preset"] = preset
+            status, _, body = call("/api/estimate", draft)
+            answer = json.loads(body)
+            assert (status, answer["status"], answer["cached"]) == (200, "ok", cached)
+            assert asked[-1][-2:] == ["--calibration-preset", preset]
+        status, _, body = call("/api/estimate", {**draft, "calibration_preset": "missing"})
+        assert status == 400 and b"unknown calibration preset" in body
+        assert len(asked) == 2
+
     def test_a_project_on_an_alhazen_without_the_choice_is_told_to_update(self, workspace):
         eyelink_rig(Path(workspace.projects[0]["path"]))
         with pytest.raises(ValueError, match="has no calibration-target choice"):
@@ -1830,6 +2078,7 @@ class TestCalibrationTargetChoice:
         assert offer["images"] == list(image_names())
         assert Path(offer["dir"]) == IMAGE_DIR.resolve()
         assert offer["defaults"]["appearance"] == "standard"
+        assert offer["presets"] is True
         assert offer["defaults"]["pulse"] == {"rate_hz": 1.0, "min_scale": 1.0, "max_scale": 1.4}
 
     def test_an_older_probe_answer_records_no_offer(self):

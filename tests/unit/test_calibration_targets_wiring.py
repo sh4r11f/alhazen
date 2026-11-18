@@ -7,6 +7,7 @@ The drawing itself is test_calibration_targets.py's; these hold the seams.
 from __future__ import annotations
 
 import types
+from importlib import import_module
 
 import numpy as np
 import pytest
@@ -184,6 +185,65 @@ class TestTheCommandLine:
             ("monkey_4", "tree_1"),
             "pulse",
         )
+
+    def test_project_preset_replaces_rig_appearance_and_reaches_the_session_build(
+        self, tmp_path, monkeypatch
+    ):
+        cli = import_module("alhazen.cli.main")
+        monkeypatch.setattr(cli, "_experiment_root", lambda task: lambda: tmp_path)
+        configs = tmp_path / "configs"
+        configs.mkdir()
+        (configs / "calibration.yaml").write_text(
+            "presets:\n  amber:\n    label: Amber dot\n"
+            "    target: {dot_size_px: 42, dot_color: '#ff8000'}\n",
+            encoding="utf-8",
+        )
+
+        def build(mode, *, rig, **kwargs):
+            target = rig.devices.eyetracker.calibration_target
+            assert (target.appearance, target.dot_size_px, target.dot_color, target.motion) == (
+                "standard",
+                42,
+                "#ff8000",
+                "still",
+            )
+            raise SystemExit(0)
+
+        monkeypatch.setattr("alhazen.modes.session.build_mode_session", build)
+        with pytest.raises(SystemExit):
+            self.run_test_mode(
+                tmp_path,
+                {
+                    "backend": "eyelink",
+                    "calibration_target": {
+                        "appearance": "random_images",
+                        "motion": "pulse",
+                    },
+                },
+                "--sub",
+                "s01",
+                "--ses",
+                "1",
+                "--initials",
+                "HD",
+                "--calibration-preset",
+                "amber",
+            )
+
+    def test_does_not_mix_a_preset_with_legacy_overrides(self, tmp_path, capsys, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        assert (
+            self.run_test_mode(
+                tmp_path,
+                {"backend": "eyelink"},
+                "--calibration-preset",
+                "large-amber-dot",
+                "--calibration-motion",
+                "pulse",
+            )
+            == 1
+        )
+        assert "--calibration-preset cannot be combined" in capsys.readouterr().err
 
 
 class TestCheckRig:

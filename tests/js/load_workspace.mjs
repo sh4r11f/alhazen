@@ -74,6 +74,11 @@ function buildPage(document) {
     if (!id) continue;
     const element = document.createElement(tag);
     element.setAttribute('id', id[1]);
+    if (id[1] === 'config-dialog') {
+      element.showModal = () => { element.open = true; };
+      element.close = () => { element.open = false; element.fire('close'); };
+    }
+    if (id[1] === 'config-form') element.reportValidity = () => true;
     /* An element whose content is plain text up to its own closing tag (a
      * button's label, the console's first line) starts with that text,
      * whitespace collapsed as a browser renders it. Content holding child
@@ -367,6 +372,7 @@ export function loadWorkspace(options = {}) {
     location: location,
     history: history,
     sessionStorage: fakeStorage({}),
+    structuredClone,
     localStorage: fakeStorage(options.storage || {}),
     window: {
       addEventListener(type, listener) {

@@ -35,7 +35,7 @@ const DurationEstimate = (() => {
    * drafts that differ only in key order are one signature. */
   const FIELDS = [
     'project', 'mode', 'task', 'parameter_set', 'rig', 'trials', 'headless', 'mouse',
-    'extra_args', 'parameters_yaml', 'parameters', 'measurements', 'calibration_target',
+    'extra_args', 'parameters_yaml', 'parameters', 'measurements', 'calibration_preset',
     'ladder', 'stage', 'rehearse',
   ];
 

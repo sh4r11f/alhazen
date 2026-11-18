@@ -17,8 +17,8 @@
   pages: General (#general-view, workspace_manage.js), Run (#workspace: the
   configuration form on the left, the run output and recent runs on the
   right), Data (#data-view, workspace_data.js) or History (#history-view,
-  workspace_manage.js). Two dialogs follow: project settings and the
-  enlarged image.
+  workspace_manage.js). Dialogs follow for run settings, project settings,
+  and the enlarged image.
 -->
 <html lang="en">
 <head>
@@ -472,68 +472,29 @@
               <div class="rig-heading">
                 <h3 class="section-title">Rig</h3>
                 <span id="rig-machine" class="rig-machine"></span>
-                <button type="button" id="rig-machine-edit" class="quiet rig-machine-edit" hidden>
-                  Edit this config
-                </button>
               </div>
               <!-- What a launch sends as `rig`: empty, this machine's config
                    (sent as `rig_config`). -->
               <input type="hidden" id="rig" value="">
               <div id="rig-config-field" class="rig-config-field" hidden>
                 <label for="rig-config">Rig config</label>
-                <select id="rig-config"></select>
+                <div class="config-selector">
+                  <select id="rig-config"></select>
+                  <button type="button" id="rig-machine-edit" class="quiet"
+                          aria-label="Rig settings" aria-haspopup="dialog" disabled>Settings</button>
+                </div>
                 <p id="rig-config-help" class="help" hidden></p>
               </div>
               <div id="rig-setup" hidden></div>
               <div id="rig-summary" class="rig-summary"></div>
               <p id="rig-note" class="help" hidden></p>
-              <div id="rig-events" class="rig-events" hidden></div>
-              <details id="rig-edit" class="rig-edit" hidden>
-                <summary>
-                  <span class="rig-edit-title">Rig settings for this session</span>
-                  <span id="rig-edit-count" class="rig-edit-count"></span>
-                </summary>
-                <div class="rig-edit-bar">
-                  <input id="rig-search" type="search" aria-label="Filter rig settings"
-                         placeholder="Search rig settings…">
-                  <button type="button" id="rig-reset-all" class="quiet">Reset all</button>
-                  <button type="button" id="rig-save" class="quiet">Save to this config</button>
-                </div>
-                <!-- "Save to <config>" asks first, here. -->
-                <div id="rig-save-confirm" class="inline-confirm rig-save-confirm" hidden></div>
-                <p id="rig-edit-help" class="help"></p>
-                <div id="rig-fields"></div>
-              </details>
-              <!-- The calibration target, for a rig whose tracker draws one
-                   (an EyeLink or a TRACKPixx3): what it looks like and
-                   whether it pulsates, over the rig's own setting, for this
-                   run (renderCalibration() in workspace.js). The switches
-                   and the picture grid are built by the script. -->
               <div id="calibration" class="calibration" hidden>
-                <div class="calibration-head">
-                  <h4 class="calibration-title">Calibration target</h4>
-                  <span id="calibration-origin" class="calibration-origin"></span>
-                </div>
+                <label class="calibration-title" for="calibration-preset">Calibration preset</label>
                 <div id="calibration-controls" class="calibration-body">
-                  <div class="calibration-choices">
-                    <div class="calibration-row">
-                      <span class="calibration-label" id="calibration-appearance-label">Looks like</span>
-                      <div id="calibration-appearance" class="segmented" role="group"
-                           aria-labelledby="calibration-appearance-label"></div>
-                    </div>
-                    <div class="calibration-row">
-                      <span class="calibration-label" id="calibration-motion-label">Motion</span>
-                      <div id="calibration-motion" class="segmented" role="group"
-                           aria-labelledby="calibration-motion-label"></div>
-                    </div>
-                    <div id="calibration-pictures-block" class="calibration-pictures" hidden>
-                      <div class="calibration-pictures-head">
-                        <span id="calibration-pictures-label"></span>
-                        <button type="button" id="calibration-clear" class="quiet" hidden>Clear</button>
-                      </div>
-                      <div id="calibration-pictures" class="picture-grid" role="group"
-                           aria-labelledby="calibration-pictures-label"></div>
-                    </div>
+                  <div class="config-selector">
+                    <select id="calibration-preset" aria-describedby="calibration-help"></select>
+                    <button type="button" id="calibration-settings" class="quiet"
+                            aria-label="Calibration settings" aria-haspopup="dialog">Settings</button>
                   </div>
                   <figure class="calibration-preview">
                     <div id="calibration-stage" class="calibration-stage" aria-hidden="true"></div>
@@ -544,43 +505,18 @@
               </div>
             </section>
 
-            <!-- Task parameters: the parameter set to start from (its menu
-                 sits in the heading, labelled by it), then a fields editor or
-                 a text editor over the same values (renderEditor() and
-                 switchEditor() in workspace.js). Each entry names its task
-                 too (run.py's PARAMETERS, or one derived from TASKS), so
-                 choosing an entry chooses the task: there is no separate
-                 Task menu to disagree with it. A project without parameter
-                 files has no menu; the editor says the task then runs on the
-                 defaults in its code. -->
             <fieldset id="task-parameters" class="form-section stage">
               <div class="parameters-heading">
                 <h3 class="section-title"><label for="params-config">Task parameters</label></h3>
-                <select id="params-config"></select>
+                <div class="config-selector">
+                  <select id="params-config"></select>
+                  <button type="button" id="task-settings" class="quiet"
+                          aria-label="Task parameter settings" aria-haspopup="dialog" disabled>Settings</button>
+                </div>
               </div>
               <!-- Which task the chosen entry runs, or why run.py's task
                    table or PARAMETERS could not be read (presetMenu()). -->
               <p id="parameter-set-help" class="help"></p>
-              <!-- "Text", not "YAML": switching from Fields fills the editor
-                   with the values as JSON (valid YAML, but not what a "YAML"
-                   label promises); either notation may be typed. -->
-              <div id="editor-switch" class="segmented editor-switch" role="group"
-                   aria-label="Parameter editor">
-                <button type="button" id="fields-tab" aria-pressed="true">Fields</button>
-                <button type="button" id="yaml-tab" aria-pressed="false">
-                  Text (YAML or JSON)
-                </button>
-              </div>
-              <p id="parameters-help" class="help">Changes apply to this run only.</p>
-              <input id="parameter-search" type="search" aria-label="Filter parameters"
-                     placeholder="Search parameters…">
-              <!-- Why the parameter choices could not be read: one sentence,
-                   then the full error folded away (loadSchema() in
-                   workspace.js). A div, since it may hold a <details>. -->
-              <div id="choices-notice" class="help choices-notice" hidden></div>
-              <div id="parameter-fields"></div>
-              <textarea id="parameter-yaml" spellcheck="false"
-                        aria-label="Parameter text (YAML or JSON)" hidden></textarea>
             </fieldset>
 
             <!-- Training: the ladder's stages, in order, in Task parameters'
@@ -738,6 +674,60 @@
       <button type="button" id="ai-send" disabled>Send</button>
     </form>
   </aside>
+
+  <dialog id="config-dialog" aria-labelledby="config-dialog-title">
+    <form id="config-form">
+      <header class="dialog-heading">
+        <div>
+          <h2 id="config-dialog-title"></h2>
+          <p id="config-dialog-selection" class="help"></p>
+        </div>
+        <button type="button" id="close-config" aria-label="Close settings">×</button>
+      </header>
+      <div class="config-dialog-body">
+        <fieldset id="config-editor-fields">
+          <fieldset class="config-editor-panel" id="task-edit" hidden disabled>
+            <div class="segmented editor-switch" role="group" aria-label="Parameter editor">
+              <button type="button" id="fields-tab" aria-pressed="true">Fields</button>
+              <button type="button" id="yaml-tab" aria-pressed="false">Text (YAML or JSON)</button>
+            </div>
+            <input id="parameter-search" type="search" aria-label="Filter parameters"
+                   placeholder="Search parameters…">
+            <div id="choices-notice" class="help choices-notice" hidden></div>
+            <div id="parameter-fields"></div>
+            <textarea id="parameter-yaml" spellcheck="false"
+                      aria-label="Parameter text (YAML or JSON)" hidden></textarea>
+          </fieldset>
+          <fieldset class="config-editor-panel" id="rig-edit" hidden disabled>
+            <details id="rig-events-wrap"><summary>Event lines and tracker settings</summary>
+              <div id="rig-events" class="rig-events"></div>
+            </details>
+            <div class="rig-edit-bar">
+              <input id="rig-search" type="search" aria-label="Filter rig settings"
+                     placeholder="Search rig settings…">
+              <button type="button" id="rig-reset-all" class="quiet">Reset all</button>
+            </div>
+            <p id="rig-edit-help" class="help"></p>
+            <div id="rig-fields"></div>
+          </fieldset>
+          <fieldset class="config-editor-panel" id="calibration-edit" hidden disabled></fieldset>
+        </fieldset>
+      </div>
+      <div class="config-dialog-footer">
+        <p id="config-save-error" class="launch-warning" role="alert" hidden></p>
+        <div id="config-copy-fields" class="config-selector" hidden>
+          <label for="config-copy-name">New name</label>
+          <input id="config-copy-name" type="text" autocomplete="off">
+        </div>
+        <div class="dialog-footer">
+          <button type="button" id="cancel-config" class="quiet">Cancel</button>
+          <button type="button" id="use-config">Use for this run</button>
+          <button type="button" id="update-config">Update config</button>
+          <button type="button" id="copy-config" class="primary">Save as new</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
 
   <!-- Add an experiment / project settings. The folder is fixed once
        registered (read-only in edit mode); the interpreter can change. -->

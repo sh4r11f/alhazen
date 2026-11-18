@@ -280,6 +280,18 @@ export class FakeElement {
     return this.querySelectorAll(selector)[0] || null;
   }
 
+  get valueAsNumber() {
+    return String(this.value).trim() ? Number(this.value) : NaN;
+  }
+
+  get childElementCount() {
+    return this.children.length;
+  }
+
+  get lastElementChild() {
+    return this.children.at(-1) || null;
+  }
+
   matches(selector) {
     return compileSelector(selector)(this);
   }

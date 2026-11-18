@@ -48,7 +48,11 @@ from typing import Any
 import numpy as np
 
 from alhazen.config.calibration_images import catalog, image_names, verified_bytes
-from alhazen.config.models import CalibrationPulseConfig, CalibrationTargetConfig
+from alhazen.config.models import (
+    STANDARD_TARGET_DIAMETER_PX,
+    CalibrationPulseConfig,
+    CalibrationTargetConfig,
+)
 from alhazen.core.rng import resolve_seed
 from alhazen.devices.eyetracker.protocol import TargetShown
 from alhazen.display.screen import Screen
@@ -59,9 +63,7 @@ log = logging.getLogger(__name__)
 # The standard target: a disc 24 px across with a hole a third of that, so
 # the subject has an unambiguous point to look at rather than a blob's
 # centre. The size both backends have always drawn it at.
-STANDARD_TARGET_DIAMETER_PX = 24.0
 STANDARD_HOLE_FRACTION = 1.0 / 3.0
-TARGET_FOREGROUND = (-1.0, -1.0, -1.0)
 
 
 def pulse_scale(elapsed_s: float, pulse: CalibrationPulseConfig) -> float:
@@ -94,7 +96,7 @@ def largest_extent_px(config: CalibrationTargetConfig, screen: Screen) -> float:
     """The widest the target is ever drawn, in px, on either axis: the still
     size times the pulse's ``max_scale`` (times 1 when still)."""
     still = (
-        STANDARD_TARGET_DIAMETER_PX
+        config.dot_size_px
         if config.appearance == "standard"
         else screen.deg2px(config.image_size_dva)
     )
@@ -125,8 +127,8 @@ def check_fits(config: CalibrationTargetConfig, screen: Screen, area: float) -> 
             f"the calibration target ({config.describe()}) is up to {2 * half:.0f} px across, "
             f"and with calibration_area {area:g} the outermost targets leave only "
             f"{2 * room:.0f} px to the screen edge: it would be cut off there. Make the "
-            f"target smaller (image_size_dva, pulse.max_scale) or set calibration_area to "
-            f"at most {max(largest_area, 0.0):.2f}."
+            f"target smaller (dot_size_px, image_size_dva, pulse.max_scale) or set "
+            f"calibration_area to at most {max(largest_area, 0.0):.2f}."
         )
 
 
@@ -363,13 +365,15 @@ class TargetPresenter:
         self._stims: dict[str, Any] = {}
         self._sizes: dict[str, tuple[float, float]] = {}
         if self._config.appearance == "standard":
-            radius = STANDARD_TARGET_DIAMETER_PX / 2.0
+            radius = self._config.dot_size_px / 2.0
+            hex_color = self._config.dot_color
+            rgb = tuple(int(hex_color[i : i + 2], 16) / 127.5 - 1.0 for i in (1, 3, 5))
             self._outer = visual.Circle(
                 window,
                 radius=radius,
                 units="pix",
-                fillColor=TARGET_FOREGROUND,
-                lineColor=TARGET_FOREGROUND,
+                fillColor=rgb,
+                lineColor=rgb,
             )
             self._inner = visual.Circle(
                 window,
@@ -429,7 +433,7 @@ class TargetPresenter:
         if self._image is None:
             self._outer.pos = self._inner.pos = self._pos
             if self._config.motion == "pulse":
-                radius = STANDARD_TARGET_DIAMETER_PX / 2.0 * self.scale()
+                radius = self._config.dot_size_px / 2.0 * self.scale()
                 self._outer.radius = radius
                 self._inner.radius = radius * STANDARD_HOLE_FRACTION
             self._outer.draw()

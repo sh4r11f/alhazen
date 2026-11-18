@@ -996,14 +996,42 @@ would be cut off by the screen edge at the outermost point, or a picture
 whose file is missing or changed, refuses the session when the tracker is
 configured, and `alhazen check-rig` reports it.
 
-**For one run.** `run.py --mode run|test` takes `--calibration-target
-{standard,images,random_images}`, `--calibration-images monkey_1,food_3` and
-`--calibration-motion {still,pulse}` over the rig's setting; the snapshot
-records the result. The workspace's Rig section offers the same choice, with
-a picture grid and a preview, for a rig with an EyeLink, a TRACKPixx3 or the
-mouse stand-in. The
-preview shows the look and motion only; it says nothing about how well a
-calibration will fit.
+**Calibration presets.** Choose a preset in the Workspace's Rig section or
+add `--calibration-preset amber-dot` to an experiment's run, test or training
+command. **Use rig default** uses `eyetracker.calibration_target` from the rig.
+Each preset supplies the complete target appearance and motion for that session.
+The run snapshot records the resolved settings. Alhazen ships a small menu of
+presets by default. To supply your own menu, create `configs/calibration.yaml`
+in the experiment root.
+
+```yaml
+presets:
+  amber-dot:
+    label: Amber dot
+    target:
+      dot_size_px: 42
+      dot_color: "#ffb000"
+  pulsing-cyan:
+    label: Pulsating cyan dot
+    target:
+      dot_size_px: 30
+      dot_color: "#00ffff"
+      motion: pulse
+      pulse: {rate_hz: 1.0, min_scale: 1.0, max_scale: 1.4}
+  familiar-picture:
+    label: Familiar picture
+    target:
+      appearance: images
+      images: [monkey_1]
+      image_size_dva: 2.5
+```
+
+A dot's `dot_size_px` is its diameter before pulse scaling and defaults to
+24 px. Quote the six-digit RGB value for `dot_color` so YAML reads it as text.
+The default is black. Presets can also use the picture settings shown above.
+The existing `--calibration-target`, `--calibration-images` and
+`--calibration-motion` CLI options remain available as direct overrides.
+Use them separately from `--calibration-preset`.
 
 ## Instruction screens
 

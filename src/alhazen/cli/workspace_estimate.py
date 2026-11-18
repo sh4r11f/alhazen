@@ -40,6 +40,7 @@ from alhazen.cli.workspace import (
     MODE_FLAGS,
     CalibrationChoice,
     Launch,
+    _as_the_project_reads_it,
     _calibration_arguments,
     _child_env,
     _extra_arguments,
@@ -47,6 +48,8 @@ from alhazen.cli.workspace import (
     parse_parameters,
     script_actions,
 )
+from alhazen.config.calibration_presets import PresetName
+from alhazen.config.loader import validate_rig
 from alhazen.modes import Mode, flag_refusal
 
 CAPABILITY = "duration-estimate"
@@ -99,6 +102,7 @@ class EstimateRequest(BaseModel):
     mouse: bool = False
     extra_args: str = ""
     calibration_target: CalibrationChoice | None = None
+    calibration_preset: PresetName | None = None
     measurements: list[str] | None = None
     # A Training launch: the ladder (label), the stage (id), and whether it
     # only rehearses the stage (simulate mode, headless).
@@ -202,11 +206,14 @@ class DurationEstimator:
                 mode = Mode.SIMULATE
             else:
                 request = request.model_copy(update={"headless": False})
+        calibration_args = _calibration_arguments(
+            request.calibration_target, request.calibration_preset
+        )
         refusal = flag_refusal(
             mode,
             headless=request.headless,
             mouse=request.mouse,
-            calibration=bool(_calibration_arguments(request.calibration_target)),
+            calibration=bool(calibration_args),
         )
         if refusal:
             return _answer("refused", "This launch would be refused", refusal)
@@ -225,6 +232,8 @@ class DurationEstimator:
             ladder=request.ladder,
             stage=request.stage,
             rehearse=request.rehearse,
+            calibration_target=request.calibration_target,
+            calibration_preset=request.calibration_preset,
         )
         if training is not None:
             # The stage names its task and its params.
@@ -249,6 +258,12 @@ class DurationEstimator:
         ).hexdigest()[:16]
         scratch = workspace.directory / "estimate-rigs" / values_key
         launch_rig = workspace._resolve_rig(project, launch, scratch)
+        if calibration_args:
+            checked = validate_rig(
+                _as_the_project_reads_it(launch_rig.merged, project.get("alhazen_version")),
+                launch_rig.ref.path,
+            )
+            workspace._check_calibration_choice(project, launch, checked)
         if launch_rig.session_copy and launch_rig.machine is not None:
             write_session_rig(
                 scratch,
@@ -283,7 +298,7 @@ class DurationEstimator:
             command += ["--mouse"]
         for key in request.measurements or []:
             command += ["--measure", key]
-        command += _calibration_arguments(request.calibration_target)
+        command += calibration_args
         command += extra
 
         merged = launch_rig.merged

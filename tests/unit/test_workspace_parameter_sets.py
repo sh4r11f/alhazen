@@ -168,9 +168,13 @@ class TestDerived:
             "task",
         ]
 
-    def test_no_files_no_entries(self, tmp_path):
+    def test_no_files_offers_task_defaults(self, tmp_path):
         result = project_parameter_sets(tmp_path, [], project_tasks(tmp_path))
-        assert result == {"sets": [], "default": None, "error": None}
+        assert result == {
+            "sets": [{"label": "Task defaults", "task": None, "params": None}],
+            "default": "Task defaults",
+            "error": None,
+        }
 
 
 TWO_TASKS = (

@@ -27,7 +27,8 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
-from typing import Any, Literal
+from typing import Any, Literal, cast
+from urllib.parse import quote, unquote
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -55,9 +56,18 @@ from alhazen.cli.rig_measurements import (
 )
 from alhazen.cli.workspace_schema import EVENTS_KEY, TASK_EVENTS_KEY, TASK_NAME_KEY
 from alhazen.config.calibration_images import NAME_PATTERN
+from alhazen.config.calibration_presets import (
+    PRESET_FILE,
+    CalibrationPreset,
+    CalibrationPresets,
+    PresetName,
+    load_preset,
+    preset_file,
+)
 from alhazen.config.experiment import experiment_stimuli, experiment_title
 from alhazen.config.loader import validate_rig
 from alhazen.config.models import (
+    CalibrationTargetConfig,
     RigConfig,
     normalize_age,
     normalize_initials,
@@ -150,7 +160,9 @@ if importlib.util.find_spec("alhazen.config.calibration_images") is not None:
     from alhazen.config.calibration_images import IMAGE_DIR, image_names
     from alhazen.config.models import CalibrationTargetConfig
     calibration = {"dir": str(IMAGE_DIR.resolve()), "images": list(image_names()),
-                   "defaults": CalibrationTargetConfig().model_dump(mode="json")}
+                   "defaults": CalibrationTargetConfig().model_dump(mode="json"),
+                   "presets": importlib.util.find_spec("alhazen.config.calibration_presets")
+                              is not None}
 capabilities = None
 if importlib.util.find_spec("alhazen.cli.capabilities") is not None:
     from alhazen.cli.capabilities import CAPABILITIES
@@ -363,6 +375,7 @@ def _calibration_offer(reported: Any) -> dict[str, Any] | None:
         "dir": str(reported["dir"]),
         "images": names,
         "defaults": dict(reported["defaults"]),
+        "presets": reported.get("presets") is True,
     }
 
 
@@ -546,8 +559,14 @@ class CalibrationChoice(BaseModel):
     motion: Literal["still", "pulse"] | None = None
 
 
-def _calibration_arguments(choice: CalibrationChoice | None) -> list[str]:
+def _calibration_arguments(
+    choice: CalibrationChoice | None, preset: str | None = None
+) -> list[str]:
     """The run.py flags for a launch's calibration-target choice."""
+    if preset is not None:
+        if choice is not None:
+            raise ValueError("choose a calibration preset or a calibration target override")
+        return ["--calibration-preset", preset]
     if choice is None:
         return []
     args: list[str] = []
@@ -619,6 +638,21 @@ def parse_parameters(text: str) -> dict[str, Any]:
             "Parameters must contain finite numbers and JSON-compatible values"
         ) from exc
     return value
+
+
+TASK_PRESET_DIR = "configs/task-presets"
+
+
+def _setup_name(value: Any) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,63}", value):
+        raise ValueError(
+            "Enter a name of up to 64 letters, numbers, spaces, hyphens or underscores"
+        )
+    return value.strip()
+
+
+def _config_stamp(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 TASK_TABLE_SHAPE = (
@@ -968,7 +1002,22 @@ def project_parameter_sets(
                 sets = _declared_parameter_sets(tree, node, configs, declared)
             except ValueError as exc:
                 error = str(exc)
-    return {"sets": sets, "default": _default_parameter_set(sets, declared), "error": error}
+    # Files saved by the Workspace encode the task and label in their path.
+    # This keeps a named copy portable without modifying an experiment's run.py.
+    if not sets:
+        sets = [{"label": "Task defaults", "task": declared["default"], "params": None}]
+    default = _default_parameter_set(sets, declared)
+    task_names = {task["name"] for task in declared["tasks"]} or {None}
+    known = {entry["label"].casefold() for entry in sets}
+    for path in sorted((root / TASK_PRESET_DIR).glob("task-*/preset-*.yaml")):
+        if not path.is_file() or not path.resolve().is_relative_to(root):
+            continue
+        task = unquote(path.parent.name.removeprefix("task-")) or None
+        label = unquote(path.stem.removeprefix("preset-"))
+        if task in task_names and label.casefold() not in known:
+            sets.append({"label": label, "task": task, "params": path.relative_to(root).as_posix()})
+            known.add(label.casefold())
+    return {"sets": sets, "default": default, "error": error}
 
 
 def _declared_parameter_sets(
@@ -1235,6 +1284,7 @@ class Launch(BaseModel):
     # The calibration target for this run, when the page's choice differs
     # from the rig's (CalibrationChoice); None runs the rig's own.
     calibration_target: CalibrationChoice | None = None
+    calibration_preset: PresetName | None = None
     # The measurements Measure rig runs, by key (check_measurements); None
     # for every other mode, and for a project whose alhazen predates them.
     measurements: list[str] | None = None
@@ -1298,6 +1348,7 @@ MODE_FLAGS = frozenset(
         "--calibration-target",
         "--calibration-images",
         "--calibration-motion",
+        "--calibration-preset",
         # Sent for a registry experimenter, to a project whose alhazen
         # records one (records_experimenter).
         "--experimenter",
@@ -1557,7 +1608,9 @@ def _mode_command(
         mode,
         headless=request.headless,
         mouse=request.mouse,
-        calibration=bool(_calibration_arguments(request.calibration_target)),
+        calibration=bool(
+            _calibration_arguments(request.calibration_target, request.calibration_preset)
+        ),
     )
     if refusal:
         raise ValueError(refusal)
@@ -1642,7 +1695,7 @@ def _mode_command(
             command += ["--measure-answers", str(run_dir / MEASURE_ANSWERS)]
         if measure_subject is not None:
             command += ["--sub", measure_subject]
-    command += _calibration_arguments(request.calibration_target)
+    command += _calibration_arguments(request.calibration_target, request.calibration_preset)
     if live_streams is not None and mode.value in LIVE_STREAM_MODES:
         command += ["--gaze-traces" if live_streams.gaze_traces else "--no-gaze-traces"]
         command += ["--eye-camera" if live_streams.camera else "--no-eye-camera"]
@@ -2216,10 +2269,17 @@ class Workspace:
             # Posix form on every OS: these strings go into the registry, the
             # browser and run.json, and a record written on a Windows rig must
             # read the same elsewhere. Path accepts '/' back on Windows.
-            if path.stem.startswith(("task", "params")):
+            if not path.is_relative_to(root / TASK_PRESET_DIR) and path.stem.startswith(
+                ("task", "params")
+            ):
                 params.append(path.relative_to(root).as_posix())
         declared = project_tasks(root)
         menu = project_parameter_sets(root, params, declared)
+        params.extend(
+            e["params"]
+            for e in menu["sets"]
+            if (e["params"] or "").startswith(TASK_PRESET_DIR + "/")
+        )
         ladders = project_ladders(root, declared)
         shared = _shared_rigs(project)
         # The experiment's names, read from its pyproject.toml on every
@@ -2308,7 +2368,156 @@ class Workspace:
         if target.suffix not in {".yaml", ".yml"}:
             raise ValueError("Choose a YAML config")
         content = target.read_text(encoding="utf-8")
-        return {"text": content, "values": parse_parameters(content)}
+        return {
+            "text": content,
+            "values": parse_parameters(content),
+            "sha256": _config_stamp(content),
+        }
+
+    def task_settings(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Validate task settings in the project's interpreter and optionally save them."""
+        project = self.project(body.get("project", ""))
+        root = Path(project["path"])
+        action = body.get("action")
+        if action not in ("defaults", "use", "update", "copy"):
+            raise ValueError("Choose how to use the task settings")
+        entry = self._task_settings_entry(project, body.get("selected"))
+        if action == "defaults":
+            result = self._task_settings_child(project, entry, "--defaults")
+            return cast(dict[str, Any], json.loads(result.stdout))
+        if "text" in body:
+            text = body["text"]
+            if not isinstance(text, str):
+                raise ValueError("Task settings must be YAML text")
+            values = parse_parameters(text)
+        elif isinstance(body.get("values"), dict):
+            text = yaml.safe_dump(body["values"], sort_keys=False)
+            values = parse_parameters(text)
+        else:
+            raise ValueError("Send the task settings")
+        task = entry["task"] if entry else None
+        self._task_settings_child(project, entry, "--validate", json.dumps(values, allow_nan=False))
+        if action == "use":
+            return {"values": values}
+        with self.lock:
+            if action == "update":
+                entry = self._task_settings_entry(project, body.get("selected"))
+                if not entry or not entry["params"] or entry["task"] != task:
+                    raise ValueError("Choose a task parameter file to update, or save a named copy")
+                label = entry["label"]
+                target = path_inside(root, entry["params"])
+                if _config_stamp(target.read_text(encoding="utf-8")) != body.get("sha256"):
+                    raise ValueError(
+                        "The task config changed since it was opened. Reopen it to edit."
+                    )
+            else:
+                label = _setup_name(body.get("name"))
+                if any(
+                    label.casefold() == e["label"].casefold()
+                    for e in self.describe(project["id"])["parameter_sets"]
+                ):
+                    raise ValueError(f"A task parameter set named {label!r} already exists")
+                task_dir = f"task-{quote(task or '', safe='')}"
+                filename = f"preset-{quote(label, safe='')}.yaml"
+                target = path_inside(root, f"{TASK_PRESET_DIR}/{task_dir}/{filename}")
+                if target.exists():
+                    raise ValueError(f"A file for {label!r} already exists")
+                target.parent.mkdir(parents=True, exist_ok=True)
+            replace_atomically(target, text)
+            return {"label": label, "project": self.describe(project["id"])}
+
+    @staticmethod
+    def _task_settings_child(
+        project: dict[str, Any], entry: dict[str, Any] | None, command: str, text: str = ""
+    ) -> subprocess.CompletedProcess[str]:
+        task = entry["task"] if entry else None
+        root = Path(project["path"])
+        script = Path(__file__).with_name("workspace_schema.py")
+        try:
+            result = subprocess.run(
+                [
+                    project["python"],
+                    str(script),
+                    command,
+                    str(root / "run.py"),
+                    *([task] if task else []),
+                ],
+                cwd=root,
+                env=_child_env(project),
+                input=text,
+                capture_output=True,
+                encoding="utf-8",
+                timeout=CHILD_TIMEOUT_S,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError("Reading or validating the task settings timed out") from exc
+        if result.returncode:
+            source = entry["params"] if entry and entry["params"] else "run.py"
+            raise ValueError(f"Invalid task settings for {source}:\n{result.stderr[-2000:]}")
+        return result
+
+    def _task_settings_entry(self, project: dict[str, Any], selected: Any) -> dict[str, Any] | None:
+        described = self.describe(project["id"])
+        if selected is None and not described["parameter_sets"]:
+            return None
+        for entry in described["parameter_sets"]:
+            if entry["label"] == selected:
+                return entry
+        raise ValueError("Choose a task parameter set")
+
+    def calibration_settings(self, body: dict[str, Any]) -> dict[str, Any]:
+        project = self.project(body.get("project", ""))
+        if not (project.get("calibration_targets") or {}).get("presets"):
+            raise ValueError("This experiment's Alhazen does not support calibration presets")
+        root = Path(project["path"])
+        target = CalibrationTargetConfig.model_validate(body.get("target"))
+        action = body.get("action")
+        if action == "use":
+            return {"target": target.model_dump(mode="json", exclude_unset=True)}
+        with self.lock:
+            presets, stamp = self._read_calibration_catalog(root)
+            if stamp != body.get("sha256"):
+                raise ValueError(
+                    "The calibration catalog changed since it was opened. Reopen it to edit."
+                )
+            if action == "update":
+                name = body.get("selected")
+                if not isinstance(name, str) or name not in presets.presets:
+                    raise ValueError("Choose a calibration preset to update, or save a named copy")
+                label = presets.presets[name].label
+            elif action == "copy":
+                label = _setup_name(body.get("name"))
+                name = re.sub(r"[ _-]+", "-", label.lower()).rstrip("-")
+                if name in presets.presets or any(
+                    label.casefold() == entry.label.casefold() for entry in presets.presets.values()
+                ):
+                    raise ValueError(f"A calibration preset named {label!r} already exists")
+            else:
+                raise ValueError("Choose how to use the calibration settings")
+            presets.presets[name] = CalibrationPreset(label=label, target=target)
+            path = path_inside(root, str(PRESET_FILE))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            replace_atomically(
+                path,
+                yaml.safe_dump(
+                    presets.model_dump(mode="json", exclude_unset=True), sort_keys=False
+                ),
+            )
+            return {"selected": name, "catalog": self._calibration_catalog(root)}
+
+    @staticmethod
+    def _read_calibration_catalog(root: Path) -> tuple[CalibrationPresets, str]:
+        path = preset_file(root)
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+            catalog = CalibrationPresets.model_validate(yaml.safe_load(text))
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            raise ConfigError(f"invalid config in {path}:\n{exc}") from exc
+        return catalog, _config_stamp(text)
+
+    def _calibration_catalog(self, root: Path) -> dict[str, Any]:
+        catalog, stamp = self._read_calibration_catalog(root)
+        return {**catalog.model_dump(mode="json"), "sha256": stamp}
 
     def schema(self, key: str, task: str | None = None) -> dict[str, Any]:
         """The parameter schema of one of the project's tasks — `task`, or its
@@ -2655,20 +2864,20 @@ class Workspace:
         (with_calibration_target). The mode's own refusal (run and test only,
         not with Mouse as gaze) is _mode_command's."""
         choice = request.calibration_target
-        if not _calibration_arguments(choice):
+        preset = request.calibration_preset
+        if not _calibration_arguments(choice, preset):
             return
-        assert choice is not None
         offer = project.get("calibration_targets")
+        if preset is not None and not (offer and offer.get("presets")):
+            raise ValueError(
+                f"{project['name']}'s alhazen has no calibration preset support. "
+                "Update its alhazen, then open Project settings and save."
+            )
         if not offer:
             raise ValueError(
                 f"{project['name']}'s alhazen ({project.get('alhazen_version')}) has no "
                 "calibration-target choice, or was registered before the workspace asked: "
                 "update its alhazen, then open Project settings and save, to register it again"
-            )
-        unknown = [name for name in choice.images or [] if name not in offer["images"]]
-        if unknown:
-            raise ValueError(
-                f"{', '.join(unknown)}: not among {project['name']}'s calibration pictures"
             )
         if request.mode not in {m.value for m in Mode}:
             raise ValueError(
@@ -2678,9 +2887,18 @@ class Workspace:
         if request.mode not in {Mode.RUN.value, Mode.TEST.value, Mode.TRAINING.value}:
             return  # refused by _mode_command, in the mode's own words
         try:
-            with_calibration_target(
-                rig, appearance=choice.appearance, images=choice.images, motion=choice.motion
-            )
+            if preset is not None:
+                target = load_preset(Path(project["path"]), preset)
+                with_calibration_target(rig, target=target)
+            elif choice is not None:
+                unknown = [name for name in choice.images or [] if name not in offer["images"]]
+                if unknown:
+                    raise ValueError(
+                        f"{', '.join(unknown)}: not among {project['name']}'s calibration pictures"
+                    )
+                with_calibration_target(
+                    rig, appearance=choice.appearance, images=choice.images, motion=choice.motion
+                )
         except ConfigError as exc:
             raise ValueError(str(exc)) from exc
 
@@ -3058,13 +3276,25 @@ class Workspace:
                 )
             config_id = created["id"]
         elif body.get("copy_of"):
-            source = self.machine.require(str(body["copy_of"]))
-            with self.lock:
+            with self._rig_edit():
+                source = self.machine.require(str(body["copy_of"]))
+                text = source.text
+                by = "general page"
+                if "values" in body:
+                    if body.get("sha256") != source.sha256:
+                        raise mr.MachineRigStale(
+                            f"{source.name} changed since it was opened. Reopen it to edit."
+                        )
+                    if not isinstance(body["values"], dict):
+                        raise ValueError("The rig settings must be a mapping")
+                    values, _ = mr.strip_events(body["values"])
+                    text = mr.dump(values, f"Copy of {source.name}, saved from the Run page.")
+                    by = "run page"
                 config = self.machine.create(
                     name,
-                    source.text,
+                    text,
                     origin={"kind": "copy", "of": source.id, "name": source.name},
-                    by="general page",
+                    by=by,
                 )
             config_id = config.id
         elif isinstance(body.get("text"), str):
@@ -3104,6 +3334,19 @@ class Workspace:
         if not isinstance(body, dict) or not isinstance(body.get("text"), str):
             raise ValueError("The rig must be text")
         return self.machine.check_text(body.get("id") or None, body["text"])
+
+    def check_session_settings(self, body: dict[str, Any]) -> dict[str, Any]:
+        values = body.get("values")
+        if not isinstance(values, dict):
+            raise ValueError("The rig settings must be a mapping")
+        with self._rig_edit():
+            rig = self.machine.require(body.get("id"))
+            if rig.sha256 != body.get("sha256"):
+                raise mr.MachineRigStale(
+                    f"{rig.name} changed since it was opened. Reopen it to edit."
+                )
+            mr.validate(values, rig.path)
+        return {"ok": True}
 
     def rename_machine(self, body: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(body, dict):
@@ -3315,6 +3558,12 @@ class Workspace:
             values, source, dropped = self._prefilled(project, task, machine, declared)
         choices = self._machine_choices() or {"default": None, "configs": []}
         problem = next((c["problem"] for c in choices["configs"] if c["id"] == machine.id), None)
+        calibration_presets = None
+        if (project.get("calibration_targets") or {}).get("presets"):
+            try:
+                calibration_presets = self._calibration_catalog(Path(project["path"]))
+            except ConfigError as exc:
+                calibration_presets = {"error": str(exc)}
         return {
             "machine": {
                 "id": machine.id,
@@ -3332,6 +3581,7 @@ class Workspace:
             "events_source": source,
             "dropped": dropped,
             "reward_calibration": _reward_calibration_summary(machine.path),
+            "calibration_presets": calibration_presets,
             "live_streams": self._live_stream_defaults(key, machine_spec(machine), values),
         }
 

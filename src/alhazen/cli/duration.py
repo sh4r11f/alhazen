@@ -65,14 +65,13 @@ def _refused(mode: Mode, reason: str) -> dict[str, Any]:
 
 def _estimate(args: argparse.Namespace, task_class: Any, mode: Mode) -> dict[str, Any]:
     from alhazen.cli.main import (
+        _apply_calibration_args,
         _calibration_flags,
-        _calibration_images,
         _experiment_root,
         _load_params,
         _real_data_instead,
     )
     from alhazen.config.loader import load_rig
-    from alhazen.config.models import with_calibration_target
     from alhazen.config.rigs import resolve_rig
     from alhazen.modes import estimate
 
@@ -91,12 +90,7 @@ def _estimate(args: argparse.Namespace, task_class: Any, mode: Mode) -> dict[str
         raise ConfigError("the estimate needs --rig")
     root = _experiment_root(task_class)
     ref = resolve_rig(args.rig, root)
-    rig = with_calibration_target(
-        load_rig(ref.path),
-        appearance=args.calibration_target,
-        images=_calibration_images(args.calibration_images),
-        motion=args.calibration_motion,
-    )
+    rig = _apply_calibration_args(args, load_rig(ref.path), root)
     args.rig_ref = ref
     refusal = real_data_refusal(mode, rig, ref, instead=lambda: _real_data_instead(args, root))
     if refusal is not None:

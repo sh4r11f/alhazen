@@ -595,6 +595,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(body.get("text"), str):
                     raise ValueError("Parameter YAML must be text")
                 self._json({"values": parse_parameters(body["text"])})
+            elif path == "/api/task-settings":
+                self._json(workspace.task_settings(body))
+            elif path == "/api/calibration-settings":
+                self._json(workspace.calibration_settings(body))
+            elif path == "/api/rig-settings":
+                self._json(workspace.check_session_settings(body))
             elif path == "/api/runs":
                 if self.server.shutting_down:
                     raise Conflict("The dashboard is shutting down; start it again to run.")

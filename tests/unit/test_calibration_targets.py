@@ -672,15 +672,20 @@ class TestThePresenter:
         assert outer.radius_sets == 0 and inner.radius_sets == 0
         assert not target.animated
 
-    def test_a_pulsating_standard_target_scales_disc_and_hole_together(self):
+    def test_a_custom_pulsating_dot_draws_its_color_and_scales_disc_and_hole_together(self):
         clock, recorder = FakeClock(), Recorder()
-        _, target, _ = presenter(CalibrationTargetConfig(motion="pulse"), clock, recorder)
+        config = CalibrationTargetConfig(motion="pulse", dot_size_px=42, dot_color="#ff8000")
+        _, target, _ = presenter(config, clock, recorder)
+        outer, inner = recorder.made
+        assert (outer.radius, inner.radius) == (21.0, 7.0)
+        assert outer.kwargs["fillColor"] == pytest.approx((1.0, 1 / 255, -1.0))
+        assert inner.kwargs["fillColor"] == (0.0, 0.0, 0.0)
         target.show((0.0, 0.0))
         clock.advance(0.5)
         target.draw()
         outer_radius, inner_radius = recorder.draws[-2][2], recorder.draws[-1][2]
-        assert outer_radius == pytest.approx(12.0 * 1.4)
-        assert inner_radius == pytest.approx(4.0 * 1.4)
+        assert outer_radius == pytest.approx(21.0 * 1.4)
+        assert inner_radius == pytest.approx(7.0 * 1.4)
         assert target.animated
 
     def test_a_picture_is_centred_keeps_its_aspect_and_pulses_about_its_centre(

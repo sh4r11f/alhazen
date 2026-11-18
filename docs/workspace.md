@@ -416,30 +416,28 @@ the light theme; the dark theme is unchanged.
    many go out on a line; it starts from the last session of the same task on
    this config (else the experiment's own rig of the config's name, else
    none) and says which. On a tracker, the EDF file name and a calibration
-   limit sit under it. **Rig settings for this session** (folded) lists every
+   limit sit under it in the **Rig settings** dialog. The **Settings**
+   button next to the rig dropdown opens that dialog. It groups saved
    setting under the Monitor, Display, Eye tracker, Reward, Sync, Live monitor
    and Data headings, with a search box; a changed setting is marked and has a
-   reset button, **Reset all** undoes every change, and **Save to <config>**
-   — asked first, listing each change — makes them the config's. A change is kept when the task or the mode changes; the event
-   lines start over for another task. For Measure rig the settings are read
-   only. Until the machine has a config the section is the card that adds
+   reset button, and **Reset all** restores the settings the dialog starts
+   from. Event lines and tracker settings shown with them apply to the
+   current task. **Measure rig** uses the saved config. Until the machine
+   has a config the section is the card that adds
    the first, and nothing can be launched.
-   For a rig with an EyeLink or a TRACKPixx3, the section ends with the
-   **Calibration target** ([Eye tracker](eye-tracker.md#the-calibration-target)):
-   *Looks like* Standard, Chosen pictures or Random pictures, *Motion* Still
-   or Pulsating, a grid of the pictures the project's alhazen ships (the
-   chosen ones numbered in the order they will be shown; for random ones,
-   none picked means all), and a preview on a mid-grey patch at the rig's
-   pixel size, pulsing at the configured rate (still when the browser asks
-   for reduced motion). It starts from the rig's own setting and says when
-   it has been changed for this run; a launch sends only what differs, as
-   `--calibration-target`, `--calibration-images` and
-   `--calibration-motion`, in run and test (not with Mouse as gaze: the
-   other modes do not calibrate the rig's tracker, and the controls say so).
-   Chosen pictures with none picked holds the launch back. A project whose
-   alhazen predates the choice is told to update it and register again.
-   The preview shows the look and the motion, nothing about calibration
-   accuracy.
+   For a rig with an EyeLink, a TRACKPixx3 or a `mouse_sim` tracker, the
+   **Calibration preset** dropdown starts at **Use rig default**. Select a
+   preset to preview its size, color and motion and use it for the session's
+   calibration and validation. The menu reads the experiment's
+   `configs/calibration.yaml` or Alhazen's built-in presets when the file is
+   absent. Reopen or reload the Run page to pick up file changes.
+   **Settings** edits the selected target. Starting from the rig default
+   allows a one-run edit or a new named preset. Saving any preset writes to
+   the experiment's catalog, copying in the built-in presets on the first save
+   when the experiment has no catalog.
+   Run, Test and Training can use a preset when they calibrate the rig's
+   tracker. A project whose Alhazen predates presets can use its rig
+   setting. For the YAML format, see [The calibration target](eye-tracker.md#the-calibration-target).
 
 3. **Task parameters**, below the rig, starts with one menu that chooses the
    parameter file **and the task it runs**; there is no separate Task menu, so
@@ -484,19 +482,29 @@ the light theme; the dark theme is unchanged.
    `runs/<id>/params.yaml`. The flag goes only to a project whose alhazen
    takes it (the `params-source` capability its probe reports); an older one
    gets the launch it always got. An experiment
-   with no parameter file at all shows no menu: its task runs on the defaults
+   with no parameter file shows **Task defaults**: its task runs on the defaults
    written in its code (run.py's `default_params=` or the task's own), and
    launches without `--params`. When the task's parameter choices cannot be
    read (its code fails to import, or run.py builds `task_class` in a way the
    workspace cannot follow), a one-line reason is shown — the error's last
    line — with the full error folded under **Full error**.
-4. Choose text parameters from dropdowns; text lists use dropdowns with
-   checkboxes. Choices come from the task model's enums and defaults, keeping
-   the current value available. Keyboard bindings offer common keys. Unbounded
-   custom strings can still be entered through the **Text (YAML or JSON)**
-   editor; switching to it from Fields shows the current values as JSON,
-   which is valid YAML, and either notation may be typed. Numeric arrays use
-   JSON notation in the fields editor. Search filters nested fields.
+4. Open **Settings** beside a dropdown to edit its selected config. Use
+   **Use for this run** to apply a draft to the next matching launch,
+   **Update config** to overwrite the selected config, or **Save as new**
+   to name a copy and select it. **Cancel** discards the dialog's edits.
+   Task copies live in `configs/task-presets/` and stay paired with their
+   task, including when the experiment declares `PARAMETERS`. Rig copies
+   are machine configs with their own measurements. Updating settings from
+   fields rewrites the YAML.
+
+   The task dialog uses dropdowns for schema choices, checkboxes for booleans,
+   and the matching text and number inputs for list items and nested fields.
+   Settings opens **Task defaults** with the values from the task's default
+   file when it declares one.
+   Keyboard bindings offer common keys. **Text (YAML or JSON)** also accepts
+   structural changes. Search filters nested fields. When a task class is
+   defined inside the launcher function, the Workspace checks the YAML
+   mapping and the experiment validates the edited values at launch.
    Measure rig hides the task parameters entirely, as do standalone scripts
    without a parameter-file option. Hidden task parameters are not sent to
    those jobs. In their place Measure rig lists its measurements, each with

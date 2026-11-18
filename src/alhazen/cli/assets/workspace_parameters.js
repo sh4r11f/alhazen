@@ -119,7 +119,200 @@ const ParameterChoices = (() => {
     return script ? !!script.params_flag : true;
   }
 
-  return {field, describe, usesParameters, resolve};
+  return {field, describe, usesParameters, resolve, enumValues};
+})();
+
+/** A typed value control shared by the Run page settings dialogs. */
+const SettingsValue = (() => {
+  const typeOf = (value) => value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+  const defaults = {string: '', number: 0, integer: 0, boolean: false, array: [], object: {}};
+
+  function initial(raw, root, fallback = '') {
+    const schema = ParameterChoices.resolve(raw, root);
+    const choice = ParameterChoices.enumValues(schema, root);
+    const alternative = (schema.anyOf || schema.oneOf)?.[0];
+    if (Object.hasOwn(schema, 'default')) return structuredClone(schema.default);
+    if (choice.length) return choice[0];
+    if (schema.properties) {
+      return Object.fromEntries(Object.entries(schema.properties)
+        .map(([key, child]) => [key, initial(child, root)]));
+    }
+    if (alternative) return initial(alternative, root, fallback);
+    return structuredClone(defaults[schema.type] ?? (schema.type === 'null' ? null : fallback));
+  }
+
+  function render(value, raw, {node, root = {}, label, onInput, id, disabled = false, choices}) {
+    const original = ParameterChoices.resolve(raw, root);
+    const alternatives = (original.anyOf || original.oneOf || [])
+      .map((entry) => ParameterChoices.resolve(entry, root));
+    const type = typeOf(value);
+    const schema = alternatives.find((entry) => entry.type === type
+      || (type === 'number' && entry.type === 'integer')) || original;
+    const childOptions = {node, root, disabled};
+    const named = (control) => {
+      if (id) control.id = id;
+      control.setAttribute('aria-label', label);
+      return control;
+    };
+    const button = (name, description, callback) => {
+      const control = node('button', 'quiet', name);
+      control.type = 'button';
+      control.disabled = disabled;
+      control.setAttribute('aria-label', description);
+      control.addEventListener('click', callback);
+      return control;
+    };
+    if (Array.isArray(value)) {
+      const list = named(node('div', 'settings-list'));
+      list.setAttribute('role', 'group');
+      const items = [...value];
+      const itemSchema = (i) => schema.prefixItems?.[i] ?? schema.items ?? {};
+      function draw(focusIndex = null) {
+        list.replaceChildren();
+        items.forEach((item, index) => {
+          const name = `${label} item ${index + 1}`;
+          const row = node('div', 'settings-list-row');
+          const control = render(item, itemSchema(index), {
+            ...childOptions, label: name, onInput: (next) => {
+              items[index] = next;
+              onInput([...items]);
+            },
+          });
+          row.append(control);
+          if (items.length > (schema.minItems ?? 0)) {
+            row.append(button('Remove', `Remove ${name}`, () => {
+              items.splice(index, 1);
+              onInput([...items]);
+              draw(index);
+            }));
+          }
+          list.append(row);
+        });
+        if (items.length < (schema.maxItems ?? Infinity)) {
+          list.append(button('Add item', `Add item to ${label}`, () => {
+            const index = items.length;
+            const first = items[0];
+            const fallback = items.length && first !== null ? defaults[typeOf(first)] : '';
+            items.push(initial(itemSchema(index), root, fallback));
+            onInput([...items]);
+            draw(index);
+          }));
+        }
+        if (focusIndex !== null) {
+          const target = list.children[focusIndex] || list.lastElementChild;
+          (target?.children[0] || target)?.focus();
+        }
+      }
+      draw();
+      return list;
+    }
+    if (type === 'object') {
+      const group = named(node('div', 'settings-list'));
+      group.setAttribute('role', 'group');
+      const fields = {...value};
+      for (const [key, val] of Object.entries(fields)) {
+        const row = node('div', 'settings-object-row');
+        const field = key.replaceAll('_', ' ');
+        row.append(node('span', '', field), render(val, schema.properties?.[key], {
+          ...childOptions, label: `${label} ${field}`, onInput: (next) => {
+            fields[key] = next;
+            onInput({...fields});
+          },
+        }));
+        group.append(row);
+      }
+      if (!group.childElementCount) group.append(node('span', 'help', 'Empty mapping'));
+      return group;
+    }
+    const allowed = (choices || ParameterChoices.enumValues(original, root))
+      .filter((entry) => entry !== null && typeof entry !== 'object');
+    if (allowed.length && value !== null) {
+      const select = named(node('select'));
+      const entries = [...new Set([...allowed, value])];
+      const stringChoices = entries.every((entry) => typeof entry === 'string');
+      entries.forEach((entry, index) => {
+        const option = node('option', '', String(entry) || '(empty)');
+        option.value = stringChoices ? entry : String(index);
+        select.append(option);
+      });
+      select.value = stringChoices ? value : String(entries.indexOf(value));
+      select.disabled = disabled;
+      select.addEventListener('change', () => onInput(stringChoices ? select.value : entries[Number(select.value)]));
+      return select;
+    }
+    if (alternatives.some((entry) => entry.type === 'null')) {
+      const group = named(node('div', 'settings-list'));
+      group.setAttribute('role', 'group');
+      const concrete = alternatives.filter((entry) => entry.type !== 'null');
+      const select = node('select');
+      select.disabled = disabled;
+      select.setAttribute('aria-label', `${label} value type`);
+      ['Unset', ...concrete.map((entry) => entry.title || entry.type || 'Value')].forEach((name, index) => {
+        const option = node('option', '', name);
+        option.value = String(index);
+        select.append(option);
+      });
+      select.value = String(value === null ? 0 : Math.max(0, concrete.indexOf(schema)) + 1);
+      const host = node('div');
+      const draw = (entry, next) => {
+        host.replaceChildren();
+        if (entry) host.append(render(next, entry, {...childOptions, label, onInput}));
+      };
+      select.addEventListener('change', () => {
+        const entry = concrete[Number(select.value) - 1];
+        const next = entry ? initial(entry, root) : null;
+        onInput(next);
+        draw(entry, next);
+      });
+      draw(value === null ? null : concrete[Number(select.value) - 1], value);
+      group.append(select, host);
+      return group;
+    }
+    const input = named(node(type === 'null' ? 'textarea' : 'input'));
+    input.disabled = disabled;
+    if (type === 'boolean') {
+      input.type = 'checkbox';
+      input.checked = value;
+    } else {
+      if (type === 'number') {
+        input.type = 'number';
+        input.step = schema.type === 'integer' ? '1' : 'any';
+        input.required = true;
+        if (schema.minimum !== undefined) input.min = String(schema.minimum);
+        if (schema.maximum !== undefined) input.max = String(schema.maximum);
+      }
+      input.value = String(value);
+    }
+    input.addEventListener('input', () => {
+      if (type === 'null') {
+        try {
+          onInput(JSON.parse(input.value));
+          input.setCustomValidity('');
+        } catch {
+          input.setCustomValidity('Enter a valid JSON value.');
+        }
+      } else if (type === 'boolean') onInput(input.checked);
+      else if (type !== 'number') onInput(input.value);
+      else if (Number.isFinite(input.valueAsNumber)) onInput(input.valueAsNumber);
+    });
+    if (schema.pattern !== '^#[0-9a-fA-F]{6}$') return input;
+    input.pattern = schema.pattern;
+    input.required = true;
+    input.placeholder = '#ffffff';
+    input.title = 'Six-digit hex color, for example #ff8800';
+    const group = node('div', 'settings-color');
+    const swatch = node('span', 'settings-color-swatch');
+    swatch.setAttribute('aria-hidden', 'true');
+    const showColor = () => {
+      swatch.style.backgroundColor = /^#[0-9a-fA-F]{6}$/.test(input.value) ? input.value : '';
+    };
+    input.addEventListener('input', showColor);
+    showColor();
+    group.append(input, swatch);
+    return group;
+  }
+
+  return {render};
 })();
 
 /* ------------------------------------------------------------------ */
