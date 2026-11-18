@@ -353,6 +353,8 @@ thing wherever it appears.
   ranges past the quartiles) and says how many trials fell outside it. One
   four-second trial must not squeeze sixty real ones into a single bar; the
   outliers are excluded from the drawn bins, never from `n` or the median.
+  Bins include their left edge and exclude their right edge, except that
+  the final bin includes both edges, as the frame-interval histogram does.
 - **Reward is measured in valve-open time**, not millilitres: volume per pulse
   is a property of the pump's calibration, which alhazen does not know. Open
   time is exactly proportional to it. If any delivery reached the record
@@ -1243,6 +1245,10 @@ stats strip. Both axis titles carry the unit. The same numbers go into
 session.json as `reward.delivered`, written at teardown from the same events
 (`alhazen.live_monitor.juice`), and the workspace's History session details
 draw the same plot.
+
+Per-trial amounts and cumulative points are rounded to three decimal places
+for display, independently: the cumulative total sums the unrounded volumes,
+not the rounded bars, so rounding error does not accumulate across trials.
 
 
 ## Trial view: choices, sequences and adjustment (3.9)

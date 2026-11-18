@@ -320,6 +320,11 @@ build itself writes no file at all.
 An older database moved aside by `check_schema` is a migration, not a
 refusal's leftover: it is kept, renamed, whatever happens next.
 
+The PsychoPy backend also attempts to close a window if a post-creation check
+refuses it, including when opened by demos or calibration tools rather than
+`build_session`. A cleanup failure is logged without replacing the opening
+error.
+
 ## 6. Listing them: `alhazen rigs`
 
 ```text

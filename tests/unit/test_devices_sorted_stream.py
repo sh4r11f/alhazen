@@ -597,6 +597,28 @@ class TestRealSocket:
             source.close()
             publisher.close(linger=0)
 
+    def test_a_refused_endpoint_closes_the_created_socket(self, monkeypatch):
+        zmq = pytest.importorskip("zmq")
+        from alhazen.devices.spikes import _ZmqSubscriber
+
+        context = zmq.Context()
+        socket = context.socket(zmq.SUB)
+
+        class Context:
+            def socket(self, kind):
+                assert kind == zmq.SUB
+                return socket
+
+        monkeypatch.setattr(zmq.Context, "instance", classmethod(lambda cls: Context()))
+        cfg = SpikeSourceConfig(backend="sorted_stream", address="tcp://127.0.0.1")
+        try:
+            with pytest.raises(zmq.ZMQError):
+                _ZmqSubscriber(cfg.address)
+            assert socket.closed
+        finally:
+            socket.close(linger=0)
+            context.term()
+
     def test_a_missing_pyzmq_names_the_extra(self, monkeypatch):
         # The import is inside __init__ so that `import alhazen` works
         # without pyzmq; this is the error an experimenter sees on a rig

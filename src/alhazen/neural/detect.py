@@ -151,10 +151,13 @@ class SpikeDetector:
         an acquisition restart). The noise estimate is kept — the electrode
         did not change because the network hiccuped — but the carried
         samples and the crossing/refractory memory are about samples that no
-        longer neighbour the next chunk."""
+        longer neighbour the next chunk. Coverage also starts over; no
+        verdict from the old timeline applies to the new one."""
         self._carry = None
         self._last_filtered = None
         self._next_expected = None
+        self._last_spike.fill(-(2**62))
+        self._emitted_until = -1
 
     # ------------------------------------------------------------------
 

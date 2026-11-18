@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from pydantic import ConfigDict
+from pydantic import ConfigDict, Field
 
 from alhazen.config.models import Model, RewardPulses
 from alhazen.config.sections import section
@@ -55,11 +55,11 @@ class RewardPolicy(Model):
     # half as much for a correct trial should not pay a fault in full. Applied
     # to n_pulses only: pulse width sets the volume per pulse and is a
     # property of the pump's calibration, not of how generous this session is.
-    scale: float = 1.0
+    scale: float = Field(default=1.0, ge=0, allow_inf_nan=False)
 
     def scaled_by(self, multiplier: float) -> RewardPolicy:
         """This policy with its pulse-count scale multiplied."""
-        return self.model_copy(update={"scale": self.scale * multiplier})
+        return type(self).model_validate(self.model_dump() | {"scale": self.scale * multiplier})
 
     def pulses_for(self, outcome_name: str) -> RewardPulses | None:
         """The delivery this outcome earns, scaled — or None if it earns

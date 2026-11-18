@@ -298,7 +298,11 @@ def _frames(run: RunData) -> dict[str, Any]:
             "worst_interval_ms": 0.0,
             "dropped_by_trial": {},
         }
-    intervals = pd.to_numeric(frames.get("interval_s"), errors="coerce").dropna()
+    intervals = (
+        pd.to_numeric(frames["interval_s"], errors="coerce").dropna()
+        if "interval_s" in frames
+        else pd.Series(dtype=float)
+    )
     dropped_flags = frames.get("dropped")
     dropped_mask = (
         _as_bool(dropped_flags)

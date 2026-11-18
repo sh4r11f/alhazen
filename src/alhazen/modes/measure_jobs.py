@@ -343,8 +343,10 @@ class Devices:
 
     ``factories`` map a resource name to a callable taking the run's
     ExitStack, opening the device, registering its release on the stack and
-    returning it — injected, so the runner is tested with stand-ins and a
-    real run opens what a session would (``measure_builtin.rig_devices``).
+    returning it. Failed acquisitions unwind immediately; successful ones
+    transfer their cleanup to the run — injected, so the runner is tested
+    with stand-ins and a real run opens what a session would
+    (``measure_builtin.rig_devices``).
     """
 
     def __init__(self, factories: Mapping[str, Callable[[ExitStack], Any]]) -> None:
@@ -359,7 +361,9 @@ class Devices:
             return self._open[name]
         if name not in self._factories:
             raise JobUnavailable(f"this rig has no {name} for a measurement to use")
-        device = self._factories[name](self._stack)
+        with ExitStack() as opening:
+            device = self._factories[name](opening)
+            self._stack.enter_context(opening.pop_all())
         self._open[name] = device
         return device
 

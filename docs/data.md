@@ -259,6 +259,9 @@ nothing, and two protocols sharing a folder cost an analysis.
 
 ## 5. Reading runs back
 
+Manifest writes and updates replace the file atomically: a failed save
+leaves the previous recorded hashes intact rather than a partial manifest.
+
 A reader handed a run folder is unchanged by 2.0: `load_run(run_dir)`,
 `alhazen report --run <run folder>` and `verify_manifest` read a run from
 before 2.0 and one from after it the same way.

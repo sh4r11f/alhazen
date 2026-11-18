@@ -81,6 +81,18 @@ CAL = {
 
 
 class TestTheLedger:
+    def test_cumulative_volume_does_not_sum_rounded_trial_amounts(self):
+        events = [event("REWARD", trial, pulses=DROP) for trial in range(1, 101)]
+        calibration = {50: 3.14159}
+        ledger = JuiceLedger(calibration)
+        for item in events:
+            ledger.update([item])
+        panel = ledger.payload()
+        totals = juice_totals(events, calibration)
+        assert panel["trials"][0]["outcome"] == 3.142
+        assert panel["total"] == totals["volume_ul"] == 314.159
+        assert panel["cumulative"][-1][1] == totals["volume_ul"]
+
     def test_each_delivery_is_classified_by_what_it_paid_for(self):
         found, failed = deliveries(EVENTS)
         assert [(d["trial_index"], d["kind"]) for d in found] == [

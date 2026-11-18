@@ -7,6 +7,10 @@ configuration and reproducibility machinery, and the session data management.
 Each experiment is a thin package supplying its own stimuli, phases, configs
 and analysis — and nothing else.
 
+This outline shows how phases compose; parameter definitions, additional
+outcomes, stimuli and regions are omitted. For a runnable experiment, use
+the scaffold in [Getting started](getting-started.md#scaffold-an-experiment).
+
 ```python
 class SaccadeTask(alhazen.Task):
     name = "saccade-to-target"
@@ -24,7 +28,7 @@ class SaccadeTask(alhazen.Task):
         ], stimuli={}, regions={})
 ```
 
-That is a complete experiment. The frame loop, the eye tracker, the reward
+The frame loop, the eye tracker, the reward
 pump, the TTL sync, the scheduling, the data files and the alignment to a
 neural recording all come from the framework.
 

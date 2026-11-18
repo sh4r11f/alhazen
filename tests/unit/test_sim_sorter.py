@@ -72,6 +72,32 @@ def run_for(pub: SortedSpikePublisher, seconds: float, step_s: float = 0.01) -> 
 
 
 class TestTheSchedule:
+    def test_failed_binding_closes_the_socket_and_allows_a_real_retry(self, monkeypatch):
+        zmq = pytest.importorskip("zmq")
+        context = zmq.Context()
+        sockets = []
+
+        class SharedContext:
+            def socket(self, kind):
+                socket = context.socket(kind)
+                sockets.append(socket)
+                return socket
+
+        monkeypatch.setattr(zmq.Context, "instance", lambda: SharedContext())
+        pub = SortedSpikePublisher(SorterSim(address="tcp://127.0.0.1"))
+        try:
+            for _ in range(2):
+                with pytest.raises(zmq.ZMQError):
+                    pub.bind()
+                assert sockets[-1].closed
+            assert len(sockets) == 2
+            assert not context.closed
+        finally:
+            pub.close()
+            for socket in sockets:
+                socket.close(linger=0)
+            context.term()
+
     """The three message types, on their contracted periods."""
 
     def test_units_is_the_first_thing_published(self):

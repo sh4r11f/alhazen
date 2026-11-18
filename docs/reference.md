@@ -1,7 +1,8 @@
 # API reference
 
-Generated from the docstrings, so it cannot drift from the code the way a
-hand-written reference does.
+Module documentation is generated from docstrings. The member lists below
+are maintained explicitly and checked against imports by the test suite;
+they define which names are public.
 
 **What is public.** Exactly the names on this page: everything exported from
 `alhazen` (the first section below), and the members each module's entry

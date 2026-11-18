@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
+from alhazen._atomic import replace_atomically
 from alhazen.errors import ConfigError
 
 log = logging.getLogger(__name__)
@@ -33,7 +34,7 @@ def gamma_path(rig_path: Path | str) -> Path:
 
 def write_gamma(rig_path: Path | str, fit: dict[str, float]) -> Path:
     path = gamma_path(rig_path)
-    path.write_text(yaml.safe_dump({"schema_version": 1, **fit}, sort_keys=False), encoding="utf-8")
+    replace_atomically(path, yaml.safe_dump({"schema_version": 1, **fit}, sort_keys=False))
     log.info("gamma fit written to %s", path)
     return path
 

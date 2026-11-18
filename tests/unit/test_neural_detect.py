@@ -118,6 +118,20 @@ class TestDetection:
 
 
 class TestStreamDiscipline:
+    def test_reset_forgets_spikes_and_coverage_from_the_previous_timeline(self):
+        detector = SpikeDetector(1, RATE, threshold_sigmas=5.0, car=False)
+        data = noise(2000, 1, seed=7)
+        plant(data, 0, 700)
+        samples, _ = detector.process(data, 100_000)
+        assert len(samples) == 1
+        sigma = detector.sigma
+        detector.reset()
+        coverage = detector.emitted_until
+        np.testing.assert_array_equal(detector.sigma, sigma)
+        samples, _ = detector.process(data, 0)
+        assert (coverage, len(samples)) == (-1, 1)
+        assert 700 <= samples[0] <= 720
+
     def test_discontinuous_chunk_is_refused(self):
         detector = SpikeDetector(1, RATE, car=False)
         detector.process(noise(1000, 1), 0)

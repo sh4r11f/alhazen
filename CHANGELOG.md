@@ -37,8 +37,58 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   configs and calibration presets. Edit structured fields and lists, apply
   them to the next run, update the selected config or save a named copy.
 
+### Changed
+
+- Documentation clarifies database roots, schematic versus runnable examples,
+  stimulus geometry and the public API list; all documentation pages now
+  appear in the site navigation.
+- Removed two unreferenced React documentation components from the shared
+  standalone/Mana source.
+- Removed an unused private scene-stroke distance helper.
+- NI reward waveforms repeat one pulse buffer instead of rebuilding it for
+  every pulse, preserving the samples and final zero level.
+- Removed an unused private trial-choice text helper.
+
 ### Fixed
 
+- A simulated sorter whose socket setup fails closes that socket, preserving
+  the shared ZeroMQ context and allowing a subsequent bind to retry setup.
+- Manifest updates replace the file atomically, preserving the session's
+  recorded hashes if a report or alignment update cannot finish writing.
+- Mana uploads reject case variants of `.git` paths, matching the Python
+  bundle validator on case-insensitive filesystems.
+- Resetting a live spike detector clears refractory and coverage indices from
+  the previous timeline while retaining its noise estimate.
+- Dashboard requests whose bodies end before their declared Content-Length
+  are refused with HTTP 400, even when the received prefix is valid JSON.
+- Session reports still count frames and drops when a frame table has no
+  `interval_s` column, instead of crashing while computing its worst interval.
+- Millisecond durations reject NaN and infinity at config validation instead
+  of allowing invalid phase timing to reach session setup or execution.
+- Gamma and reward calibration saves replace files atomically, keeping the
+  previous measured values intact if writing the new calibration fails.
+- Bundle paths refuse case variants of `.git`, so Git metadata cannot bypass
+  the exclusion on case-insensitive filesystems.
+- A measurement device whose factory fails is released immediately, before
+  another job can retry it, rather than kept open until the whole run ends.
+- Loading training state validates stage, counts, window and history types,
+  refusing malformed hand edits before they can reset progress or fail later
+  while judging trials. The original state file is left untouched.
+- Sorted-spike subscriber setup closes its socket if configuring or connecting
+  it fails, without terminating the shared ZeroMQ context.
+- Reward policies refuse negative or non-finite scales at load time and when
+  rescaled, instead of silently withholding reward or failing at delivery.
+- A PsychoPy window rejected during opening (for example, for the wrong
+  framebuffer size) is closed even outside a session, including demos and
+  calibration tools. Cleanup failures do not replace the opening error.
+- Trial histograms assign values on decimal bin edges to the bin shown by
+  the axis, instead of occasionally putting them in the preceding bin.
+- Analysis can read a session that ended before recording a trial: its blank
+  trials table is returned as an empty DataFrame rather than a CSV parse error.
+- The juice panel accumulates calibrated volumes before rounding, so its
+  cumulative total does not drift from `session.json` over many trials.
+- Saving a trials table that fails no longer prevents the session's events
+  table from being saved; both writes are attempted and errors stay visible.
 - The live juice monitor accounts for new rewards incrementally instead of
   rescanning the session's event history between trials.
 - The Live Monitor frame-interval histogram no longer also counts frames exactly

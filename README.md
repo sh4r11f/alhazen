@@ -35,9 +35,11 @@ rig file: the mode decides what to do with the machine, not the file. The one
 exception is real data: run mode refuses a development rig (`real_data:
 false`, as the shared laptop says) before anything is written.
 
-Every run is also mirrored into `data/experiment.sqlite3`, where subjects,
+By default runs are also mirrored into `experiment.sqlite3` under the
+active data root (`data/` for real sessions, `data-rehearsal/` for simulations), where subjects,
 sessions, trials, displayed frames, gaze/responses, artifacts and aligned
-device channels can be queried together.
+device channels can be queried together. Set `database.enabled: false` in
+the rig config to disable the mirror.
 
 **Documentation:** <https://sh4r11f.github.io/alhazen/> · **Concepts:**
 [docs/architecture.md](docs/architecture.md) · **Contributing:**

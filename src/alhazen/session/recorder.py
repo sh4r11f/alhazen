@@ -19,10 +19,13 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
 from alhazen.core.events import Event
+
+log = logging.getLogger(__name__)
 
 # `fault` leads beside `abort_reason`: whether the rig failed on a trial is
 # read next to how the trial ended, not somewhere in the alphabetical middle.
@@ -86,13 +89,29 @@ class DataRecorder:
 
     def write(self) -> None:
         """Write both tables. Called from the runner's teardown, which
-        guarantees this is attempted even when other teardown steps fail."""
+        guarantees this is attempted even when other teardown steps fail.
+
+        Attempt each table even if the other fails, then raise the first error.
+        """
+        errors: list[Exception] = []
+        for write in (self._write_trials, self._write_events):
+            try:
+                write()
+            except Exception as error:
+                log.exception("could not write recorder table (%s)", write.__name__)
+                errors.append(error)
+        if errors:
+            raise errors[0]
+
+    def _write_trials(self) -> None:
         columns = ordered_trial_columns(self._trials)
         with self._trials_path.open("w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=columns, extrasaction="ignore")
             writer.writeheader()
             for row in self._trials:
                 writer.writerow({k: v for k, v in row.items() if v is not None})
+
+    def _write_events(self) -> None:
         with self._events_path.open("w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=["trial_index", "event", "t", "payload_json"])
             writer.writeheader()

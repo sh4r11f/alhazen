@@ -15,7 +15,7 @@ renderer, is a core dependency since 3.8.15, so every demo, run and rig
 measurement finds it. It installs on Python 3.10 to 3.12 (3.10 to 3.11 on
 Windows, where PsychoPy needs pyWinhook); on a newer Python alhazen installs
 without it and can only simulate. (`alhazen-vision[psychopy]` still works and
-adds nothing.) One extra exists for rig hardware:
+adds nothing.) NI-DAQ support is installed separately:
 
 ```bash
 pip install "alhazen-vision[nidaq]"      # reward and TTL sync hardware (Windows rigs)
@@ -157,7 +157,8 @@ Open `src/saccade_bias/task.py`. Four things to try:
 1. **Change a duration.** `configs/task.yaml`'s `hold_duration: {ms: 500}`
    can also be `{frames: 30}` — frame-denominated durations are exact, and
    both resolve once against the display's *measured* refresh rate.
-2. **Add a phase.** `alhazen.task.phases` has nine; the trial is just a list.
+2. **Add a phase.** Compose the reusable phases in `alhazen.task.phases`;
+   the trial is just a list ([API reference](reference.md#writing-a-task)).
 3. **Change the scheduling.** `paradigm: {kind: staircase, ...}` in the task
    config turns the same trials into an adaptive staircase, with no code
    change.

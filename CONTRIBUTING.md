@@ -77,7 +77,8 @@ cli → experiment_platform → modes → session | testing | analysis → train
     → config | data | _scaffold → _deprecation
 ```
 
-`errors` and `version` sit outside it — anything may import them.
+`errors`, `version` and the shared `_atomic` file writer sit outside it —
+anything may import them.
 `_deprecation` (the `@deprecated` decorator) is on it, alone on the bottom
 line: every layer may import it, and it may import nothing else from alhazen.
 The contract is enforced by `lint-imports`, not by convention, and a new

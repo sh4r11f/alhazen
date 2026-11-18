@@ -84,7 +84,7 @@ class Duration(Model):
 
     model_config = ConfigDict(json_schema_extra=section("timing"))
 
-    ms: float | None = None
+    ms: float | None = Field(default=None, allow_inf_nan=False)
     frames: int | None = None
 
     @model_validator(mode="after")

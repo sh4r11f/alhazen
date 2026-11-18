@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import csv
 
+import pytest
+from pydantic import ValidationError
+
 from alhazen.config.models import RewardPulses
 from alhazen.core.trial import Outcome
 from alhazen.devices.reward import SimulatedReward
@@ -32,6 +35,22 @@ class BrokenReward(SimulatedReward):
 
 
 class TestPolicyTable:
+    @pytest.mark.parametrize("scale", [-1.0, float("nan"), float("inf"), -float("inf")])
+    def test_an_invalid_scale_is_refused_when_loading_the_policy(self, scale):
+        with pytest.raises(ValidationError, match="scale"):
+            RewardPolicy(by_outcome={"CORRECT": PAID}, scale=scale)
+
+    @pytest.mark.parametrize("multiplier", [-1.0, float("nan"), float("inf")])
+    def test_scaling_cannot_bypass_scale_validation(self, multiplier):
+        policy = RewardPolicy(by_outcome={"CORRECT": PAID})
+        with pytest.raises(ValueError, match="scale"):
+            policy.scaled_by(multiplier)
+
+    def test_overflowing_a_finite_scale_is_refused(self):
+        policy = RewardPolicy(by_outcome={"CORRECT": PAID}, scale=1e308)
+        with pytest.raises(ValueError, match="scale"):
+            policy.scaled_by(2.0)
+
     def test_only_listed_outcomes_pay(self):
         policy = RewardPolicy(by_outcome={"CORRECT": PAID})
         assert policy.pulses_for("CORRECT") == PAID

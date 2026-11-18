@@ -167,7 +167,10 @@ class SortedSpikePublisher:
         return self._bound_address or self._cfg.address
 
     def bind(self) -> str:
-        """Open the PUB socket. Returns the address subscribers should use."""
+        """Open the PUB socket, closing it if setup fails so a retry starts fresh.
+
+        Returns the address subscribers should use.
+        """
         if self._socket is None:
             try:
                 import zmq
@@ -178,12 +181,18 @@ class SortedSpikePublisher:
                 ) from error
             self._context = zmq.Context.instance()
             self._socket = self._context.socket(zmq.PUB)
-            self._socket.bind(self._cfg.address)
-            # Ask the socket where it actually landed rather than echoing the
-            # config: with a wildcard port ("tcp://127.0.0.1:*") the config
-            # is not an address anybody can connect to.
-            endpoint = self._socket.getsockopt(zmq.LAST_ENDPOINT)
-            self._bound_address = endpoint.decode() if isinstance(endpoint, bytes) else self.address
+            try:
+                self._socket.bind(self._cfg.address)
+                # Ask the socket where it actually landed rather than echoing the
+                # config: with a wildcard port ("tcp://127.0.0.1:*") the config
+                # is not an address anybody can connect to.
+                endpoint = self._socket.getsockopt(zmq.LAST_ENDPOINT)
+                self._bound_address = (
+                    endpoint.decode() if isinstance(endpoint, bytes) else self.address
+                )
+            except BaseException:
+                self.close()
+                raise
         else:
             self._bound_address = self._cfg.address
         return self.address

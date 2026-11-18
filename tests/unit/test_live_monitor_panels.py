@@ -124,6 +124,19 @@ class TestCategoryBars:
 
 
 class TestHistogram:
+    def test_decimal_edges_count_values_in_the_bin_the_axis_labels(self):
+        values = [i / 1000 for i in range(1001)]
+        rows = [trial(i, value=value) for i, value in enumerate(values)]
+        data = payload(LiveMonitorPanel(kind="histogram", title="Values", value="value"), rows)
+        bins = data["bins"]
+        assert len(bins) == 10
+        for index, bin_ in enumerate(bins):
+            expected = sum(
+                bin_["x0"] <= value < bin_["x1"] or (index == len(bins) - 1 and value == bin_["x1"])
+                for value in values
+            )
+            assert bin_["count"] == expected
+
     def test_bins_tile_the_range_and_account_for_every_trial(self):
         rows = [trial(i, rt_ms=200 + 7 * i) for i in range(60)]
         data = payload(LiveMonitorPanel(kind="histogram", title="RT", value="rt_ms"), rows)

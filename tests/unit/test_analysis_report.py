@@ -126,6 +126,18 @@ class TestCompletedRate:
 
 
 class TestFrames:
+    @pytest.mark.parametrize("rows", ["", "1,0,True\n", "1,0,False\n2,0.02,True\n"])
+    def test_missing_intervals_do_not_prevent_reporting_drops(self, tmp_path, rows):
+        run_dir = write_run(
+            tmp_path,
+            "trial_index,outcome\n1,CORRECT\n",
+            frames_csv="trial_index,t,dropped\n" + rows,
+        )
+        report = build_report(run_dir)
+        assert report.frames["n_frames"] == len(rows.splitlines())
+        assert report.frames["n_dropped"] == rows.count("True")
+        assert report.frames["worst_interval_ms"] == 0.0
+
     def test_dropped_frames_are_reported_per_trial(self, tmp_path):
         """A session's total drop count says nothing about whether they were
         spread evenly or all landed in one trial's stimulus."""

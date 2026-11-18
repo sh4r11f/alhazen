@@ -140,6 +140,14 @@ the reason, under a new id (`alhazen.modes.measure_answers`).
 Only passed and measured are results. The command exits 0 only when every
 selected measurement produced one and none failed.
 
+If opening or configuring a device fails, its registered cleanup runs
+immediately, before a later job can retry that device. Devices successfully
+opened for the run stay available to later jobs and are released at the end.
+
+Saved gamma and reward calibrations are written to a temporary file and
+atomically replace the old calibration only after a successful write, so
+an interrupted save does not destroy the previous measurement.
+
 ## The measurements
 
 | Key | What is measured | Units | What it cannot claim |

@@ -11,9 +11,15 @@ your module stays safe on a machine with no display.
 
 ```python
 class Bar:
-    def __init__(self, display, screen, length_dva, pos):
+    def __init__(self, display, screen, length_dva, pos_dva):
         from psychopy import visual          # inside __init__, never at module top
-        self._stim = visual.Rect(display.window, width=screen.deg2px(length_dva))
+        self._stim = visual.Rect(
+            display.window,
+            units="pix",
+            width=screen.deg2px(length_dva),
+            height=screen.deg2px(0.1),
+            pos=tuple(screen.deg2px(value) for value in pos_dva),
+        )
 
     def update(self, dt): ...                # advance any time-varying state
     def draw(self): self._stim.draw()
@@ -23,10 +29,13 @@ Give it a simulated twin through a factory, so the same task code runs
 headless:
 
 ```python
-def make_bar(display, screen, length_dva, pos):
+from alhazen.stimuli import NullStimulus
+
+
+def make_bar(display, screen, length_dva, pos_dva):
     if display.kind == "simulated":
         return NullStimulus("bar")           # records draw counts; draws nothing
-    return Bar(display, screen, length_dva, pos)
+    return Bar(display, screen, length_dva, pos_dva)
 ```
 
 ## Preview an experiment's stimuli

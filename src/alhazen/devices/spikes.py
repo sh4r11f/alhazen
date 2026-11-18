@@ -582,17 +582,21 @@ class _ZmqSubscriber:
         # close() is what releases this device's resources.
         self._context: Any = zmq.Context.instance()
         self._socket = self._context.socket(zmq.SUB)
-        self._socket.setsockopt(zmq.SUBSCRIBE, b"")  # every message; the sorter filters nothing
-        # Bound our own inbound queue. A PUB socket drops for a slow
-        # subscriber rather than blocking, so an unbounded queue would only
-        # let the session fall further behind; a few seconds at the
-        # contract's 10 Hz is all a live map can use anyway. Drops are
-        # invisible at this layer, which is why the wire contract carries an
-        # optional `seq` and the source counts gaps in it.
-        self._socket.setsockopt(zmq.RCVHWM, 1000)
-        self._socket.connect(address)
-        self._poller = zmq.Poller()
-        self._poller.register(self._socket, zmq.POLLIN)
+        try:
+            self._socket.setsockopt(zmq.SUBSCRIBE, b"")  # every message; the sorter filters nothing
+            # Bound our own inbound queue. A PUB socket drops for a slow
+            # subscriber rather than blocking, so an unbounded queue would only
+            # let the session fall further behind; a few seconds at the
+            # contract's 10 Hz is all a live map can use anyway. Drops are
+            # invisible at this layer, which is why the wire contract carries an
+            # optional `seq` and the source counts gaps in it.
+            self._socket.setsockopt(zmq.RCVHWM, 1000)
+            self._socket.connect(address)
+            self._poller = zmq.Poller()
+            self._poller.register(self._socket, zmq.POLLIN)
+        except BaseException:
+            self._socket.close(linger=0)
+            raise
 
     def recv(self, timeout_ms: float) -> list[bytes] | None:
         # zmq's poller counts whole milliseconds, and 0 means "return at

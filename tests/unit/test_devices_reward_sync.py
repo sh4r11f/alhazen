@@ -3,6 +3,7 @@ event→line mapping that makes an external recording alignable."""
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from alhazen.config.models import RewardHwConfig, RewardPulses, SyncHwConfig
@@ -26,6 +27,22 @@ LINES = {"TRIAL_START": "Dev1/port0/line0", "STIM_ON": "Dev1/port0/line1"}
 
 
 class TestRewardWaveform:
+    @pytest.mark.parametrize("n_pulses", [1, 2, 1000])
+    @pytest.mark.parametrize("inter_pulse_ms", [0, 5])
+    @pytest.mark.parametrize("rate_hz", [100, 1000, 10000])
+    @pytest.mark.parametrize("voltage", [0.0, 5.0])
+    def test_repeated_pulses_match_the_sample_by_sample_train(
+        self, n_pulses, inter_pulse_ms, rate_hz, voltage
+    ):
+        pulses = RewardPulses(n_pulses=n_pulses, pulse_ms=10, inter_pulse_ms=inter_pulse_ms)
+        expected = (
+            [voltage] * round(pulses.pulse_ms * rate_hz / 1000)
+            + [0.0] * round(inter_pulse_ms * rate_hz / 1000)
+        ) * n_pulses
+        if expected[-1] != 0.0:
+            expected.append(0.0)
+        np.testing.assert_array_equal(build_reward_waveform(voltage, pulses, rate_hz), expected)
+
     def test_pulse_train_shape_and_rate(self):
         pulses = RewardPulses(n_pulses=2, pulse_ms=10, inter_pulse_ms=5)
         waveform = build_reward_waveform(5.0, pulses, rate_hz=1000)

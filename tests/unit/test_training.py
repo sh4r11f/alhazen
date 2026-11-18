@@ -194,6 +194,14 @@ class TestState:
         "no-stage": b"stgae: tighten\ncompleted_by_stage: {tighten: 900}\n",
         "not-a-mapping": b"- tighten\n- 900\n",
         "not-utf-8": b"\xff\xfe\x00\x81 not utf-8",
+        "stage-is-a-number": b"stage: 42\n",
+        "count-is-a-string": b"stage: one\ncompleted_by_stage: {one: many}\n",
+        "count-is-negative": b"stage: one\ncompleted_by_stage: {one: -1}\n",
+        "count-is-a-bool": b"stage: one\ncompleted_by_stage: {one: true}\n",
+        "counts-not-a-mapping": b"stage: one\ncompleted_by_stage: []\n",
+        "window-not-a-list": b"stage: one\nwindow: {}\n",
+        "window-entry-not-a-mapping": b"stage: one\nwindow: [null]\n",
+        "history-not-a-list": b"stage: one\nhistory: text\n",
     }
 
     @pytest.mark.parametrize("content", list(UNREADABLE.values()), ids=list(UNREADABLE))

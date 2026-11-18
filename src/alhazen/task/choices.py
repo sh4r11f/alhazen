@@ -344,14 +344,6 @@ def _finite(value: object) -> float | None:
     return number if math.isfinite(number) else None
 
 
-def _row_text(row: Mapping[str, Any], fields: Sequence[str]) -> str | None:
-    for name in fields:
-        value = row.get(name)
-        if isinstance(value, str) and value.strip():
-            return value
-    return None
-
-
 def match_choice(
     row: Mapping[str, Any],
     choices: Sequence[Choice],

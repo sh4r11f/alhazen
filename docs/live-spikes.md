@@ -172,6 +172,9 @@ it is a late joiner by construction — and reports the unit count, the
 sample rate and the covered-until lag, which is the number that decides
 whether a between-trials decode can finish in time.
 
+If subscriber setup fails, its socket is closed immediately; the shared
+ZeroMQ context remains available to other users in the process.
+
 `alhazen sim-sorter` publishes this contract, so a consumer — check-rig
 included — can be exercised with no sorter and no probe, and so a sorter
 being written against this page has something to be compared against. Point

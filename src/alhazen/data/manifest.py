@@ -29,6 +29,8 @@ from pathlib import Path
 
 import yaml
 
+from alhazen.data.atomic import replace_atomically
+
 log = logging.getLogger(__name__)
 
 MANIFEST_SCHEMA_VERSION = 2
@@ -62,7 +64,8 @@ def _entry(run_dir: Path, path: Path) -> dict[str, object]:
 
 
 def _write(manifest_path: Path, manifest: dict[str, object]) -> None:
-    manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+    """Replace the whole manifest without leaving a partial update."""
+    replace_atomically(manifest_path, yaml.safe_dump(manifest, sort_keys=False))
 
 
 def write_manifest(

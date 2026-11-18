@@ -248,6 +248,35 @@ class TestRunReader:
         assert run.trials["rt_ms"].iloc[0] == pytest.approx(301.5)
         assert run.trials["trial_index"].tolist() == [1, 2]
 
+    def test_a_session_with_no_recorded_trials_can_be_loaded(self, tmp_path):
+        from alhazen.analysis.io.session import load_run
+        from alhazen.core.events import Event
+        from alhazen.data.manifest import write_manifest
+        from alhazen.session.recorder import DataRecorder
+
+        run_dir = self.run_dir(tmp_path)
+        recorder = DataRecorder(
+            next(run_dir.glob("*_trials.csv")), next(run_dir.glob("*_events.csv"))
+        )
+        recorder.on_event(Event(name="TRIAL_START", t=0.1, trial_index=1, payload={}))
+        recorder.write()
+        write_manifest(run_dir, run_dir / "manifest.yaml")
+
+        run = load_run(run_dir)
+        assert run.trials.empty
+        assert run.event_times("TRIAL_START") == [0.1]
+        assert run.manifest_problems == []
+
+    def test_a_malformed_table_still_raises(self, tmp_path):
+        import pandas as pd
+
+        from alhazen.analysis.io.session import load_run
+
+        run_dir = self.run_dir(tmp_path)
+        next(run_dir.glob("*_trials.csv")).write_text('trial_index,outcome\n1,"unfinished\n')
+        with pytest.raises(pd.errors.ParserError):
+            load_run(run_dir, verify=False)
+
     def test_booleans_come_back_as_booleans(self, tmp_path):
         from alhazen.analysis.io.session import load_run
 

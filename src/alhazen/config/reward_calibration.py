@@ -49,6 +49,8 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from alhazen._atomic import replace_atomically
+
 if TYPE_CHECKING:
     from alhazen.config.models import RewardHwConfig
 
@@ -158,8 +160,6 @@ def record_reward_calibration(rig_path: Path | str, entry: dict[str, Any]) -> Pa
         "# Measure rig (Reward, Juice per pulse). Written by alhazen; edit only to remove\n"
         "# a measurement that was wrong.\n"
     )
-    path.write_text(
-        header + yaml.safe_dump(body, sort_keys=False, allow_unicode=True), encoding="utf-8"
-    )
+    replace_atomically(path, header + yaml.safe_dump(body, sort_keys=False, allow_unicode=True))
     log.info("reward calibration for %d ms pulses written to %s", width, path)
     return path

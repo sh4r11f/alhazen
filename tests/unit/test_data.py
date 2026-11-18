@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import csv
 import json
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -426,6 +428,38 @@ class TestFindRuns:
 
 
 class TestRecorder:
+    def test_both_write_errors_are_logged_and_the_first_is_raised(self, tmp_path, caplog):
+        trials_path, events_path = tmp_path / "trials.csv", tmp_path / "events.csv"
+        trials_path.mkdir()
+        events_path.mkdir()
+        recorder = DataRecorder(trials_path, events_path)
+        with pytest.raises(OSError) as error:
+            recorder.write()
+        assert error.value.filename == str(trials_path)
+        assert "_write_trials" in caplog.text
+        assert "_write_events" in caplog.text
+
+    def test_empty_tables_are_written(self, tmp_path):
+        recorder = DataRecorder(tmp_path / "trials.csv", tmp_path / "events.csv")
+        recorder.write()
+        assert (tmp_path / "trials.csv").is_file()
+        with (tmp_path / "events.csv").open() as handle:
+            assert list(csv.DictReader(handle)) == []
+
+    def test_events_are_saved_when_the_trials_file_cannot_be_opened(self, tmp_path):
+        trials_path = tmp_path / "trials.csv"
+        trials_path.mkdir()
+        events_path = tmp_path / "events.csv"
+        recorder = DataRecorder(trials_path, events_path)
+        recorder.on_event(Event(name="TRIAL_START", t=0.1, trial_index=1, payload={}))
+        recorder.add_trial({"trial_index": 1, "outcome": "COMPLETED"})
+
+        with pytest.raises(OSError):
+            recorder.write()
+
+        with events_path.open() as handle:
+            assert list(csv.DictReader(handle))[0]["event"] == "TRIAL_START"
+
     def test_column_ordering(self):
         rows = [
             {
@@ -473,6 +507,40 @@ class TestRecorder:
 
 
 class TestManifest:
+    def test_a_failed_update_preserves_the_existing_manifest(self, tmp_path, monkeypatch):
+        artifact = tmp_path / "trials.csv"
+        artifact.write_text("trial\n1\n")
+        path = tmp_path / "manifest.yaml"
+        write_manifest(tmp_path, path)
+        before = path.read_bytes()
+        report = tmp_path / "report.yaml"
+        report.write_text("ok: true\n")
+        original_open = Path.open
+
+        @contextmanager
+        def disk_full(target, mode="r", *args, **kwargs):
+            with original_open(target, mode, *args, **kwargs) as stream:
+                if "w" in mode:
+
+                    def partial_write(text):
+                        stream.write(text[:16])
+                        stream.flush()
+                        raise OSError(28, "No space left on device")
+
+                    yield SimpleNamespace(write=partial_write)
+                else:
+                    yield stream
+
+        monkeypatch.setattr(Path, "open", disk_full)
+        with pytest.raises(OSError, match="No space left"):
+            add_to_manifest(tmp_path, path, [report])
+        assert path.read_bytes() == before
+        assert sorted(p.name for p in tmp_path.iterdir()) == [
+            "manifest.yaml",
+            "report.yaml",
+            "trials.csv",
+        ]
+
     def test_write_and_verify(self, tmp_path):
         (tmp_path / "trials.csv").write_text("a,b\n1,2\n")
         (tmp_path / "figures").mkdir()

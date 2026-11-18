@@ -235,15 +235,3 @@ def _dash_runs(
 
 def _lerp(a: tuple[float, float], b: tuple[float, float], t: float) -> tuple[float, float]:
     return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
-
-
-def _distance_to_segment(
-    grid_x: np.ndarray, grid_y: np.ndarray, x0: float, y0: float, x1: float, y1: float
-) -> np.ndarray:
-    """Distance from each sample to a line segment (not its infinite line)."""
-    dx, dy = x1 - x0, y1 - y0
-    length_squared = dx * dx + dy * dy
-    if length_squared == 0:
-        return np.hypot(grid_x - x0, grid_y - y0)
-    t = np.clip(((grid_x - x0) * dx + (grid_y - y0) * dy) / length_squared, 0.0, 1.0)
-    return np.hypot(grid_x - (x0 + t * dx), grid_y - (y0 + t * dy))

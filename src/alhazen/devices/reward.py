@@ -94,7 +94,7 @@ def build_reward_waveform(
         )
     on = np.full(round(pulses.pulse_ms * rate_hz / 1000), float(voltage))
     off = np.zeros(round(pulses.inter_pulse_ms * rate_hz / 1000))
-    waveform = np.concatenate([np.concatenate([on, off]) for _ in range(pulses.n_pulses)])
+    waveform = np.tile(np.concatenate([on, off]), pulses.n_pulses)
     if waveform[-1] != 0.0:
         waveform = np.append(waveform, 0.0)
     return waveform

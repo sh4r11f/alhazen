@@ -695,6 +695,10 @@ class TestFramebufferMatchesTheRigConfig:
             frameBufferSize = buffer
             clientSize = client
             size = buffer
+            closed = False
+
+            def close(self):
+                self.closed = True
 
         class FakeVisual:
             Window = staticmethod(lambda **kwargs: FakeWindow())
@@ -719,6 +723,32 @@ class TestFramebufferMatchesTheRigConfig:
         display = self._display(monkeypatch, buffer=(1920, 1080), client=(1920, 1080))
         display.open()
         assert display.window is not None
+
+    def test_a_refused_framebuffer_closes_the_window_even_before_yielding(self, monkeypatch):
+        display = self._display(monkeypatch, buffer=(1280, 720), client=(1280, 720))
+        windows = []
+        check = display._check_pixels_are_what_the_config_says
+
+        def check_pixels():
+            windows.append(display.window)
+            check()
+
+        monkeypatch.setattr(display, "_check_pixels_are_what_the_config_says", check_pixels)
+        with pytest.raises(DisplayError), opened_display(display):
+            pytest.fail("a refused display must not be yielded")
+        assert windows[0].closed
+        assert display.window is None
+
+    def test_a_failed_cleanup_preserves_the_reason_opening_was_refused(self, monkeypatch, caplog):
+        display = self._display(monkeypatch, buffer=(1280, 720), client=(1280, 720))
+
+        def fail_close():
+            raise RuntimeError("window close failed")
+
+        monkeypatch.setattr(display, "close", fail_close)
+        with pytest.raises(DisplayError, match="1280x720"):
+            display.open()
+        assert "window close failed" in caplog.text
 
     def test_a_retina_framebuffer_refuses_and_says_what_to_put_in_the_config(self, monkeypatch):
         """The Mac case: 1920x1080 points, 3840x2160 device pixels. PsychoPy's

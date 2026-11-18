@@ -404,8 +404,15 @@ class PsychoPyDisplay:
         )
         # Until the rate is measured, PsychoPy's frame bookkeeping holds the
         # rig's nominal rate rather than its own 60 Hz guess.
-        self._adopt_frame_rate(self._monitor.refresh_rate_hz)
-        self._check_pixels_are_what_the_config_says()
+        try:
+            self._adopt_frame_rate(self._monitor.refresh_rate_hz)
+            self._check_pixels_are_what_the_config_says()
+        except BaseException:
+            try:
+                self.close()
+            except Exception:
+                log.exception("could not close the display after opening failed")
+            raise
 
     def _register_fonts(self) -> None:
         """Make the faces the panels draw with available — loudly when one is not.

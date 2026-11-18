@@ -242,6 +242,34 @@ class TestRegistry:
         }
 
 
+class TestDeviceAcquisition:
+    @pytest.mark.parametrize("failure", [ValueError, KeyboardInterrupt])
+    def test_failed_acquisition_releases_before_another_job_can_retry(self, failure):
+        released = []
+        calls = []
+
+        def factory(stack):
+            calls.append(len(calls))
+            stack.callback(released.append, calls[-1])
+            if len(calls) == 1:
+                raise failure("configuration failed")
+            return "ready"
+
+        devices = Devices({"tracker": factory})
+        try:
+            with pytest.raises(failure, match="configuration failed"):
+                devices.get("tracker")
+            assert released == [0]
+            assert not devices.is_open("tracker")
+            assert devices.get("tracker") == "ready"
+            assert devices.get("tracker") == "ready"
+            assert calls == [0, 1]
+            assert released == [0]
+        finally:
+            devices.close()
+        assert released == [0, 1]
+
+
 class TestInputs:
     def test_pairs_are_parsed_and_malformed_ones_refused(self):
         assert parse_inputs(["monitor.geometry.distance_cm=57.5"]) == {

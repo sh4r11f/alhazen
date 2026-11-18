@@ -256,9 +256,9 @@ def _juice_payload(
     ]
     running = 0.0
     cumulative: list[list[float]] = [[max(0, (trials[0]["x"] if trials else last) - 1), 0.0]]
-    for trial in trials:
-        running += sum(trial[k] for k in KINDS)
-        cumulative.append([trial["x"], round(running, 3)])
+    for trial, amounts in sorted(per_trial.items()):
+        running += sum(amounts.values())
+        cumulative.append([trial, round(running, 3)])
     if last > cumulative[-1][0]:
         cumulative.append([last, round(running, 3)])
     word = UL if unit == UL else "pulses"

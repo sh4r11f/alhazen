@@ -1519,6 +1519,19 @@ class TestHTTP:
         assert status == 403
         assert f"http://127.0.0.1:{server.server_port}" in json.loads(body)["error"]
 
+    def test_an_incomplete_body_is_refused_even_if_its_prefix_is_valid_json(self, http):
+        _, server = http
+        with socket.create_connection(("127.0.0.1", server.server_port), timeout=10) as sock:
+            sock.sendall(
+                f"POST /api/parameters HTTP/1.1\r\nHost: 127.0.0.1:{server.server_port}\r\n"
+                f"X-Alhazen-Token: {server.token}\r\nContent-Type: application/json\r\n"
+                'Content-Length: 100\r\n\r\n{"text": "speed: 2"}'.encode()
+            )
+            sock.shutdown(socket.SHUT_WR)
+            response = b"".join(iter(lambda: sock.recv(65536), b""))
+        assert response.split(b"\r\n")[0].endswith(b" 400 Bad Request"), response
+        assert b"ended early" in response
+
     def test_a_stalled_client_cannot_hold_a_handler_forever(self, http, monkeypatch):
         """A body shorter than its Content-Length used to block rfile.read for
         as long as the client stayed connected, so one stalled tab could pin

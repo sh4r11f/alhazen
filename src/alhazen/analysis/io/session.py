@@ -134,8 +134,9 @@ def load_run(run_dir: Path | str, verify: bool = True) -> RunData:
 def _read_csv(path: Path) -> pd.DataFrame:
     """One table, typed, or an empty frame when the session never wrote it.
 
-    A missing table is normal for a session that ended early; a caller that
-    needs one checks for itself rather than being handed a crash here.
+    A missing table is normal for a session that ended early, and the recorder
+    writes a blank trials table when no attempt produced a row. Both read as
+    empty frames; a caller that needs rows checks for itself.
 
     Dtypes come from pandas' own inference, which is what makes the numeric
     columns numeric and the True/False columns boolean. An empty cell becomes
@@ -145,7 +146,10 @@ def _read_csv(path: Path) -> pd.DataFrame:
     if not path.exists():
         log.warning("%s is missing; treating it as empty", path.name)
         return pd.DataFrame()
-    return pd.read_csv(path)
+    try:
+        return pd.read_csv(path)
+    except pd.errors.EmptyDataError:
+        return pd.DataFrame()
 
 
 def event_payloads(events: pd.DataFrame, name: str) -> list[dict[str, Any]]:

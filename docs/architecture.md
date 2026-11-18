@@ -62,15 +62,16 @@ top to bottom: `cli` → `experiment_platform` → `modes` →
 `session | testing | analysis` → `training` →
 `task` → `live_monitor` → `paradigms | devices` → `core | neural` →
 `stimuli | scenes` → `display` → `config | data | _scaffold` →
-`_deprecation`. Imports point only downward; `errors` and `version` sit
-outside the contract. `_deprecation`, the `@deprecated` decorator, is a single
-module with a line of its own at the bottom, so that every layer may import it
+`_deprecation`. Imports point only downward; `errors`, `version` and the
+shared `_atomic` file writer sit outside the contract. `_deprecation`, the
+`@deprecated` decorator, is a single module with a line of its own at the
+bottom, so that every layer may import it
 while it imports nothing else from alhazen. `neural` shares core's line so
 that both the device layer (live, during a session) and
 the analysis layer (offline, over the files) can run the same spike detection
 and the same map arithmetic without either importing the other. `modes` sits
-directly under `cli`, the only package that imports it, and above `session`,
-which every mode builds or drives; the ruler that `--mode measure` and
+below `experiment_platform` and above `session`, which every mode builds or
+drives. `cli` adapts `modes`; the ruler that `--mode measure` and
 `alhazen calibrate ruler` both draw lives in `display/ruler.py` so that
 `modes` never imports from `cli`. `_scaffold` imports nothing from alhazen but
 `errors`, and its line keeps it that way. `experiment_platform` (the Experiment
@@ -1203,6 +1204,10 @@ a trial pays when the eye tracker stopped before its outcome was decided
 (below, "System faults"); it defaults to `None`, which pays nothing, and it
 is scaled like everything else.
 
+Policy scales must be finite and nonnegative, just like a training stage's
+`reward_scale`. Loading or rescaling a policy refuses an invalid scale
+before it can reach reward delivery; zero still means no reward.
+
 The runner delivers after the trial ends and before the row is written, so
 `record["rewarded"]` says what happened at the pump rather than what was
 owed.
@@ -1704,6 +1709,11 @@ message gives the two ways forward: fix the file and start again, or — to
 start the subject over at the first stage on purpose — rename it in the same
 folder (for example to `training_state.unreadable.yaml`) and start again.
 
+The saved stage must be text, completed counts must be nonnegative integers
+(not booleans), and the window and history must be lists of mappings. These
+types are checked on load rather than coerced or left to fail mid-session;
+custom fields inside window and history entries are retained.
+
 Every trial row carries `stage`, `stage_completed_trials`, `reward_scale` and
 each ramped parameter's current value (`ramp_<path>`) — which is what makes a
 training session's data analysable on its own, rather than only in the
@@ -1763,7 +1773,10 @@ still says what it was recording against, and the manifest hashes it like
 everything else. It used to be written by the builder, and a build refused
 after it (a tracker that would not connect) left the file behind in a folder
 that was never a run; now the build writes no file at all, and a refused one
-removes its folder (§10). `check-rig` covers the recorder
+removes its folder (§10). `load_run` reads a blank trials table as an empty
+DataFrame when the session ended before recording a trial; its events and
+manifest verification remain available. Other CSV parsing errors still raise.
+`check-rig` covers the recorder
 too — the failure that actually happens is an acquisition host's share that
 did not mount, and it should be found on an empty rig.
 
@@ -1869,6 +1882,10 @@ landed in one trial's stimulus), the manifest verdict, and — with `--neural`
 against pulses recorded for every mapped sync line**, not only the one the
 alignment fitted on. A line that was wired but never pulsed is a rig fault
 the busiest line's fit cannot reveal.
+
+A frame table without `interval_s` still contributes frame and drop counts;
+with no measured intervals, its reported worst interval is 0, as for an
+empty table.
 
 `completed_rate` reads the row's own `completed` column, which the engine
 stamps in `_finalize`. Counting every row whose outcome was neither `PAUSED`
@@ -2148,12 +2165,16 @@ then:
    ends once it passes or the experimenter resumes on one that did not
    ([eye tracker](eye-tracker.md#validation-at-block-breaks));
 4. teardown attempts every step regardless of earlier failures (recorder →
-   frame log → close log file → manifest → display), re-raising the first
-   teardown error only if nothing else is propagating. A Ctrl-C during a step
+   frame log → device and display closure → close log file → manifest → database),
+   re-raising the first teardown error only if nothing else is propagating.
+   A Ctrl-C during a step
    abandons that step only: the rest still run, the run is recorded as
    `failed`, and the `KeyboardInterrupt` is raised at the end; a second
    Ctrl-C abandons the rest of teardown, so one hung on a device can still be
-   escaped. The live monitor's final state is built while the devices are held
+   escaped. The recorder attempts both table writes even if one fails, logs
+   each error and raises the first, so a trials-file failure cannot discard
+   the event stream. The live monitor's final state is built while the devices
+   are held
    and saved once they are released, so a step that fails in between (a
    tracker whose shutdown cannot retrieve its recording) is in the saved
    status as it is in the database's: `failed`. It runs however the
@@ -2254,7 +2275,8 @@ Randomness: one resolved seed → `SeedSequence.spawn` into named streams
 (`core/rng.STREAMS`, append-only) — scheduler and task never share bits;
 module-level `np.random` is never used.
 
-Durations: `Duration(ms=…)` or `Duration(frames=…)`, resolved once against
+Durations: `Duration(ms=…)` or `Duration(frames=…)`, with finite, nonnegative
+values, resolved once against
 the **measured** refresh rate (warm-up flips at build time; `resolve_refresh`
 errors loudly if measured and nominal disagree).
 

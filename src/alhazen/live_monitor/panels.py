@@ -450,10 +450,7 @@ def _histogram(panel: LiveMonitorPanel, rows: list[dict[str, Any]]) -> dict[str,
         count = max(1, math.ceil((high - start) / width))
         edges = [start + i * width for i in range(count + 1)]
 
-    counts = [0] * (len(edges) - 1)
-    for value in inside:
-        index = min(len(counts) - 1, max(0, int((value - edges[0]) // (edges[1] - edges[0]))))
-        counts[index] += 1
+    counts = np.histogram(inside, bins=edges)[0].tolist()
 
     unit = panel.unit or split_unit(field)[1] or ""
     suffix = f" {unit}" if unit else ""

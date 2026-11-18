@@ -559,6 +559,7 @@ class Handler(BaseHTTPRequestHandler):
             self._refuse(400, exc)
 
     def _body(self) -> dict[str, Any]:
+        """Read exactly the declared JSON body before dispatching an action."""
         lengths = self.headers.get_all("Content-Length", [])
         if len(lengths) != 1 or self.headers.get("Transfer-Encoding"):
             raise ValueError("One Content-Length is required")
@@ -567,7 +568,10 @@ class Handler(BaseHTTPRequestHandler):
             raise RequestTooLarge("Request must be at most 1 MiB")
         if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
             raise ValueError("Content-Type must be application/json")
-        body = json.loads(self.rfile.read(length))
+        raw = self.rfile.read(length)
+        if len(raw) != length:
+            raise ValueError("The request body ended early")
+        body = json.loads(raw)
         if not isinstance(body, dict):
             raise ValueError("Expected a JSON object")
         return body

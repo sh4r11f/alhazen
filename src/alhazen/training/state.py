@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import BaseModel, ConfigDict, NonNegativeInt, ValidationError
 
 from alhazen.data import naming
 from alhazen.data.atomic import replace_atomically
@@ -30,6 +31,15 @@ log = logging.getLogger(__name__)
 
 STATE_FILENAME = "training_state.yaml"
 SCHEMA_VERSION = 1
+
+
+class _SavedState(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    stage: str
+    completed_by_stage: dict[str, NonNegativeInt]
+    window: list[dict[str, Any]]
+    history: list[dict[str, Any]]
 
 
 class TrainingState:
@@ -119,16 +129,17 @@ class TrainingState:
             return cls(stage=default_stage)
         try:
             raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-            state = cls(
+            saved = _SavedState(
                 stage=raw["stage"],
                 completed_by_stage=raw.get("completed_by_stage", {}),
                 window=raw.get("window", []),
                 history=raw.get("history", []),
             )
+            state = cls(**saved.model_dump())
         # UnicodeDecodeError as well as the parse errors: bytes that are not
         # UTF-8 are what a disk problem leaves, and they get the same
         # actionable refusal as a typo rather than escaping as a bare crash.
-        except (yaml.YAMLError, KeyError, TypeError, UnicodeDecodeError) as error:
+        except (yaml.YAMLError, KeyError, TypeError, UnicodeDecodeError, ValidationError) as error:
             # Refused, not started over: this is raised from build_session
             # before a run folder exists or a window opens, so the subject
             # runs no trials at the wrong stage and nothing on disk changes.

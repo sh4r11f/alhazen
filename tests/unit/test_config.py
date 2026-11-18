@@ -31,6 +31,11 @@ from support import make_session_config
 
 
 class TestDuration:
+    @pytest.mark.parametrize("ms", [float("nan"), float("inf"), -float("inf")])
+    def test_nonfinite_milliseconds_are_rejected(self, ms):
+        with pytest.raises(ValueError):
+            Duration(ms=ms)
+
     def test_exactly_one_required(self):
         with pytest.raises(ValueError, match="exactly one"):
             Duration()
