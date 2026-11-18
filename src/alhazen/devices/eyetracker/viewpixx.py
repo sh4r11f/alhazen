@@ -2703,7 +2703,19 @@ class ViewPixxTracker:
         """Deliver the recording to ``destination``, or discard it when there
         is none. True when a recording was delivered."""
         if self._samples_path is None:
-            return False  # configure() never started a recording
+            if self._scratch_dir is not None:
+                try:
+                    self._scratch_dir.rmdir()
+                except OSError as e:
+                    log.warning(
+                        "the TRACKPixx3 recording setup did not finish; scratch directory "
+                        "kept at %s: %s",
+                        self._scratch_dir,
+                        e,
+                    )
+                else:
+                    self._scratch_dir = None
+            return False
         if destination is not None:
             self._deliver_recording(destination)
             return True

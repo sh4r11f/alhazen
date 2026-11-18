@@ -497,6 +497,37 @@ class TestMessages:
 
 
 class TestShutdown:
+    @pytest.mark.parametrize("partial_files", [False, True])
+    def test_failed_setup_cleans_only_empty_scratch(
+        self, fake_pypixxlib, monkeypatch, tmp_path, caplog, partial_files
+    ):
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+        monkeypatch.setattr(viewpixx_module.tempfile, "mkdtemp", lambda **kwargs: str(scratch))
+
+        def failed_setup(folder):
+            if partial_files:
+                (Path(folder) / "partial.csv").write_text("partial samples")
+            raise OSError("setup failed")
+
+        monkeypatch.setattr(fake_pypixxlib, "setUpDataRecording", failed_setup)
+        tracker = make_viewpixx()
+        tracker.connect()
+        with pytest.raises(OSError, match="setup failed"):
+            tracker.configure(SCREEN, tracker._clock)
+        assert tracker._samples_path is None
+
+        with caplog.at_level(logging.WARNING):
+            tracker.shutdown(None)
+
+        assert fake_pypixxlib.closed
+        if partial_files:
+            assert (scratch / "partial.csv").read_text() == "partial samples"
+            assert str(scratch) in caplog.text
+            assert "WARNING" in caplog.text
+        else:
+            assert not scratch.exists()
+
     def test_never_connected_is_a_no_op(self):
         # check-rig can construct without connecting, and teardown runs
         # regardless.
