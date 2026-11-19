@@ -1263,6 +1263,11 @@ report, or `"saccade"` plus a named plan region. `correct=None` is a judgment, n
 a wrong answer. The response strip marks the correct alternative for the operator,
 fills the chosen one, and keeps the result through the inter-trial interval.
 The Responses panel gains display labels while its raw keys remain unchanged.
+A trial answered by eye alone (its plan has a gaze-response phase such as
+`StimulusResponse` or `LandingSample`, or a task's own phase with
+`response_by_gaze = True`, and takes no key) reads `Saccade · correct · 212 ms`
+once gaze has left fixation, and the outcome alone (`Fix break`) before that,
+never `No response`.
 A task may supply `result_line(row)` for its own brief result sentence; otherwise
 the monitor combines the reported alternative, outcome and reaction time.
 

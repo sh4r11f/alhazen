@@ -26,6 +26,15 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## Unreleased
+
+### Fixed
+
+- The live monitor's result line no longer says "No response" after a
+  saccade. A trial answered by eye alone reads `Saccade · correct · 212 ms`,
+  or the outcome alone when gaze never left fixation. Tasks that take a key
+  are unchanged.
+
 ## 3.15.0 - 2026-11-18
 
 ### Added

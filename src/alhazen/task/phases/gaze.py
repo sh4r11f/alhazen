@@ -276,6 +276,11 @@ class StimulusResponse:
     the window is that origin, and it is the honest one.
     """
 
+    # The subject answers this phase with an eye movement: the live monitor's
+    # result line says "Saccade", not "No response", for a plan holding one
+    # (session/runner.py). A task's own gaze-response phase sets the same.
+    response_by_gaze = True
+
     name = "stimulus_response"
 
     def __init__(
@@ -375,6 +380,11 @@ class LandingCheck:
     nearest frame (``ctx.time_up``); a hit read on the frame it runs out on
     still counts, since gaze is checked before the time.
     """
+
+    # The subject answers this phase with an eye movement: the live monitor's
+    # result line says "Saccade", not "No response", for a plan holding one
+    # (session/runner.py). A task's own gaze-response phase sets the same.
+    response_by_gaze = True
 
     name = "landing_check"
 
@@ -570,6 +580,11 @@ class LandingSample:
     radius of the reference": the named region supplies the tolerance, the
     reference supplies where it is.
     """
+
+    # The subject answers this phase with an eye movement: the live monitor's
+    # result line says "Saccade", not "No response", for a plan holding one
+    # (session/runner.py). A task's own gaze-response phase sets the same.
+    response_by_gaze = True
 
     name = "landing_sample"
 

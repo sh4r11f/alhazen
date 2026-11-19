@@ -170,6 +170,24 @@ class TestResult:
         assert nothing["chosen_key"] is None and nothing["correct"] is None
         assert nothing["line"] == "No response · no response"
 
+    def test_a_gaze_response_is_a_saccade_not_a_missing_key(self):
+        """A saccade task records no key, so "No response" would be said of
+        every trial, the completed ones included."""
+        landed = {"outcome": "CORRECT", "completed": True, "correct": True, "rt_ms": 212.4}
+        assert trial_result(landed)["line"] == "No response · correct · 212 ms"
+        assert trial_result(landed, by_gaze=True)["line"] == "Saccade · correct · 212 ms"
+        missed = {"outcome": "MISSED_TARGET", "completed": True, "rt_ms": 180.0}
+        assert trial_result(missed, by_gaze=True)["line"] == "Saccade · missed target · 180 ms"
+        # No response time: gaze never left, so the outcome says it all.
+        broke = {"outcome": "FIX_BREAK", "completed": False}
+        assert trial_result(broke, by_gaze=True)["line"] == "Fix break"
+        stayed = {"outcome": "NO_SACCADE", "completed": False}
+        assert trial_result(stayed, by_gaze=True)["line"] == "No saccade"
+        # A declared choice the saccade matched still names itself.
+        to_left = (Choice("saccade", "Left target", correct=True, region="left"),)
+        chose = trial_result({"chosen_region": "left", "rt_ms": 200.0}, to_left, by_gaze=True)
+        assert chose["line"] == "Left target · correct · 200 ms"
+
     def test_a_raw_key_without_a_choice_is_still_named(self):
         result = trial_result({"response_key": "space", "rt_ms": 300}, None)
         assert result["chosen_key"] == "space" and result["chosen_label"] == "space"
@@ -567,6 +585,52 @@ class TestSessionPublishesResults:
         harness.runner.run()
         results = [v["result"]["line"] for v in monitor.views if "result" in v]
         assert results == ["Left · correct · 300 ms"] * 2
+
+
+class _GazeDeparture(RunForFrames):
+    """A stand-in for a gaze-response phase: it marks itself as one and
+    records the reaction time, as StimulusResponse does."""
+
+    response_by_gaze = True
+
+    def on_enter(self, ctx: TrialContext) -> None:
+        super().on_enter(ctx)
+        ctx.record["rt_ms"] = 180.0
+
+
+class TestAGazeResponseTask:
+    def test_the_session_says_saccade_for_a_plan_with_a_gaze_response(self, tmp_path: Path):
+        monitor = _Monitor()
+        harness = SessionHarness(
+            tmp_path,
+            n_trials=1,
+            build_trial=lambda setup: TrialPlan(phases=[_GazeDeparture(2, COMPLETED)]),
+            live_monitor=monitor,
+            on_pause=lambda m: "resume",
+        )
+        harness.runner.run()
+        lines = [v["result"]["line"] for v in monitor.views if "result" in v]
+        assert lines == ["Saccade · completed · 180 ms"]
+
+    def test_a_plan_that_also_takes_a_key_keeps_no_response(self, tmp_path: Path):
+        monitor = _Monitor()
+        harness = SessionHarness(
+            tmp_path,
+            n_trials=1,
+            build_trial=lambda setup: TrialPlan(phases=[_GazeDeparture(2, COMPLETED)], choices=LR),
+            live_monitor=monitor,
+            on_pause=lambda m: "resume",
+        )
+        harness.runner.run()
+        lines = [v["result"]["line"] for v in monitor.views if "result" in v]
+        assert lines == ["No response · completed · 180 ms"]
+
+    def test_the_library_gaze_phases_mark_themselves(self):
+        from alhazen.task.phases import gaze
+
+        for phase in (gaze.StimulusResponse, gaze.LandingCheck, gaze.LandingSample):
+            assert phase.response_by_gaze is True
+        assert not getattr(gaze.HoldFixation, "response_by_gaze", False)
 
 
 class TestLiveMonitorState:

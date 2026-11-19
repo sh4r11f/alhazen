@@ -415,11 +415,29 @@ def _verdict(correct: bool | None, outcome: str | None) -> str:
 
 
 def default_line(
-    chosen_label: str | None, correct: bool | None, outcome: str | None, rt_ms: float | None
+    chosen_label: str | None,
+    correct: bool | None,
+    outcome: str | None,
+    rt_ms: float | None,
+    *,
+    by_gaze: bool = False,
 ) -> str:
     """The line printed when the task gives none: ``Left · correct · 412 ms``,
-    or ``No response · no response`` when nothing was chosen."""
-    parts = [chosen_label if chosen_label else "No response", _verdict(correct, outcome)]
+    or ``No response · no response`` when nothing was chosen.
+
+    ``by_gaze`` says the trial's response is an eye movement, not a key. Then
+    a trial with a response time made its saccade (``Saccade · correct · 212
+    ms``), and one without never got that far, so the line is the outcome
+    alone (``fix break``) rather than a "No response" no key could have
+    answered."""
+    if chosen_label:
+        parts = [chosen_label, _verdict(correct, outcome)]
+    elif not by_gaze:
+        parts = ["No response", _verdict(correct, outcome)]
+    elif rt_ms is not None:
+        parts = ["Saccade", _verdict(correct, outcome)]
+    else:
+        parts = [_verdict(correct, outcome).capitalize()]
     if rt_ms is not None:
         parts.append(f"{rt_ms:.0f} ms")
     return " · ".join(parts)
@@ -446,10 +464,15 @@ def trial_result(
     values: Mapping[str, Any] | None = None,
     response_fields: Sequence[str] = (),
     planned_fields: Sequence[str] = (),
+    by_gaze: bool = False,
 ) -> dict[str, Any]:
     """The result the Trial view prints under a trial's picture (see the wire
     document): outcome, success, completed, chosen_key, chosen_label,
     chosen_region, correct (bool or None), rt_ms, line and values.
+
+    ``by_gaze``: the trial is answered with an eye movement (its plan has a
+    gaze-response phase), which the default line then says instead of "No
+    response".
 
     Never raises for the row's content: a malformed row gives None fields, and
     a ``result_line`` that raises or returns something other than a string is
@@ -491,7 +514,7 @@ def trial_result(
         elif produced is not None:
             _report_line_failure(result_line, f"returned {produced!r}, not a string")
     if line is None:
-        line = default_line(chosen_label, correct, outcome, rt_ms)
+        line = default_line(chosen_label, correct, outcome, rt_ms, by_gaze=by_gaze)
     clean_values = {
         str(k): v for k, v in ((k, _finite(v)) for k, v in (values or {}).items()) if v is not None
     }

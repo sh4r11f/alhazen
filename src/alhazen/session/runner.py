@@ -108,7 +108,7 @@ from alhazen.session.recorder import DataRecorder
 from alhazen.session.reward_payer import RewardPayer
 from alhazen.session.startup_calibration import StartupCalibration
 from alhazen.session.streaks import DropoutStreak, FailureStreak, StreakMonitor
-from alhazen.task.choices import choice_labels, trial_result
+from alhazen.task.choices import SACCADE, choice_labels, trial_result
 from alhazen.task.live import LiveAnalysis
 
 # Re-exported through this module as well as its own: experiment code and
@@ -1165,6 +1165,14 @@ class SessionRunner:
                 )
                 if isinstance(field, str):
                     response_fields.append(field)
+            # Answered by eye alone: a plan that also takes a key (a report
+            # after the saccade) keeps "No response" for a missing press.
+            takes_a_key = bool(response_fields) or any(
+                choice.key != SACCADE for choice in plan.choices or ()
+            )
+            by_gaze = not takes_a_key and any(
+                getattr(phase, "response_by_gaze", False) for phase in plan.phases
+            )
             result = trial_result(
                 record,
                 plan.choices,
@@ -1172,6 +1180,7 @@ class SessionRunner:
                 values=values,
                 response_fields=response_fields,
                 planned_fields=self._trial_planned_fields,
+                by_gaze=by_gaze,
             )
         except Exception:  # a view of the data must not end the recording of it
             log.exception(
