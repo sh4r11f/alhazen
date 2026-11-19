@@ -35,8 +35,6 @@ from alhazen.devices.eyetracker import viewpixx as viewpixx_module
 from alhazen.devices.eyetracker.guide import GUIDE_TITLE
 from alhazen.devices.eyetracker.protocol import CameraEye
 from alhazen.devices.eyetracker.viewpixx import (
-    AUTO_SETTLE_S,
-    AUTO_STEADY_REFRESHES,
     GAZE_STALE_S,
     HOST_DEVICE,
     STATUS_REFRESH_S,
@@ -62,6 +60,10 @@ from alhazen.errors import TrackerError
 from alhazen.testing import FakeClock
 from fake_sdk import FakeLibdpx, FakeTrackPixx, install_fake_pypixxlib, per_eye
 from support import SCREEN
+
+# The automated routine's defaults (EyeTrackerConfig), in seconds.
+AUTO_SETTLE_S = 0.5
+AUTO_FIXATION_S = 0.5
 
 
 @pytest.fixture
@@ -1125,10 +1127,10 @@ class TestAutoAdvance:
     """``calibration_advance: auto`` — the walk accepts each target itself once
     the configured eye has been in the image for long enough."""
 
-    # Refreshes one target needs: the settle time, and then the steady run —
-    # both counted in refreshes of STATUS_REFRESH_S, from the same clock. The
-    # refresh on which the settle time is reached is the first of the run.
-    PER_TARGET = math.ceil(AUTO_SETTLE_S / STATUS_REFRESH_S) + AUTO_STEADY_REFRESHES - 1
+    # Refreshes one target needs: the settle time, then the fixation time
+    # (the rig's calibration_auto_settle_ms and calibration_auto_fixation_ms),
+    # in refreshes of STATUS_REFRESH_S from the same clock.
+    PER_TARGET = math.ceil((AUTO_SETTLE_S + AUTO_FIXATION_S) / STATUS_REFRESH_S)
 
     def test_targets_are_accepted_without_a_key(self, fake_pypixxlib, fake_psychopy):
         tracker = calibrating(

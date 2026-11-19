@@ -51,7 +51,7 @@ from alhazen.devices.eyetracker.procedures import (
 from alhazen.display.schematic import Circle
 from alhazen.display.screen import Screen
 from alhazen.live_monitor.gaze import GazeFeed, GazeSink, GazeSwitch
-from alhazen.session.operator_commands import Offer, OperatorCommands
+from alhazen.session.operator_commands import Offer, OperatorCommands, Result
 from alhazen.session.procedure_guide import Kind
 
 # The status a procedure publishes under (session/eyetracker.py PROCEDURE_STATUS).
@@ -74,6 +74,8 @@ _NOTES = {
     "back": "BACKSPACE for the walk: back one target",
     "pause": "the walk stops; the previous calibration and gaze model are kept",
 }
+# The page's Reward button, offered during a walk on a rig with a reward line.
+REWARD_COMMAND = "manual_reward"
 # The key each page command stands for at the rig, as the page prints it.
 _PAGE_KEYS = {"resume": "space", "back": "backspace", "pause": "escape"}
 
@@ -146,8 +148,14 @@ class ProcedureControl:
         trial_index: Callable[[], int],
         gaze_sink: GazeSink | None = None,
         gaze_switch: GazeSwitch | None = None,
+        manual_reward: Callable[[], tuple[Result, str, str]] | None = None,
     ) -> None:
         self._operator = operator
+        # The page's Reward button during a walk: delivers one reward and
+        # returns (result, the acknowledgement's note, the line to show).
+        # None on a rig with no reward line.
+        self._manual_reward = manual_reward
+        self.reward_lines: list[str] = []
         self._screen = screen
         self._clock = clock
         self._publish_view = publish_view
@@ -190,6 +198,8 @@ class ProcedureControl:
         if self._reads_page:
             notes = dict(_NOTES)
             keys = dict(_PAGE_KEYS)
+            if self._manual_reward is not None:
+                notes[REWARD_COMMAND] = "one reward; the walk carries on"
             if kind == "calibration":
                 keys["pause"] = "p"
             self._operator.offer(Offer(STATUS, notes, keys, f"the {title}"))
@@ -224,6 +234,21 @@ class ProcedureControl:
         if self._kind is None:
             return
         self._publish(step, n, line)
+
+    def deliver_rewards(self) -> None:
+        """The page's Reward button, taken between the walk's reports: the
+        walk itself never sees it, so the target on screen and its timing are
+        as they were."""
+        if self._manual_reward is None or not self._reads_page:
+            return
+        reward = self._manual_reward
+
+        def deliver(_name: str) -> tuple[Result, str]:
+            result, note, line = reward()
+            self.reward_lines.append(line)
+            return result, note
+
+        self._operator.take_offered((REWARD_COMMAND,), act=deliver)
 
     # ------------------------------------------------------------------
     # The page's keys, for the walks

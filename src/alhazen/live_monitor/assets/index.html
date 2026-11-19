@@ -72,6 +72,17 @@
         <p id="procedure-check" class="procedure-check"></p>
       </div>
     </section>
+    <!-- Calibration routine: manual or automated, chosen while paused or
+         during a calibration (live_monitor.js, "Calibration routine"). The
+         automated routine's parameters are the rig config's, shown only. -->
+    <section id="routine" class="routine" hidden>
+      <span class="routine-label">Calibration routine</span>
+      <div class="routine-choice" role="group" aria-label="Calibration routine">
+        <button class="control" id="routine-manual" type="button" data-advance="manual">Manual</button>
+        <button class="control" id="routine-auto" type="button" data-advance="auto">Automated</button>
+      </div>
+      <span id="routine-note" class="routine-note"></span>
+    </section>
     <!-- Trial view: the running trial's screen in degrees, with the eye's
          position over it (live_monitor.js, "Trial view"). The live page only;
          the copy saved in figures/ has no trial running. -->

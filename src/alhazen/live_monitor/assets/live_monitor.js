@@ -2973,6 +2973,7 @@ function render() {
    * repeat it small. The buttons follow the session's own list of what it
    * accepts (renderControls, below). */
   const guided = renderProcedure(state.procedure);
+  renderRoutine(state.calibration_routine, state.status);
   byId('notice').textContent = guided ? '' : state.message || '';
 
   /* Which table views the reader had open, so a new trial does not close
@@ -3123,6 +3124,67 @@ function renderProcedure(procedure) {
 
 /* ------------------------------------------------------------------ */
 /* end Procedure guide                                                 */
+/* ------------------------------------------------------------------ */
+
+/* ------------------------------------------------------------------ */
+/* Calibration routine                                                 */
+/* ------------------------------------------------------------------ */
+
+/* Manual or automated, from the session's state.calibration_routine
+ * (session/eyetracker.py). Offered while the session takes tracker settings
+ * (paused, or in an eye-tracker procedure); a walk that is running follows
+ * the choice at once. The automated routine's parameters come from the rig
+ * config and are only shown here. */
+
+/** What the automated routine does, in the rig config's numbers. */
+function routineNote(routine) {
+  if (routine.tracker_paced) return 'Automated: the Host PC accepts each target itself.';
+  const ms = (value) => Number(value).toLocaleString() + ' ms';
+  return 'Automated: next target after ' + ms(routine.fixation_ms) + ' fixation' +
+    (Number(routine.settle_ms) > 0 ? ', counted from ' + ms(routine.settle_ms) + ' after it appears' : '') +
+    ' (set in the rig config).';
+}
+
+/** Draw the routine choice, or hide it. True when shown. */
+function renderRoutine(routine, status) {
+  const panel = byId('routine');
+  const shown = STATIC_STATE === null && !!routine &&
+    (status === 'paused' || status === 'calibrating');
+  setShown(panel, shown);
+  if (!shown) return false;
+  ['manual', 'auto'].forEach((advance) => {
+    const button = byId('routine-' + advance);
+    button.setAttribute('aria-pressed', String(routine.advance === advance));
+    button.onclick = () => {
+      if (routine.advance !== advance) sendCalibrationRoutine(routine, advance);
+    };
+  });
+  byId('routine-note').textContent = routineNote(routine);
+  return true;
+}
+
+/** Ask the session for the other routine; a refusal is said in the notice. */
+async function sendCalibrationRoutine(routine, advance) {
+  const label = advance === 'auto' ? 'automated' : 'manual';
+  try {
+    const response = await fetch('/api/tracker', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Alhazen-Token': token },
+      body: JSON.stringify({
+        setting: routine.setting, value: advance === 'auto' ? 1 : 0, request_id: crypto.randomUUID(),
+      }),
+    });
+    byId('notice').textContent = response.ok
+      ? 'Calibration routine: ' + label + ' sent…'
+      : 'Calibration routine not changed: ' + await response.text();
+  } catch (error) {
+    console.error('calibration routine failed', error);
+    byId('notice').textContent = 'Calibration routine not sent: ' + error;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* end Calibration routine                                             */
 /* ------------------------------------------------------------------ */
 
 /* ------------------------------------------------------------------ */
@@ -4629,6 +4691,8 @@ let watchingAcknowledgements = false;
 /** A line under the buttons for what the page itself refused or failed to
  *  send: a click on a button that is off, a 409 from the server. */
 let controlFeedback = '';
+/* The command whose repeat click was last turned down while it was pending. */
+let ignoredRepeat = null;
 /** Quit asks first, in the page: true while its confirmation is showing. */
 let confirmingQuit = false;
 /** How many acknowledgements each host lists, newest first. */
@@ -4671,6 +4735,10 @@ function takeAcknowledgements(records) {
     merged.set(record.request_id, record);
     pendingCommands.delete(record.request_id);
   });
+  if (ignoredRepeat !== null && ![...pendingCommands.values()].includes(ignoredRepeat)) {
+    ignoredRepeat = null;
+    controlFeedback = '';
+  }
   acknowledgements = [...merged.values()]
     .sort((a, b) => (Number(a.t) || 0) - (Number(b.t) || 0))
     .slice(-ACKNOWLEDGEMENT_MEMORY);
@@ -4765,7 +4833,16 @@ function pressControl(name) {
     renderControls();
     return;
   }
-  if ([...pendingCommands.values()].includes(name)) return;
+  if ([...pendingCommands.values()].includes(name)) {
+    /* A second click before the session answered the first is not sent:
+     * say so, rather than leave the operator counting rewards that never
+     * went out. The warning goes when the first is answered. */
+    ignoredRepeat = name;
+    controlFeedback = commandLabel(name) + ' was not sent again: the session has not answered ' +
+      'the last one yet. Click again once it has.';
+    renderControls();
+    return;
+  }
   if (name === 'quit') {
     confirmingQuit = true;
     controlFeedback = '';
@@ -4778,6 +4855,7 @@ function pressControl(name) {
 async function sendCommand(name) {
   const requestId = crypto.randomUUID();
   pendingCommands.set(requestId, name);
+  ignoredRepeat = null;
   controlFeedback = '';
   renderControls();
   try {

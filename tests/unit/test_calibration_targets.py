@@ -67,8 +67,6 @@ from alhazen.devices.eyetracker.calibration_targets import (
     pulse_scale,
 )
 from alhazen.devices.eyetracker.viewpixx import (
-    AUTO_SETTLE_S,
-    AUTO_STEADY_REFRESHES,
     STATUS_REFRESH_S,
 )
 from alhazen.display.screen import Screen
@@ -80,6 +78,10 @@ from fake_sdk import install_fake_pypixxlib
 ROOT = Path(__file__).parents[2]
 SCREEN = Screen(width_px=1920, height_px=1080, px_per_deg=40.0)
 PULSE = CalibrationPulseConfig()
+
+# The automated routine's defaults (EyeTrackerConfig), in seconds.
+AUTO_SETTLE_S = 0.5
+AUTO_FIXATION_S = 0.5
 
 
 # ---------------------------------------------------------------------------
@@ -1000,7 +1002,7 @@ class TestTheViewPixxWalk:
         pulsed, _ = walk(walk_sdk, hz=hz, keys=guide_only, advance="auto", motion="pulse")
         assert still.ok and pulsed.ok
         assert walk_sdk.device.calibration_points == still_points
-        refreshes = AUTO_STEADY_REFRESHES + math.ceil(AUTO_SETTLE_S / STATUS_REFRESH_S) + 1
+        refreshes = math.ceil((AUTO_SETTLE_S + AUTO_FIXATION_S) / STATUS_REFRESH_S) + 2
         for index, (a, b) in enumerate(zip(still.shown, pulsed.shown, strict=True)):
             assert abs(a.t - b.t) <= (index + 1) * refreshes / hz + 1e-9
 

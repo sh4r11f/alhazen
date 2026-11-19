@@ -72,6 +72,8 @@ _TRACKER_SETTINGS = {
     "iris_size_px": IRIS_SIZE_RANGE_PX,
     "led_intensity": LED_INTENSITY_RANGE,
     "pupil_threshold": PUPIL_THRESHOLD_RANGE,
+    # The calibration routine: 0 manual, 1 automated (session/eyetracker.py).
+    "calibration_routine": (0, 1),
 }
 # When the server passes a setting on: while paused, and while an eye-tracker
 # procedure runs ("calibrating", session/eyetracker.py PROCEDURE_STATUS),
@@ -1333,6 +1335,7 @@ def live_monitor_state(
     controls: Mapping[str, Any] | None = None,
     commands: Sequence[Mapping[str, Any]] = (),
     procedure: Mapping[str, Any] | None = None,
+    calibration_routine: Mapping[str, Any] | None = None,
     has_eye_tracker: bool = True,
     choice_labels: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
@@ -1390,6 +1393,10 @@ def live_monitor_state(
     outcome, failure, check), published as ``state["procedure"]``; None —
     the default, and the saved copy's — when there is none, and the page
     then shows no guide panel.
+
+    ``calibration_routine`` is the manual/automated choice the page offers
+    while paused or calibrating; None (the saved copy, a rig with no
+    tracker) and the page offers none.
 
     ``has_eye_tracker`` says whether the session reads gaze (a simulated
     tracker counts): False leaves out the default gaze panels
@@ -1449,6 +1456,11 @@ def live_monitor_state(
         "commands": [dict(record) for record in commands],
         # The eye-tracker procedure guide (session/procedure_guide.py), or None.
         "procedure": dict(procedure) if procedure is not None else None,
+        # Which calibration routine is in force, and the automated one's
+        # parameters from the rig config (session/eyetracker.py), or None.
+        "calibration_routine": (
+            dict(calibration_routine) if calibration_routine is not None else None
+        ),
         "has_eye_tracker": bool(has_eye_tracker),
         "updated_at": time.time(),
     }

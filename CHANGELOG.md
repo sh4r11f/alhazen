@@ -28,8 +28,28 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ## Unreleased
 
+### Added
+
+- The live monitor offers a **Calibration routine** choice, Manual or
+  Automated, while paused and during a calibration. The automated routine
+  shows the next target once the eye has stayed on the current one for
+  `eyetracker.calibration_auto_fixation_ms` (500 ms by default), counted
+  after `eyetracker.calibration_auto_settle_ms`. Both are set in the rig
+  config and only shown on the page. SPACE, BACKSPACE and the pause key, and
+  the page's Resume, Back and Pause, work as in the manual walk. Each choice
+  is recorded as a `CALIBRATION_ROUTINE` event.
+- The live monitor's **Reward** button works during a calibration,
+  validation or drift correction that reads the page: one manual reward is
+  delivered and recorded while the target on screen stays as it is.
+- The live monitor warns when a button is clicked again before the session
+  has answered the last click, instead of ignoring the click silently.
+
 ### Changed
 
+- The TRACKPixx3 and mouse automated walks time the fixation on the session
+  clock from the rig config instead of counting five status refreshes, and
+  an automated validation or drift correction averages gaze over the same
+  fixation time (it was 300 ms).
 - The Workspace dashboard is reorganised. The sidebar lists experiments only,
   each open one as a marked group holding its General, Run, Data and History
   pages; Experiments, Rigs, Servers, Account and the theme are in a Settings

@@ -661,6 +661,18 @@ class EyeTrackerConfig(Model):
     # subject who cannot be waited on — an animal that will not hold a
     # fixation long enough for a hand on the keyboard to catch it.
     calibration_advance: Literal["manual", "auto"] = "manual"
+    # The automated routine (``calibration_advance: auto``, or chosen for one
+    # calibration on the live monitor): a target is accepted, and the next one
+    # shown, once the eye has stayed on it this long. Counted after the first
+    # ``calibration_auto_settle_ms``, which are ignored as the saccade to the
+    # target. The EyeLink paces its own automatic calibration on the Host PC,
+    # so these two apply to the walks alhazen draws (TRACKPixx3, mouse_sim,
+    # validation and drift correction).
+    # Bounded so a target can always be accepted: the fixation has to span
+    # several display frames, and settle plus fixation has to fit well inside
+    # the ten seconds a walk waits before recording a target as missed.
+    calibration_auto_fixation_ms: float = Field(default=500.0, ge=100, le=5000, allow_inf_nan=False)
+    calibration_auto_settle_ms: float = Field(default=500.0, ge=0, le=2000, allow_inf_nan=False)
     # Run a validation right after every calibration that took — not one the
     # experimenter aborted, nor one the tracker itself called bad, since there
     # is nothing to measure against then: the same targets shown again, gaze

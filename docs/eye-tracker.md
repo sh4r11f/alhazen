@@ -145,6 +145,33 @@ each backend from `devices/eyetracker/guide.py`:
   calibration, alhazen's walk for the TRACKPixx3). Manual is the default
   because a target accepted while the subject looked elsewhere fits the
   model to the wrong point and every sample in the session inherits it.
+  The rig's value is where a session starts. The live monitor's
+  **Calibration routine** buttons (Manual, Automated) switch it for the rest
+  of the session, while paused or in the middle of a calibration; a walk
+  that is running follows the choice at once. In the automated routine the
+  next target appears once the eye has stayed on the current one for
+  `calibration_auto_fixation_ms` (500 ms by default), counted from
+  `calibration_auto_settle_ms` after the target appeared. These two are set
+  in the rig config only; the page shows them. On the TRACKPixx3, "stayed on
+  the target" means the camera kept the eye in view, since there is no gaze
+  estimate before a calibration; in a validation or drift correction it
+  means gaze held still for that long. The EyeLink's Host PC paces its own
+  automatic calibration, so the two times do not apply to it, and a choice
+  made while its calibration screen is open may only take effect at the next
+  calibration. The fixation time may be 100 to 5000 ms and the settle time
+  0 to 2000 ms. Every key
+  works as in the manual walk: SPACE takes the target now, BACKSPACE goes
+  back one target, and P or ESC stops. Each choice is recorded as a
+  `CALIBRATION_ROUTINE` event.
+- **Reward** — on a rig with a reward line, the live monitor's Reward
+  button delivers one manual reward during a calibration, validation or
+  drift correction, in either routine. The target on screen is neither
+  accepted nor stepped back, and the reward is recorded as a `REWARD` event
+  with `manual: true` (`REWARD_FAILED` if the pump fails). The walk waits
+  for the pump, so the target holds still for the length of the pulse train;
+  in the automated routine that time counts toward the fixation. The
+  EyeLink's Host PC calibration does not read the live monitor, so the
+  button is off there, with the reason.
 - **eyes: …** — the live line, reread ten times a second on the TRACKPixx3:
   *both tracked*, *left only*, *right only*, or *NO EYE IN THE CAMERA
   IMAGE — check position, focus and LED (accept is refused)*. The EyeLink's
@@ -878,7 +905,9 @@ devices:
     monocular: false               # true: track only `eye` (both trackers; see "Tracking one eye")
     calibration_type: HV5          # H3 · HV3 · HV5 · HV9 · HV13 (EyeLink); HV5 · HV9 · HV13 (TRACKPixx3)
     calibration_area: 0.6          # fraction of the screen the grid spans
-    calibration_advance: manual    # or auto
+    calibration_advance: manual    # or auto; the live monitor can switch it during a session
+    calibration_auto_fixation_ms: 500   # automated routine: fixation that moves the target on (100-5000)
+    calibration_auto_settle_ms: 500     # ...counted from this long after the target appears
     validate_after_calibration: true
     accuracy_max_deg: 1.0          # worst target error a validation may have
     drift_max_deg: 3.0             # largest offset a drift correction will apply

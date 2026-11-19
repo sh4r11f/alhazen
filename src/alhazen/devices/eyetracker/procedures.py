@@ -52,7 +52,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from alhazen.config.models import SELF_DRIVEN_CALIBRATION_TYPES, EyeTrackerConfig
@@ -98,6 +98,28 @@ class ProcedureTiming:
     sample_s: float = 0.3  # the window of gaze averaged into a measurement
     stable_deg: float = 1.0  # auto: every sample within this of the window mean = fixating
     timeout_s: float = 10.0  # auto: give up on a target after this long
+    # auto: the settle and the window, when they differ from the two above
+    # (the rig's calibration_auto_settle_ms and calibration_auto_fixation_ms).
+    auto_settle_s: float | None = None
+    auto_sample_s: float | None = None
+
+
+def rig_timing(cfg: EyeTrackerConfig, timing: ProcedureTiming) -> ProcedureTiming:
+    """``timing`` with the automated routine's settle and fixation times taken
+    from the rig, unless the caller (a test) set its own."""
+    if timing is not DEFAULT_TIMING:
+        return timing
+    return replace(
+        timing,
+        auto_settle_s=cfg.calibration_auto_settle_ms / 1000.0,
+        auto_sample_s=cfg.calibration_auto_fixation_ms / 1000.0,
+    )
+
+
+def current_advance(advance: Advance | Callable[[], Advance]) -> Advance:
+    """An advance mode given as itself or as where to read it now (the live
+    monitor's routine choice, which may change while a walk runs)."""
+    return advance() if callable(advance) else advance
 
 
 # The timing every procedure runs with unless a caller (a test) says otherwise.
@@ -345,7 +367,7 @@ class _Walk:
         poll_keys: Callable[[], list[str]],
         correction: GazeCorrection | None,
         make_target: Callable[[tuple[float, float]], Stimulus],
-        advance: Advance,
+        advance: Advance | Callable[[], Advance],
         timing: ProcedureTiming,
         progress: ProgressHook | None,
         stage: str,
@@ -359,6 +381,12 @@ class _Walk:
         self._make_target = make_target
         self._advance = advance
         self._timing = timing
+        self._auto_settle_s = (
+            timing.settle_s if timing.auto_settle_s is None else timing.auto_settle_s
+        )
+        self._auto_sample_s = (
+            timing.sample_s if timing.auto_sample_s is None else timing.auto_sample_s
+        )
         self._progress = progress
         self._stage = stage
         self._stable_px = screen.deg2px(timing.stable_deg)
@@ -393,7 +421,6 @@ class _Walk:
         """
         target = self._make_target(position)
         shown_at = self._clock.now()
-        settled_at = shown_at + self._timing.settle_s
         # Gaze during the window, newest last. In auto mode this is a rolling
         # window of the last sample_s; in manual mode it starts filling only
         # once the experimenter accepts.
@@ -403,12 +430,16 @@ class _Walk:
         while True:
             keys = self._frame(target)
             now = self._clock.now()
+            # Read on every frame: the live monitor may switch the routine
+            # while this target is up.
+            manual = current_advance(self._advance) == "manual"
+            settled_at = shown_at + (self._timing.settle_s if manual else self._auto_settle_s)
             if ABORT_KEY in keys:
                 return ABORT_KEY
             if REDO_KEY in keys:
                 return REDO_KEY
             if any(key in ACCEPT_KEYS for key in keys):
-                if self._advance == "manual":
+                if manual:
                     accepted_at = now  # start (or restart) the measurement window
                     window = []
                 elif self._usable(window, now):
@@ -425,7 +456,7 @@ class _Walk:
                 self._progress(self._stage, f"target {index + 1} of {total}")
                 last_report = now
             gaze = self.gaze_now()
-            if self._advance == "manual":
+            if manual:
                 if accepted_at is None:
                     continue  # nothing is measured until the experimenter says so
                 window.append((now, gaze))
@@ -436,7 +467,7 @@ class _Walk:
                 continue
             # auto: keep the newest sample_s of gaze and wait for it to hold still.
             window.append((now, gaze))
-            window = [(t, g) for t, g in window if now - t <= self._timing.sample_s]
+            window = [(t, g) for t, g in window if now - t <= self._auto_sample_s]
             if self._usable(window, now) and self._stable(window):
                 return self._result(position, window)
             if now - shown_at >= self._timing.timeout_s:
@@ -452,7 +483,7 @@ class _Walk:
         """A full window's worth of gaze, with the eye seen in all of it."""
         if not window:
             return False
-        full = now - window[0][0] >= self._timing.sample_s * 0.9  # one frame's slack
+        full = now - window[0][0] >= self._auto_sample_s * 0.9  # one frame's slack
         return full and all(gaze is not None for _, gaze in window)
 
     def _stable(self, window: list[tuple[float, tuple[float, float] | None]]) -> bool:
@@ -620,7 +651,7 @@ def validate(
     *,
     poll_keys: Callable[[], list[str]],
     correction: GazeCorrection | None = None,
-    advance: Advance | None = None,
+    advance: Advance | Callable[[], Advance] | None = None,
     targets: Sequence[tuple[float, float]] | None = None,
     make_target: Callable[[tuple[float, float]], Stimulus] | None = None,
     calibration_targets: CalibrationTargets | None = None,
@@ -641,6 +672,7 @@ def validate(
     aborts the walk and keeps the measurements taken so far.
     """
     advance = cfg.calibration_advance if advance is None else advance
+    timing = rig_timing(cfg, timing)
     positions = list(targets) if targets is not None else validation_targets(cfg, screen)
     target = _ProcedureTarget(display, screen, clock, cfg, make_target, calibration_targets)
     walk = _Walk(
@@ -672,7 +704,7 @@ def validate(
         targets=tuple(measured),
         threshold_deg=cfg.accuracy_max_deg,
         t=clock.now(),
-        advance=advance,
+        advance=current_advance(advance),
         aborted=aborted,
         target_style=style,
         shown=shown,
@@ -690,7 +722,7 @@ def drift_correct(
     correction: GazeCorrection,
     *,
     poll_keys: Callable[[], list[str]],
-    advance: Advance | None = None,
+    advance: Advance | Callable[[], Advance] | None = None,
     target: tuple[float, float] = (0.0, 0.0),
     make_target: Callable[[tuple[float, float]], Stimulus] | None = None,
     calibration_targets: CalibrationTargets | None = None,
@@ -705,6 +737,7 @@ def drift_correct(
     not a drift to absorb. The target is the calibration's, as validate()'s.
     """
     advance = cfg.calibration_advance if advance is None else advance
+    timing = rig_timing(cfg, timing)
     drawn = _ProcedureTarget(display, screen, clock, cfg, make_target, calibration_targets)
     walk = _Walk(
         tracker=tracker,

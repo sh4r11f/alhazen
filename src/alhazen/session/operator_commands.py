@@ -326,7 +326,12 @@ class OperatorCommands:
                 kept.append(command)
         self._pending = kept
 
-    def take_offered(self, accepted: Collection[str] | None = None, limit: int = 1) -> list[str]:
+    def take_offered(
+        self,
+        accepted: Collection[str] | None = None,
+        limit: int = 1,
+        act: Callable[[str], tuple[Result, str]] | None = None,
+    ) -> list[str]:
         """The commands the blocking screen up now takes, oldest first, at
         most ``limit`` of them (one by default: a screen acts on one answer
         per read, as on one key, and the next waits for its next read), each
@@ -340,7 +345,10 @@ class OperatorCommands:
         discarded, and one it does not offer (an offer that changed after the
         click: a reuse no longer offered) refused, each acknowledged. With no
         screen offered (the page was never told of one) nothing is taken and
-        the queue is left as it is."""
+        the queue is left as it is.
+
+        ``act`` is for a command that can fail (a reward): it is run as the
+        command is taken, and its (result, note) is the acknowledgement."""
         offer = self._offer
         if offer is None:
             return []
@@ -368,7 +376,8 @@ class OperatorCommands:
             if (accepted is not None and command.name not in accepted) or len(taken) >= limit:
                 kept.append(command)
                 continue
-            self.acknowledge(command, "applied", offer.commands[command.name])
+            result, note = act(command.name) if act else ("applied", offer.commands[command.name])
+            self.acknowledge(command, result, note)
             taken.append(command.name)
         self._pending = kept
         return taken

@@ -181,6 +181,31 @@ describe('the operator controls', () => {
     assert.match(entry.textContent, /Pause.*applied · the trial ends here/);
   });
 
+  it('warn when a click is not sent because the last one is unanswered', async () => {
+    let sent = 0;
+    const live_monitor = await livePage({
+      state: running(),
+      command: () => { sent += 1; return response({ status: 202 }); },
+    });
+    button(live_monitor.byId('controls'), 'manual_reward').onclick();
+    await settle();
+    button(live_monitor.byId('controls'), 'manual_reward').onclick();
+    await settle();
+    assert.equal(sent, 1);
+    const warning = live_monitor.byId('controls').querySelector('.control-feedback');
+    assert.match(warning.textContent, /Reward was not sent again.*not answered the last one/);
+
+    // Answered: the warning goes, and the next click is sent.
+    live_monitor.get('state').commands = [{
+      request_id: 'request-1', name: 'manual_reward', result: 'applied', note: 'one reward', t: 1,
+    }];
+    live_monitor.get('render')();
+    assert.equal(live_monitor.byId('controls').querySelector('.control-feedback'), null);
+    button(live_monitor.byId('controls'), 'manual_reward').onclick();
+    await settle();
+    assert.equal(sent, 2);
+  });
+
   it('take an acknowledgement from a state publish as well', async () => {
     const live_monitor = await livePage({ state: running(), command: () => response({ status: 202 }) });
     button(live_monitor.byId('controls'), 'manual_reward').onclick();

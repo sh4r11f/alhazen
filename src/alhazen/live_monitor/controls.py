@@ -61,7 +61,7 @@ _STAGE_COMMANDS = frozenset({"promote_stage", "demote_stage", "hold_stage"})
 _RUNNING = frozenset({"pause", "skip_trial", "manual_reward", "quit"})
 _PAUSED = frozenset({"resume", "calibrate", "validate", "drift_correct", "manual_reward", "quit"})
 _WAITING = frozenset({"resume", "calibrate", "reuse_calibration", "accept_calibration", "quit"})
-_PROCEDURE = frozenset({"resume", "back", "pause"})
+_PROCEDURE = frozenset({"resume", "back", "pause", "manual_reward"})
 STATUS_COMMANDS: dict[str, frozenset[str]] = {
     "running": _RUNNING | _STAGE_COMMANDS,
     "paused": _PAUSED | _STAGE_COMMANDS,
@@ -125,7 +125,7 @@ def status_refusal(name: str, status: str) -> str | None:
     if status == _PROCEDURE_STATUS:
         return (
             f"{label} is not available while an eye-tracker procedure runs; Resume accepts "
-            "the target, Back steps back, Pause stops it"
+            "the target, Back steps back, Pause stops it, Reward delivers one reward"
         )
     if status == WAITING_STATUS:
         return f"{label} is not available before the session has started"

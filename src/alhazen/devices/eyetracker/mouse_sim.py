@@ -38,12 +38,11 @@ from alhazen.devices.eyetracker.protocol import (
     ProgressHook,
 )
 from alhazen.devices.eyetracker.viewpixx import (
-    AUTO_SETTLE_S,
-    AUTO_STEADY_REFRESHES,
     PAUSE_KEYS,
     STATUS_REFRESH_S,
     STOP_KEYS_LABEL,
     WALK_KEYS,
+    auto_fixation_held,
     calibration_targets,
     command_keys,
     poll_keys,
@@ -99,6 +98,8 @@ class MouseSimTracker:
         # and the calibration target. None (a caller that predates them) is
         # the defaults: HV5, the standard target, still.
         self._cfg = cfg if cfg is not None else EyeTrackerConfig(backend="mouse_sim")
+        # The rig's setting until the live monitor chooses otherwise.
+        self._advance: str = self._cfg.calibration_advance
         # What the calibration target looks like, the pictures it may show
         # and the record of every target shown — the real trackers' own
         # class, so the deck and its random order are theirs too.
@@ -161,13 +162,19 @@ class MouseSimTracker:
     # Calibration: the targets walked, nothing fitted
     # ------------------------------------------------------------------
 
+    def set_calibration_advance(self, advance: str) -> None:
+        """Choose how the calibration walk moves on, "manual" or "auto", for
+        this session (the live monitor's routine choice). A walk already
+        running follows it from its next refresh."""
+        self._advance = advance
+
     def calibrate(self) -> CalibrationResult:
         """The guide's wait, then the rig's calibration target at each point
         of the layout, centre first — the TRACKPixx3's walk without a device.
 
         SPACE starts and accepts (or, in auto mode, each target is accepted
-        once it has been up AUTO_SETTLE_S and AUTO_STEADY_REFRESHES status
-        refreshes more — the cursor is always in view), BACKSPACE goes back
+        once it has been up the rig's calibration_auto_settle_ms and
+        calibration_auto_fixation_ms — the cursor is always in view), BACKSPACE goes back
         one target, ESC or the pause key stops. Nothing is drawn but the
         target; the guide goes to the log and the keys to the live monitor.
         On a simulated display (nothing to draw on, nobody at the keys) the
@@ -190,7 +197,7 @@ class MouseSimTracker:
             layout=cfg.calibration_type,
             n_targets=n,
             area=cfg.calibration_area,
-            advance=cfg.calibration_advance,
+            advance=self._advance,
             keys=GUIDE_KEYS,
             start_line=START_LINE,
         )
@@ -205,12 +212,10 @@ class MouseSimTracker:
             window.flip()
             return self._result(n, note, aborted=True)
 
-        auto = cfg.calibration_advance == "auto"
         index = 0
         while index < n:
             target.show(positions[index])
             shown_at = self._clock.now()
-            steady = 0
             pressed: str | None = None
             shown = False
             while pressed is None:
@@ -228,11 +233,10 @@ class MouseSimTracker:
                     pressed = keys[0]
                 elif getattr(window, "_closed", False):
                     pressed = ABORT_KEY  # the window went away: abort, never accept
-                elif auto:
-                    settled = self._clock.now() - shown_at >= AUTO_SETTLE_S
-                    steady = steady + 1 if settled else 0
-                    if steady >= AUTO_STEADY_REFRESHES:
-                        pressed = ACCEPT_KEYS[0]
+                elif self._advance == "auto" and auto_fixation_held(
+                    self._clock.now(), shown_at, shown_at, cfg
+                ):
+                    pressed = ACCEPT_KEYS[0]
             if pressed == ABORT_KEY or pressed in PAUSE_KEYS:
                 how = "stopped for the pause menu" if pressed in PAUSE_KEYS else "aborted"
                 note = f"{how} at target {index + 1} of {n}"
@@ -285,7 +289,7 @@ class MouseSimTracker:
             layout=cfg.calibration_type,
             n_targets=n,
             eye=NO_EYE,
-            advance=cfg.calibration_advance,
+            advance=self._advance,
             t=self._clock.now(),
             note=note,
             aborted=aborted,

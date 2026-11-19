@@ -99,6 +99,7 @@ from alhazen.session.operator_commands import (
     Capabilities,
     Offer,
     OperatorCommands,
+    Result,
 )
 from alhazen.session.pause import PauseMenu, QuitConfirmation
 from alhazen.session.pause_control import PauseController
@@ -1035,7 +1036,26 @@ class SessionRunner:
             trial_index=lambda: self._trial_index,
             gaze_sink=gaze_sink,
             gaze_switch=getattr(monitor, "gaze_traces_on", None),
+            manual_reward=(
+                self._manual_reward_in_procedure if self._manual_reward is not None else None
+            ),
         )
+
+    def _manual_reward_in_procedure(self) -> tuple[Result, str, str]:
+        """The live monitor's Reward button during an eye-tracker procedure:
+        one manual reward, recorded as the pause menu's is."""
+        assert self._manual_reward is not None
+        try:
+            self._manual_reward()
+        except Exception as e:
+            log.exception("manual reward failed during an eye-tracker procedure")
+            self._emit_session_event(
+                "REWARD_FAILED",
+                {"manual": True, "error": str(e), "uncertain": isinstance(e, RewardUncertainError)},
+            )
+            return "failed", f"the reward failed: {e}", "Manual reward failed — check the pump."
+        self._emit_session_event("REWARD", {"manual": True, **self._manual_reward_payload})
+        return "applied", "one reward delivered; the walk carries on", "Manual reward delivered."
 
     def _procedure_camera(self) -> dict[str, Any]:
         """What the Trial view says of the camera while a procedure runs: it
@@ -1543,6 +1563,11 @@ class SessionRunner:
             # record of the session, not of a moment at the rig.
             procedure=(
                 self._eyetracker.procedure if self._eyetracker is not None and not full else None
+            ),
+            calibration_routine=(
+                self._eyetracker.calibration_routine
+                if self._eyetracker is not None and not full
+                else None
             ),
             # A keyboard rig's page drops the gaze panels and says so; a
             # simulated tracker is a tracker (it is wired like a real one).

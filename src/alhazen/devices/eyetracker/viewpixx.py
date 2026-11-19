@@ -308,14 +308,25 @@ GUIDE_KEYS = (
     (STOP_KEYS_LABEL, "stop and go back to the pause menu — the previous calibration is kept"),
 )
 
-# Auto advance: a target is accepted once the camera has seen the eyes on
-# this many consecutive status refreshes after the settle time. Half a
-# second of "both eyes found" is the closest thing the device offers to
-# "fixating" before a calibration exists — the gaze report is the lost
-# sentinel until then — and the device's own per-target call then waits
-# for the fixation itself.
-AUTO_SETTLE_S = 0.5
-AUTO_STEADY_REFRESHES = 5
+# Auto advance: a target is accepted once the camera has seen the eye
+# without a gap for the rig's calibration_auto_fixation_ms after the settle
+# time. "Eye found" is the closest thing the device offers to "fixating"
+# before a calibration exists — the gaze report is the lost sentinel until
+# then — and the device's own per-target call then waits for the fixation
+# itself.
+
+
+def auto_fixation_held(now: float, shown_at: float, steady_since: float | None, cfg: Any) -> bool:
+    """Whether the automated routine accepts the target now: the eye has been
+    on it without a gap for ``calibration_auto_fixation_ms``, counted from no
+    earlier than ``calibration_auto_settle_ms`` after the target appeared (the
+    saccade to it)."""
+    if steady_since is None:
+        return False
+    start = max(steady_since, shown_at + cfg.calibration_auto_settle_ms / 1000.0)
+    # The tolerance is for clock times that are sums of refresh periods.
+    return now - start >= cfg.calibration_auto_fixation_ms / 1000.0 - 1e-9
+
 
 # The camera image on the live monitor is capped to this many px on its longer
 # side. The full frame is over a megapixel; the live monitor polls twice a
@@ -1131,6 +1142,9 @@ class ViewPixxTracker:
         calibration_rng: np.random.Generator | None = None,
     ) -> None:
         self._cfg = cfg
+        # How the calibration walk advances: the rig's setting until the live
+        # monitor chooses otherwise (set_calibration_advance).
+        self._advance: str = cfg.calibration_advance
         # What the calibration target looks like, the pictures it may show
         # and the record of every target shown (calibration_targets.py).
         # ``calibration_rng`` is the session seed's calibration_target stream,
@@ -1401,6 +1415,12 @@ class ViewPixxTracker:
         the live monitor's Resume, Back and Pause. None: the keys alone."""
         self._commands = source
 
+    def set_calibration_advance(self, advance: str) -> None:
+        """Choose how the calibration walk moves on, "manual" or "auto", for
+        this session (the live monitor's routine choice). A walk already
+        running follows it from its next refresh."""
+        self._advance = advance
+
     def calibrate(self) -> CalibrationResult:
         """Show the guide, walk the target grid and fit the device's gaze
         model. Blocks until the experimenter finishes or aborts.
@@ -1595,7 +1615,7 @@ class ViewPixxTracker:
             layout=cfg.calibration_type,
             n_targets=n_targets,
             area=cfg.calibration_area,
-            advance=cfg.calibration_advance,
+            advance=self._advance,
             keys=GUIDE_KEYS,
             status=status,
             start_line=start_line,
@@ -1682,7 +1702,7 @@ class ViewPixxTracker:
                     if cfg.monocular
                     else f"{cfg.eye} (both eyes calibrated)"
                 ),
-                advance=cfg.calibration_advance,
+                advance=self._advance,
                 t=self._clock.now(),
                 note=note,
                 aborted=aborted,
@@ -1697,7 +1717,6 @@ class ViewPixxTracker:
             window.flip()
             return result(None, note, aborted=True)
 
-        auto = cfg.calibration_advance == "auto"
         index = 0
         # The raw eye vectors the device measured at each accepted target, by
         # target index: a redo overwrites, so each target keeps its last.
@@ -1710,7 +1729,8 @@ class ViewPixxTracker:
             # screen as it is: the same picture, its pulse uninterrupted.
             target.show((x, y))
             shown_at = self._clock.now()
-            steady = 0  # auto mode: consecutive refreshes with the configured eye in view
+            # auto mode: since when the configured eye has been in view without a gap
+            steady_since: float | None = None
             logged_status = None  # each target's eye line is logged once, then on change
             pressed: str | None = None
             eyes = (False, False)
@@ -1733,19 +1753,22 @@ class ViewPixxTracker:
                     shown = True
                 self._report("calibrating", f"target {index + 1} of {n} · {status}")
                 keys = self._wait_for_keys(event, window, target)
+                if self._advance != "auto":
+                    steady_since = None  # a switch to auto starts its count afresh
                 if keys:
                     pressed = keys[0]
                 elif getattr(window, "_closed", False):
                     # The window went away: abort, never accept.
                     pressed = ABORT_KEY
-                elif auto:
-                    # The configured eye has to be in the image on every
-                    # refresh of a run of them, and the run only starts once
-                    # the target has been up long enough for a saccade to it
-                    # to have landed. One lost refresh restarts the count.
-                    settled = self._clock.now() - shown_at >= AUTO_SETTLE_S
-                    steady = steady + 1 if settled and eye_in_view(eyes, cfg.eye) else 0
-                    if steady >= AUTO_STEADY_REFRESHES:
+                elif self._advance == "auto":
+                    # The configured eye has to stay in the image, without
+                    # a gap, for the fixation time; one lost refresh restarts it.
+                    now = self._clock.now()
+                    if not eye_in_view(eyes, cfg.eye):
+                        steady_since = None
+                    elif steady_since is None:
+                        steady_since = now
+                    if auto_fixation_held(now, shown_at, steady_since, cfg):
                         pressed = ACCEPT_KEYS[0]
             if pressed == ABORT_KEY or pressed in PAUSE_KEYS:
                 how = "stopped for the pause menu" if pressed in PAUSE_KEYS else "aborted"

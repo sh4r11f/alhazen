@@ -129,6 +129,11 @@ IRIS_SIZE_SETTING = "iris_size_px"
 IRIS_SIZE_STEP_PX = 2
 LED_INTENSITY_SETTING = "led_intensity"
 PUPIL_THRESHOLD_SETTING = "pupil_threshold"
+# The calibration routine the operator chooses on the live monitor: 0 is the
+# manual walk, 1 the automated one. Not a device setting, so not in
+# TRACKER_SETTINGS; the monitor keeps it (``set_calibration_routine``).
+CALIBRATION_ROUTINE_SETTING = "calibration_routine"
+ROUTINE_LABELS = {"manual": "Manual", "auto": "Automated"}
 
 
 @dataclass(frozen=True)
@@ -336,6 +341,9 @@ class EyeTrackerMonitor:
         # How the running walk advances ("manual"/"auto"), for the guide's
         # instruction while a target is up.
         self._guide_advance: str = cfg.calibration_advance
+        # The calibration routine in force: the rig's until the operator picks
+        # the other one on the live monitor (set_calibration_routine).
+        self._routine: Advance = cfg.calibration_advance
         # How many procedures are running: a calibration runs its validation
         # inside itself, and only the outermost one's end is published.
         self._depth = 0
@@ -360,7 +368,7 @@ class EyeTrackerMonitor:
         cleared here — a "passed" from an hour ago must not sit on the
         live monitor next to a model it never measured.
         """
-        with self._procedure("calibration", "calibrating", self._cfg.calibration_advance):
+        with self._procedure("calibration", "calibrating", self._routine):
             return self._calibrate()
 
     def _calibrate(self) -> CalibrationResult:
@@ -457,7 +465,7 @@ class EyeTrackerMonitor:
             layout=self._cfg.calibration_type,
             n_targets=TARGET_COUNTS.get(self._cfg.calibration_type, 0),
             eye="none (this tracker has no eye to calibrate)",
-            advance=self._cfg.calibration_advance,
+            advance=self._routine,
             t=self._clock.now(),
             note="this tracker reports no calibration result",
         )
@@ -472,7 +480,7 @@ class EyeTrackerMonitor:
         may be at the keyboard to accept a target (session/pause_control.py).
         """
         walk = advance if advance is not None else self._advance()
-        with self._procedure("validation", "validating", walk or self._cfg.calibration_advance):
+        with self._procedure("validation", "validating", walk or self._routine):
             return self._validate(walk)
 
     def _validate(self, advance: Advance | None) -> ValidationResult:
@@ -499,7 +507,7 @@ class EyeTrackerMonitor:
             self._cfg,
             poll_keys=self._walk_keys,
             correction=self.correction,
-            advance=advance,
+            advance=advance if advance is not None else self._current_routine,
             calibration_targets=self.calibration_targets,
             progress=self._on_progress,
             on_target_accepted=accept_target if on_target is not None else None,
@@ -528,9 +536,7 @@ class EyeTrackerMonitor:
     def drift_correct(self) -> DriftResult:
         """Measure the offset on a centre target and apply it if it is a drift."""
         walk = self._advance()
-        with self._procedure(
-            "drift_correction", "drift correcting", walk or self._cfg.calibration_advance
-        ):
+        with self._procedure("drift_correction", "drift correcting", walk or self._routine):
             return self._drift_correct(walk)
 
     def _drift_correct(self, advance: Advance | None) -> DriftResult:
@@ -542,7 +548,7 @@ class EyeTrackerMonitor:
             self._cfg,
             self.correction,
             poll_keys=self._walk_keys,
-            advance=advance,
+            advance=advance if advance is not None else self._current_routine,
             calibration_targets=self.calibration_targets,
             progress=self._on_progress,
         )
@@ -568,10 +574,53 @@ class EyeTrackerMonitor:
         return tracker
 
     def _advance(self) -> Advance | None:
-        """The rig's advance mode — except on a simulated display, where
+        """The routine in force — except on a simulated display, where
         nobody is at the keyboard to accept a target, so only ``auto`` can
-        ever finish. None means "the rig's setting"."""
+        ever finish. None means "the routine in force"."""
         return "auto" if self._display.kind == "simulated" else None
+
+    def _current_routine(self) -> Advance:
+        return self._routine
+
+    @property
+    def calibration_routine(self) -> dict[str, Any]:
+        """The live monitor's ``state["calibration_routine"]``: which routine
+        is in force, and the automated one's parameters as the rig config set
+        them (shown, not editable, on the page)."""
+        return {
+            "setting": CALIBRATION_ROUTINE_SETTING,
+            "advance": self._routine,
+            "rig_default": self._cfg.calibration_advance,
+            "fixation_ms": self._cfg.calibration_auto_fixation_ms,
+            "settle_ms": self._cfg.calibration_auto_settle_ms,
+            # The EyeLink's Host PC paces its own automatic calibration.
+            "tracker_paced": self._cfg.backend == "eyelink",
+        }
+
+    def set_calibration_routine(self, advance: Advance) -> str:
+        """Choose the manual or the automated calibration routine for the
+        rest of the session; returns the line to show. A walk that is running
+        follows the choice from its next frame, with every key working as
+        before. The automated routine's parameters stay the rig config's."""
+        previous = self._routine
+        if advance == previous:
+            return f"Calibration routine is already {ROUTINE_LABELS[advance].lower()}."
+        setter = getattr(self._tracker, "set_calibration_advance", None)
+        if setter is not None:
+            try:
+                setter(advance)
+            except (RuntimeError, TrackerError) as e:
+                log.error("calibration routine not changed: %s", e)
+                return f"Calibration routine not changed: {e}"
+        self._routine = advance
+        if self._depth > 0 and self._display.kind != "simulated":
+            self._guide_advance = advance
+        log.info("calibration routine changed from %s to %s", previous, advance)
+        self._emit("CALIBRATION_ROUTINE", {"advance": advance, "previous": previous})
+        return (
+            f"Calibration routine set to {ROUTINE_LABELS[advance].lower()} "
+            f"(was {ROUTINE_LABELS[previous].lower()})."
+        )
 
     # ------------------------------------------------------------------
     # Reporting
@@ -659,6 +708,12 @@ class EyeTrackerMonitor:
         a report is the one moment the procedure hands control back.
         """
         messages = self.service_live_monitor()
+        if self.control is not None:
+            # The page's Reward button, pressed during the walk: delivered
+            # here, between reports, and said at once like a setting.
+            self.control.deliver_rewards()
+            messages += self.control.reward_lines
+            self.control.reward_lines.clear()
         now = self._clock.now()
         # The guide follows every report, published or not, so the publish
         # that does go out carries the newest step and eye line.
@@ -890,6 +945,8 @@ class EyeTrackerMonitor:
         return messages
 
     def _apply_setting(self, name: str, value: object) -> str:
+        if name == CALIBRATION_ROUTINE_SETTING:
+            return self.set_calibration_routine("auto" if value else "manual")
         setting = SETTINGS_BY_NAME.get(name)
         if setting is not None:
             return self.change_setting(setting, value)

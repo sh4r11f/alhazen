@@ -132,6 +132,8 @@ class EyeLinkTracker:
         calibration_rng: np.random.Generator | None = None,
     ) -> None:
         self._cfg = cfg
+        # The rig's setting until the live monitor chooses otherwise.
+        self._advance: str = cfg.calibration_advance
         # What the calibration target looks like, the pictures it may show
         # and the record of every target shown (calibration_targets.py).
         # ``calibration_rng`` is the session seed's calibration_target stream,
@@ -285,7 +287,7 @@ class EyeLinkTracker:
         # Who moves the calibration from one target to the next: the
         # experimenter (NO: a key per target) or the Host PC by itself once
         # gaze has settled (YES). The Host PC's own pacing applies in auto.
-        auto = "YES" if self._cfg.calibration_advance == "auto" else "NO"
+        auto = "YES" if self._advance == "auto" else "NO"
         tracker.sendCommand(f"enable_automatic_calibration = {auto}")
         # One eye or the Host PC's choice (eyetracker.monocular).
         self._apply_eye_mode()
@@ -405,6 +407,15 @@ class EyeLinkTracker:
         if self._progress is not None:
             self._progress(stage, detail)
 
+    def set_calibration_advance(self, advance: str) -> None:
+        """Choose who moves the Host PC's calibration on, "manual" or "auto",
+        for this session (the live monitor's routine choice). The Host PC
+        paces its own automatic calibration."""
+        self._advance = advance
+        if self._tracker is not None:
+            auto = "YES" if advance == "auto" else "NO"
+            self._tracker.sendCommand(f"enable_automatic_calibration = {auto}")
+
     def calibrate(self) -> CalibrationResult:
         """Wait for SPACE, then run camera setup / calibration / validation on
         the Host PC. Blocks until the experimenter finishes or aborts.
@@ -469,7 +480,7 @@ class EyeLinkTracker:
             layout=cfg.calibration_type,
             n_targets=target_count(cfg.calibration_type),
             area=cfg.calibration_area,
-            advance=cfg.calibration_advance,
+            advance=self._advance,
             keys=GUIDE_KEYS,
             start_line=start_line,
         )
@@ -517,7 +528,7 @@ class EyeLinkTracker:
             layout=self._cfg.calibration_type,
             n_targets=target_count(self._cfg.calibration_type),
             eye=self._eye_reported(),
-            advance=self._cfg.calibration_advance,
+            advance=self._advance,
             t=self._clock.now(),
             note=note,
             aborted=aborted,
