@@ -30,7 +30,7 @@ measured when they were simulated.
 Terms: a **stand-in** is a simulated replacement for one device. A
 **rehearsal** is a launch with one or more stand-ins.
 
-Behaviour, as examples:
+Behavior, as examples:
 
 1. `run.py --mode test --simulate tracker --gaze mouse` runs the test session
    with the mouse as gaze and every other device as the rig file says.

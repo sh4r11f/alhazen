@@ -61,7 +61,7 @@ Layering is enforced by import-linter (pyproject `[tool.importlinter]`),
 top to bottom: `cli` → `experiment_platform` → `modes` →
 `session | testing | analysis` → `training` →
 `task` → `live_monitor` → `paradigms | devices` → `core | neural` →
-`stimuli | scenes` → `display` → `config | data | _scaffold` →
+`stimuli | scenes` → `display` → `config | data | _scaffold | plotting` →
 `_deprecation`. Imports point only downward; `errors`, `version` and the
 shared `_atomic` file writer sit outside the contract. `_deprecation`, the
 `@deprecated` decorator, is a single module with a line of its own at the
@@ -1704,7 +1704,7 @@ bytes that are not UTF-8) is refused: `build_session` raises a `ConfigError`
 naming the file and the parse error, before a run folder exists or a window
 opens, and the file is left exactly as it was. Starting over instead would
 give a trained animal a first-stage session because of one typo in a hand
-edit — weeks of shaping wasted, and read as a behavioural regression. The
+edit — weeks of shaping wasted, and read as a behavioral regression. The
 message gives the two ways forward: fix the file and start again, or — to
 start the subject over at the first stage on purpose — rename it in the same
 folder (for example to `training_state.unreadable.yaml`) and start again.
@@ -2427,7 +2427,18 @@ implementation is a tool whose OK means nothing.
 | `alhazen check-rig --rig` | is this rig actually wired? Constructs the real backends; `--pulse` fires the pump and the sync lines |
 | `alhazen sim-sorter` | publish the sorted-spike wire contract, so `check-rig` can be rehearsed with no sorter and no probe; `--fault` publishes a named non-conformance instead |
 | `alhazen calibrate ruler\|gamma` | draw a bar of a known angular size on the rig's own display and say what it should measure; fit and store a gamma curve from photometer readings |
+| `alhazen figures --run` | draw a finished run's section figures (PDF, SVG, PNG) again from its saved live monitor; `--format` and `--out` choose what and where |
 | `alhazen report --run` | what happened, and does the data check out? With `--neural`, aligns the clocks and measures display latency |
+
+**Figures.** `alhazen.plotting` draws a run's figures with matplotlib, to
+journal rules (89 mm and 183 mm widths, 5 to 7 pt sans-serif, 0.5 pt axes,
+the Okabe-Ito palette, editable text in PDF and SVG, 600 dpi PNG). It sits on
+the lowest line of the layering contract and imports nothing else from
+Alhazen: it is handed the live monitor's panel payloads as plain data, so a
+figure and the page show the same numbers and cannot disagree. The session
+runner calls it at teardown, after the live monitor is saved and before the
+manifest is written, and a failure to draw is logged and never fails the run.
+See [figures](plotting.md).
 
 The scaffold is vendored as files under `_scaffold/template/` and rendered
 with stdlib `string.Template` — a scaffold needing a dependency to run would

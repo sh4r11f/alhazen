@@ -22,7 +22,7 @@ into the tracker's own dropout state rather than left pending; a tracker
 connected after the gate is refused before pypixxlib's second DPxOpen (and the
 real session builder is tested for one open and one close in both release
 orders); an unreadable Pixel Mode B on firmware that has it refuses the gate.
-The stand-in in tests/fake_sdk.py now models the vendor behaviour these tests
+The stand-in in tests/fake_sdk.py now models the vendor behavior these tests
 used to patch in (DPxWriteRam's c_ushort byte count, DPxSelectDevice clearing
 the sticky error, TRACKPixx3()'s DPxOpen and close()'s DPxClose); the patches
 here stay, as independent restatements of the vendor source. None of this is

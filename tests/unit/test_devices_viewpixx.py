@@ -12,7 +12,7 @@ The *lifecycle* is tested against a fake ``pypixxlib`` installed into
 it: unlike the EyeLink, this backend owns real bookkeeping of its own —
 draining a ring buffer that overwrites itself, and moving the only copy of a
 session's eye samples out of a scratch directory. Neither is device
-behaviour, and neither should first run on a rig with a subject in it.
+behavior, and neither should first run on a rig with a subject in it.
 """
 
 from __future__ import annotations

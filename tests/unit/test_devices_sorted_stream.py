@@ -11,7 +11,7 @@ Two facts shape almost every test here:
   the session clock to move *between* two fetches has to fill the queue
   twice. Filling it once and polling twice reads both messages at the same
   instant, which is not what a live stream does and hides the offset
-  estimator's behaviour.
+  estimator's behavior.
 - The tests drive ``poll_once`` directly instead of calling ``start()``,
   the same way ``TestSpikeGLXSource`` drives ``_poll_once``. A background
   thread polling the same fake queue would race with the test.

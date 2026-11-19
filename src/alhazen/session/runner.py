@@ -1114,7 +1114,15 @@ class SessionRunner:
         self._trial_plan = plan
         self._trial_planned_fields = tuple(set(plan.record) | set(condition.params))
         _, by_gaze = _response_by(plan)
+        said = bool(self._answered_by_gaze)
         self._answered_by_gaze = by_gaze and self._answered_by_gaze is not False
+        if bool(self._answered_by_gaze) != said and self._live_monitor is not None:
+            # The responses panel changes what it says the moment the session
+            # knows how its trials are answered, not a trial later: at most
+            # twice in a session, so not a cost paid before every trial.
+            self._publish_live_monitor(
+                self._live_monitor_status or "running", self._live_monitor_message
+            )
         publish_trial = getattr(self._live_monitor, "publish_trial", None)
         if publish_trial is None:
             return
@@ -1981,6 +1989,21 @@ class SessionRunner:
             self._live_monitor_message = message
             live_monitor.publish(state)
         live_monitor.save(self._paths.figures_dir, state)
+        self._save_figures(state)
+
+    def _save_figures(self, state: dict[str, Any]) -> None:
+        """Draw the run's publication figures beside its saved live monitor.
+
+        The figures are a rendering of the state just saved, which
+        ``alhazen figures --run`` can draw again at any time, so a failure to
+        draw them is logged and never fails the run or stops the teardown.
+        """
+        try:
+            from alhazen.plotting.figures import section_figures
+
+            section_figures(state, self._paths.figures_dir)
+        except Exception:
+            log.warning("could not draw the run's figures", exc_info=True)
 
     def _terminal_status(self, *, teardown_failed: bool) -> str:
         """How this session ended, in one word, for the mirror, the saved

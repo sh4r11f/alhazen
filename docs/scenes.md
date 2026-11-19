@@ -132,7 +132,7 @@ it is **parsed, never `eval`'d**: a scene is data from a file, and handing a
 file to `eval` is handing it the interpreter.
 
 Parity with the studio matters more than agreement with Python, so several
-behaviours are deliberately JavaScript's:
+behaviors are deliberately JavaScript's:
 
 | Expression | Here (and in the studio) | Plain Python would give |
 |---|---|---|

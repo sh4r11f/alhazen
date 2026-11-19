@@ -55,6 +55,11 @@ StatAgg = Literal["mean", "median", "sum", "count", "min", "max", "last"]
 # meaningful baseline to grow from. Left unset, the kind decides.
 GroupedStyle = Literal["dots", "bars"]
 
+# Section names as older specs spell them, and what they are called now.
+SECTION_SPELLINGS: dict[str, str] = {"Behaviour": "Behavior"}
+# The section a task files its own condition plots under.
+CONDITIONS_SECTION = "Conditions"
+
 # Which group of the live monitor each kind belongs to. Panels are read in
 # groups — how the session is going, what the subject did, where it looked,
 # how the conditions compare — and the sidebar shows one group at a time, so
@@ -63,10 +68,10 @@ DEFAULT_SECTIONS: dict[str, str] = {
     "performance": "Session",
     "rewards": "Session",
     "outcomes": "Session",
-    "responses": "Behaviour",
-    "histogram": "Behaviour",
-    "series": "Behaviour",
-    "stat": "Behaviour",
+    "responses": "Behavior",
+    "histogram": "Behavior",
+    "series": "Behavior",
+    "stat": "Behavior",
     "scatter": "Gaze",
     "vectors": "Gaze",
     "grouped_mean": "Conditions",
@@ -136,6 +141,11 @@ class LiveMonitorPanel(Model):
     series: str | None = None
     # ``grouped_mean`` and ``grouped_rate``: dots-and-whiskers, or bars.
     style: GroupedStyle | None = None
+    # ``grouped_mean`` and ``grouped_rate``: a reference value the y axis
+    # always keeps in view, with a rule drawn at it. 0 for a signed effect (a
+    # bias, a difference): without it, a session whose means so far all fall
+    # on one side is drawn on an axis that never shows where "no effect" is.
+    baseline: float | None = None
     # Numeric grouped means may use a true logarithmic x axis.
     x_scale: Literal["linear", "log"] = "linear"
     # Which sidebar group this panel is filed under. Left unset, it follows
@@ -169,7 +179,9 @@ class LiveMonitorPanel(Model):
     @property
     def resolved_section(self) -> str:
         """The sidebar group this panel appears under."""
-        return self.section or DEFAULT_SECTIONS[self.kind]
+        # A spec written before 3.16 may still file a panel under "Behaviour".
+        section = SECTION_SPELLINGS.get(self.section or "", self.section)
+        return section or DEFAULT_SECTIONS[self.kind]
 
     @model_validator(mode="after")
     def _fields_for_kind(self) -> LiveMonitorPanel:
@@ -316,11 +328,16 @@ class LiveMonitorSpec(Model):
             for panel in DEFAULT_PANELS
             if has_eye_tracker or panel.kind not in {"scatter", "vectors"}
         )
+        # A task that files panels of its own under Conditions has said how
+        # its conditions compare (the effect it measures, by the factor that
+        # matters), and the generic accuracy and landing-error panels would
+        # only stand beside that as noise. They are for a task that says nothing.
+        owns_conditions = any(p.resolved_section == CONDITIONS_SECTION for p in self.panels)
         automatic = tuple(
             p
             for field in fields
             for p in _condition_panels(field)
-            if has_eye_tracker or p.value != "endpoint_error_dva"
+            if not owns_conditions and (has_eye_tracker or p.value != "endpoint_error_dva")
         )
         return (*defaults, *automatic, *self.panels)
 

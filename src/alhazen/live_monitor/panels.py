@@ -928,6 +928,7 @@ def _grouped_mean(panel: LiveMonitorPanel, rows: list[dict[str, Any]]) -> dict[s
         "form": "dots",
         "groups": groups,
         "style": panel.style or "dots",
+        **({"baseline": panel.baseline} if panel.baseline is not None else {}),
         "x_label": x_label,
         **({"x_scale": "log"} if panel.x_scale == "log" else {}),
         "y_label": axis_label(field, panel.unit),
@@ -950,7 +951,11 @@ def _grouped_mean(panel: LiveMonitorPanel, rows: list[dict[str, Any]]) -> dict[s
         # The legend's question ("Alignment") and, for dots, that the marks
         # of one series are joined across the axis: an interaction is read as
         # two lines that are not parallel, and bars have no line to read.
-        payload["series_label"] = split_unit(series_field)[0]
+        series_name, series_unit = split_unit(series_field)
+        payload["series_label"] = f"{series_name} ({series_unit})" if series_unit else series_name
+        # The axis order, said outright: a series that has not yet met every
+        # level must not decide where the levels sit.
+        payload["levels"] = sorted({key[0] for key in buckets}, key=_group_order)
         payload["connect"] = (panel.style or "dots") == "dots"
     if len(fields) > 1 and not crossed:
         # On the panel, not only in the spec: bars for several factors on one
@@ -1034,6 +1039,7 @@ def _grouped_rate(panel: LiveMonitorPanel, rows: list[dict[str, Any]]) -> dict[s
         "form": "dots",
         "groups": groups,
         "style": panel.style or "bars",
+        **({"baseline": panel.baseline} if panel.baseline is not None else {}),
         "x_label": axis_label(group_field),
         "y_label": y_label,
         # A proportion axis is 0 to 1. Auto-scaling one level's 0.62 against

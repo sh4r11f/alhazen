@@ -72,7 +72,7 @@ experiment adds one entry to `VIEWS` and one container.
 **What this map decides.** The disposable `experiment.sqlite3` mirror is not
 touched; `participants.tsv` is never written by the workspace. The session
 side is a small additive flag. The UI rewrite keeps every id the Run page's
-tests use, so the existing launch behaviour is held by its tests.
+tests use, so the existing launch behavior is held by its tests.
 
 ## 5. Data ownership
 
@@ -94,7 +94,7 @@ to the file's bytes and the database revision.
 
 ## 6. Failure analysis
 
-| Boundary | Failure | Behaviour |
+| Boundary | Failure | Behavior |
 | --- | --- | --- |
 | Registry write | two tabs edit one record | optimistic revision → 409, nothing saved |
 | Registry write | many writers | `BEGIN IMMEDIATE`, 5 s busy timeout |

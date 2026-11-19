@@ -3,7 +3,7 @@
 
 The guide is read off the ``(stage, detail)`` reports the trackers already
 make, so these tests feed it those reports in the trackers' own words; the
-monitor-level behaviour (when it is published, kept and replaced) is in
+monitor-level behavior (when it is published, kept and replaced) is in
 test_session_eyetracker.py, next to the monitor's other publishing tests.
 """
 

@@ -322,7 +322,7 @@ line, so a row reads as a plate of figures rather than as a pile of cards.
 
 Panels are filed into groups, listed in the sidebar with a count each, and
 selecting one shows only that group. The default groups follow from the kind:
-**Session** (performance, reward, outcomes), **Behaviour** (responses,
+**Session** (performance, reward, outcomes), **Behavior** (responses,
 reaction times, series, single numbers), **Gaze** (landings and saccade
 vectors) and **Conditions** (anything grouped by a factor). Set `section=` on
 a panel to file it under a name of your own — a task's pupillometry panels
@@ -514,6 +514,12 @@ own:
   separates by condition at a glance;
 - **each factor earns two panels**: `Accuracy by <factor>` and
   `Landing error by <factor>`.
+
+A task that defines panels of its own in the **Conditions** group replaces the
+second of these: `Accuracy by <factor>` and `Landing error by <factor>` are
+not added, because the task has said which comparison it is run for (a bias
+against contrast, say) and the generic pair would only stand beside it. The
+spatial panels are still coloured by the first factor.
 
 Nothing has to be declared for that to happen. To colour by a different
 column, set `color_by` on the panel; to group by more, declare a

@@ -8,7 +8,7 @@ substituting a tracker, a response device *and* the task, because its
 autopilot has to know which way the answer should go.
 
 So the seam is a small record of what to substitute, rather than a base class
-with behaviour in it. Where a simulated subject looks and how it answers is
+with behavior in it. Where a simulated subject looks and how it answers is
 the experiment's own question, and the two experiments' answers have almost
 nothing in common; what they do have in common is the wiring, and that is
 what this holds.

@@ -144,7 +144,7 @@ def load_params(path: str | Path, model: type[M]) -> M:
     An alias of :func:`load_model`, and nothing more. It stays because it is
     public (listed in the API reference) and in use: every scaffolded
     package's tests call it, and so does at least one experiment repository.
-    Removing it would be a breaking change bought for no behaviour at all."""
+    Removing it would be a breaking change bought for no behavior at all."""
     return load_model(path, model)
 
 

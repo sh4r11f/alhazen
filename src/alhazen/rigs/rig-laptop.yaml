@@ -49,7 +49,7 @@
 # both (display/psychopy_backend.py). If it refuses with 1707x960, the fix is
 # to make the Python process DPI-aware — one way is the environment's
 # python.exe > Properties > Compatibility > Change high DPI settings >
-# "Override high DPI scaling behaviour: Application" — never to put 1707 here.
+# "Override high DPI scaling behavior: Application" — never to put 1707 here.
 #
 # The panel runs at 165 Hz, NOT the lab rig's 120 Hz, so a duration in
 # milliseconds is a different number of frames here: one frame is 6.06 ms

@@ -116,7 +116,7 @@ class TrainingState:
         wrong type, bytes that are not UTF-8) raises `ConfigError`, and the
         file is not touched. Starting over instead would give a trained
         animal a first-stage session because of one typo in a hand edit —
-        weeks of shaping wasted, and read as a behavioural regression. The
+        weeks of shaping wasted, and read as a behavioral regression. The
         message says how to proceed: fix the file, or rename it to start the
         subject over on purpose.
 

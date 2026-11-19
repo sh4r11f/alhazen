@@ -622,6 +622,27 @@ class TestAGazeResponseTask:
             "This task is answered by saccade; no key responses to show"
         )
 
+    def test_the_responses_panel_says_so_from_the_first_trials_start(self, tmp_path: Path):
+        monitor = _Monitor()
+        harness = SessionHarness(
+            tmp_path,
+            n_trials=1,
+            build_trial=lambda setup: TrialPlan(phases=[_GazeDeparture(2, COMPLETED)]),
+            live_monitor=monitor,
+            on_pause=lambda m: "resume",
+        )
+        harness.runner.run()
+        # Published while no trial had finished: the first trial was running.
+        during_first = [
+            panel["data"].get("message")
+            for state in monitor.states
+            if state["n_trials"] == 0
+            for panel in state["panels"]
+            if panel.get("kind") == "responses"
+        ]
+        assert during_first[0] == "No response key recorded yet"
+        assert during_first[-1] == "This task is answered by saccade; no key responses to show"
+
     def test_a_plan_that_also_takes_a_key_keeps_no_response(self, tmp_path: Path):
         monitor = _Monitor()
         harness = SessionHarness(

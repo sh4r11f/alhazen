@@ -1,5 +1,5 @@
 /* The renderer's pure helpers: scales, tick labels, number formats, units,
- * labels and colours. Each test states a behaviour a comment in live_monitor.js
+ * labels and colours. Each test states a behavior a comment in live_monitor.js
  * promises, and checks it by calling the real function — so a rename passes
  * and a wrong answer fails, the reverse of a test that searches the source.
  *

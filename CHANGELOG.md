@@ -28,7 +28,41 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ## Unreleased
 
+### Added
+
+- `alhazen.plotting`: publication figures drawn with matplotlib to journal
+  rules (89 mm and 183 mm widths, 5 to 7 pt sans-serif, 0.5 pt axes, the
+  Okabe-Ito palette, editable text in PDF and SVG, 600 dpi PNG). Each figure
+  is drawn from the same data and to the same design as the live monitor's
+  panels.
+- Figures are set in Helvetica or Arial where installed and otherwise in
+  Liberation Sans, which now ships with Alhazen (SIL OFL), so they look the
+  same on every machine.
+- Every session writes one figure per live-monitor group (`session`,
+  `behavior`, `gaze`, `conditions`, `reward`, `eye_tracker`) into the run's
+  `figures/` as PDF, SVG and PNG when it ends. A failure to draw is logged
+  and never fails the run.
+- `LiveMonitorPanel(baseline=...)` for grouped panels: a reference value the
+  y axis always keeps in view, with a rule at it (0 for a signed effect).
+- A figure carries its title, one line of headline numbers, axes and key;
+  each figure has a caption file beside it (`session.txt`, ...) with every
+  panel's full numbers and caveats.
+- `alhazen figures --run <dir>` draws a finished run's figures again, with
+  `--format` and `--out`.
+
+### Changed
+
+- matplotlib (3.7 or later) is a declared dependency.
+- A task that defines live-monitor panels in the Conditions group no longer
+  also gets the generic `Accuracy by <factor>` and `Landing error by
+  <factor>` panels.
+- The live monitor's group is spelled **Behavior**. `section="Behaviour"` in
+  an existing task is still read and filed under Behavior.
+
 ### Fixed
+
+- The Responses panel of a saccade-only task says so from the start of the
+  first trial, not only after its outcome is saved.
 
 - In a session answered by saccade alone, the live monitor's empty Responses
   panel says "This task is answered by saccade; no key responses to show"

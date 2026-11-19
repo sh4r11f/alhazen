@@ -23,6 +23,7 @@ from alhazen.devices.eyetracker.protocol import CameraEye, CameraFrame
 from alhazen.devices.eyetracker.scripted import ScriptedTracker
 from alhazen.devices.reward import SimulatedReward
 from alhazen.errors import SessionError
+from alhazen.live_monitor.panels import panel_payload
 from alhazen.live_monitor.runtime import (
     LiveMonitorCommand,
     LiveMonitorController,
@@ -1421,11 +1422,59 @@ class TestSections:
             "performance": "Session",
             "rewards": "Session",
             "outcomes": "Session",
-            "histogram": "Behaviour",
-            "responses": "Behaviour",
+            "histogram": "Behavior",
+            "responses": "Behavior",
             "scatter": "Gaze",
             "vectors": "Gaze",
         }
+
+    def test_a_spec_that_spells_it_behaviour_files_into_the_same_group(self):
+        panel = LiveMonitorPanel(kind="stat", title="RT", value="rt_ms", section="Behaviour")
+        assert panel.resolved_section == "Behavior"
+
+    def test_a_series_panel_says_its_axis_order(self):
+        # The first series has met only the highest level so far.
+        rows = [
+            {"completed": True, "contrast": 0.8, "sign": -1, "bias": 1.0},
+            {"completed": True, "contrast": 0.1, "sign": 1, "bias": 0.2},
+            {"completed": True, "contrast": 0.8, "sign": 1, "bias": 0.9},
+        ]
+        panel = LiveMonitorPanel(
+            kind="grouped_mean", title="Bias", value="bias", group="contrast", series="sign"
+        )
+        assert panel_payload(panel, rows, [])["levels"] == ["0.1", "0.8"]
+
+    def test_a_grouped_panels_baseline_reaches_the_page(self):
+        rows = [{"completed": True, "contrast": c, "bias": -0.8} for c in (0.1, 0.8)]
+        panel = LiveMonitorPanel(
+            kind="grouped_mean", title="Bias", value="bias", group="contrast", baseline=0.0
+        )
+        assert panel_payload(panel, rows, [])["baseline"] == 0.0
+        rate = LiveMonitorPanel(
+            kind="grouped_rate", title="Accuracy", group="contrast", baseline=0.5
+        )
+        scored = [{**row, "correct": True} for row in rows]
+        assert panel_payload(rate, scored, [])["baseline"] == 0.5
+        plain = panel.model_copy(update={"baseline": None})
+        assert "baseline" not in panel_payload(plain, rows, [])
+
+    def test_a_task_with_its_own_conditions_plots_gets_no_generic_ones(self):
+        own = LiveMonitorPanel(
+            kind="grouped_mean", title="Bias by contrast", value="mib_signed_dva", group="contrast"
+        )
+        generic = LiveMonitorSpec().resolved_panels(("contrast",))
+        assert "Accuracy by contrast" in [p.title for p in generic]
+
+        mine = LiveMonitorSpec(panels=(own,)).resolved_panels(("contrast",))
+        conditions = [p.title for p in mine if p.resolved_section == "Conditions"]
+        assert conditions == ["Bias by contrast"]
+        # The spatial panels are still coloured by the first condition.
+        assert {p.color_by for p in mine if p.kind == "scatter"} == {"contrast"}
+
+        # A panel filed elsewhere is not a statement about the conditions.
+        other = LiveMonitorPanel(kind="stat", title="RT", value="rt_ms")
+        kept = LiveMonitorSpec(panels=(other,)).resolved_panels(("contrast",))
+        assert "Accuracy by contrast" in [p.title for p in kept]
 
     def test_a_task_can_file_its_own_panels_together(self):
         panel = LiveMonitorPanel(

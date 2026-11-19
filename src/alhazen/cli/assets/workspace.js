@@ -1,4 +1,4 @@
-/* Alhazen experiment workspace — the launcher page's behaviour.
+/* Alhazen experiment workspace — the launcher page's behavior.
  *
  * The page is served by alhazen/cli/dashboard.py and talks to it over a
  * small JSON API (/api/state, /api/runs, /api/config, …). Everything shown

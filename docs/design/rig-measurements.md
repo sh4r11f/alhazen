@@ -54,8 +54,8 @@ an entry point, no alhazen change; a new dashboard shell mounts
 | `cli/main.py` | new flags; `--skip/--presses` refused with `--measure` | additive |
 | `cli/workspace.py`, `dashboard.py` | probe `measurements`, `Launch.measurements`, run detail `measurement` | additive; old projects keep the fixed list |
 | assets `workspace_measure.{js,css}`, shell mount in `workspace.{html,js}` | `window.MeasureChoice` | module + separate thin mount |
-| `display/psychopy_backend.py` | `open`, `measure_refresh_rate` | behaviour: no banner, same guard |
-| `session/startup_calibration.py`, builder, runner, `EyeTrackerMonitor.on_calibrated`, `CALIBRATION_CHOICE` | session start | behaviour change for real trackers, documented |
+| `display/psychopy_backend.py` | `open`, `measure_refresh_rate` | behavior: no banner, same guard |
+| `session/startup_calibration.py`, builder, runner, `EyeTrackerMonitor.on_calibrated`, `CALIBRATION_CHOICE` | session start | behavior change for real trackers, documented |
 | `devices/spikes.py`, `session/checks.py` | public `parse_stream`, `spikeglx_connection`, `check_spikes` | additive |
 
 ## 5. Design
@@ -113,7 +113,7 @@ via the SDK fakes), plus the existing suites unchanged.
 - CLI: `--measure` is additive; without it nothing changes.
 - Workspace: a project whose alhazen predates the catalog keeps the fixed list;
   re-registering picks the catalog up.
-- Startup calibration is a behaviour change for real trackers (one prompt per
+- Startup calibration is a behavior change for real trackers (one prompt per
   session). Reversible by removing the builder wiring; no data format changes
   besides the new reserved `CALIBRATION_CHOICE` event and the ledger file.
 - Debt: the page mirrors the server's selection rules (tested on both sides);

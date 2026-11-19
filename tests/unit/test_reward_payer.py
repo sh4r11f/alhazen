@@ -1,6 +1,6 @@
 """RewardPayer: the end-of-trial pay rule and its delivery, without a runner.
 
-The session-level behaviour is pinned through whole sessions in
+The session-level behavior is pinned through whole sessions in
 test_reward_policy.py, test_system_faults.py and test_mid_trial_reward.py.
 These pin the rule where it now lives, fed one trial at a time: the payer
 needs only a device, a policy, a display for its failure message and

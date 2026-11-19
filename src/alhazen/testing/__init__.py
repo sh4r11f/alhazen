@@ -91,7 +91,7 @@ class FakeDisplay:
     def show_menu(self, title: str, body: str, *, color: tuple[float, float, float]) -> None:
         # Recorded whole, including the colour: the colour is the part of the
         # pause screen that carries its meaning, so a test that pins the
-        # menu's behaviour must be able to see it.
+        # menu's behavior must be able to see it.
         self.menus.append((title, body, color))
         self.messages.append(title)
 
@@ -170,7 +170,7 @@ class ScriptedReward:
     """A reward dispenser a test drives one delivery at a time.
 
     Mid-trial reward runs its deliveries on a worker thread
-    (``devices.reward.QueuedReward``), and the behaviours worth pinning —
+    (``devices.reward.QueuedReward``), and the behaviors worth pinning —
     a drop requested while another is still on the valve, a failure
     reported frames after the request — only exist while a delivery is
     *in progress*. A real pump makes that a matter of timing; this makes it

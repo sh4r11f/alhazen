@@ -27,7 +27,7 @@ can never be confused afterwards.
   misspelt outcome would pay nothing for a whole session. Run mode refuses a
   rig with no reward line; test and simulate stand a simulated one in. A
   monkey reads nothing, so its session shows no instruction screen.
-- undeclared (``None``): the behaviour before 2.12, for tasks and files
+- undeclared (``None``): the behavior before 2.12, for tasks and files
   written before this existed: the task's class ``reward`` pays on any rig
   that has a line. Nothing infers the kind from the rig or the subject id.
 

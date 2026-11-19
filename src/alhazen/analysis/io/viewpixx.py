@@ -259,7 +259,7 @@ class RecordingViews:
     A plain mixin rather than a dataclass base, deliberately: the recordings
     below declare their own fields, and inheriting them from here would fix
     their order for anyone who ever constructed one positionally. What is
-    shared is behaviour, not layout.
+    shared is behavior, not layout.
     """
 
     samples: pd.DataFrame

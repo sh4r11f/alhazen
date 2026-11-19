@@ -967,3 +967,43 @@ class TestTooManyFailuresInARow:
         # is what refuses it.
         with pytest.raises(ValueError, match="max_consecutive_failures must be >= 1"):
             SessionHarness(tmp_path, n_trials=1, max_consecutive_failures=0)
+
+
+class TestRunFigures:
+    """A finished run has its publication figures beside its saved live
+    monitor, and failing to draw them never fails the run."""
+
+    def harness(self, tmp_path):
+        clock = FakeClock()
+        return SessionHarness(
+            tmp_path,
+            n_trials=1,
+            tracker=ScriptedTracker([], clock),
+            reward=ScriptedReward(),
+            sync=ClosableSync(),
+            clock=clock,
+            live_monitor=StoppableLiveMonitor(),
+        )
+
+    def test_the_figures_are_drawn_and_listed_in_the_manifest(self, tmp_path):
+        harness = self.harness(tmp_path)
+        harness.runner.run()
+
+        figures = harness.paths.figures_dir
+        assert (figures / "session.pdf").is_file() and (figures / "session.svg").is_file()
+        manifest = (harness.paths.run_dir / "manifest.yaml").read_text(encoding="utf-8")
+        assert "figures/session.pdf" in manifest
+
+    def test_figures_that_cannot_be_drawn_do_not_fail_the_run(self, tmp_path, monkeypatch, caplog):
+        from alhazen.plotting import figures as plotting_figures
+
+        def broken(*args, **kwargs):
+            raise RuntimeError("no font cache")
+
+        monkeypatch.setattr(plotting_figures, "section_figures", broken)
+        harness = self.harness(tmp_path)
+        harness.runner.run()
+
+        saved = harness.paths.figures_dir / "live_monitor_state.json"
+        assert saved.read_text() == "complete"
+        assert "could not draw the run's figures" in caplog.text

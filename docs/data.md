@@ -89,7 +89,7 @@ the experimenter's own, given on the command line; alhazen does not count it.
 | `rig-source.yaml` | before trial 1 | The rig file the session was started with, byte for byte. Absent when the rig was built in code, and from runs recorded by 2.16 or earlier (their `rig.yaml` is this file). | You want what a person wrote, comments and all. |
 | `rig-merged.yaml` | before trial 1 | For a rig file that `extends` one of alhazen's shared rigs: that file merged over the shared one, only the settings the two files write. `rig.yaml` holds all of it and the defaults too; this is still written so that no file a script looks for disappears outside a major version. Absent for a rig that extends nothing. | Reading a run from 2.16 or earlier, whose `rig.yaml` is only the experiment's half. |
 | `params.yaml` | before trial 1 | The params file the session was started with, byte for byte. Absent when the task ran on its params model's defaults. | Same, for the task's parameters. |
-| `<base>_trials.csv` | teardown | One row per trial that produced a measurement; every row carries `experiment_version`. | Analysing behaviour. |
+| `<base>_trials.csv` | teardown | One row per trial that produced a measurement; every row carries `experiment_version`. | Analysing behavior. |
 | `<base>_events.csv` | teardown | Every event, stamped with the flip that showed it. | Timing, alignment. |
 | `<base>_frames.csv` | teardown | Every frame interval, and which were dropped. | Display quality. |
 | `<base>_paradigm.csv` | teardown | A scheduler's end-of-session state (an adaptive fit, per-cell counts), when it has one. | Adaptive designs. |

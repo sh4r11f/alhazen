@@ -1,7 +1,7 @@
 """StreakMonitor: which trials count toward the subject's failure streak and
 the device's dropout streak, decided without a runner.
 
-These are the rules the runner's pause-on-a-streak behaviour rests on
+These are the rules the runner's pause-on-a-streak behavior rests on
 (test_pause_flow.py, test_system_faults.py and test_tracker_dropout.py pin
 them end to end, through whole sessions). Here each rule is fed outcomes
 directly: the monitor makes decisions only, so nothing needs a display, a

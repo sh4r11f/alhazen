@@ -452,6 +452,20 @@ is for: [data layout](data.md).
     options:
       members: [check_heatmap]
 
+## Figures
+
+::: alhazen.plotting.theme
+    options:
+      members: [context, figure, save, figure_size_in, zero_line, PALETTE, RAMP]
+
+::: alhazen.plotting.panels
+    options:
+      members: [draw_panel]
+
+::: alhazen.plotting.figures
+    options:
+      members: [section_figures, section_figure, by_section]
+
 Until 1.8 the live monitor was "the dashboard". The old spellings
 (`alhazen.dashboard`, `DashboardSpec`, `DashboardPanel`, `DashboardConfig`)
 warned through 1.9 and 1.10 and were removed in 2.0; the table in

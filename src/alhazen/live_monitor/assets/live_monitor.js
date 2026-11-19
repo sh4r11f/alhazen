@@ -1147,6 +1147,9 @@ function drawDots(legendHost, host, data) {
     /* A bar's length is the quantity, so it has to start at zero — a bar
      * chart cropped to its own range overstates every difference on it. */
     if (bars) { lo = Math.min(0, lo); hi = Math.max(0, hi); }
+    /* A panel's own reference value (0 for a signed effect) is always in
+     * view, whichever side of it the means so far have fallen. */
+    if (Number.isFinite(data.baseline)) { lo = Math.min(data.baseline, lo); hi = Math.max(data.baseline, hi); }
     /* Out to the nearest ticks. Zero is a multiple of every step, so a bar
      * chart's baseline stays exactly at zero and its headroom goes above the
      * longest whisker, never below the bars. */
@@ -1180,6 +1183,10 @@ function drawDots(legendHost, host, data) {
    * their whiskers do not cross. */
   const slots = [];
   groups.forEach((g) => { if (!bySeries || !slots.includes(g.label)) slots.push(g.label); });
+  if (bySeries && Array.isArray(data.levels)) {
+    const place = (label) => { const at = data.levels.map(String).indexOf(String(label)); return at < 0 ? data.levels.length : at; };
+    slots.sort((a, b) => place(a) - place(b));
+  }
   /* x_scale 'log' (a set size, a spatial frequency): the levels are placed
    * by the log of their value rather than evenly, when every level is a
    * distinct positive number; otherwise evenly, as any other panel. */
@@ -1210,6 +1217,11 @@ function drawDots(legendHost, host, data) {
      * bar reads as a short positive one. */
     svgEl('line', {
       x1: box.x0, x2: box.x1, y1: yScale(0), y2: yScale(0), class: 'spine',
+    }, svg);
+  }
+  if (Number.isFinite(data.baseline) && !(data.baseline === 0 && yLo < 0 && yHi > 0)) {
+    svgEl('line', {
+      x1: box.x0, x2: box.x1, y1: yScale(data.baseline), y2: yScale(data.baseline), class: 'spine',
     }, svg);
   }
 
@@ -1371,7 +1383,7 @@ const given = (value) => value !== undefined && value !== null;
 
 /**
  * Whether a heatmap names its axes — gives a scale or a unit for either one.
- * Such a payload gets the newer behaviour; one that gives none of these is
+ * Such a payload gets the newer behavior; one that gives none of these is
  * drawn and read out exactly as before they existed, because receptive-field
  * maps (rf-mapping) were written against that and must not change under an
  * experiment on an upgrade.

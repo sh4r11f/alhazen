@@ -335,7 +335,7 @@ class TestKeepDrawing:
         return result, stimuli, log
 
     def test_by_default_only_the_feedback_stimulus_is_drawn(self):
-        """The option defaults to empty, and empty is today's behaviour."""
+        """The option defaults to empty, and empty is today's behavior."""
         result, stimuli, _ = self.run()
 
         # Two frames: a 2-frame feedback (three draws before 2.5, when the

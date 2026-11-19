@@ -27,7 +27,7 @@ and for video trackers' own noise:
 
 The offset keeps running through saccades: the eye lands on a new point and
 goes on wandering around it. That is what a subject does, and it is why the
-caller adds the offset to whatever point its own behaviour says the eye is
+caller adds the offset to whatever point its own behavior says the eye is
 aimed at, on every sample, rather than only during fixations.
 
 It works in degrees and knows nothing about pixels or screens, because the
@@ -84,7 +84,7 @@ class GazeNoise:
     and a seeded rehearsal would stop replaying.
 
     Setting every size to zero gives an offset of exactly zero, which is a
-    still eye: what a test that checks the subject's behaviour, rather than
+    still eye: what a test that checks the subject's behavior, rather than
     its noise, can ask for.
     """
 

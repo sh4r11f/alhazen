@@ -67,7 +67,7 @@ class RewardRequestError(AlhazenError):
     session cannot give: the task never declared ``mid_trial_reward = True``,
     or the request itself is malformed. A programming error in the task,
     raised at the call so the traceback points at the phase — never an
-    ignored request, because a subject not paid for behaviour the task
+    ignored request, because a subject not paid for behavior the task
     believes it paid for is a training problem nobody sees until too late."""
 
 

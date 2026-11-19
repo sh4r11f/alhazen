@@ -57,6 +57,7 @@ nav:
   - Scenes: scenes.md
   - Experiment database: database.md
   - Live monitor: live_monitor.md
+  - Figures: plotting.md
   - Experiment workspace: workspace.md
   - Experiment Platform:
       - Design: experiment-platform/design.md

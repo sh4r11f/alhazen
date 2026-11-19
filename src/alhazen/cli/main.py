@@ -174,6 +174,21 @@ def main(argv: list[str] | None = None) -> int:
     monitor_show.add_argument("--rig", required=True, help=RIG_HELP)
     monitor_sub.add_parser("list", help="every monitor PsychoPy knows on this machine")
 
+    figures = sub.add_parser(
+        "figures", help="draw a finished run's publication figures from its saved live monitor"
+    )
+    figures.add_argument("--run", required=True, help="path to a run directory")
+    figures.add_argument(
+        "--format",
+        nargs="+",
+        choices=("pdf", "svg", "png"),
+        default=["pdf", "svg", "png"],
+        help="file types to write (default: all three)",
+    )
+    figures.add_argument(
+        "--out", default=None, help="directory to write into (default: the run's figures/)"
+    )
+
     report = sub.add_parser("report", help="summarise a finished run, and align it to a recording")
     report.add_argument("--run", required=True, help="path to a run directory")
     report.add_argument(
@@ -480,6 +495,33 @@ def _report(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     # Non-zero when the manifest failed or an alignment was refused, so
     # this is usable in a pipeline that must not carry on past bad data.
     return 0 if session_report.ok else 1
+
+
+def _figures(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """Draw a finished run's figures from the live monitor state it saved."""
+    import json
+
+    from alhazen.live_monitor.runtime import SAVED_STATE
+    from alhazen.plotting.figures import section_figures
+
+    figures_dir = Path(args.run) / "figures"
+    saved = figures_dir / SAVED_STATE
+    try:
+        state = json.loads(saved.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        print(f"CANNOT READ RUN: {saved}: {e}", file=sys.stderr)
+        return 1
+    written = section_figures(state, args.out or figures_dir, tuple(args.format))
+    for path in written:
+        print(f"written: {path}")
+    manifest = Path(args.run) / "manifest.yaml"
+    if args.out is None and manifest.is_file():
+        # Figures drawn into the run are part of its record: unlisted, or
+        # redrawn by another matplotlib, they would fail the run's next check.
+        from alhazen.data.manifest import add_to_manifest
+
+        add_to_manifest(Path(args.run), manifest, written)
+    return 0
 
 
 def _check_rig(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
@@ -2144,6 +2186,7 @@ _COMMANDS: dict[str, Handler] = {
     "calibrate": _calibrate,
     "monitor": _monitor,
     "report": _report,
+    "figures": _figures,
     "check-rig": _check_rig,
     "sim-sorter": lambda args, parser: _sim_sorter(args),
 }

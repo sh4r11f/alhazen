@@ -74,7 +74,7 @@ Imports point only downward:
 cli → experiment_platform → modes → session | testing | analysis → training
     → task → live_monitor
     → paradigms | devices → core | neural → stimuli | scenes → display
-    → config | data | _scaffold → _deprecation
+    → config | data | _scaffold | plotting → _deprecation
 ```
 
 `errors`, `version` and the shared `_atomic` file writer sit outside it —

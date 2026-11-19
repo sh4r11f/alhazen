@@ -808,7 +808,7 @@ flowchart LR
   2.0 removes them, as the deprecation policy requires.
 - **Porting** is checked with pilot sessions against each experiment's 1.x
   sessions: frame QA, timing, outcome rates.
-- **2.0**: live runs are today's compute-each-frame behaviour, now recording
+- **2.0**: live runs are today's compute-each-frame behavior, now recording
   what they show. 1.x run directories are never rewritten; readers choose by
   the manifest's layout version; the 2.0 mirror ingests 1.x runs with their
   attempts and flips and no specifications. An old database is refused as

@@ -489,8 +489,8 @@ Record what happened in each, including "the pump kept running".
 | Schedule words are 16 bits (outputs 0–15) | pypixxlib `DPxWriteDoutBuffer` | documented |
 | Loaded LOW ≤ 0.5 V and HIGH ≥ 2 V at the pump input | bench B1 | **not verified** |
 | Digital Out 0 level and glitches at power-up, reset, USB loss, power off | bench B1 (scope or analyser) | **not verified** |
-| Disconnected Gate input behaviour | bench B1 (controlled, water only) | **not verified** |
-| Gate behaviour, latency, dose per gate, repeated gates, target volume | bench B2–B5 | **not verified** |
+| Disconnected Gate input behavior | bench B1 (controlled, water only) | **not verified** |
+| Gate behavior, latency, dose per gate, repeated gates, target volume | bench B2–B5 | **not verified** |
 | Unrelated outputs stable and tracker continues during reward | bench B6 | **not verified** |
 | DATAPixx sync together with a digital-output DATAPixx reward | validation and runtime ownership | **not supported; rejected** |
 | DATAPixx sync together with an analog-output (DAC) DATAPixx reward | software tests with a stand-in SDK, including a full session | **software tested; not hardware verified** |

@@ -3,7 +3,7 @@
 The default suite has no psychopy (CI installs no renderer), so most of this
 runs against a fake ``psychopy.monitors`` — injected into ``sys.modules`` the
 same way test_devices_viewpixx.py fakes pypixxlib. The fake stores one JSON
-file per monitor in a temp folder, which is the behaviour alhazen's code
+file per monitor in a temp folder, which is the behavior alhazen's code
 actually depends on.
 
 Because a fake can drift from the library it imitates, one test at the bottom

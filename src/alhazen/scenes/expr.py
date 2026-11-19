@@ -11,7 +11,7 @@ identifier is an error at parse time rather than an attribute lookup on
 something it should never have reached.
 
 Parity with the studio's TypeScript is the point, and several of its
-behaviours are *not* Python's:
+behaviors are *not* Python's:
 
 - ``round`` rounds halves upward (JavaScript), where Python rounds halves to
   even: ``round(2.5)`` is 3 here and 2 in Python;

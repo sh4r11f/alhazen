@@ -11,7 +11,7 @@ alhazen follows [semantic versioning](https://semver.org). Given `MAJOR.MINOR.PA
 | Bump | Means | Example |
 | --- | --- | --- |
 | **MAJOR** | Something that used to work no longer does. Needs a migration note. | A run-directory file is renamed. |
-| **MINOR** | New behaviour; everything that worked still works. | A new phase, a new scheduler, a new device backend. |
+| **MINOR** | New behavior; everything that worked still works. | A new phase, a new scheduler, a new device backend. |
 | **PATCH** | A fix, with no new surface. | A dropped-frame count that was off by one. |
 
 **The public API** — the surface those rules apply to — is everything exported

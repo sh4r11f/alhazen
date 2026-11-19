@@ -174,7 +174,7 @@ BUILT_IN_KEYS = (
 class DemoState:
     """Which view is showing and what the caption says.
 
-    Pure logic, no renderer: this is where the behaviour that could be wrong
+    Pure logic, no renderer: this is where the behavior that could be wrong
     lives, so it is the part that is unit-tested.
     """
 

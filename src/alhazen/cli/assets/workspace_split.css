@@ -1,7 +1,7 @@
 /* Alhazen experiment workspace — the Split design layer (2026-10-09).
  *
  * Loaded after every other stylesheet (workspace.html), so it restyles
- * them without touching their rules or the page's behaviour. Three ideas:
+ * them without touching their rules or the page's behavior. Three ideas:
  *
  *   1. The sidebar is open (labels, 248 px) or closed (an icon rail,
  *      64 px), as the reader chooses with the toggle beside the Penrose
