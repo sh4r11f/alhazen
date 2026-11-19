@@ -66,6 +66,7 @@ import yaml
 
 from alhazen.config.gamma import GAMMA_FILENAME_SUFFIX
 from alhazen.config.loader import read_mapping, validate_rig
+from alhazen.config.models import backend_ignored_fields
 from alhazen.config.reward_calibration import REWARD_CALIBRATION_SUFFIX
 from alhazen.config.rigs import FILE_PREFIX, NAME_PATTERN, MergedRig, rig_mapping
 from alhazen.data.atomic import replace_atomically
@@ -106,6 +107,17 @@ NOT_SET_UP = (
     "This machine has no rig config yet. Add one on the Rigs page, or run `alhazen rig init` "
     "in a terminal."
 )
+
+
+def backend_ignoring(values: dict[str, Any], path: tuple[str, ...]) -> str | None:
+    """The backend of the device ``path`` is a setting of, when that backend
+    refuses the setting (config.models.backend_ignored_fields); else None."""
+    section: Any = values
+    for key in path[:-1]:
+        section = section.get(key) if isinstance(section, dict) else None
+    backend = section.get("backend") if isinstance(section, dict) else None
+    ignored = backend_ignored_fields().get(".".join(path[:-1]), {})
+    return backend if isinstance(backend, str) and path[-1] in ignored.get(backend, ()) else None
 
 
 class MachineRigError(ValueError):

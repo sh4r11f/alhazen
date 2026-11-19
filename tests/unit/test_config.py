@@ -242,6 +242,37 @@ class TestDeviceModels:
         EyeTrackerConfig(backend="viewpixx")
         EyeTrackerConfig(backend="mouse_sim")
 
+    def test_an_nidaq_reward_on_the_datapixx_device_is_refused(self):
+        from alhazen.config.models import RewardHwConfig
+
+        with pytest.raises(ValueError, match="cannot open device 'DATAPIXX3'"):
+            RewardHwConfig(backend="nidaq", device="DATAPIXX3", channel="dout0")
+        assert RewardHwConfig(backend="nidaq").device == "Dev1"
+
+    def test_what_each_backend_ignores_is_listed_for_an_editor(self):
+        # The dashboard's rig form takes these out when a backend is changed
+        # (cli/assets/workspace_rig.js followBackend), so the list has to be
+        # the one the validators refuse by.
+        from typing import get_args
+
+        from alhazen.config.models import backend_ignored_fields
+
+        table = backend_ignored_fields()
+        tracker = table["devices.eyetracker"]
+        assert set(tracker) == set(get_args(EyeTrackerConfig.model_fields["backend"].annotation))
+        assert {"eye", "monocular", "led_intensity", "host_ip"} <= set(tracker["mouse_sim"])
+        assert "calibration_target" in tracker["scripted"]
+        assert "calibration_target" not in tracker["mouse_sim"]
+        assert tracker["viewpixx"] == ["edf_host_filename", "host_ip"]
+        # A TRACKPixx3 rig moved to the mouse loads once those are gone.
+        saved = {"backend": "viewpixx", "eye": "left", "led_intensity": 4, "calibration_area": 0.5}
+        moved = {k: v for k, v in saved.items() if k not in tracker["mouse_sim"]}
+        assert EyeTrackerConfig(**{**moved, "backend": "mouse_sim"}).calibration_area == 0.5
+        assert table["devices.reward"] == {
+            "nidaq": ["dac_buffer_address", "dout_buffer_address", "polarity", "pump"]
+        }
+        assert "zmq_endpoint" not in table["devices.spikes"]["sorted_stream"]
+
     def test_a_field_the_chosen_backend_ignores_is_an_error(self):
         # Not a harmless extra: whoever typed it believes they configured
         # something, and nothing at runtime would ever tell them otherwise.

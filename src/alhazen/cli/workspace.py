@@ -69,6 +69,7 @@ from alhazen.config.loader import validate_rig
 from alhazen.config.models import (
     CalibrationTargetConfig,
     RigConfig,
+    backend_ignored_fields,
     normalize_age,
     normalize_initials,
     normalize_sex,
@@ -3579,6 +3580,13 @@ class Workspace:
                 kept_list = [e for e in value if e in declared]
                 dropped += [f"{e}: not an event of this task" for e in value if e not in kept_list]
                 value = kept_list
+            backend = mr.backend_ignoring(values, path)
+            if backend is not None:
+                # Carried from a session on another backend (an EDF file name
+                # from the EyeLink, on a rig since moved to the mouse): the
+                # rig would be refused whole for it.
+                dropped.append(f"{text}: backend {backend} does not use it")
+                continue
             if not mr.set_path(values, path, value):
                 dropped.append(f"{text}: this machine's rig has no {'.'.join(path[:-1])}")
         return values, source, dropped
@@ -3636,8 +3644,10 @@ class Workspace:
 
     def rig_schema(self) -> dict[str, Any]:
         """RigConfig's JSON schema, as the workspace's alhazen has it: the Run
-        page's rig fields take their choices (enums, defaults) from it."""
-        return RigConfig.model_json_schema()
+        page's rig fields take their choices (enums, defaults) from it, and
+        from ``x-backend-ignores`` the settings to take out when a device's
+        backend is changed (config.models.backend_ignored_fields)."""
+        return {**RigConfig.model_json_schema(), "x-backend-ignores": backend_ignored_fields()}
 
     def _resolve_rig(self, project: dict[str, Any], request: Launch, run_dir: Path) -> LaunchRig:
         """The rig this launch runs on; see LaunchRig. Every refusal comes

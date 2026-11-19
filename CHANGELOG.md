@@ -26,6 +26,28 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## Unreleased
+
+### Fixed
+
+- A rig config's Settings form, on the Rigs page and the Run page, can change
+  a device's backend. Changing the eye tracker from `viewpixx` to `mouse_sim`
+  left the TRACKPixx3's settings (`eye`, `led_intensity`…) in place, and the
+  save was refused with "backend 'mouse_sim' ignores eye" with no way to
+  remove them from the form. A change of backend now takes out the settings
+  the new backend does not use, lists them as removed, and puts them back if
+  the backend is changed back. The same holds for the reward and spike-source
+  backends.
+- A reward with `backend: nidaq` on the device `DATAPIXX3` is refused when the
+  rig is loaded or saved. It loaded before, and failed at the first delivery;
+  changing a DATAPixx3 reward to NI-DAQ in the form leaves that device name
+  behind.
+- A save from the Rigs page's Settings form is recorded as made from the
+  general page, like its other saves, not from the run page.
+- The Run page no longer carries a setting from an earlier session onto a rig
+  whose backend refuses it (an EyeLink EDF file name onto the mouse), which
+  had the launch refused; it is listed with the settings left out.
+
 ## 3.16.0 - 2026-11-19
 
 ### Added

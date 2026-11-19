@@ -1364,7 +1364,7 @@
         }
       }
     };
-    saveForm.addEventListener('click', () => save({values: draft.current}, 'values'));
+    saveForm.addEventListener('click', () => save({values: draft.current, by: 'general page'}, 'values'));
     saveYaml.addEventListener('click', () => save({text: text.value}, 'text'));
     let showing = null;
     const show = (which) => {

@@ -449,7 +449,9 @@ needs to be registered. The config is independent of its starting point;
 event names are chosen per session (below). **Edit**
 shows its settings by section (or as YAML), checks them as a launch would,
 and saves only if the file has not changed since it was opened, keeping the
-previous one in `history/`; **Rename** renames its file and the gamma and
+previous one in `history/` (changing a device's backend in the settings takes
+out the settings the new backend does not use, since a rig that sets one is
+refused; they are listed as removed and come back with the old backend); **Rename** renames its file and the gamma and
 reward files beside it (not while the Rigs page measures it or a session runs on it; a
 rename from the platform then waits for the next sync after it is free); **Make default**; **Delete** (asked first; the
 default cannot be deleted, nor one being measured) moves it to `trash/`;

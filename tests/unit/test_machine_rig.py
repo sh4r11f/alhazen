@@ -643,3 +643,18 @@ class TestTheDashboardRoutes:
         url = "http://127.0.0.1:5/#token=abc"
         assert with_rig_config(url, "eye link") == "http://127.0.0.1:5/?rig=eye%20link#token=abc"
         assert with_rig_config(url, None) == url
+
+
+def test_a_carried_setting_the_rigs_backend_refuses_is_named():
+    # An EDF file name carried from an EyeLink session is no use on a rig
+    # since moved to the mouse, where it would have the whole rig refused.
+    from alhazen.cli.machine_rig import backend_ignoring
+
+    edf = ("devices", "eyetracker", "edf_host_filename")
+    accuracy = ("devices", "eyetracker", "accuracy_max_deg")
+    mouse = {"devices": {"eyetracker": {"backend": "mouse_sim"}}}
+    assert backend_ignoring(mouse, edf) == "mouse_sim"
+    assert backend_ignoring(mouse, accuracy) is None
+    assert backend_ignoring({"devices": {"eyetracker": {"backend": "eyelink"}}}, edf) is None
+    assert backend_ignoring({"devices": {}}, edf) is None
+    assert backend_ignoring({}, ("devices", "sync", "event_lines")) is None

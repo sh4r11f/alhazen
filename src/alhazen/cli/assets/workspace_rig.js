@@ -117,6 +117,41 @@ const RigEditor = (() => {
     } else remove(rig.current, path);
   }
 
+  /* A rig that sets a field its device's backend ignores is refused whole
+   * (config.models: "backend 'mouse_sim' ignores eye"), and this form edits
+   * one setting at a time. So a change of backend takes the fields the new
+   * one ignores out with it, and puts back those of the config's that it
+   * reads and an earlier change took out. Which fields those are comes with
+   * the schema (`x-backend-ignores`); nothing moves until it is read. */
+  function ignoredBy(schema, values, path) {
+    const table = schema?.['x-backend-ignores']?.[path.slice(0, -1).join('.')];
+    if (!table) return null;
+    const backend = get(values, [...path.slice(0, -1), 'backend']).value;
+    return {table, ignored: table[backend] || []};
+  }
+
+  function followBackend(rig, path, schema) {
+    if (path.at(-1) !== 'backend') return;
+    const found = ignoredBy(schema, rig.current, path);
+    if (!found) return;
+    const section = path.slice(0, -1);
+    // What was taken out, as it stood: an edit not saved yet comes back too.
+    rig.dropped ??= {};
+    for (const name of found.ignored) {
+      const was = get(rig.current, [...section, name]);
+      if (was.found) rig.dropped[[...section, name].join('.')] = clone(was.value);
+      remove(rig.current, [...section, name]);
+    }
+    for (const name of new Set(Object.values(found.table).flat())) {
+      if (found.ignored.includes(name) || get(rig.current, [...section, name]).found) continue;
+      const dotted = [...section, name].join('.');
+      const back = Object.hasOwn(rig.dropped, dotted)
+        ? {found: true, value: rig.dropped[dotted]} : get(rig.machine.values, [...section, name]);
+      if (back.found) set(rig.current, [...section, name], clone(back.value));
+      delete rig.dropped[dotted];
+    }
+  }
+
   /** Every setting back to the machine's; the event lines to where they started. */
   function resetAll(rig) {
     const next = clone(rig.machine.values);
@@ -288,9 +323,12 @@ const RigEditor = (() => {
         const machineValue = change.absent === 'machine' ? 'not set' : show(get(rig.machine.values, path).value ?? change.machine);
         undo.title = `Back to ${baseline}: ${machineValue}`;
         undo.setAttribute('aria-label', `Reset ${path.join(' ')} to ${baseline}, ${machineValue}`);
-        undo.disabled = disabled;
+        // A setting the backend does not use comes back with the backend, not alone.
+        undo.disabled = disabled
+          || (value === undefined && !!ignoredBy(schema, rig.current, path)?.ignored.includes(path.at(-1)));
         undo.addEventListener('click', () => {
           reset(rig, change.path.split('.'));
+          followBackend(rig, change.path.split('.'), schema);
           onChange();
         });
         cell.append(undo);
@@ -321,7 +359,10 @@ const RigEditor = (() => {
   function controlFor(path, value, id, {node, schema, rig, disabled, onChange, fixed}) {
     const dotted = path.join('.');
     if (value === undefined) {
-      const span = node('span', 'rig-removed', 'removed for this session');
+      const dropped = ignoredBy(schema, rig.current, path)?.ignored.includes(path.at(-1));
+      const span = node('span', 'rig-removed', dropped
+        ? `removed: backend ${get(rig.current, [...path.slice(0, -1), 'backend']).value} does not use it`
+        : 'removed for this session');
       span.id = id;
       return span;
     }
@@ -344,6 +385,7 @@ const RigEditor = (() => {
       ? ParameterChoices.describe(schema, path, value) : null;
     const write = (next) => {
       set(rig.current, path, next);
+      followBackend(rig, path, schema);
       onChange();
     };
     if (choice && !choice.multiple && choice.choices.length > 1) {
@@ -385,6 +427,7 @@ const RigEditor = (() => {
         } else if (complex) next = JSON.parse(input.value);
         else next = input.value;
         set(rig.current, path, next);
+        followBackend(rig, path, schema);
       } catch (e) {
         input.setCustomValidity?.(e.message);
         return;
@@ -778,7 +821,7 @@ const RigEditor = (() => {
 
   return {
     EVENT_LINES, PHOTODIODE_EVENTS, EDF, ACCURACY, SECTIONS,
-    clone, same, get, set, remove, changes, settingChanges, reset, resetAll, carryChanges,
+    clone, same, get, set, remove, changes, settingChanges, reset, resetAll, carryChanges, followBackend,
     eventRows, setLine, setDiode, suggestedLines, sectionOf, leaves, show,
     renderFields, renderEvents, pickConfig, problemText, syncText, syncLamp, connectionText, nameProblem,
     createForm,

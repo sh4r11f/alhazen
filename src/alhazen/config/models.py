@@ -390,6 +390,23 @@ STREAMING_ONLY_FIELDS = ("max_sample_gap_ms", "max_consecutive_dropouts")
 EYE_CHOICE_FIELDS = ("eye", "monocular")
 # The calibration target: only a backend that draws one reads it.
 TARGET_DRAWING_ONLY_FIELDS = ("calibration_target",)
+# The fields each eye tracker backend has no use for. The simulated backends
+# have no hardware fields at all, no eyes to choose, and stream nothing that
+# could drop out. The mouse stand-in draws the calibration target; the
+# scripted replay does not (TARGET_DRAWING_BACKENDS).
+EYETRACKER_IGNORED_FIELDS: dict[str, tuple[str, ...]] = {
+    "eyelink": VIEWPIXX_ONLY_FIELDS,
+    "viewpixx": EYELINK_ONLY_FIELDS,
+    "mouse_sim": EYELINK_ONLY_FIELDS
+    + VIEWPIXX_ONLY_FIELDS
+    + STREAMING_ONLY_FIELDS
+    + EYE_CHOICE_FIELDS,
+    "scripted": EYELINK_ONLY_FIELDS
+    + VIEWPIXX_ONLY_FIELDS
+    + STREAMING_ONLY_FIELDS
+    + TARGET_DRAWING_ONLY_FIELDS
+    + EYE_CHOICE_FIELDS,
+}
 # The layouts the mouse stand-in walks: it lays its grid out itself, as the
 # viewpixx backend does, with the same positions (viewpixx.calibration_targets).
 MOUSE_SIM_CALIBRATION_TYPES = SELF_DRIVEN_CALIBRATION_TYPES
@@ -865,30 +882,7 @@ class EyeTrackerConfig(Model):
         apply (every mouse_sim rig carries the EyeLink's default host_ip)
         stays silent, while a value someone typed on purpose does not.
         """
-        wrong_for: dict[str, tuple[str, ...]] = {
-            "eyelink": VIEWPIXX_ONLY_FIELDS,
-            "viewpixx": EYELINK_ONLY_FIELDS,
-            # The mouse stand-in has no hardware fields, no eyes to choose and
-            # streams nothing that could drop out, but it draws the
-            # calibration target.
-            "mouse_sim": EYELINK_ONLY_FIELDS
-            + VIEWPIXX_ONLY_FIELDS
-            + STREAMING_ONLY_FIELDS
-            + EYE_CHOICE_FIELDS,
-        }
-        # The simulated backends have no hardware fields at all, so every
-        # backend-specific key is wrong on them — and they stream nothing that
-        # could drop out, so the dropout-detection fields are wrong too. The
-        # scripted replay draws no calibration target either
-        # (TARGET_DRAWING_BACKENDS); the mouse does (its own entry above).
-        wrong = wrong_for.get(
-            self.backend,
-            EYELINK_ONLY_FIELDS
-            + VIEWPIXX_ONLY_FIELDS
-            + STREAMING_ONLY_FIELDS
-            + TARGET_DRAWING_ONLY_FIELDS
-            + EYE_CHOICE_FIELDS,
-        )
+        wrong = EYETRACKER_IGNORED_FIELDS[self.backend]
         named = sorted(set(wrong) & self.model_fields_set)
         if named:
             raise ValueError(
@@ -1054,6 +1048,10 @@ class RewardPumpConfig(Model):
         return self
 
 
+# The DATAPixx3 gate's settings, which the NI-DAQ backend has no use for.
+REWARD_DATAPIXX_ONLY_FIELDS = ("polarity", "pump", "dout_buffer_address", "dac_buffer_address")
+
+
 class RewardHwConfig(Model):
     """The reward line.
 
@@ -1102,12 +1100,21 @@ class RewardHwConfig(Model):
     @model_validator(mode="after")
     def _valid(self) -> RewardHwConfig:
         if self.backend == "nidaq":
+            # The DATAPixx3's own name is no NI-DAQ device: left behind when a
+            # datapixx reward is changed to nidaq, it would load here and then
+            # fail at the first delivery.
+            if self.device.upper() == DATAPIXX_DEVICE:
+                raise ValueError(
+                    f"reward backend 'nidaq' cannot open device {self.device!r}, the "
+                    f"DATAPixx3's name — name the NI-DAQ device and its analog-output channel "
+                    f"(Dev1, ao0), or use backend 'datapixx'"
+                )
             # Set to something other than their defaults, not merely present:
             # a dumped NI-DAQ config (a session snapshot) carries them at
             # their defaults and must load again.
             named = sorted(
                 name
-                for name in ("polarity", "pump", "dout_buffer_address", "dac_buffer_address")
+                for name in REWARD_DATAPIXX_ONLY_FIELDS
                 if getattr(self, name) != type(self).model_fields[name].default
             )
             if named:
@@ -1492,6 +1499,22 @@ class SpikeSourceConfig(Model):
                 f"spikes backend {self.backend!r} ignores {', '.join(named)} — "
                 f"remove {'them' if len(named) > 1 else 'it'}, or change the backend"
             )
+
+
+def backend_ignored_fields() -> dict[str, dict[str, list[str]]]:
+    """The fields each backend of a device refuses, by the device's dotted
+    path in a rig and then by backend: what an editor that changes a backend
+    has to take out with it, since a rig that sets one of them is rejected."""
+    spikes = set().union(*BACKEND_FIELDS.values())
+    return {
+        "devices.eyetracker": {
+            backend: sorted(fields) for backend, fields in EYETRACKER_IGNORED_FIELDS.items()
+        },
+        "devices.reward": {"nidaq": sorted(REWARD_DATAPIXX_ONLY_FIELDS)},
+        "devices.spikes": {
+            backend: sorted(spikes - set(fields)) for backend, fields in BACKEND_FIELDS.items()
+        },
+    }
 
 
 class DevicesConfig(Model):

@@ -231,6 +231,65 @@ test('the config editor’s fields can leave real_data editable and name their b
   assert.match(width.querySelector('.rig-reset').title, /^Back to the saved value: 1920/);
 });
 
+const IGNORES = {
+  'x-backend-ignores': {
+    'devices.eyetracker': {
+      eyelink: ['led_intensity'],
+      viewpixx: ['host_ip'],
+      mouse_sim: ['eye', 'host_ip', 'led_intensity', 'monocular'],
+    },
+  },
+};
+function trackerRig() {
+  const values = { devices: { eyetracker: { backend: 'viewpixx', eye: 'left', led_intensity: 8, calibration_area: 0.6 } } };
+  return { machine: { values }, current: plain(values) };
+}
+
+test('changing a device’s backend takes out the settings the new one ignores', () => {
+  const r = trackerRig();
+  const path = ['devices', 'eyetracker', 'backend'];
+  R.set(r.current, path, 'mouse_sim');
+  R.followBackend(r, path, IGNORES);
+  assert.deepEqual(plain(r.current.devices.eyetracker), { backend: 'mouse_sim', calibration_area: 0.6 });
+  // Back to the saved backend: what it reads comes back with it.
+  R.set(r.current, path, 'viewpixx');
+  R.followBackend(r, path, IGNORES);
+  assert.deepEqual(plain(r.current), plain(r.machine.values));
+  // An edit not saved yet, and a setting the saved config never had, come back as they stood.
+  r.current.devices.eyetracker.led_intensity = 4;
+  r.current.devices.eyetracker.monocular = true;
+  R.set(r.current, path, 'mouse_sim');
+  R.followBackend(r, path, IGNORES);
+  R.set(r.current, path, 'viewpixx');
+  R.followBackend(r, path, IGNORES);
+  assert.equal(r.current.devices.eyetracker.led_intensity, 4);
+  assert.equal(r.current.devices.eyetracker.monocular, true);
+  r.current = plain(r.machine.values);
+  // Another setting, an unknown backend, or no schema yet: nothing moves.
+  R.set(r.current, path, 'mouse');
+  R.followBackend(r, path, IGNORES);
+  R.followBackend(r, ['devices', 'eyetracker', 'eye'], IGNORES);
+  R.set(r.current, path, 'mouse_sim');
+  R.followBackend(r, path, null);
+  assert.equal(r.current.devices.eyetracker.eye, 'left');
+});
+
+test('a setting its backend does not use is listed as removed, and cannot be put back alone', () => {
+  const node = fakeNode();
+  const host = node('div');
+  const r = trackerRig();
+  const path = ['devices', 'eyetracker', 'backend'];
+  R.set(r.current, path, 'mouse_sim');
+  R.followBackend(r, path, IGNORES);
+  R.renderFields(host, r, { node, schema: IGNORES, onChange: () => {}, baseline: 'the saved value', fixed: [] });
+  const eye = host.querySelectorAll('.parameter-row').find((row) => row.dataset.key === 'devices.eyetracker.eye');
+  assert.equal(eye.querySelector('.rig-removed').textContent, 'removed: backend mouse_sim does not use it');
+  assert.equal(eye.querySelector('.rig-reset').disabled, true);
+  const backend = host.querySelectorAll('.parameter-row').find((row) => row.dataset.key === 'devices.eyetracker.backend');
+  backend.querySelector('.rig-reset').fire('click');
+  assert.deepEqual(plain(r.current), plain(r.machine.values));
+});
+
 test('a config’s problem is said in a line, without paths, codes or links', () => {
   const problem = "invalid config in /state/machine-rig/configs/bench/rig-bench.yaml:\n1 validation error for RigConfig\nmonitor\n  Value error, width_px must be > 0 [type=value_error, input_value={'width_px': -5}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.13/v/value_error";
   assert.equal(R.problemText(problem), 'monitor: width_px must be > 0');
