@@ -579,9 +579,6 @@ function rigSignature(p) {
  *  listed but not selectable, with why. */
 function machineHeader(p, choices = rigChoices(p), chosen = null) {
   const count = choices.length;
-  $('rig-machine').textContent = count
-    ? `${count} config${count === 1 ? '' : 's'} on this machine`
-    : 'This machine has no rig config yet';
   $('rig-machine-edit').disabled = !chosen || sessionRig?.config?.id !== chosen;
   $('rig-note').textContent = '';
   $('rig-note').hidden = true;
@@ -670,7 +667,7 @@ function rewardFact(reward, calibration) {
         && (entry.polarity ?? null) === polarity && samePump(entry))
       .map(([width, entry]) => `${Number(entry.ul_per_pulse).toFixed(1)} µL per ${width} ms pulse`
         + (entry.measured_at ? ` (${String(entry.measured_at).slice(0, 10)})` : ''));
-    parts.push(...(measured.length ? measured : ['volume not measured (Measure rig, Reward)']));
+    parts.push(...(measured.length ? measured : ['volume not measured (Settings → Rigs → Measure)']));
   }
   return [['Reward', parts]];
 }
@@ -1066,10 +1063,10 @@ function identityChanged() {
   } else if (person && p.records_experimenter == null) {
     help = 'Whether this experiment’s alhazen records the experimenter is not known: open '
       + 'Project settings and save to ask it. Until then it is kept with the launch only.';
-  } else if (!(people?.subjects || []).length) {
-    help = 'Register subjects and experimenters on the General page to choose them here.';
   }
+  // Only a problem is said here; with nothing wrong the menus speak for themselves.
   $('identity-help').textContent = help;
+  $('identity-help').hidden = !help;
   updateLaunch();
 }
 
@@ -1232,7 +1229,7 @@ function updateLaunch() {
     note = 'Training drives the rig and pays juice on the stage’s success. Check the stage, the '
       + 'rig and the subject before starting.';
   } else {
-    note = 'Runs locally in your experiment’s Python environment.';
+    note = '';
   }
   $('launch-note').textContent = note;
   // Styled as a warning (workspace.css .launch-warning) only while the note
@@ -1240,9 +1237,9 @@ function updateLaunch() {
   // help text.
   $('launch-note').classList.toggle(
     'launch-warning',
-    note === development || note === psychopy
+    !!note && (note === development || note === psychopy
       || noConfig || noUsable
-      || note === identityProblem() || note === trainingProblem(),
+      || note === identityProblem() || note === trainingProblem()),
   );
 }
 
@@ -1363,8 +1360,6 @@ async function loadMeasureKept(config) {
 function modeChanged() {
   const mode = $('mode').value;
   const script = project()?.scripts.find((s) => s.id === mode);
-  $('mode-help').textContent = MODES[mode]?.[1]
-    || 'Run the experiment’s own script and collect its images and movies.';
   // Task parameters: not for measuring the rig, nor for a script without a
   // parameter-file flag. Disabling the fieldset takes its inputs — the file
   // menu in its heading among them — out of form validation as well as out
@@ -1509,6 +1504,8 @@ async function chooseProject(id, nextView = null) {
   const offersTraining = !!p.trains && (p.ladders || []).length > 0;
   const modes = [
     ...Object.entries(MODES)
+      // Measurements start on Settings → Rigs. Keep the label for past runs.
+      .filter(([value]) => value !== 'measure')
       .filter(([value]) => value !== 'training' || offersTraining)
       .map(([value, [text]]) => [value, text]),
     ...p.scripts.map((s) => [s.id, s.label]),
@@ -2811,7 +2808,11 @@ function navGroup(x, index, open, shown, owner) {
   toggle.setAttribute('aria-controls', pagesId);
   const chevron = node('span', 'nav-chevron', '▸');
   chevron.setAttribute('aria-hidden', 'true');
-  toggle.append(chevron, node('span', 'nav-group-title', titleOf(x)));
+  // The experiment's initial, in a tile: what the closed rail shows of it.
+  const tile = node('span', 'nav-tile', (titleOf(x).trim()[0] || '?').toUpperCase());
+  tile.setAttribute('aria-hidden', 'true');
+  toggle.title = titleOf(x);
+  toggle.append(tile, node('span', 'nav-group-title', titleOf(x)), chevron);
   if (owner?.id === x.id) toggle.append(node('span', 'nav-lamp', ''));
   const pages = node('div', 'experiment-nav');
   pages.id = pagesId;
@@ -2837,6 +2838,10 @@ function navGroup(x, index, open, shown, owner) {
     storeNavExpanded(now);
     toggle.setAttribute('aria-expanded', String(opening));
     pages.hidden = !opening;
+  });
+  group.classList.toggle('open', open);
+  toggle.addEventListener('click', () => {
+    group.classList.toggle('open', toggle.getAttribute('aria-expanded') === 'true');
   });
   group.append(toggle, pages);
   return group;
@@ -3356,22 +3361,159 @@ async function poll() {
   setTimeout(poll, 1500);
 }
 
+/** One line of the project dialog's findings: a label and what was found,
+ *  marked good, bad or plain. */
+function checkLine(term, value, mark = '') {
+  const dd = node('dd', mark ? `check-${mark}` : '', value);
+  return [node('dt', '', term), dd];
+}
+
+/** A registered experiment's environment, as the dialog lists it. */
+function showEnvironment(p) {
+  const lines = [
+    ...checkLine('Interpreter', p.python, 'ok'),
+    ...checkLine('alhazen', p.alhazen_version || 'unknown', p.alhazen_version ? 'ok' : 'bad'),
+    ...checkLine('PsychoPy', p.psychopy_version || 'not installed', p.psychopy_version ? 'ok' : 'bad'),
+    ...checkLine('Protocol', p.version ? `v${p.version}` : (p.version_error || 'unknown'),
+      p.version ? 'ok' : 'bad'),
+  ];
+  $('project-check').replaceChildren(...lines);
+  $('project-check').hidden = false;
+}
+
+let folderCheck = 0;
+let folderTimer = null;
+/** Registering: ask what the typed folder holds (run.py, the interpreter
+ *  that would be used, whether it is registered already) and say it under
+ *  the fields. Save waits for a folder that can be registered. Only the
+ *  latest answer is shown. */
+async function checkFolder() {
+  if (editProject) return;
+  const mine = ++folderCheck;
+  const path = $('project-folder').value.trim();
+  const box = $('project-check');
+  if (!path) {
+    box.hidden = true;
+    $('project-save').disabled = true;
+    return;
+  }
+  let found;
+  try {
+    found = await api('/api/manage/folder?' + new URLSearchParams(
+      {path, python: $('project-python').value.trim()}));
+  } catch (e) {
+    if (mine !== folderCheck) return;
+    // An older server has no check: registering still says what is wrong.
+    box.hidden = true;
+    $('project-save').disabled = false;
+    return;
+  }
+  if (mine !== folderCheck || editProject) return;
+  const lines = [...checkLine('Folder', found.problem && !found.run_py && !found.registered
+    ? found.problem : found.path, found.run_py ? 'ok' : 'bad')];
+  if (found.registered) {
+    const dd = node('dd', 'check-bad', `Already registered as ${found.registered.name} `);
+    const open = node('button', 'linklike', 'Open it');
+    open.type = 'button';
+    open.addEventListener('click', guard(async () => {
+      $('project-dialog').close();
+      await navigate(found.registered.id, 'general');
+    }));
+    dd.append(open);
+    lines.push(node('dt', '', 'Workspace'), dd);
+  } else if (found.run_py) {
+    lines.push(...checkLine('run.py', 'found', 'ok'));
+  }
+  for (const near of found.nearby || []) {
+    const dd = node('dd');
+    const use = node('button', 'linklike', near);
+    use.type = 'button';
+    use.addEventListener('click', () => {
+      $('project-folder').value = near;
+      checkFolder();
+    });
+    dd.append(use);
+    lines.push(node('dt', '', 'Did you mean'), dd);
+  }
+  if (found.python) {
+    const source = {given: '', venv: ' (the folder’s .venv)', dashboard: ' (this dashboard’s Python)'};
+    const missing = found.python_source === 'given' && found.problem?.includes('interpreter');
+    lines.push(...checkLine('Interpreter', missing ? `${found.python} does not exist`
+      : found.python + (source[found.python_source] || ''), missing ? 'bad' : 'ok'));
+  }
+  box.replaceChildren(...lines);
+  box.hidden = false;
+  $('project-save').disabled = !found.ok;
+}
+
 /** Open the project dialog: to register a new experiment, or (edit) the
  *  current one's settings. The folder is fixed once registered; the
  *  interpreter is what changes. */
 function openProject(edit = false) {
   editProject = edit ? project() : null;
-  $('dialog-title').textContent = edit ? 'Project settings' : 'Add an experiment';
+  $('dialog-title').textContent = edit ? 'Project settings' : 'Register an experiment';
   $('project-folder').value = editProject?.path || '';
   $('project-folder').readOnly = edit;
   $('project-python').value = editProject?.python || '';
-  $('project-runtime').textContent = editProject
-    ? `Current interpreter: ${editProject.python}`
-    : '';
-  $('remove-project').hidden = !edit;
+  $('project-save').textContent = edit ? 'Save' : 'Register';
+  $('project-save').disabled = !edit;
+  $('project-recheck').hidden = !edit;
+  $('project-danger').hidden = !edit;
   $('remove-confirm').hidden = true;
   $('dialog-error').textContent = '';
+  $('project-check').hidden = true;
+  if (editProject) {
+    showEnvironment(editProject);
+    $('project-archive').textContent = editProject.archived ? 'Restore' : 'Archive';
+    $('project-archive-note').textContent = editProject.archived
+      ? 'Put it back in the sidebar.'
+      : 'Hide it from the sidebar; everything is kept.';
+  }
   $('project-dialog').showModal();
+}
+
+/** Redraw the open experiment's page with what Project settings just read.
+ *  Not while the page behind the dialog holds unsaved edits (notes, a
+ *  subject being typed): redrawing would discard them unasked, so the page
+ *  keeps them and shows the new facts when it is next opened. */
+async function redrawAfterSettings(p) {
+  if (window.WorkspaceManage?.dirty?.()) return;
+  await chooseProject(p.id, view);
+}
+
+/** Save the dialog: register the folder, or register the open experiment
+ *  again over its record (its notes are kept), which asks its interpreter
+ *  afresh for its alhazen, PsychoPy and protocol. `stay` keeps the dialog
+ *  open and shows what the environment answered. */
+async function saveProject(button, stay = false) {
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = editProject ? 'Checking…' : 'Registering…';
+  $('dialog-error').textContent = '';
+  try {
+    const body = {path: $('project-folder').value, python: $('project-python').value};
+    const p = editProject
+      ? await api('/api/projects', body)
+      : await api('/api/manage/register', body);
+    state = await api('/api/state');
+    error('');
+    projectSignature = '';
+    if (stay) {
+      editProject = p;
+      $('project-python').value = p.python;
+      showEnvironment(p);
+      await redrawAfterSettings(p);
+      return;
+    }
+    $('project-dialog').close();
+    if (editProject) await redrawAfterSettings(p);
+    else await navigate(p.id, 'general');
+  } catch (e) {
+    $('dialog-error').textContent = e.message;
+  } finally {
+    button.textContent = label;
+    button.disabled = false;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -3453,8 +3595,36 @@ $('sidebar-toggle').addEventListener('click', () => {
 });
 
 $('add-project').addEventListener('click', () => openProject());
+$('nav-add').addEventListener('click', () => openProject());
+
+/* The Settings menu (bottom left): opens above its button; closes on a
+   choice, Escape, or a click anywhere else. The theme buttons leave it open. */
+(function setUpSettingsMenu() {
+  const menu = $('settings-menu');
+  const button = $('settings-open');
+  const set = (open) => {
+    menu.hidden = !open;
+    button.setAttribute('aria-expanded', String(open));
+  };
+  const inside = (box, target) => {
+    for (let at = target; at; at = at.parentNode) if (at === box) return true;
+    return false;
+  };
+  button.addEventListener('click', () => set(menu.hidden));
+  for (const id of ['nav-experiments', 'nav-rigs', 'nav-servers', 'nav-account']) {
+    $(id).addEventListener('click', () => set(false));
+  }
+  document.addEventListener('click', (event) => {
+    if (menu.hidden || inside(menu, event.target) || inside(button, event.target)) return;
+    set(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || menu.hidden) return;
+    set(false);
+    button.focus();
+  });
+}());
 $('empty-add').addEventListener('click', () => openProject());
-$('project-settings').addEventListener('click', () => openProject(true));
 $('close-dialog').addEventListener('click', () => $('project-dialog').close());
 $('close-image').addEventListener('click', () => $('image-dialog').close());
 $('mode').addEventListener('change', modeChanged);
@@ -3525,28 +3695,31 @@ $('stop').addEventListener('click', guard(async () => {
 }));
 
 /* Not guard(): a failure here belongs in the dialog, next to the fields. */
-$('project-form').addEventListener('submit', async (event) => {
+$('project-form').addEventListener('submit', (event) => {
   event.preventDefault();
-  const button = event.submitter;
-  button.disabled = true;
+  saveProject($('project-save'));
+});
+$('project-recheck').addEventListener('click', () => saveProject($('project-recheck'), true));
+for (const id of ['project-folder', 'project-python']) {
+  $(id).addEventListener('input', () => {
+    if (editProject) return;
+    clearTimeout(folderTimer);
+    folderTimer = setTimeout(checkFolder, 250);
+  });
+}
+/* Archiving (or restoring) from the settings: archived, the experiment
+   leaves the sidebar, so the Experiments page is shown. */
+$('project-archive').addEventListener('click', async () => {
+  const archived = !editProject.archived;
   try {
-    // A new experiment is registered (a folder already registered is
-    // refused, by name); an existing one's settings save registers it again
-    // over the same record, keeping its notes.
-    const body = {path: $('project-folder').value, python: $('project-python').value};
-    const p = editProject
-      ? await api('/api/projects', body)
-      : await api('/api/manage/register', body);
+    await api('/api/manage/archive', {project: editProject.id, archived});
     state = await api('/api/state');
     $('project-dialog').close();
-    error('');
     projectSignature = '';
-    if (editProject) await chooseProject(p.id, view);
-    else await navigate(p.id, 'general');
+    if (archived) await navigate(null, null);
+    else await chooseProject(editProject.id, view);
   } catch (e) {
     $('dialog-error').textContent = e.message;
-  } finally {
-    button.disabled = false;
   }
 });
 

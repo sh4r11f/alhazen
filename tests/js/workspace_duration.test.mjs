@@ -82,24 +82,50 @@ test('a signature ignores key order and fields that do not decide the duration',
   assert.equal(DE.signature({waiting: 'loading'}), '');
 });
 
-test('describe: the line, the counts and every section of the disclosure', () => {
+test('describe: the line, the counts and the sums of the disclosure', () => {
   const DE = load();
   const view = DE.describe(ANSWER);
   assert.equal(view.state, 'ok');
   assert.equal(view.value, '34–59 min');
   assert.equal(view.counts, '576 trials · 6 blocks');
   assert.equal(view.plus, 'plus calibration and 5 manual breaks');
-  const headings = Array.from(view.details, (d) => d.heading);
-  assert.deepEqual(headings, ['One trial', 'Not included: up to a person', 'Not included', 'Basis']);
-  assert.match(view.details[0].lines[0], /fixation acquired: up to 2 s, waiting on the subject/);
-  assert.match(view.details[0].lines[1], /landing dwell: 0.25 s/);
+  // The disclosure is the sums and nothing else: no prose sections.
+  assert.equal(view.details.length, 1);
+  assert.deepEqual(Array.from(view.details[0].lines, (l) => [l.label, l.text]),
+    [['Trial', '0–2 + 0.25 = 0.25–2.25 s']]);
+  assert.equal(view.details[0].lines[0].title, 'fixation acquired + landing dwell');
+});
+
+test('describe: the session line multiplies the trials out to the headline, rests added', () => {
+  const DE = load();
+  const view = DE.describe({...ANSWER, headline: '3–22 min',
+    seconds: {low: 194, high: 1346, expected: null}});
+  assert.deepEqual(Array.from(view.details[0].lines, (l) => l.text), [
+    '0–2 + 0.25 = 0.25–2.25 s',
+    '576 × 0.25–2.25 s + 50 s rests = 3–22 min',
+  ]);
+  // A trial that differs by condition: its bounds alone, never multiplied out.
+  const adaptive = DE.describe({...ANSWER, headline: '16–40 min',
+    counts: {kind: 'adaptive', trials: 304, trials_max: 375},
+    per_trial: {iti_s: 0.5, min_s: 3.2, max_s: 6.4, spans: null},
+    seconds: {low: 973, high: 2400, expected: null}});
+  assert.deepEqual(Array.from(adaptive.details[0].lines, (l) => l.text),
+    ['3.2–6.4 s, by condition']);
+  // A sum that would not give the total is not written as one.
+  const off = DE.describe({...ANSWER, headline: '5–30 min',
+    seconds: {low: 300, high: 1800, expected: null}});
+  assert.deepEqual(Array.from(off.details[0].lines, (l) => l.label), ['Trial']);
+  // Nor one for trials with no upper bound.
+  const open = DE.describe({...ANSWER, headline: 'at least 3 min',
+    counts: {kind: 'adaptive', trials: 576, trials_max: null},
+    seconds: {low: 194, high: null, expected: null}});
+  assert.deepEqual(Array.from(open.details[0].lines, (l) => l.label), ['Trial']);
 });
 
 test('describe: adaptive bounds, open-ended and unavailable answers say so', () => {
   const DE = load();
   const adaptive = DE.describe({...ANSWER, counts: {kind: 'adaptive', trials: 304, trials_max: 375}});
   assert.equal(adaptive.counts, '304–375 trials');
-  assert.ok(adaptive.details.some((d) => /stopping rule/.test(d.lines[0])));
   const open = DE.describe({status: 'open-ended', headline: 'Open-ended, until stopped', reason: 'Demo…'});
   assert.equal(open.state, 'open');
   assert.equal(open.value, 'Open-ended, until stopped');
@@ -258,20 +284,11 @@ test('the line says how many conditions run and how many trials of each, beside 
   const DE = load();
   const view = DE.describe({...ANSWER, counts: PLANNED});
   assert.equal(view.counts, '72 conditions × 8 trials = 576 trials · 8 blocks');
-  const section = view.details.find((d) => d.heading === 'Conditions');
-  assert.deepEqual(Array.from(section.lines), [
-    '72 conditions × 8 trials',
-    'stimulus=bars, alignment=aligned, separation=near, motion=static: 8 trials',
-    '… and 71 more conditions',
-  ]);
-  // Every uncertainty section the estimate had is still there.
-  const headings = Array.from(view.details, (d) => d.heading);
-  for (const h of ['One trial', 'Not included: up to a person', 'Not included', 'Basis']) {
-    assert.ok(headings.includes(h), h);
-  }
+  // The conditions are not listed one by one: the line above is the sum.
+  assert.equal(view.details.some((d) => d.heading === 'Conditions'), false);
 });
 
-test('unequal counts give the range each condition runs, and every group in the disclosure', () => {
+test('unequal counts give the range each condition runs', () => {
   const DE = load();
   const counts = {
     kind: 'planned', trials: 288, trials_max: 288, blocks: 4, conditions: 24,
@@ -280,8 +297,6 @@ test('unequal counts give the range each condition runs, and every group in the 
   };
   const view = DE.describe({...ANSWER, counts});
   assert.equal(view.counts, '24 conditions, 8–16 trials each = 288 trials · 4 blocks');
-  assert.deepEqual(Array.from(view.details.find((d) => d.heading === 'Conditions').lines),
-    ['12 conditions × 16 trials', '12 conditions × 8 trials']);
 });
 
 test('one condition and one trial are singular', () => {
@@ -291,24 +306,17 @@ test('one condition and one trial are singular', () => {
   assert.equal(DE.countsText(counts), '1 condition × 1 trial = 1 trial · 1 block');
 });
 
-test('an adaptive plan says who decides each condition\u2019s trials, with each estimator\u2019s bounds', () => {
+test('an adaptive plan says who decides each condition\u2019s trials, beside the total', () => {
   const DE = load();
   const counts = {kind: 'adaptive', trials: 16, trials_max: 80, conditions: 4,
     per_condition: {conditions: 4, decided_by: 'the staircase', estimators: 2,
       per_estimator: {min: 8, max: 40}}};
   const view = DE.describe({...ANSWER, counts});
   assert.equal(view.counts, '16–80 trials · 4 conditions, trials decided by the staircase');
-  assert.deepEqual(Array.from(view.details.find((d) => d.heading === 'Conditions').lines),
-    ['2 estimators (the staircase), 8–40 trials each']);
-  // The stopping-rule line the adaptive answer always had stays, as before.
-  assert.deepEqual(Array.from(view.details.find((d) => d.heading === 'Trials').lines),
-    ['16–80 trials, set by the stopping rule']);
   const search = {kind: 'adaptive', trials: 150, trials_max: 209, conditions: null,
     per_condition: {conditions: null, decided_by: 'the stopping rule', estimators: null,
       per_estimator: null}};
   assert.equal(DE.countsText(search), '150–209 trials · trials decided by the stopping rule');
-  assert.match(DE.describe({...ANSWER, counts: search}).details
-    .find((d) => d.heading === 'Conditions').lines[0], /decided by the stopping rule as the session runs/);
 });
 
 test('an answer from an older alhazen, without per-condition counts, keeps the total alone', () => {

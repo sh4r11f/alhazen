@@ -628,7 +628,7 @@ const RigEditor = (() => {
 
   /**
    * The form that adds a config: its name and what it starts from — a copy
-   * of one of this machine's configs, a registered experiment's rig, or one
+   * of one of this machine's configs, or one
    * of alhazen's shared rigs (GET /api/machine-rigs/templates; the only place
    * those appear) — then Add. `first` words it as the machine's first config
    * (the Run page's card while there is none). Options: node, api, configs
@@ -640,12 +640,8 @@ const RigEditor = (() => {
     const card = node('div', 'rig-setup');
     card.append(node('h4', 'rig-subtitle', first ? 'Add this machine’s first rig config' : 'Add a rig config'));
     card.append(node('p', 'help', first
-      ? 'Every session on this machine runs on one of its rig configs. Start the first one from '
-        + 'a registered experiment’s rig or one of alhazen’s shared rigs; it is written out as one '
-        + 'complete file you can edit later on the Rigs page, and a session can still change it '
-        + 'for itself.'
-      : 'A config starts as a copy of another one on this machine, or of a registered '
-        + 'experiment’s rig or one of alhazen’s shared rigs.'));
+      ? 'Choose an Alhazen preset for this machine. You can edit the config later in Settings → Rigs.'
+      : 'Choose an Alhazen preset or copy an existing config on this machine.'));
     const loading = node('p', 'help', 'Reading the rigs a config can start from…');
     card.append(loading);
     host.append(card);
@@ -653,16 +649,14 @@ const RigEditor = (() => {
     const draw = (answer) => {
       loading.remove();
       if (answer.error) card.append(node('p', 'rig-problem', answer.error));
-      const templates = (answer.templates || []).filter((t) => !t.error);
+      const presets = (answer.templates || []).filter((t) => t.kind === 'shared');
       const form = node('form', 'rig-setup-form');
       const from = node('select');
       from.id = `rig-create-from-${first ? 'first' : 'more'}`;
       const options = new Map();
       const groups = [
         ['This machine’s configs', configs.map((c) => ({key: `copy:${c.id}`, label: c.name, copy: c}))],
-        ['Registered experiments’ rigs', templates.filter((t) => t.kind === 'experiment')
-          .map((t) => ({key: `template:${t.id}`, label: t.label, template: t}))],
-        ['alhazen’s shared rigs', templates.filter((t) => t.kind === 'shared')
+        ['alhazen’s shared rigs', presets.filter((t) => !t.error)
           .map((t) => ({key: `template:${t.id}`, label: t.label, template: t}))],
       ];
       for (const [label, list] of groups) {
@@ -679,9 +673,7 @@ const RigEditor = (() => {
       }
       const suggested = answer.suggested && options.has(`template:${answer.suggested}`)
         ? `template:${answer.suggested}` : null;
-      from.value = suggested
-        || [...options.keys()].find((k) => options.get(k).template?.kind === 'experiment')
-        || [...options.keys()][0] || '';
+      from.value = suggested || [...options.keys()][0] || '';
       const name = node('input');
       name.id = `${from.id}-name`;
       name.required = true;
@@ -737,7 +729,7 @@ const RigEditor = (() => {
       }
       form.append(row('Start from', from), facts);
       // Rigs that cannot be read are not offered; say which, and why.
-      for (const t of (answer.templates || []).filter((x) => x.error)) {
+      for (const t of presets.filter((x) => x.error)) {
         form.append(node('p', 'help rig-setup-facts', `Not offered: ${t.label}, which cannot be read (${t.error}).`));
       }
       form.append(row('Config name', name), result, buttons);
@@ -765,8 +757,8 @@ const RigEditor = (() => {
         }
       });
       if (!options.size) {
-        card.append(node('p', 'rig-problem', 'No rig to start from: register an experiment, or run '
-          + '`alhazen rig init` in a terminal.'));
+        card.append(node('p', 'rig-problem', 'No shared preset or existing config is available. '
+          + 'Use `alhazen rig init` in a terminal to add a config.'));
         if (onCancel) {
           const cancel = node('button', 'quiet', 'Close');
           cancel.type = 'button';

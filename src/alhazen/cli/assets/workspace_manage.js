@@ -351,8 +351,15 @@
         row,
       );
     }
-    actions.append(button(p.archived ? 'Restore' : 'Archive…', 'quiet', confirmArchive));
-    const box = panel('EXPERIMENT', 'About this experiment', actions);
+    // The experiment's actions, first on the page: its settings (interpreter,
+    // environment, unregistering) and archiving.
+    const settings = button('Project settings', 'm-action', () => h.openSettings?.());
+    settings.id = 'project-settings';
+    const archiveButton = button(p.archived ? 'Restore' : 'Archive…', 'm-action', confirmArchive);
+    archiveButton.id = 'project-archive-open';
+    actions.className = 'm-actionbar';
+    actions.append(settings, archiveButton);
+    const box = panel('EXPERIMENT', 'About this experiment');
     const facts = el('dl', 'm-facts');
     const add = (term, value) => facts.append(el('dt', '', term), el('dd', '', value));
     add('Folder', p.path);
@@ -363,7 +370,7 @@
     add('Experimenter in session.json', p.records_experimenter === true ? 'recorded'
       : p.records_experimenter === false
         ? `not by this alhazen (${p.alhazen_version}); kept with each launch only`
-        : 'unknown: open Project settings and save');
+        : 'unknown: open Project settings and re-check the environment');
     add('Registered', p.registered ? when(p.registered) : 'before the workspace kept the date');
     const form = el('form', 'm-form m-form-wide');
     const description = input(p.meta?.description || '', {maxlength: '4000'});
@@ -388,8 +395,10 @@
     // Where the experiment is in the library, and its upload (workspace_library.js).
     const platform = el('div', 'm-platform-slot');
     platform.dataset.project = p.id;
-    box.append(facts, platform, confirmBox, form, note);
-    return box;
+    box.append(facts, platform, form, note);
+    const page = el('div', 'm-general-top');
+    page.append(actions, confirmBox, box);
+    return page;
   }
 
   /* -- subjects --------------------------------------------------------------- */
@@ -850,8 +859,8 @@
    *  which every experiment's sessions share, with no experiment open: every
    *  config with its default mark, whether it loads, its sync state and last
    *  save, and the ways to add, edit, rename, make default, delete and see the
-   *  history of one; the platform connection and Sync now. Shared and
-   *  experiment rigs appear only as a starting point in Add a config. */
+   *  history of one; the platform connection and Sync now. Shared presets
+   *  are starting points for Add a config. */
   function showRigs(container, helpers) {
     h = helpers;
     const epoch = current.epoch + 1;

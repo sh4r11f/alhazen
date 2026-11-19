@@ -458,6 +458,8 @@ class Management:
             return self.rig_file(arg("project"), arg("path"))
         if route == "history":
             return self.history(arg("project"))
+        if route == "folder":
+            return self.workspace.check_folder(arg("path"), arg("python"))
         if route == "launch-text":
             return self.launch_text(arg("project"), arg("run"), arg("name"))
         raise FileNotFoundError(f"No management route {route!r}")

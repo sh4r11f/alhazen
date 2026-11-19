@@ -383,6 +383,18 @@ export class FakeDocument {
     this.body = this.documentElement.appendChild(this.createElement('body'));
     this.scrollingElement = this.documentElement;
     this.activeElement = this.body;
+    /* The document's own listeners (a menu closing on a click elsewhere, or
+     * on Escape); a test calls them with fire(). */
+    this.listeners = new Map();
+  }
+
+  addEventListener(type, listener) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(listener);
+  }
+
+  fire(type, event) {
+    (this.listeners.get(type) || []).forEach((listener) => listener(event || {}));
   }
 
   createElement(name) {

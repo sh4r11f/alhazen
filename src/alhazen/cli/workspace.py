@@ -2215,6 +2215,55 @@ class Workspace:
             )
         return self.add(path, python)
 
+    def check_folder(self, path: str, python: str = "") -> dict[str, Any]:
+        """What registering `path` would find, without registering it or
+        starting its interpreter: the registration dialog asks as the folder
+        is typed. `problem` is why it cannot be registered (None when it
+        can); `nearby` names the folders directly inside that are Alhazen
+        experiments, for a path that stops one level short."""
+        text = path.strip()
+        if not text:
+            return {"path": "", "ok": False, "problem": None}
+        root = Path(text).expanduser().resolve()
+        answer: dict[str, Any] = {
+            "path": str(root),
+            "run_py": (root / "run.py").is_file(),
+            "registered": None,
+            "python": None,
+            "python_source": None,
+            "nearby": [],
+            "problem": None,
+        }
+        key = hashlib.sha256(str(root).encode()).hexdigest()[:16]
+        with self.lock:
+            existing = next((p for p in self.projects if p["id"] == key), None)
+        if existing is not None:
+            answer["registered"] = {"id": existing["id"], "name": existing["name"]}
+            answer["problem"] = f"Already registered as {existing['name']}"
+        elif not root.is_dir():
+            answer["problem"] = "No such folder"
+        elif not answer["run_py"]:
+            answer["problem"] = "No run.py in this folder"
+            try:
+                children = sorted(c for c in root.iterdir() if (c / "run.py").is_file())
+            except OSError:
+                children = []
+            with self.lock:
+                known = {p["path"] for p in self.projects}
+            answer["nearby"] = [str(c) for c in children if str(c) not in known][:5]
+        if python.strip():
+            interpreter = Path(python.strip()).expanduser().absolute()
+            answer["python"], answer["python_source"] = str(interpreter), "given"
+            if not interpreter.is_file() and answer["problem"] is None:
+                answer["problem"] = "The Python interpreter does not exist"
+        elif answer["run_py"]:
+            candidates = [root / ".venv/bin/python", root / ".venv/Scripts/python.exe"]
+            found = next((c for c in candidates if c.is_file()), None)
+            answer["python"] = str(found or sys.executable)
+            answer["python_source"] = "venv" if found else "dashboard"
+        answer["ok"] = answer["problem"] is None
+        return answer
+
     def update_meta(self, key: str, fields: Any) -> dict[str, Any]:
         """The experiment's own notes on the General page: a description and
         free notes, plain text. Written to projects.json (atomically); the

@@ -109,28 +109,69 @@ const DurationEstimate = (() => {
     return text;
   }
 
-  /* The disclosure's Conditions section: the groups by trial count, then
-   * each condition's levels and count as far as the answer lists them. */
-  function conditionLines(counts) {
-    const per = counts?.per_condition;
+  /* A duration in the sum: "50 s", "9 min", "1 h 5 min". */
+  function clock(s) {
+    if (s < 90) return `${seconds(s)} s`;
+    const minutes = Math.round(s / 60);
+    if (minutes < 90) return `${minutes} min`;
+    return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+  }
+
+  /* "9 min" and "16 min" read "9–16 min"; unlike units keep both. */
+  function spanOf(a, b) {
+    const unit = (t) => (t.match(/ \D+$/) || [''])[0];
+    return unit(a) === unit(b) ? `${a.slice(0, a.length - unit(a).length)}–${b}` : `${a}–${b}`;
+  }
+
+  const range = (lo, hi, text) => (hi === null || hi === undefined
+    ? `${text(lo)}+` : (Math.abs(hi - lo) < 0.005 ? text(lo) : spanOf(text(lo), text(hi))));
+
+  /* The sums behind the headline, one per line and nothing else:
+   *   "0.5 + 2 + 0–2.5 + 1 = 3.5–6 s"            one trial, span by span
+   *   "144 × 3.5–6 s + 50 s rests = 9–16 min"    the session
+   * A trial's low end takes each span at its expected (else minimum)
+   * length and its high end at its expected (else maximum), as the
+   * headline does; what the headline holds beyond the trials is the rests. */
+  function mathLines(answer) {
+    const per = answer.per_trial;
+    const counts = answer.counts;
+    const total = answer.seconds;
     if (!per) return [];
-    if (counts.kind === 'planned') {
-      const lines = (per.groups || []).map(
-        (g) => `${plural(g.conditions, 'condition')} × ${plural(g.trials, 'trial')}`);
-      (per.rows || []).forEach((r) => lines.push(`${r.label}: ${plural(r.trials, 'trial')}`));
-      const more = (per.rows_total || 0) - (per.rows || []).length;
-      if (more > 0) lines.push(`… and ${plural(more, 'more condition')}`);
+    const lines = [];
+    let lo = per.min_s;
+    let hi = per.max_s;
+    if (per.spans) {
+      const low = (s) => (s.expected_s ?? s.min_s ?? 0);
+      const high = (s) => (s.expected_s ?? s.max_s);
+      lo = per.spans.reduce((sum, s) => sum + low(s), 0);
+      hi = per.spans.some((s) => high(s) === null || high(s) === undefined)
+        ? null : per.spans.reduce((sum, s) => sum + high(s), 0);
+      const terms = per.spans.map((s) => range(low(s), high(s), seconds));
+      lines.push({label: 'Trial', text: `${terms.join(' + ')} = ${range(lo, hi, seconds)} s`,
+        title: per.spans.map((s) => s.label).join(' + ')});
+    }
+    if (!per.spans) {
+      // The trial differs by condition: these are the shortest and longest,
+      // which no multiplication turns into the session's total.
+      if (lo !== null && lo !== undefined) {
+        lines.push({label: 'Trial', text: `${range(lo, hi, seconds)} s, by condition`});
+      }
       return lines;
     }
-    const lines = [];
-    const est = per.per_estimator;
-    if (est && per.estimators) {
-      const span = est.max === null || est.max === undefined
-        ? `at least ${est.min}` : (est.min === est.max ? `${est.min}` : `${est.min}–${est.max}`);
-      lines.push(`${plural(per.estimators, 'estimator')} (${per.decided_by}), ${span} trials each`);
-    } else {
-      lines.push(`Which conditions run, and how many trials of each, is decided by ${per.decided_by} as the session runs`);
-    }
+    if (!counts || !total || total.low === null || total.low === undefined) return lines;
+    const n = counts.trials;
+    // No upper bound on the trials (trials_max null): no sum reaches the total.
+    if (counts.trials_max === null) return lines;
+    const nMax = counts.trials_max === undefined ? n : counts.trials_max;
+    // The session's sum is shown only when it gives the total: what is left
+    // over (the rests) must be the same at both ends of the range.
+    const restLow = total.low - n * lo;
+    const restHigh = hi === null || total.high === null || total.high === undefined
+      ? restLow : total.high - nMax * hi;
+    if (restLow < -0.5 || Math.abs(restHigh - restLow) > 1) return lines;
+    const rests = restLow > 0.5 ? ` + ${clock(restLow)} rests` : '';
+    lines.push({label: 'Session',
+      text: `${range(n, nMax, (x) => `${x}`)} × ${range(lo, hi, seconds)} s${rests} = ${answer.headline || range(total.low, total.high, clock)}`});
     return lines;
   }
 
@@ -145,46 +186,15 @@ const DurationEstimate = (() => {
     if (!answer) return {state: 'none', value: '', counts: '', plus: '', details: []};
     const state = STATES[answer.status] || 'error';
     const details = [];
-    const per = answer.per_trial;
-    if (per && per.spans) {
-      details.push({
-        heading: 'One trial',
-        lines: per.spans.map((s) => `${s.label}: ${spanText(s)}${s.basis ? ` — ${s.basis}` : ''}`),
-      });
-    } else if (per) {
-      details.push({
-        heading: 'One trial',
-        lines: [`${seconds(per.min_s)}–${per.max_s === null ? 'no limit' : seconds(per.max_s)} s, by condition`],
-      });
-    }
+    const math = mathLines(answer);
+    if (math.length) details.push({heading: '', lines: math});
     if (answer.jobs) {
       details.push({
         heading: 'Measurements',
-        lines: answer.jobs.map((j) => {
-          const timed = j.timed_s === null ? 'not declared' : `${seconds(j.timed_s)} s timed`;
-          const who = j.operator ? `; ${j.operator}` : '';
-          return `${j.title}: ${j.note || timed}${who}`;
-        }),
+        lines: answer.jobs.map((j) => `${j.title}: ${j.timed_s === null ? 'not timed' : `${seconds(j.timed_s)} s`}`),
       });
     }
     const counts = answer.counts;
-    const conditions = conditionLines(counts);
-    if (conditions.length) details.push({heading: 'Conditions', lines: conditions});
-    if (counts && counts.kind === 'adaptive') {
-      details.push({heading: 'Trials', lines: [trialsText(counts) + ', set by the stopping rule']});
-    }
-    if (answer.manual && answer.manual.length) {
-      details.push({heading: 'Not included: up to a person', lines: answer.manual});
-    }
-    if (answer.excluded && answer.excluded.length) {
-      details.push({heading: 'Not included', lines: answer.excluded});
-    }
-    const basis = [];
-    if (answer.basis?.refresh) basis.push(answer.basis.refresh);
-    if (answer.basis?.params) basis.push(`params: ${answer.basis.params}`);
-    (answer.basis?.reductions || []).forEach((r) => basis.push(`reduced for this mode: ${r}`));
-    (answer.assumptions || []).forEach((a) => basis.push(a));
-    if (basis.length) details.push({heading: 'Basis', lines: basis});
     if (answer.reason && state !== 'ok') details.unshift({heading: 'Why', lines: [answer.reason]});
     return {
       state,
@@ -226,7 +236,7 @@ const DurationEstimate = (() => {
     row.append(eyebrow, value, counts);
     const plus = node('p', 'duration-plus');
     const more = node('details', 'duration-details');
-    const summary = node('summary', '', 'How this is worked out');
+    const summary = node('summary', '', 'Show the math');
     const body = node('div', 'duration-body');
     more.append(summary, body);
     root.append(row, plus, more);
@@ -246,9 +256,15 @@ const DurationEstimate = (() => {
       plus.hidden = !view.plus;
       body.replaceChildren(...view.details.map((section) => {
         const block = node('div', 'duration-section');
-        block.append(node('h4', '', section.heading));
+        if (section.heading) block.append(node('h4', '', section.heading));
         const list = node('ul');
-        section.lines.forEach((line) => list.append(node('li', '', line)));
+        section.lines.forEach((line) => {
+          if (typeof line === 'string') return list.append(node('li', '', line));
+          const item = node('li', 'duration-math');
+          if (line.title) item.title = line.title;
+          item.append(node('span', 'duration-math-label', line.label), node('code', '', line.text));
+          return list.append(item);
+        });
         block.append(list);
         return block;
       }));

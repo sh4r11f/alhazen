@@ -11,7 +11,7 @@
  *      darker --instrument surface, held in the window while the form
  *      scrolls. Before a run it shows the last session; during one, the
  *      live monitor; after it, media, console and upload.
- *   3. One voice: Manrope everywhere, mono only for identifiers (paths,
+ *   3. One voice: Inter everywhere, mono only for identifiers (paths,
  *      hashes, seeds, parameter keys, the console). The mono uppercase
  *      labels and eyebrows of the earlier design are set in plain type or
  *      removed.
@@ -553,7 +553,6 @@ main { padding: 0 32px; max-width: none; }
   .nav-group:not(.current) { display: none; }
   .nav-group-toggle { min-height: 32px; padding: 0 4px; }
   .nav-item { min-height: 38px; padding: 0 10px; gap: 8px; font-size: 14px; }
-  .sidebar-bottom { display: none; }
   main { padding: 0 16px; }
   .workspace-grid { margin-right: 0; border-top: 0; }
   .configuration.card { padding-right: 0; }
@@ -739,3 +738,163 @@ main { padding: 0 32px; max-width: none; }
 
 .shutdown-card h1 { margin: 0 0 12px; font-size: 22px; }
 .shutdown-card p { margin: 0 0 8px; color: var(--muted); line-height: 1.5; }
+
+/* ==== 2026-11-18: white ground, Inter, menus ====
+ * The page is white and the rail a shade off it; type is Inter at 14 px.
+ * Buttons are flat: one neutral outline, the accent only for the action a
+ * page is for. */
+body { font: 14px/1.5 var(--sans); font-feature-settings: "kern", "calt", "cv11", "ss03"; }
+.sidebar, .sidebar-inner { background: var(--rail); }
+
+button {
+  min-height: 32px;
+  padding: 5px 12px;
+  border-radius: 7px;
+  font-size: 13.5px;
+  font-weight: 550;
+  box-shadow: none;
+}
+button:disabled { cursor: not-allowed; }
+.primary { font-size: 13.5px; font-weight: 600; padding: 6px 14px; box-shadow: none; }
+.launch-footer .primary { min-height: 40px; padding: 8px 20px; font-size: 14.5px; }
+.quiet { font-size: 13.5px; }
+.danger { font-size: 13.5px; background: transparent; }
+.danger:hover { background: var(--bad-bg); border-color: var(--bad-ink); }
+input:not([type=checkbox]):not([type=radio]), select, textarea {
+  min-height: 34px;
+  border-radius: 7px;
+  font-size: 14px;
+}
+label { font-size: 13px; font-weight: 600; }
+.help { font-size: 12.5px; }
+.linklike {
+  min-height: 0; padding: 0; border: 0; background: none; color: var(--accent);
+  font: inherit; text-decoration: underline; text-underline-offset: 2px; text-align: left;
+}
+.linklike:hover { background: none; color: var(--accent-hover); }
+
+/* ---- Sidebar: the experiments, a tree ----
+ * A heading (Experiments, +), then one row per experiment: its initial in
+ * a tile, its title, a chevron. Open, its pages hang under it on a guide
+ * line, inside one tinted block with the experiment's row, so a page is
+ * never read as belonging to the experiment above or below. */
+.nav-section-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 4px 6px 10px;
+}
+.nav-section-title { font-size: 12px; font-weight: 600; color: var(--rail-muted); }
+.nav-add {
+  width: 24px; height: 24px; min-height: 0; padding: 0; display: grid; place-items: center;
+  border: 0; background: transparent; color: var(--rail-muted); border-radius: 6px;
+}
+.nav-add:hover { background: var(--rail-3); color: var(--ink); }
+.nav-add svg { width: 16px; height: 16px; }
+.nav-experiment { margin-top: 0; padding-top: 0; border-top: 0; }
+.nav-groups { gap: 2px; }
+.nav-group { border-radius: 9px; border: 1px solid transparent; }
+.nav-group.open { background: var(--rail-2); border-color: var(--rail-line); padding-bottom: 6px; margin: 2px 0; }
+.nav-group-toggle {
+  width: 100%; min-height: 34px; padding: 5px 8px; gap: 9px; border: 0; background: transparent;
+  color: var(--ink); font-size: 13.5px; font-weight: 550; text-align: left; border-radius: 8px;
+}
+.nav-group-toggle:hover { background: var(--rail-3); }
+.nav-group.open > .nav-group-toggle:hover { background: transparent; }
+.nav-group.current .nav-group-toggle { font-weight: 650; }
+.nav-tile {
+  flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 5px;
+  background: var(--rail-3); color: var(--rail-muted); font-size: 11px; font-weight: 700;
+}
+.nav-group.current .nav-tile { background: var(--accent); color: var(--on-accent); }
+.nav-chevron { flex: none; width: 14px; font-size: 9px; color: var(--rail-muted); transition: transform .12s; }
+.nav-group-toggle[aria-expanded=true] .nav-chevron { transform: rotate(90deg); }
+.experiment-nav { position: relative; margin: 0 6px 0 17px; padding-left: 10px; gap: 1px; }
+.experiment-nav::before {
+  content: ""; display: block; position: absolute; left: 0; top: 2px; bottom: 2px; width: 1px;
+  background: var(--field-border); opacity: .45;
+}
+.experiment-nav .nav-item, .nav-item { min-height: 30px; padding: 0 8px; gap: 9px; font-size: 13.5px; font-weight: 500; border-radius: 6px; }
+.experiment-nav .nav-item:hover { background: var(--rail-3); color: var(--ink); }
+.nav-glyph, .experiment-nav .nav-glyph { width: 16px; height: 16px; -webkit-mask-size: 16px 16px; mask-size: 16px 16px; }
+.experiment-nav .nav-item.selected, .nav-item.selected { background: var(--surface); color: var(--ink); font-weight: 650; box-shadow: 0 0 0 1px var(--rail-line); }
+.experiment-nav .nav-item.selected .nav-glyph { color: var(--accent); background: currentColor; }
+
+/* ---- Settings (bottom left) ---- */
+.sidebar-bottom { position: relative; padding: 10px 0 0; border-top: 1px solid var(--rail-line); }
+.settings-open {
+  width: 100%; display: flex; align-items: center; gap: 9px; padding: 0 8px; min-height: 34px;
+  border: 0; background: transparent; color: var(--ink); font-size: 13.5px; font-weight: 550;
+}
+.settings-open:hover, .settings-open[aria-expanded=true] { background: var(--rail-3); }
+.settings-open svg { flex: none; width: 16px; height: 16px; }
+.settings-open .nav-label { flex: 1; text-align: left; }
+.settings-menu {
+  position: fixed; left: 10px; bottom: 76px; z-index: 30; width: 232px; padding: 6px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 8px 28px var(--shadow), 0 1px 3px var(--shadow);
+}
+.settings-menu[hidden] { display: none; }
+.settings-menu .nav-global { gap: 1px; margin: 0; }
+.settings-menu .nav-item { min-height: 32px; }
+.settings-menu .nav-item:hover { background: var(--hover-bg); color: var(--ink); }
+.settings-menu .nav-item.selected { background: var(--surface-2); box-shadow: none; }
+.settings-menu-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-top: 6px; padding: 8px 8px 2px; border-top: 1px solid var(--line);
+}
+.settings-menu-label { font-size: 13px; color: var(--muted); }
+.settings-menu .theme-switch { margin: 0; }
+.settings-menu .theme-switch button { min-height: 26px; padding: 3px 8px; }
+.connection { padding: 8px 8px 0; font-size: 12px; color: var(--rail-muted); }
+@media (min-width: 861px) {
+  html[data-sidebar=closed] .nav-section-head { display: none; }
+  html[data-sidebar=closed] .settings-open { justify-content: center; padding: 0; }
+  html[data-sidebar=closed] .settings-menu .nav-label,
+  html[data-sidebar=closed] .settings-menu .nav-count { display: revert; }
+  html[data-sidebar=closed] .settings-menu .theme-switch { display: inline-flex; }
+  html[data-sidebar=closed] .nav-group.open { background: none; border-color: transparent; }
+  html[data-sidebar=closed] .experiment-nav { margin: 0; padding: 0; }
+  html[data-sidebar=closed] .experiment-nav::before { display: none; }
+  html[data-sidebar=closed] .connection { padding: 8px 0 0; text-align: center; }
+}
+@media (max-width: 860px) {
+  .sidebar-bottom { padding: 8px 0 0; margin-top: 8px; }
+  .connection, .nav-section-head { display: none; }
+  .settings-menu { position: static; width: auto; margin: 0 0 6px; box-shadow: none; }
+  .experiment-nav { margin: 0; padding: 0; }
+  .experiment-nav::before { display: none; }
+}
+
+/* ---- General page: the experiment's actions, first on the page ---- */
+.m-general-top { display: grid; gap: 14px; }
+.m-actionbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+.m-action { border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+
+/* ---- Project dialog ---- */
+dialog { border-radius: 12px; padding: 22px; }
+.dialog-heading h2 { font-size: 17px; font-weight: 650; }
+.project-check {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px;
+  margin: 14px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface-2); font-size: 13px;
+}
+.project-check[hidden] { display: none; }
+.project-check dt { color: var(--muted); }
+.project-check dd { margin: 0; overflow-wrap: anywhere; }
+.project-check dd.check-ok::before { content: "✓ "; color: var(--ok-ink); font-weight: 700; }
+.project-check dd.check-bad { color: var(--bad-ink); }
+.project-check dd.check-bad::before { content: "✕ "; font-weight: 700; }
+.project-danger { margin-top: 18px; border: 1px solid var(--line); border-radius: 8px; }
+.project-danger[hidden] { display: none; }
+.project-danger-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 12px; }
+.project-danger-row + .project-danger-row { border-top: 1px solid var(--line); }
+.project-danger-row strong { display: block; font-size: 13.5px; font-weight: 600; }
+.project-danger-row span { font-size: 12.5px; color: var(--muted); }
+.project-danger-row button { flex: none; }
+.project-danger .inline-confirm { margin: 0 12px 12px; }
+
+/* ---- Duration: the sums ---- */
+.duration-details > summary { font: 500 12.5px/1.6 var(--sans); color: var(--muted); }
+.duration-math { display: flex; gap: 10px; align-items: baseline; }
+.duration-math-label { flex: none; width: 54px; color: var(--muted); font-size: 12.5px; }
+.duration-math code { font: 12.5px/1.5 var(--mono); overflow-wrap: anywhere; }
+#identity-help[hidden] { display: none; }

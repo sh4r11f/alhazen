@@ -8,6 +8,7 @@ import sys
 import threading
 from http.client import HTTPConnection
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pytest
 from tests.unit import test_workspace as base
@@ -294,6 +295,41 @@ class TestRegistration:
         status, out = call("/api/manage/register", {"path": str(other), "python": sys.executable})
         assert status == 200 and out["name"] == "second"
         assert [p["id"] for p in workspace.projects][0] == project["id"]  # kept, first
+
+    def test_the_folder_check_says_what_registering_would_find(self, http, workspace, tmp_path):
+        """GET /api/manage/folder: the registration dialog's check as the
+        folder is typed. It registers nothing."""
+        call, _ = http
+        project = workspace.projects[0]
+        ask = lambda path, python="": call(  # noqa: E731
+            "/api/manage/folder?" + urlencode({"path": path, "python": python})
+        )
+        status, out = ask(project["path"])
+        assert status == 200 and out["ok"] is False
+        assert out["registered"]["id"] == project["id"]
+        assert "Already registered" in out["problem"]
+        status, out = ask(str(tmp_path / "nothing"))
+        assert out["ok"] is False and out["problem"] == "No such folder"
+        parent = tmp_path / "checkouts"
+        other = parent / "second"
+        (other / ".venv" / "bin").mkdir(parents=True)
+        (other / "run.py").write_text("print('x')\n")
+        # The folder above a checkout: not one itself, and the checkout is offered.
+        status, out = ask(str(parent))
+        assert out["ok"] is False and out["problem"] == "No run.py in this folder"
+        assert out["nearby"] == [str(other.resolve())]
+        status, out = ask(str(other))
+        assert out["ok"] is True and out["run_py"] is True
+        assert out["python"] == sys.executable and out["python_source"] == "dashboard"
+        (other / ".venv" / "bin" / "python").write_text("")
+        (other / ".venv" / "Scripts").mkdir()
+        (other / ".venv" / "Scripts" / "python.exe").write_text("")
+        assert ask(str(other))[1]["python_source"] == "venv"
+        status, out = ask(str(other), str(tmp_path / "no-python"))
+        assert out["ok"] is False and "does not exist" in out["problem"]
+        assert out["python_source"] == "given"
+        assert ask("")[1]["ok"] is False
+        assert len(workspace.projects) == 1
 
     def test_meta_and_archive(self, http, workspace):
         call, _ = http

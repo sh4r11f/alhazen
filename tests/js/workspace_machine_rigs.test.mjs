@@ -455,7 +455,7 @@ describe('the Rigs page in the workspace', () => {
     assert.doesNotMatch(app.byId('workspace').textContent, /General page/);
   });
 
-  it('offers every registered experiment’s rigs, by experiment, and the shared rigs in Add a config', async () => {
+  it('never offers an experiment rig in Add a config, even if an old server lists it', async () => {
     const app = await pageAt('?view=rigs');
     app.server.templates = { suggested: null, templates: [
       { id: 'alhazen/lab', label: 'alhazen/lab', kind: 'shared', name: 'lab', summary: '', real_data: true, events: [] },
@@ -467,7 +467,6 @@ describe('the Rigs page in the workspace', () => {
     const select = machinePanel(app).querySelector('select');
     assert.deepEqual(select.children.map((g) => [g.label, g.children.map((o) => o.textContent)]), [
       ['This machine’s configs', ['booth', 'bench']],
-      ['Registered experiments’ rigs', ['demo/mac', 'other/booth']],
       ['alhazen’s shared rigs', ['alhazen/lab']],
     ]);
   });

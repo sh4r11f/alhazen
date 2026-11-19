@@ -26,6 +26,30 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## Unreleased
+
+### Changed
+
+- The Workspace dashboard is reorganised. The sidebar lists experiments only,
+  each open one as a marked group holding its General, Run, Data and History
+  pages; Experiments, Rigs, Servers, Account and the theme are in a Settings
+  menu at the foot of the sidebar. **Project settings** and **Archive** are
+  buttons at the top of an experiment's General page.
+- Project settings shows the experiment's interpreter, alhazen, PsychoPy and
+  protocol, with **Re-check environment**, Archive and Unregister. Registering
+  checks the folder as it is typed (`GET /api/manage/folder`): whether it has
+  a `run.py`, which interpreter would be used, whether it is already
+  registered, and nearby folders that could be meant.
+- The Run page drops the Rig, Mode and Experimenter subtitles, and the
+  duration's disclosure is the sum itself (trial, then session).
+- Measure rig is no longer an experiment Run mode. To measure a machine
+  config in the dashboard, open **Settings → Rigs → Measure**.
+- **Add a config** starts from an Alhazen shared preset or a copy of a
+  machine config, not from a registered experiment. Existing configs,
+  measurements and calibrations are unchanged.
+- The dashboard has a white page, the Inter typeface (bundled, replacing
+  Manrope) and flatter buttons and fields.
+
 ## 3.14.0 - 2026-11-18
 
 ### Added

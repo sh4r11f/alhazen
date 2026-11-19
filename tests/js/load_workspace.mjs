@@ -74,7 +74,7 @@ function buildPage(document) {
     if (!id) continue;
     const element = document.createElement(tag);
     element.setAttribute('id', id[1]);
-    if (id[1] === 'config-dialog') {
+    if (id[1] === 'config-dialog' || id[1] === 'project-dialog') {
       element.showModal = () => { element.open = true; };
       element.close = () => { element.open = false; element.fire('close'); };
     }
@@ -260,6 +260,11 @@ function fakeServer() {
       return response({ ...server.state, projects });
     }
     if (path === '/api/manage/people') return response(server.people);
+    /* The registration dialog's folder check: what the test says was found. */
+    if (path === '/api/manage/folder') {
+      return response(server.folder ? server.folder(params.get('path'), params.get('python'))
+        : { path: params.get('path'), ok: false, problem: 'No such folder' });
+    }
     /* The training ladders' history (GET /api/training): none run yet,
      * unless the test says otherwise. */
     if (path === '/api/training') return response(server.training || { ladders: [] });

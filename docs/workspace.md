@@ -176,7 +176,10 @@ checks a launch makes, refuses one that fails them with the reason, and never ov
 change the other side has not seen ([Rigs §10](rigs.md#10-in-the-dashboard-this-machines-rig-configs)).
 
 The folders are remembered. Next time, `alhazen dashboard` is enough. Add more
-with **Add experiment**, using the path to a checkout containing `run.py`.
+with **+** beside *Experiments* in the sidebar, using the path to a checkout
+containing `run.py`. The dialog checks the folder as you type: whether it has
+a `run.py`, which interpreter would be used, whether it is already registered,
+and, for a folder one level too high, the checkouts inside it.
 Nothing is installed by registering a folder. Choose a Python interpreter in
 **Project settings** if the experiment needs a particular conda environment or
 virtual environment. Otherwise the launcher uses the project's `.venv` when
@@ -194,13 +197,13 @@ The page opens on **Experiments**: every registered experiment with its
 folder, protocol version (its `pyproject.toml` version), environment (Python,
 alhazen, PsychoPy), whether it can run, and its last launch, with a search
 box and the archive below. **Register experiment** adds a folder; a folder
-already registered is refused by name. Under Experiments, the sidebar's
+already registered is refused by name. In the same Settings menu, the
 **Servers** page holds the upload servers the Data page uploads to (see
 *Upload to an archive*), its **Account** page shows the library's account,
 read only (see *Account*), and its
 **Rigs** page holds this machine's rig configs, which every experiment's
 sessions share ([Rigs §10](rigs.md#10-in-the-dashboard-this-machines-rig-configs)):
-add one (from a copy, an experiment's rig or a shared rig), edit (by section
+add one (from an Alhazen preset or a copy of a machine config), edit (by section
 or as YAML), rename, make default, delete, history, and their sync with the
 platform (Sync now; a refused platform edit and a conflict are shown with
 both versions); until the machine has one, the card that adds the first.
@@ -366,7 +369,7 @@ The selected experiment opens into two views, remembered per experiment:
 `workspace_data.js`, and the page says "Data inspection is not available"
 when that script is missing).
 
-The theme switch at the foot of the sidebar (three icons: a screen for Auto,
+The theme switch in the Settings menu at the foot of the sidebar (three icons: a screen for Auto,
 a sun for Light, a moon for Dark; each named on hover and for screen readers)
 picks the colours: Auto follows the operating system's light or dark setting,
 and the choice is remembered in the browser. The framed live monitor is its own page
@@ -422,7 +425,8 @@ the light theme; the dark theme is unchanged.
    and Data headings, with a search box; a changed setting is marked and has a
    reset button, and **Reset all** restores the settings the dialog starts
    from. Event lines and tracker settings shown with them apply to the
-   current task. **Measure rig** uses the saved config. Until the machine
+   current task. To measure the saved config, open **Settings → Rigs** and
+   choose **Measure** beside its name. Until the machine
    has a config the section is the card that adds
    the first, and nothing can be launched.
    For a rig with an EyeLink, a TRACKPixx3 or a `mouse_sim` tracker, the
@@ -505,19 +509,8 @@ the light theme; the dark theme is unchanged.
    structural changes. Search filters nested fields. When a task class is
    defined inside the launcher function, the Workspace checks the YAML
    mapping and the experiment validates the edited values at launch.
-   Measure rig hides the task parameters entirely, as do standalone scripts
-   without a parameter-file option. Hidden task parameters are not sent to
-   those jobs. In their place Measure rig lists its measurements, each with
-   what it last said on the chosen rig config (and when the config has
-   changed since), so you can tell whether to measure again before a
-   session. Under the checklist, **Answer prompts** chooses whether the
-   run's questions (arming the reward, a reading) are answered at the rig or
-   on this page, and **Parameters** takes the ticked measurements' inputs in
-   advance ([answering on the dashboard](measure-rig.md#answering-on-the-dashboard)).
-   The report is kept with the config as well as under the
-   experiment's data root; **See them on Rigs** opens the config's
-   measurements, where a config can also be measured with no experiment
-   ([Measure rig](measure-rig.md#where-the-measurements-are-kept)).
+   Standalone scripts without a parameter-file option hide the task
+   parameters; those jobs receive no hidden task parameters.
 
    The fields are grouped under four headings, in this order, each with the
    number of its rows: **Stimulus** (what is drawn: sizes, positions,
@@ -747,8 +740,8 @@ its record until **Project settings** is saved again.
 launcher's own flags, in every mode. The field is split like a shell command
 line: quote an argument that contains spaces, and write paths with forward
 slashes, since a backslash escapes the character after it. It is how a runner
-flag the form has no control for is given: `--curriculum configs/shaping.yaml`,
-`--run 3`, or measure mode's `--skip` — and, for an experiment that reads its
+flag the form has no control for is given: `--curriculum configs/shaping.yaml`
+or `--run 3` — and, for an experiment that reads its
 own `--task` from the command line instead of declaring a table, how its task
 is named. An extra argument naming a flag the launcher sets from the form is
 refused, naming the flag, before anything is written, so a run's recorded

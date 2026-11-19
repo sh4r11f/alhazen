@@ -11,8 +11,8 @@ alhazen 3.5.0 kept ONE rig per dashboard state folder (`<state>/machine-rig/rig-
 edited only on the dashboard. 3.6.0 keeps **several named rig configs per machine**, one of them
 the **default**, editable on the dashboard (its **Rigs** page, §3a) and on the platform
 (Machines / My machines), synced both ways over the existing library connection. A session runs on one of
-this machine's configs, chosen on the Run page (the default preselected). Shared alhazen rigs and
-experiment rigs are offered only as a starting point when **creating** a config.
+this machine's configs, chosen on the Run page (the default preselected). A new config starts
+from a shared Alhazen preset or a copy of another config on this machine.
 
 A *machine* is a dashboard state folder (`~/.alhazen/dashboard`, `~/mana-experiments/.dashboard`):
 it gets a stable random id the first time 3.6 opens it (`machine_id`, `mc_` + 16 hex). Host names
@@ -167,9 +167,9 @@ top navigation (after Experiments), at `?view=rigs` (Back, Forward and reload wo
 other page; `route()` answers `{project: null, view: "rigs"}`). It holds what 3.6.0 drew as a
 panel on each experiment's General page, unchanged: the list (default mark, loads / does not
 load, sync state, last save), Add a config, Edit, Rename, Make default, Delete, History, Sync
-now, the connection line and the migration note. Add a config offers the shared rigs and every
-registered experiment's rigs labelled `<slug>/<name>` (GET /api/machine-rigs/templates was
-already workspace-wide), as starting points only. A relative `data_root` is described as inside
+now, the connection line and the migration note. Add a config lists only shared presets
+and copies of local configs. The template API still accepts and lists experiment rigs for
+existing clients; the menu filters these out. A relative `data_root` is described as inside
 each experiment's own folder, since no experiment is open.
 
 An experiment's General page keeps its notes and people, with one line linking to Rigs. Every

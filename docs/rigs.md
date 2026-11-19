@@ -429,7 +429,7 @@ from) are two machines, each with its own configs.
 
 ```mermaid
 flowchart LR
-    T["a shared rig, or a registered<br/>experiment's rig (extends merged)"] -- "Add a config: a starting point" --> M["<state>/machine-rig/configs/eyelink/rig-eyelink.yaml<br/>one of this machine's configs"]
+    T["an Alhazen preset, or a copy of<br/>a config on this machine"] -- "Add a config: a starting point" --> M["<state>/machine-rig/configs/eyelink/rig-eyelink.yaml<br/>one of this machine's configs"]
     P["the platform's Machines page"] <-- "synced (library connection)" --> M
     M -- "chosen on the Run page" --> S["the session's rig<br/>(changed for this session only)"]
     S -- "written into the run folder,<br/>launched as --rig <file>" --> R["session.json rig.origin:<br/>config, sha256, changes, event lines"]
@@ -438,18 +438,15 @@ flowchart LR
 
 ### Adding and editing configs
 
-The dashboard's **Rigs** page (in the sidebar under Experiments, at
+The dashboard's **Rigs** page (under **Settings**, at
 `?view=rigs`) has this machine's rig configs, with no experiment open: every
 config with its default mark, whether it can run (a config that fails the
 checks a launch makes is listed with the reason and cannot be chosen), its
 sync state and its last save. **Add a config** asks for a name and what it
-starts from — a copy of another config, a rig of any registered experiment,
-or one of alhazen's shared rigs. That is the only place the shared and the
-experiments' rigs are offered: a config is written out complete, so a file
-that extends nothing is copied byte for byte, comments and all, and one that
-extends a shared rig is written as the merged settings under a header saying
-what it was made from; event names are left out (they are chosen per
-session, below). After that a config is edited, not re-derived: **Edit**
+starts from: a shared Alhazen preset (`lab`, `lab-rehearsal`, `laptop`,
+`mac` or `vpixx`) or a copy of another config on the machine. No experiment
+needs to be registered. The config is independent of its starting point;
+event names are chosen per session (below). **Edit**
 shows its settings by section (or as YAML), checks them as a launch would,
 and saves only if the file has not changed since it was opened, keeping the
 previous one in `history/`; **Rename** renames its file and the gamma and
@@ -490,8 +487,8 @@ file as a new config. Nothing else an existing workspace holds is moved or
 rewritten: `projects.json`, the runs, their records and the people registry
 stay as they are, and the history still names each earlier run's rig as it
 was launched. An experiment's own rig files stay in its repository and keep
-working for `run.py` and `alhazen run` (§3, §4); in the workspace they are
-starting points for a new config and a source of event lines (below). Each
+working for `run.py` and `alhazen run` (§3, §4); the workspace can still
+read their event lines (below) but does not offer them as presets. Each
 experiment's data folders are still found from its own rigs as well as from
 each config's `data_root`, so data recorded before (or from the command line)
 stays on the Data and History pages.
@@ -642,7 +639,7 @@ the workspace's API. The page never sends one.
 | Decision | Why |
 |---|---|
 | Several named configs per machine, one the default; the Run page offers only those | A machine often has more than one set-up (an EyeLink, a keyboard-only one, a monkey's DAQ); picking among alhazen's or an experiment's rigs at each session offered rigs of other machines. |
-| Shared and experiment rigs only as starting points for a new config | They are templates of a machine, not this machine; once copied, a config is edited, never re-derived. |
+| Only shared Alhazen presets and machine copies as starting points | Registering an experiment should not change which hardware presets a machine offers. |
 | 3.5.0's machine rig stays where it was, as the first config | Nothing is moved or rewritten, and a 3.5.0 dashboard on the same folder keeps running exactly that config instead of silently finding none. |
 | A config has a stable id and a name; renaming renames its files | Sync and run records follow the id; the name is the rig's file name, PsychoPy's monitor name and the session copy's name, so they must agree. |
 | The machine's files run, and work offline; the platform keeps a synced copy | A session must never depend on a server being up; the platform is where the person edits from elsewhere. |
@@ -664,4 +661,3 @@ the workspace's API. The page never sends one.
 | `real_data` not changeable per session | Whether real data may be collected is a property of the rig (§5), decided where it is version-controlled and commented. |
 | Measure rig runs the machine's file | What it measures (gamma, juice per pulse) belongs beside the machine's file, and describes the machine as saved. |
 | Named rigs still accepted by the API | Scripts that drive the workspace keep working; `run.py`, `alhazen run` and every experiment repository are unchanged. |
-

@@ -25,23 +25,25 @@
  */
 
 /* ---- The page's font ----
- * Manrope, the Experiment Hub's typeface (the same file as
- * hub/assets/fonts), shipped with the page (fonts/, served by dashboard.py)
- * because the rigs have no internet. Licence: SIL Open Font License 1.1,
- * fonts/OFL.txt. One variable file, weights 200 to 800; font-display: swap
- * shows the system font until it has loaded, never blank text.
+ * Inter (2026-11-18, was Manrope): drawn for interfaces, so it stays clear
+ * at the small sizes the sidebar and the forms use. Shipped with the page
+ * (fonts/, served by dashboard.py) because the rigs have no internet.
+ * Licence: SIL Open Font License 1.1, fonts/OFL.txt. One variable file,
+ * weights 100 to 900; font-display: swap shows the system font until it has
+ * loaded, never blank text.
  */
 @font-face {
-  font-family: "Manrope";
-  src: url("/fonts/Manrope-latin.woff2") format("woff2");
-  font-weight: 200 800;
+  font-family: "Inter";
+  src: url("/fonts/Inter-latin.woff2") format("woff2");
+  font-weight: 100 900;
   font-style: normal;
   font-display: swap;
 }
 
 /* ---- Design tokens ----
  * The Hub's palette, so the Hub and the workspace read as one product:
- * near-white paper (2026-11-06, was warm beige), ink, one oxblood accent.
+ * white paper (2026-11-18; near-white from 2026-11-06, warm beige before),
+ * ink, one oxblood accent.
  * Split (2026-10-09): the Run page's right pane, the instrument, sits on
  * the --instrument surfaces, a step darker than the settings pane in light
  * and in dark. The rail tokens colour the sidebar. Text tokens keep 4.5:1
@@ -49,7 +51,7 @@
  */
 :root {
   color-scheme: light;
-  --paper: #fafaf9;
+  --paper: #ffffff;
   --surface: #ffffff;
   --surface-2: #f3f3f1;
   --surface-3: #e7e7e4;
@@ -81,7 +83,7 @@
   --media-bg: #e5e5e1;
   --shadow: #1f1b171a;
   --backdrop: #1f1b1780;
-  --rail: #f3f3f1;
+  --rail: #f8f8f7;
   --rail-2: #ebebe8;
   --rail-3: #e0e0dc;
   --rail-ink: #1f1b17;
@@ -89,12 +91,12 @@
   --rail-line: #e0e0dc;
   --node: #ffffff;
   --node-ink: #5e564d;
-  --instrument: #efefec;
-  --instrument-2: #e6e6e2;
-  --instrument-line: #d8d8d3;
+  --instrument: #ffffff;
+  --instrument-2: #f4f4f2;
+  --instrument-line: #e4e4e0;
   --instrument-ink: #1f1b17;
   --instrument-muted: #5a5249;
-  --sans: "Manrope","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;
+  --sans: "Inter","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;
   --mono: ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 }
 

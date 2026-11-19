@@ -1420,7 +1420,7 @@ class TestHTTP:
         """The workspace ships its own font (the page may load nothing from
         outside, and a rig may have no internet) and its logo as the icon."""
         call, _ = http
-        status, headers, font = call("/fonts/Manrope-latin.woff2")
+        status, headers, font = call("/fonts/Inter-latin.woff2")
         assert status == 200 and headers["Content-Type"] == "font/woff2"
         assert font[:4] == b"wOF2"
         # The CSP names fonts explicitly: from this server only.
@@ -1459,7 +1459,7 @@ class TestHTTP:
         # cli/assets/* covers it).
         package = root / "src" / "alhazen"
         fonts = package / "cli" / "assets" / "fonts"
-        assert sorted(p.name for p in fonts.iterdir()) == ["Manrope-latin.woff2", "OFL.txt"]
+        assert sorted(p.name for p in fonts.iterdir()) == ["Inter-latin.woff2", "OFL.txt"]
         for path in fonts.iterdir():
             relative = path.relative_to(package)
             assert any(relative.match(pattern) for pattern in patterns), relative

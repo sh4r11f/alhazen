@@ -189,7 +189,7 @@ alhazen = [
   # wheel carries every file the manifest names.
   "calibration_images/*",
   # The Experiment Platform's compiled web app (platform-web/ builds it; React,
-  # the reader, the Manrope font and their licences), served by both standalone
+  # the reader, the Inter font and their licences), served by both standalone
   # hosts with nothing fetched at run time.
   "experiment_platform/web/*",
   "experiment_platform/web/fonts/*",

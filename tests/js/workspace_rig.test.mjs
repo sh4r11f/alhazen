@@ -123,7 +123,7 @@ function fakeNode() {
   };
 }
 
-test('Add a config offers this machine’s configs, the experiments’ rigs and the shared ones', async () => {
+test('Add a config offers shared presets and machine copies, ignoring stale experiment suggestions', async () => {
   const node = fakeNode();
   const host = node('div');
   const templates = {
@@ -131,7 +131,7 @@ test('Add a config offers this machine’s configs, the experiments’ rigs and 
     templates: [
       { id: 'alhazen/laptop', label: 'alhazen/laptop', kind: 'shared', name: 'laptop', summary: 's', real_data: false, events: [], error: null },
       { id: 'p:configs/rig-lab.yaml', label: 'demo/lab', kind: 'experiment', name: 'lab', summary: '1920 × 1080 px · 120 Hz · eyelink', real_data: true, extends: 'lab', events: ['FIX_ON'], error: null },
-      { id: 'p:configs/rig-bad.yaml', label: 'demo/bad', kind: 'experiment', name: 'bad', error: 'invalid' },
+      { id: 'alhazen/bad', label: 'alhazen/bad', kind: 'shared', name: 'bad', error: 'invalid' },
     ],
   };
   const sent = [];
@@ -144,15 +144,17 @@ test('Add a config offers this machine’s configs, the experiments’ rigs and 
     onDone: async (rigs) => { done = rigs; } });
   const select = host.querySelector('select');
   assert.deepEqual(select.children.map((g) => g.label),
-    ['This machine’s configs', 'Registered experiments’ rigs', 'alhazen’s shared rigs']);
-  assert.equal(select.value, 'template:p:configs/rig-lab.yaml');
-  assert.match(host.textContent, /collects real data · written out over alhazen\/lab/);
-  assert.match(host.textContent, /its event lines \(FIX_ON\) are left out and chosen per session/);
+    ['This machine’s configs', 'alhazen’s shared rigs']);
+  assert.equal(select.value, 'copy:c-booth');
+  assert.doesNotMatch(host.textContent, /demo\/lab/);
   /* A rig that cannot be read is not offered, and its reason is said. */
-  assert.equal(select.querySelectorAll('option').some((o) => o.textContent === 'demo/bad'), false);
-  assert.match(host.textContent, /Not offered: demo\/bad, which cannot be read \(invalid\)\./);
+  assert.equal(select.querySelectorAll('option').some((o) => o.textContent === 'alhazen/bad'), false);
+  assert.match(host.textContent, /Not offered: alhazen\/bad, which cannot be read \(invalid\)\./);
   const name = host.querySelector('input');
-  assert.equal(name.value, 'lab');
+  select.value = 'template:alhazen/laptop';
+  select.fire('change');
+  assert.equal(name.value, 'laptop');
+  assert.match(host.textContent, /development rig/);
   /* A copy of a config on this machine is sent as copy_of, its name suggested apart. */
   select.value = 'copy:c-booth';
   select.fire('change');

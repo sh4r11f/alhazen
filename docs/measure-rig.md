@@ -44,7 +44,7 @@ Run page and run), the config's revision and file hash at the time, every
 measurement's state and summary, what it bears on, and what was applied to
 the config.
 
-There are two ways to measure, into the same store:
+To measure a config in the dashboard, open **Settings → Rigs**:
 
 - **On the Rigs page**, a config's **Measure** opens its measurements: the
   latest result per measurement (and a later attempt that gave none, such as
@@ -57,7 +57,8 @@ There are two ways to measure, into the same store:
   experiment code); this is that harness, on the config's display and devices
   as a session would open them. The page offers alhazen's own measurements
   only; an experiment package's (`alhazen.measurements` entry points, such as
-  `kde.bead`) come with that experiment, on its Run page. One run at a time,
+  `kde.bead`) are available through that experiment's `run.py --mode measure`
+  in its own environment, not in the experiment's Run menu. One run at a time,
   never while a session runs, and a session cannot start while a config is
   being measured. Prompts and arming happen where the page's **Answer
   prompts** says ([below](#answering-on-the-dashboard)): at the rig's screen,
@@ -68,14 +69,9 @@ There are two ways to measure, into the same store:
   as written); its report is copied into the config's store when it ends, and
   a run the dashboard lost (it was closed during the run) is kept the next
   time it starts.
-- **On an experiment's Run page**, Measure rig before a session works as
-  before: the experiment's `run.py` writes the report under the experiment's
-  data root, and the run links to it there. When the run ends the workspace
-  also copies it into the store of the config it measured, with the
-  experiment and run it came from. The checklist shows what each measurement
-  last said on that config (from either page) so you can tell whether a
-  re-measure is due, and **See them on Rigs** opens the config's
-  measurements.
+
+Reports previously collected from an experiment's Run page remain in the
+config's measurement history with their experiment and run of origin.
 
 What is applied to the config:
 
@@ -94,9 +90,8 @@ A measurement that needs a person asks for it: the trains to deliver, a
 reading off a beaker or a tape measure, a yes to arm the reward. By default
 the question is drawn on the rig's screen and typed on its keyboard. That
 suits a person sitting at the rig, and not a presentation monitor that faces
-a chair, sits in a booth, or is not where the experimenter is. Both of the
-dashboard's Measure rig forms (the Rigs page's and an experiment's Run page)
-offer, under the checklist:
+a chair, sits in a booth, or is not where the experimenter is. The Rigs
+page offers two controls under the measurement checklist:
 
 - **Answer prompts: At the rig / On this page.** On this page, the run's
   questions appear in its queue as **Answer needed**, with the number's unit
@@ -114,8 +109,6 @@ offer, under the checklist:
 
 Arming the reward is still a person's explicit yes, given on the page instead
 of with Y; a value given with `--measure-input` is still never taken as one.
-An experiment whose alhazen predates this (it does not report the
-`measure-answers` capability) asks at the rig only, and the Run page says so.
 
 On the command line this is `--measure-answers PATH` beside
 `--measure-status`: each prompt is written into the status file

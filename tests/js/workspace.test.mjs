@@ -1123,7 +1123,6 @@ describe('this machine’s rig configs in the Rig section', () => {
 
   it('lists this machine’s configs, the default chosen, and summarises it as the session will run it', async () => {
     const app = await labPage();
-    assert.equal(app.byId('rig-machine').textContent, '3 configs on this machine');
     assert.equal(app.byId('rig-machine-edit').disabled, false);
     assert.equal(app.byId('rig').localName, 'input');
     const options = app.byId('rig-config').children;
@@ -1326,22 +1325,21 @@ describe('this machine’s rig configs in the Rig section', () => {
     app.server.state = { projects: [{ ...PROJECT, machine_rig: null }], runs: [], active: null };
     app.server.configs = { 'configs/task.yaml': { text: 'trials: 4\n', values: { trials: 4 } } };
     app.server.templates = {
-      suggested: 'p:configs/rig-mac.yaml',
+      suggested: 'alhazen/mac',
       templates: [
         { id: 'alhazen/lab', label: 'alhazen/lab', kind: 'shared', name: 'lab', summary: '1920 × 1080 px · 120 Hz · eyelink', real_data: true, events: [], error: null },
-        { id: 'p:configs/rig-mac.yaml', label: 'demo/mac', kind: 'experiment', name: 'mac', summary: '3024 × 1964 px · 120 Hz · no eye tracker', real_data: false, events: [], error: null },
+        { id: 'alhazen/mac', label: 'alhazen/mac', kind: 'shared', name: 'mac', summary: '3024 × 1964 px · 120 Hz · no eye tracker', real_data: false, events: [], error: null },
       ],
     };
     await app.run('refresh()');
     await settle();
-    assert.equal(app.byId('rig-machine').textContent, 'This machine has no rig config yet');
     assert.equal(app.byId('rig-config-field').hidden, true);
     assert.equal(app.byId('rig-setup').hidden, false);
     assert.match(app.byId('rig-setup').textContent, /Add this machine’s first rig config/);
     assert.equal(app.byId('launch').disabled, true);
     assert.match(app.byId('launch-note').textContent, /Add a rig config for this machine first/);
     const from = app.byId('rig-setup').querySelector('select');
-    assert.equal(from.value, 'template:p:configs/rig-mac.yaml');
+    assert.equal(from.value, 'template:alhazen/mac');
     assert.match(app.byId('rig-setup').textContent, /development rig \(run mode refused\)/);
     /* Adding it reads the page again and runs on the new config. */
     app.server.rigWrites = (path, body) => {
@@ -1355,7 +1353,7 @@ describe('this machine’s rig configs in the Rig section', () => {
     await settle();
     await settle();
     assert.deepEqual(plain(app.server.posted.find((p) => p.path === '/api/machine-rigs/create').body),
-      { name: 'mac', template: 'p:configs/rig-mac.yaml' });
+      { name: 'mac', template: 'alhazen/mac' });
     assert.equal(app.byId('rig-setup').hidden, true);
     assert.equal(app.byId('rig-config').value, 'c-new');
   });
@@ -1473,9 +1471,6 @@ describe('the launch summary', () => {
     app.byId('session').fire('input');
     assert.equal(app.byId('launch-summary').textContent,
       'Simulate · task · mac · sub-s01 · ses 2');
-    /* Measure takes no parameters and names no subject. */
-    chooseMode(app, 'measure');
-    assert.equal(app.byId('launch-summary').textContent, 'Measure rig · mac');
   });
 });
 
@@ -1485,11 +1480,17 @@ describe('the Mode menu', () => {
     const app = await pageWith({ project: { ...PROJECT, scripts: [script] } });
     const texts = app.byId('mode').children.map((o) => o.textContent);
     assert.deepEqual(plain(texts), [
-      'Contact sheet', 'Demo', 'Measure rig', 'Record movies', 'Run experiment', 'Simulate',
+      'Contact sheet', 'Demo', 'Record movies', 'Run experiment', 'Simulate',
       'Test session',
     ]);
     /* Where the menu opened before it was sorted: Simulate, with no preview. */
     assert.equal(app.byId('mode').value, 'simulate');
+  });
+
+  it('omits Measure rig even for a project with measurements, but still labels historical runs', async () => {
+    const app = await pageWith({ project: { ...PROJECT, measurements: [{ key: 'monitor.refresh' }] } });
+    assert.ok(!app.byId('mode').children.some((option) => option.value === 'measure'));
+    assert.equal(app.run("title({mode: 'measure'})"), 'Measure rig');
   });
 });
 
@@ -2195,6 +2196,94 @@ describe('who: the Run page’s Subject and Experimenter', () => {
   });
 });
 
+describe('the Settings menu and the project dialog', () => {
+  it('keeps the workspace pages in a menu that opens from the bottom of the sidebar', async () => {
+    const app = await pageWith();
+    const menu = app.byId('settings-menu');
+    const button = app.byId('settings-open');
+    assert.equal(menu.hidden, true);
+    button.fire('click');
+    assert.equal(menu.hidden, false);
+    assert.equal(button.getAttribute('aria-expanded'), 'true');
+    // A click inside leaves it open; one elsewhere, or Escape, closes it.
+    app.document.fire('click', { target: menu });
+    assert.equal(menu.hidden, false);
+    app.document.fire('click', { target: app.byId('launch') });
+    assert.equal(menu.hidden, true);
+    button.fire('click');
+    app.document.fire('keydown', { key: 'Escape' });
+    assert.equal(menu.hidden, true);
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+  });
+
+  it('marks an open experiment’s group, so its pages read as its own', async () => {
+    const app = await pageWith();
+    const group = navGroup(app, PROJECT.id);
+    assert.equal(group.classList.contains('open'), true);
+    const toggle = group.querySelector('.nav-group-toggle');
+    assert.equal(toggle.querySelector('.nav-tile').textContent.length, 1);
+    toggle.fire('click');
+    assert.equal(group.classList.contains('open'), false);
+  });
+
+  it('checks the folder as it is typed, and registers only one that can be', async () => {
+    const app = await pageWith({ search: '' });
+    app.server.folder = (path) => (path === '~/good'
+      ? { path: '/home/u/good', run_py: true, registered: null, python: '/home/u/good/.venv/bin/python',
+        python_source: 'venv', nearby: [], problem: null, ok: true }
+      : { path: '/home/u', run_py: false, registered: null, python: null, python_source: null,
+        nearby: ['/home/u/good'], problem: 'No run.py in this folder', ok: false });
+    app.byId('nav-add').fire('click');
+    assert.equal(app.byId('dialog-title').textContent, 'Register an experiment');
+    assert.equal(app.byId('project-save').disabled, true);
+    assert.equal(app.byId('project-danger').hidden, true);
+    app.byId('project-folder').value = '~';
+    await app.run('checkFolder()');
+    const check = app.byId('project-check');
+    assert.match(check.textContent, /No run\.py in this folder/);
+    assert.match(check.textContent, /Did you mean/);
+    assert.equal(app.byId('project-save').disabled, true);
+    // The suggestion fills the folder in and is checked in turn.
+    check.querySelector('.linklike').fire('click');
+    await settle();
+    assert.equal(app.byId('project-folder').value, '/home/u/good');
+    app.byId('project-folder').value = '~/good';
+    await app.run('checkFolder()');
+    assert.match(check.textContent, /run\.py.*found/);
+    assert.match(check.textContent, /\.venv\/bin\/python \(the folder’s \.venv\)/);
+    assert.equal(app.byId('project-save').disabled, false);
+  });
+
+  it('opens an experiment’s settings with its environment, re-check, archive and unregister', async () => {
+    const app = await pageWith();
+    await app.run('openProject(true)');
+    assert.equal(app.byId('dialog-title').textContent, 'Project settings');
+    assert.equal(app.byId('project-folder').readOnly, true);
+    assert.equal(app.byId('project-save').textContent, 'Save');
+    assert.equal(app.byId('project-save').disabled, false);
+    assert.equal(app.byId('project-recheck').hidden, false);
+    assert.equal(app.byId('project-danger').hidden, false);
+    assert.match(app.byId('project-check').textContent, /Interpreter/);
+    assert.match(app.byId('project-check').textContent, /PsychoPy/);
+  });
+
+  it('re-checks the environment without discarding unsaved edits on the page behind', async () => {
+    const app = await pageWith({ search: '?project=' + PROJECT.id + '&view=general' });
+    const before = app.byId('general-view').children[0];
+    await app.run('openProject(true)');
+    app.run('window.WorkspaceManage.dirty = () => true');
+    app.byId('project-recheck').fire('click');
+    await settle();
+    assert.equal(app.byId('project-dialog').open, true);
+    assert.equal(app.byId('general-view').children[0], before);
+    // With nothing unsaved, the page is redrawn with what the check found.
+    app.run('window.WorkspaceManage.dirty = () => false');
+    app.byId('project-recheck').fire('click');
+    await settle();
+    assert.notEqual(app.byId('general-view').children[0], before);
+  });
+});
+
 describe('the Experiments page', () => {
   const OTHER = Object.freeze({
     ...PROJECT, id: 'q', title: 'Other task', slug: 'other', path: 'C:/projects/other',
@@ -2435,7 +2524,7 @@ describe('the colour theme', () => {
     const light = palette(':root {');
     const dark = palette(':root[data-theme=dark]');
     // Both palettes are the Hub's: near-white paper, oxblood.
-    assert.equal(light.paper.toLowerCase(), '#fafaf9');
+    assert.equal(light.paper.toLowerCase(), '#ffffff');
     assert.equal(light.accent.toLowerCase(), '#7f1d1d');
     assert.equal(dark.paper.toLowerCase(), '#0c0c0e');
     const low = [];
@@ -2855,7 +2944,7 @@ describe('the Rig summary\'s Reward line', () => {
   it('claims no volume when nothing was measured, and says nothing without a line', () => {
     const app = loadWorkspace();
     assert.deepEqual(plain(app.run(`rewardFact(${JSON.stringify(line)}, null)`)),
-      [['Reward', ['Dev1/ao0 at 5 V', 'volume not measured (Measure rig, Reward)']]]);
+      [['Reward', ['Dev1/ao0 at 5 V', 'volume not measured (Settings → Rigs → Measure)']]]);
     assert.deepEqual(plain(app.run('rewardFact(undefined, null)')), []);
   });
 

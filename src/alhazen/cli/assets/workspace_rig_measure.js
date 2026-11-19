@@ -234,8 +234,7 @@ const RigMeasure = (() => {
       const head = el(doc, 'div', 'rmx-head');
       const titles = el(doc, 'div');
       titles.append(el(doc, 'h4', 'rmx-title', `Measure ${config.name}`),
-        el(doc, 'p', 'm-hint rmx-intro', 'Measurements of this config, kept with it: run them here '
-          + 'with no experiment, or from an experiment’s Run page before a session.'));
+        el(doc, 'p', 'm-hint rmx-intro', 'Results are saved with this rig config. No experiment is required.'));
       head.append(titles);
       section.append(head);
       if (error) section.append(messageBox(doc, 'error', error));
