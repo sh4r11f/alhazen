@@ -26,6 +26,14 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## Unreleased
+
+### Fixed
+
+- In a session answered by saccade alone, the live monitor's empty Responses
+  panel says "This task is answered by saccade; no key responses to show"
+  instead of "No response key recorded yet".
+
 ## 3.15.1 - 2026-11-18
 
 ### Fixed

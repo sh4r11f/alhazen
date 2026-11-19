@@ -1267,7 +1267,9 @@ A trial answered by eye alone (its plan has a gaze-response phase such as
 `StimulusResponse` or `LandingSample`, or a task's own phase with
 `response_by_gaze = True`, and takes no key) reads `Saccade · correct · 212 ms`
 once gaze has left fixation, and the outcome alone (`Fix break`) before that,
-never `No response`.
+never `No response`. While every trial so far is of that kind, an empty
+Responses panel reads *This task is answered by saccade; no key responses to
+show* instead of waiting for a key press.
 A task may supply `result_line(row)` for its own brief result sentence; otherwise
 the monitor combines the reported alternative, outcome and reaction time.
 

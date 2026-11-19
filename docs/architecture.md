@@ -2042,6 +2042,16 @@ of the page is described in [`live_monitor.md`](live_monitor.md):
   the disabled buttons on the page. On entering a pause the runner discards
   whatever is already queued, so a command accepted just before a resume
   cannot fire at the *next* pause.
+- **How a trial is answered is the plan's to say, and decided once.**
+  `session/runner.py`'s `_response_by(plan)` reads it off the `TrialPlan`: the
+  columns a key press is recorded in, and whether the trial is answered by
+  eye alone (a phase marked `response_by_gaze`, as `StimulusResponse`,
+  `LandingCheck` and `LandingSample` are, and no key column or key `Choice`).
+  Two things on the page follow from that one answer: the trial's result line
+  (`task/choices.py` `default_line`: "Saccade · correct · 212 ms", never "No
+  response"), and, while every trial planned so far is of that kind
+  (`SessionRunner._answered_by_gaze`, handed to `live_monitor_state`), what
+  an empty Responses panel says. Neither changes what a trial records.
 - **The browser draws; it does not analyse.** `live_monitor/panels.py` computes
   every mark in Python, over the whole session and thinned to a bounded
   number of points — so each snapshot costs the same on trial 4000 as on

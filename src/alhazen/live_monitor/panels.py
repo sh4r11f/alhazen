@@ -397,6 +397,10 @@ def _outcomes(panel: LiveMonitorPanel, rows: list[dict[str, Any]]) -> dict[str, 
     return _category_bars(labels, value_label="trials", empty_message="No trials recorded yet")
 
 
+# What an empty responses panel says in a session answered by saccade alone.
+SACCADE_ONLY_RESPONSES = "This task is answered by saccade; no key responses to show"
+
+
 def _responses(panel: LiveMonitorPanel, rows: list[dict[str, Any]]) -> dict[str, Any]:
     # The only panel whose column has a sensible default: a task that records
     # keypresses at all records them under this name.
@@ -1408,8 +1412,13 @@ def panel_payload(
     events: list[dict[str, Any]],
     *,
     choice_labels: Mapping[str, str] | None = None,
+    answered_by_gaze: bool = False,
 ) -> dict[str, Any]:
-    """Everything the page needs to draw one panel, and nothing else."""
+    """Everything the page needs to draw one panel, and nothing else.
+
+    ``answered_by_gaze``: every trial so far is answered with an eye movement
+    and takes no key. An empty responses panel then says so, instead of
+    waiting for a key press that will never be recorded."""
     if panel.kind == "rewards":
         # The only panel drawn from the event stream: reward is delivered
         # between trials and on trials that never wrote a row.
@@ -1425,4 +1434,6 @@ def panel_payload(
         window = f"most recent {panel.rolling_window} trials"
         existing = payload.get("note")
         payload["note"] = f"{window} · {existing}" if existing else window
+    if panel.kind == "responses" and answered_by_gaze and payload["form"] == "empty":
+        return _empty(SACCADE_ONLY_RESPONSES)
     return present(payload, choice_labels=choice_labels if panel.kind == "responses" else None)

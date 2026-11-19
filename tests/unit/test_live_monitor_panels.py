@@ -122,6 +122,23 @@ class TestCategoryBars:
         data = payload(LiveMonitorPanel(kind="responses", title="Responses", value="response_key"))
         assert data == {"form": "empty", "message": "No response key recorded yet"}
 
+    def test_a_saccade_only_session_says_why_there_are_no_key_responses(self):
+        panel = LiveMonitorPanel(kind="responses", title="Responses", value="response_key")
+        rows = [trial(i, outcome="CORRECT") for i in range(3)]
+        data = panel_payload(panel, rows, [], answered_by_gaze=True)
+        assert data == {
+            "form": "empty",
+            "message": "This task is answered by saccade; no key responses to show",
+        }
+        # A key that was recorded all the same is still drawn.
+        pressed = [trial(i, response_key="left") for i in range(3)]
+        assert panel_payload(panel, pressed, [], answered_by_gaze=True)["form"] == "bars"
+        # Other panels are not the responses panel's business.
+        outcomes = LiveMonitorPanel(kind="outcomes", title="Outcomes")
+        assert panel_payload(outcomes, [], [], answered_by_gaze=True)["message"] == (
+            "No trials recorded yet"
+        )
+
 
 class TestHistogram:
     def test_decimal_edges_count_values_in_the_bin_the_axis_labels(self):

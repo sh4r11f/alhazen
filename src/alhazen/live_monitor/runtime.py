@@ -1338,6 +1338,7 @@ def live_monitor_state(
     calibration_routine: Mapping[str, Any] | None = None,
     has_eye_tracker: bool = True,
     choice_labels: Mapping[str, str] | None = None,
+    answered_by_gaze: bool = False,
 ) -> dict[str, Any]:
     """Construct the stable wire shape consumed by the bundled frontend.
 
@@ -1405,6 +1406,8 @@ def live_monitor_state(
     ``choice_labels`` maps a raw response (a key, or a saccade's region) to
     the label a task's ``Choice`` gave it, collected from the trials so far;
     the responses panel shows them as display twins of the raw names.
+    ``answered_by_gaze`` says every trial so far was answered by eye alone;
+    an empty responses panel then says that rather than waiting for a key.
     Each is handed on only when it says something (no tracker, some labels),
     so a spec or panel function without those arguments still works.
     """
@@ -1412,6 +1415,8 @@ def live_monitor_state(
     payload_options: dict[str, Any] = (
         {"choice_labels": dict(choice_labels)} if choice_labels else {}
     )
+    if answered_by_gaze:
+        payload_options["answered_by_gaze"] = True
     for panel in extra_panels:
         missing = [key for key in ("title", "data") if key not in panel]
         if missing:

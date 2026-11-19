@@ -156,6 +156,28 @@ def host_overlay_shapes(screen: Screen, regions: dict[str, CircleRegion]) -> lis
     return shapes
 
 
+def _response_by(plan: TrialPlan) -> tuple[list[str], bool]:
+    """How a plan's trial is answered: the columns a key press is recorded in,
+    and whether it is answered by eye alone.
+
+    By eye alone means a gaze-response phase and no key: a plan that also
+    takes a key (a report after the saccade) is a key task, and a missing
+    press there is "No response".
+    """
+    response_fields = list(plan.response_fields)
+    for phase in plan.phases:
+        field = getattr(phase, "key_record_key", None) or getattr(phase, "_key_record_key", None)
+        if isinstance(field, str):
+            response_fields.append(field)
+    takes_a_key = bool(response_fields) or any(
+        choice.key != SACCADE for choice in plan.choices or ()
+    )
+    by_gaze = not takes_a_key and any(
+        getattr(phase, "response_by_gaze", False) for phase in plan.phases
+    )
+    return response_fields, by_gaze
+
+
 def _validates_after_break(source: TrialSource) -> bool:
     """Whether ``source`` asks for every break to end with a validation of the
     eye tracker's calibration (``BlockPlan.validate_after_break``).
@@ -398,6 +420,10 @@ class SessionRunner:
         # Raw response name -> a Choice's label, from every published trial:
         # the responses panel shows them as display twins of the raw names.
         self._trial_choice_labels: dict[str, str] = {}
+        # Whether every trial planned so far is answered by eye alone (None
+        # before the first): the responses panel says so instead of waiting
+        # for a key press.
+        self._answered_by_gaze: bool | None = None
         # Earlier final values of each readout, by (name, group), oldest
         # first: the page draws them beside the live value.
         self._readout_history: dict[tuple[str, str | None], deque[float]] = {}
@@ -1087,6 +1113,8 @@ class SessionRunner:
         self._trial_view = None
         self._trial_plan = plan
         self._trial_planned_fields = tuple(set(plan.record) | set(condition.params))
+        _, by_gaze = _response_by(plan)
+        self._answered_by_gaze = by_gaze and self._answered_by_gaze is not False
         publish_trial = getattr(self._live_monitor, "publish_trial", None)
         if publish_trial is None:
             return
@@ -1158,21 +1186,7 @@ class SessionRunner:
         if view is None or publish_trial is None:
             return
         try:
-            response_fields = list(plan.response_fields)
-            for phase in plan.phases:
-                field = getattr(phase, "key_record_key", None) or getattr(
-                    phase, "_key_record_key", None
-                )
-                if isinstance(field, str):
-                    response_fields.append(field)
-            # Answered by eye alone: a plan that also takes a key (a report
-            # after the saccade) keeps "No response" for a missing press.
-            takes_a_key = bool(response_fields) or any(
-                choice.key != SACCADE for choice in plan.choices or ()
-            )
-            by_gaze = not takes_a_key and any(
-                getattr(phase, "response_by_gaze", False) for phase in plan.phases
-            )
+            response_fields, by_gaze = _response_by(plan)
             result = trial_result(
                 record,
                 plan.choices,
@@ -1582,6 +1596,7 @@ class SessionRunner:
             # simulated tracker is a tracker (it is wired like a real one).
             has_eye_tracker=self._tracker is not None,
             choice_labels=self._trial_choice_labels,
+            answered_by_gaze=bool(self._answered_by_gaze),
         )
         self._live_monitor_status = status
         self._live_monitor_message = message

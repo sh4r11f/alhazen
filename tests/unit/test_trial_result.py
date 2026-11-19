@@ -598,6 +598,13 @@ class _GazeDeparture(RunForFrames):
         ctx.record["rt_ms"] = 180.0
 
 
+def _responses_message(monitor) -> str:
+    """What the last published state's Responses panel says when it is empty."""
+    panels = [p for p in monitor.states[-1]["panels"] if p.get("kind") == "responses"]
+    assert len(panels) == 1
+    return panels[0]["data"]["message"]
+
+
 class TestAGazeResponseTask:
     def test_the_session_says_saccade_for_a_plan_with_a_gaze_response(self, tmp_path: Path):
         monitor = _Monitor()
@@ -611,6 +618,9 @@ class TestAGazeResponseTask:
         harness.runner.run()
         lines = [v["result"]["line"] for v in monitor.views if "result" in v]
         assert lines == ["Saccade · completed · 180 ms"]
+        assert _responses_message(monitor) == (
+            "This task is answered by saccade; no key responses to show"
+        )
 
     def test_a_plan_that_also_takes_a_key_keeps_no_response(self, tmp_path: Path):
         monitor = _Monitor()
@@ -624,6 +634,7 @@ class TestAGazeResponseTask:
         harness.runner.run()
         lines = [v["result"]["line"] for v in monitor.views if "result" in v]
         assert lines == ["No response · completed · 180 ms"]
+        assert _responses_message(monitor) == "No response key recorded yet"
 
     def test_the_library_gaze_phases_mark_themselves(self):
         from alhazen.task.phases import gaze
