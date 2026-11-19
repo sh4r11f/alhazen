@@ -146,6 +146,15 @@ class LiveMonitorPanel(Model):
     # bias, a difference): without it, a session whose means so far all fall
     # on one side is drawn on an axis that never shows where "no effect" is.
     baseline: float | None = None
+    # ``grouped_mean``: what a group's whisker spans. ``"sem"`` (the default)
+    # is the mean ± its standard error; ``"ci95"`` is the mean's 95%
+    # confidence interval (Student's t), the one to read an effect against a
+    # baseline with. A 0/1 column draws Wilson's 95% interval either way.
+    error: Literal["sem", "ci95"] | None = None
+    # ``grouped_mean`` and ``grouped_rate``: the y axis label, when the one
+    # made from the column's name ("Mib signed (°)") is not what a reader
+    # should see ("Motion-induced bias (°)"). Written whole, unit included.
+    y_label: str | None = None
     # Numeric grouped means may use a true logarithmic x axis.
     x_scale: Literal["linear", "log"] = "linear"
     # Which sidebar group this panel is filed under. Left unset, it follows

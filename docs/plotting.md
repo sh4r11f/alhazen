@@ -74,6 +74,8 @@ class MyTask(Task):
                 series="direction_sign",     # one joined line per level
                 style="dots",                # a signed mean: dot and whisker
                 baseline=0.0,                # "no effect" always in view
+                error="ci95",                # whiskers: the mean's 95% interval
+                y_label="Motion-induced bias (°)",
                 section="Conditions",
                 completed_only=True,
             ),

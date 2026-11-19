@@ -42,6 +42,9 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   `behavior`, `gaze`, `conditions`, `reward`, `eye_tracker`) into the run's
   `figures/` as PDF, SVG and PNG when it ends. A failure to draw is logged
   and never fails the run.
+- `LiveMonitorPanel(error="ci95")` draws a grouped mean's whiskers as its
+  95% confidence interval (Student's t) instead of ± s.e.m., and
+  `LiveMonitorPanel(y_label=...)` names a grouped panel's y axis.
 - `LiveMonitorPanel(baseline=...)` for grouped panels: a reference value the
   y axis always keeps in view, with a rule at it (0 for a signed effect).
 - A figure carries its title, one line of headline numbers, axes and key;

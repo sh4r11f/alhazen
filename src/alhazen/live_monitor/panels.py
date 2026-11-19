@@ -797,7 +797,7 @@ def _is_binary(values: list[float]) -> bool:
     return all(value in (0.0, 1.0) for value in values)
 
 
-def _interval(values: list[float], binary: bool) -> dict[str, Any]:
+def _interval(values: list[float], binary: bool, error: str = "sem") -> dict[str, Any]:
     """The error bar of one group: how well its mean is pinned down.
 
     For a measured quantity that is the standard error of the mean. For a
@@ -816,7 +816,35 @@ def _interval(values: list[float], binary: bool) -> dict[str, Any]:
         low, high = _wilson(int(sum(values)), len(values))
         return {"low": low, "high": high}
     sd = _sd(values)
-    return {"sem": None if math.isnan(sd) else sd / math.sqrt(len(values))}
+    if math.isnan(sd):
+        return {"sem": None}
+    sem = sd / math.sqrt(len(values))
+    if error == "ci95":
+        # Absolute bounds, as Wilson's are: the page and the figures draw a
+        # ``low``/``high`` whisker as given.
+        half = _t975(len(values) - 1) * sem
+        mean = _mean(values)
+        return {"low": mean - half, "high": mean + half}
+    return {"sem": sem}
+
+
+# Student's t, 97.5th percentile, by degrees of freedom 1 to 30: the half-width
+# of a 95% interval in standard errors. Two trials make an interval 12.7
+# standard errors wide, which is the truth about two trials.
+_T975 = (
+    12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228,
+    2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086,
+    2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042,
+)  # fmt: skip
+
+
+def _t975(df: int) -> float:
+    if df <= len(_T975):
+        return _T975[max(df, 1) - 1]
+    # Beyond the table, the normal quantile with its first two corrections in
+    # 1/df: within 0.001 of the exact value from 30 degrees of freedom up.
+    z = 1.959964
+    return z + (z**3 + z) / (4 * df) + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * df**2)
 
 
 def _grouped_mean(panel: LiveMonitorPanel, rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -905,7 +933,7 @@ def _grouped_mean(panel: LiveMonitorPanel, rows: list[dict[str, Any]]) -> dict[s
             # series.
             "label": " / ".join(key) if crossed else key[1] if series_field is None else key[0],
             "mean": _mean(values),
-            **_interval(values, binary),
+            **_interval(values, binary, panel.error or "sem"),
             "n": len(values),
         }
         if series_field is not None:
@@ -931,8 +959,14 @@ def _grouped_mean(panel: LiveMonitorPanel, rows: list[dict[str, Any]]) -> dict[s
         **({"baseline": panel.baseline} if panel.baseline is not None else {}),
         "x_label": x_label,
         **({"x_scale": "log"} if panel.x_scale == "log" else {}),
-        "y_label": axis_label(field, panel.unit),
-        "error_label": "95% CI (Wilson)" if binary else "Mean ± s.e.m.",
+        "y_label": panel.y_label or axis_label(field, panel.unit),
+        "error_label": (
+            "95% CI (Wilson)"
+            if binary
+            else "Mean, 95% CI"
+            if panel.error == "ci95"
+            else "Mean ± s.e.m."
+        ),
         "stats": [
             {"label": "groups", "value": str(len(groups))},
             # Side by side, `n` counts placements, not trials: every trial
@@ -1041,7 +1075,7 @@ def _grouped_rate(panel: LiveMonitorPanel, rows: list[dict[str, Any]]) -> dict[s
         "style": panel.style or "bars",
         **({"baseline": panel.baseline} if panel.baseline is not None else {}),
         "x_label": axis_label(group_field),
-        "y_label": y_label,
+        "y_label": panel.y_label or y_label,
         # A proportion axis is 0 to 1. Auto-scaling one level's 0.62 against
         # another's 0.68 turns noise into a result.
         "y_domain": [0.0, 1.0],

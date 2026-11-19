@@ -1298,7 +1298,11 @@ function drawDots(legendHost, host, data) {
       const rows = [{ name: 'Mean', value: fmt(group.mean), color: colorOf(group) }];
       rows.push({
         name: data.error_label || 'Interval',
-        value: fmt(lowOf(group)) + ' – ' + fmt(highOf(group)),
+        /* One trial has no spread to make an interval from: a dash, not the
+         * mean given as both ends. */
+        value: (group.low === undefined && !Number.isFinite(group.sem))
+          ? '—'
+          : fmt(lowOf(group)) + ' – ' + fmt(highOf(group)),
       });
       rows.push({ name: 'Trials', value: String(group.n) });
       const title = series.length > 1

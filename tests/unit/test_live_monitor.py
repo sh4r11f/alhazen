@@ -1444,6 +1444,39 @@ class TestSections:
         )
         assert panel_payload(panel, rows, [])["levels"] == ["0.1", "0.8"]
 
+    def test_a_grouped_mean_can_draw_95_percent_intervals_and_name_its_axis(self):
+        rows = [{"completed": True, "contrast": 0.1, "bias": b} for b in (1.0, 2.0, 3.0)]
+        rows.append({"completed": True, "contrast": 0.8, "bias": 5.0})
+        panel = LiveMonitorPanel(
+            kind="grouped_mean",
+            title="Bias",
+            value="bias",
+            group="contrast",
+            error="ci95",
+            y_label="Motion-induced bias (°)",
+        )
+        data = panel_payload(panel, rows, [])
+        three, one = data["groups"]
+        # mean 2, sd 1, n 3: 2 ± 4.303 / sqrt(3).
+        assert three["low"] == pytest.approx(2 - 4.303 / 3**0.5, abs=1e-3)
+        assert three["high"] == pytest.approx(2 + 4.303 / 3**0.5, abs=1e-3)
+        assert "sem" not in three
+        # One trial has no interval: a bare dot.
+        assert one["sem"] is None and "low" not in one
+        assert data["error_label"] == "Mean, 95% CI"
+        assert data["y_label"] == "Motion-induced bias (°)"
+        plain = panel_payload(panel.model_copy(update={"error": None, "y_label": None}), rows, [])
+        assert "sem" in plain["groups"][0] and plain["error_label"] == "Mean ± s.e.m."
+
+    def test_students_t_beyond_the_table(self):
+        from alhazen.live_monitor.panels import _t975
+
+        assert _t975(1) == 12.706
+        assert _t975(30) == 2.042
+        assert _t975(40) == pytest.approx(2.0211, abs=1e-3)
+        assert _t975(120) == pytest.approx(1.9799, abs=1e-3)
+        assert _t975(10**6) == pytest.approx(1.96, abs=1e-3)
+
     def test_a_grouped_panels_baseline_reaches_the_page(self):
         rows = [{"completed": True, "contrast": c, "bias": -0.8} for c in (0.1, 0.8)]
         panel = LiveMonitorPanel(
