@@ -375,25 +375,55 @@ picks the colours: Auto follows the operating system's light or dark setting,
 and the choice is remembered in the browser. The framed live monitor is its own page
 and keeps its own colours.
 
-Dark is black: its colours are those of the owner's VS Code theme, *Deepdark
-Material Theme | Full Black Version* — a #080808 page, a #0c0c0c sidebar and
-cards edged in #3d3d3c, blue (#00a4f3) buttons and links, and the selected
-experiment in yellow on grey (#f3c900 on #212121), as the theme shows a
-selected item. Three colours depart from the theme so that text keeps a
-contrast of 4.5:1 and a field's border 3:1 (WCAG AA): the text on the blue
-button is near-black, not white (white on #00a4f3 is 2.8:1); the error red
-is lightened from #f3002b to #f64262; and a field's border is #6d6d6d, not
-the theme's #50504f. `workspace.css` lists every colour with the theme key
-it comes from, and a test checks the contrast of every pair it draws.
+The look is **Rams + Signal** (2026-11-19; the contract is
+[design/rams-signal.md](design/rams-signal.md)): one instrument. Matte warm
+greys for the body, raised panels (the sidebar rail, the forms, the lists)
+with rounded corners, controls as raised pill keys, white fields, and one
+orange: filled buttons (Register experiment, Save, Add this config) and the
+round Start are orange with a dark label, and there are no black buttons.
+Whatever the rig or the system reports sits in a dark display window in
+JetBrains Mono: the console, the live monitor, the rig's readout on the Run
+page, commands to copy. Inside a display, good lines are green and warnings
+orange. A state is a lamp (a 9 px dot) beside its word: green live or
+healthy, orange needs attention, red a fault, a ring off or idle. Numbers,
+ids, versions, paths and times are set in mono with tabular figures; text and
+controls in Albert Sans.
+
+Dark is one flat near-black (#0c0c0e page, #141417 panels, displays darker
+still at #050506), with the same orange a shade lighter (#f2782f). Every text
+colour keeps a contrast of 4.5:1 on what it is drawn on and a field's border
+3:1 (WCAG AA): orange as text is a darker `--accent-ink`, and a field's outline
+is a 3:1 grey rather than the panels' hairline, so a white field still reads
+as one on a light panel. `workspace.css` lists every colour as a token, light
+and dark, and a test checks the contrast of every pair the stylesheets draw.
+The Rams + Signal layer itself is `workspace_signal.css`, loaded after every
+other stylesheet.
 
 ## Configure and run
 
-The form reads as a signal path (2026-10-06): its stages — Mode, Run
-options, Rig, Task parameters — are numbered nodes on one rail that ends at
-the launch button, the node of the stage being edited lights up, and the
-line above the button says what the launch will start ("Simulate · Main ·
-amodal-averaging/vpixx · sub-s01 · ses 1"). The sidebar is a graphite rail in
-the light theme; the dark theme is unchanged.
+Above the form, the run's **signal path** (Rams + Signal, 2026-11-19) reads
+left to right as a signal travels: the experiment (with its version), the rig
+config, its eye tracker (or *none*), the subject once one is chosen, and the
+mode, each a raised key with its lamp, joined by short wires and ending in the
+round orange **Start**. It is built from what the form already holds and
+follows it as it changes; pressing a key takes you to the control that sets it
+(the experiment's key opens its General page). Start is the page's one launch
+control: it submits the form, says what it will do on hover and to screen
+readers ("Start Test session"), and reads *Running* while a run is active. On
+a wide window the path stays at the top while the form scrolls, so Start is
+always in reach.
+
+The form under it keeps its stages, Mode, Run options, Rig, Task parameters,
+as numbered steps on one line; the step being edited lights up, and the foot
+of the form says what the launch will start ("Simulate · Main ·
+amodal-averaging/vpixx · sub-s01 · ses 1") and how long it would take. Run
+output switches between Media, Console and Live monitor with a segmented
+control; the console and the live monitor are display windows.
+
+The top bar holds the breadcrumbs, the page's search where it has one (the
+Experiments list, the History filter; a white field that searches exactly as
+the page's own did), and Ask AI and Shut down as keys, Shut down with red
+text.
 
 
 1. Select an experiment in the sidebar.
@@ -1236,19 +1266,16 @@ and the refusal names the process that has it and the address of its page, so yo
 can open that page, stop that process, or start another workspace with
 `--state-dir`. The UI requires
 no Node server, build step or internet resources. Its assets ship in the Python
-wheel, the font among them: text is set in Nunito (SIL Open Font License,
-`cli/assets/fonts/OFL.txt`), a Latin subset of the variable font from the
-google/fonts repository, served by the dashboard itself (`/fonts/…`, CSP
-`font-src 'self'`), with the system's sans-serif as the fallback. The logo is
-an inline SVG in the page and, standalone, the tab's icon (`/favicon.svg`): an
-A painted in the Ouchi illusion — a checkerboard of 4:1 bricks laid
-horizontally, and inside the letter the same bricks upright and shifted by
-half a brick, so the A shows only through the change of orientation. The
-letter is the outline of Nunito's capital A at weight 800, kept as an SVG path
-rather than text, so it looks the same in every browser and in the favicon
-(which cannot load the page's font). The sidebar draws it at 56 px with bricks
-one pixel wide; the favicon uses bricks nearly twice as wide, because a
-browser tab draws it at 16-32 px.
+wheel, the fonts among them: text is set in Albert Sans and every number,
+id, path and readout in JetBrains Mono (both SIL Open Font License,
+`cli/assets/fonts/OFL-AlbertSans.txt` and `OFL-JetBrainsMono.txt`), Latin
+subsets of the variable fonts, served by the dashboard itself (`/fonts/…`, CSP
+`font-src 'self'`), with the system's faces as the fallback. The logo is the
+Penrose triangle, an inline SVG in the page and, standalone, the tab's icon
+(`/favicon.svg`): its ink faces in the text colour and its second face in the
+orange accent, kept as SVG paths rather than text so it looks the same in
+every browser and in the favicon (which cannot read the page's tokens, so its
+two colours are written into it for light and dark).
 
 The server binds to `127.0.0.1` only and authenticates API/media requests with
 a random per-server token. The opening URL carries it in a fragment, which

@@ -26,6 +26,32 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## Unreleased
+
+### Changed
+
+- The dashboard (`alhazen dashboard`) has the Rams + Signal look
+  (`docs/design/rams-signal.md`): matte warm-grey panels and raised pill keys,
+  white fields, one orange for filled buttons and Start (no black buttons),
+  dark display windows in JetBrains Mono for the console, the live monitor and
+  the rig's readout, and lamps with words for every state. Text is set in
+  Albert Sans and every number, id, path and time in JetBrains Mono, both
+  shipped with the page; Inter is gone. Light and dark both, as before.
+- The sidebar is a raised rail: the Penrose logo and the name, each
+  experiment with its lamp and its version in mono, its pages, and Settings at
+  the foot; the chosen page is a raised key. The favicon is the Penrose
+  triangle in the new ink and orange.
+- The Run page opens with the run's signal path: the experiment, rig config,
+  eye tracker (or none), subject and mode as keys joined by wires, each with
+  its lamp, ending in a round orange Start. It is the page's one Start
+  control (it submits the form as before) and stays in view while the form
+  scrolls. Media, Console and Live monitor are a segmented control; console
+  lines that report something good are green and warnings orange.
+- The top bar holds the page's search where it has one (the Experiments
+  search and the History filter, white, searching exactly as before), and Ask
+  AI and Shut down as keys. Run options' on/off choices are switches; they
+  stay checkboxes for keyboards and screen readers.
+
 ## 3.16.1 - 2026-11-19
 
 ### Fixed
