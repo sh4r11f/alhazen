@@ -172,42 +172,46 @@ function schemaRequests(app) {
 
 const MONITOR_URL = 'http://127.0.0.1:41234/?token=monitor-secret';
 
-describe('the Live monitor tab', () => {
-  it('frames the monitor while the run is active and opens the tab once for a run launched here',
+describe('the Live monitor on Live session', () => {
+  it('frames the monitor while the run is active and goes to Live session for a run launched here',
     async () => {
       const app = await pageWith();
       const frame = app.byId('monitor-frame');
       const note = app.byId('monitor-note');
-      /* No run yet: nothing to frame, and the tab says so. */
+      /* No run yet: nothing to frame, and the panel says so. */
       assert.equal(frame.hidden, true);
       assert.match(note.textContent, /start a run/i);
 
-      /* The run is launched from this page; its monitor has not opened yet. */
+      /* The run is launched from this page; its monitor has not opened yet:
+       * Live session comes up at once, waiting for it. */
       const running = runDetail({ monitor: null });
       app.server.launch = () => ({ id: running.id });
       app.server.details[running.id] = running;
       app.server.state.runs = [summary(running)];
       app.server.state.active = running.id;
       await launch(app);
-      assert.equal(app.byId('media-tab').classList.contains('selected'), true);
+      await settle();
+      assert.equal(app.run('view'), 'live');
+      assert.equal(app.byId('live-view').hidden, false);
+      assert.equal(app.byId('workspace').hidden, true);
+      assert.match(app.location.search, /view=live/);
       assert.equal(frame.hidden, true);
       assert.match(note.textContent, /waiting for the session to open its monitor/i);
       assert.equal(app.byId('monitor').hidden, true);
 
-      /* The runner prints its URL: the frame loads it and the tab comes up. */
+      /* The runner prints its URL: the frame loads it. */
       await redraw(app, runDetail({ monitor: MONITOR_URL }));
       assert.equal(frame.hidden, false);
       assert.equal(frame.src, MONITOR_URL);
       assert.equal(note.hidden, true);
-      assert.equal(app.byId('monitor-tab').classList.contains('selected'), true);
-      assert.equal(app.byId('monitor-panel').hidden, false);
-      assert.equal(app.byId('media-panel').hidden, true);
       assert.equal(app.byId('monitor').hidden, false);
       assert.equal(app.byId('monitor').href, MONITOR_URL);
 
-      /* The reader moves to the console; the next poll must neither switch
-       * back nor reload the frame (a reload would restart the monitor page). */
-      app.byId('console-tab').fire('click');
+      /* The reader moves to Results; the next poll must neither bring Live
+       * session back nor reload the frame (a reload would restart the
+       * monitor page). */
+      await app.run("navigate(selected, 'results')");
+      await settle();
       const writes = [];
       let src = frame.src;
       Object.defineProperty(frame, 'src', {
@@ -215,8 +219,7 @@ describe('the Live monitor tab', () => {
         set: (value) => { writes.push(value); src = value; },
       });
       await redraw(app, runDetail({ monitor: MONITOR_URL, log: 'trial 1\n' }));
-      assert.equal(app.byId('console-tab').classList.contains('selected'), true);
-      assert.equal(app.byId('monitor-tab').classList.contains('selected'), false);
+      assert.equal(app.run('view'), 'results');
       assert.deepEqual(writes, []);
     });
 
@@ -258,21 +261,24 @@ describe('the Live monitor tab', () => {
     assert.doesNotMatch(note.textContent, /figures\//);
   });
 
-  it('opens when its tab is clicked, like the Media and Console tabs', async () => {
+  it('is where the console and the monitor go; the media are on Results', async () => {
     const app = await pageWith();
-    app.byId('monitor-tab').fire('click');
-    assert.equal(app.byId('monitor-panel').hidden, false);
-    assert.equal(app.byId('media-panel').hidden, true);
-    assert.equal(app.byId('monitor-tab').classList.contains('selected'), true);
-    app.byId('media-tab').fire('click');
-    assert.equal(app.byId('monitor-panel').hidden, true);
+    await app.run("outputTab('monitor')");
+    await settle();
+    assert.equal(app.run('view'), 'live');
+    assert.equal(app.byId('live-view').hidden, false);
+    await app.run("outputTab('media')");
+    await settle();
+    assert.equal(app.run('view'), 'results');
+    assert.equal(app.byId('results-view').hidden, false);
+    assert.equal(app.byId('live-view').hidden, true);
   });
 
-  it('does not open the tab by itself for a run picked from the history', async () => {
+  it('does not go to Live session by itself for a run picked from the history', async () => {
     const app = await pageWith({ run: runDetail({ monitor: MONITOR_URL }) });
     assert.equal(app.byId('monitor-frame').src, MONITOR_URL);
-    assert.equal(app.byId('media-tab').classList.contains('selected'), true);
-    assert.equal(app.byId('monitor-tab').classList.contains('selected'), false);
+    assert.equal(app.run('view'), 'run');
+    assert.equal(app.byId('live-view').hidden, true);
   });
 
   it('says the rig has the dashboard off while an active run shows no monitor', async () => {
@@ -1360,15 +1366,16 @@ describe('this machine’s rig configs in the Rig section', () => {
 });
 
 
-/** The sidebar's group for experiment `id`: its disclosure button and its
- *  pages (renderNav in workspace.js). */
+/** Experiment `id`'s link in the rail's Experiments here (renderNav in
+ *  workspace.js). */
 function navGroup(app, id) {
   return app.byId('experiment-nav').children.find((g) => g.dataset.project === id);
 }
 
-/** Experiment `id`'s four page links in the sidebar. */
+/** The rail's page links for experiment `id`: the pages it shows are the open
+ *  experiment's (or the last one's), so another experiment has none. */
 function pageLinks(app, id) {
-  return navGroup(app, id).querySelector('.experiment-nav').children;
+  return app.byId('view-nav').children.filter((a) => a.dataset.view && a.dataset.project === id);
 }
 
 /** The title of the sidebar group marked as the open experiment's. */
@@ -1386,7 +1393,7 @@ describe('the experiment’s name', () => {
       assert.equal(app.byId('project-name').textContent, 'Demo task');
       assert.equal(app.byId('breadcrumb').textContent, 'Demo task');
       /* The tab names the page too, so Back's list tells pages apart. */
-      assert.equal(app.document.title, 'Run · Demo task · Alhazen');
+      assert.equal(app.document.title, 'Session setup · Demo task · Alhazen');
       /* The slug stays visible in small print, beside the folder. */
       assert.equal(app.byId('project-slug').textContent, 'demo');
       assert.equal(app.byId('project-path').textContent, 'C:/projects/demo');
@@ -1411,7 +1418,7 @@ describe('the experiment’s name', () => {
     assert.ok(title && slug && error === null);
     const app = await pageWith({ project: old });
     assert.equal(app.byId('project-name').textContent, 'demo-folder');
-    assert.equal(app.document.title, 'Run · demo-folder · Alhazen');
+    assert.equal(app.document.title, 'Session setup · demo-folder · Alhazen');
   });
 
   it('follows a title changed while the page is open', async () => {
@@ -1420,13 +1427,13 @@ describe('the experiment’s name', () => {
     await app.run('refresh()');
     await settle();
     assert.equal(app.byId('breadcrumb').textContent, 'Renamed');
-    assert.equal(app.document.title, 'Run · Renamed · Alhazen');
+    assert.equal(app.document.title, 'Session setup · Renamed · Alhazen');
     assert.match(sidebarTitle(app), /Renamed/);
   });
 });
 
 describe('the launch form', () => {
-  it('reads Configure a run → Rig → Task parameters → launch, with no step label', () => {
+  it('is laid out as Session setup: Rig check, Calibration and Session, then More options', () => {
     /* The markup itself: the ids workspace.js finds are flat in the fake
      * page, so their nesting and order are read from the file. */
     const html = readFileSync(
@@ -1438,14 +1445,25 @@ describe('the launch form', () => {
       return index;
     };
     assert.doesNotMatch(html, /01 — SETUP/);
+    /* The signal path with Simulate first and Start, then the three panels
+     * left to right, then the folded options, then the dialogs. */
     const order = [
-      'id="mode"', 'id="identity"', 'id="seed-fields"', 'id="movie-options"',
-      'id="extra-args"', 'id="rig-section"', 'id="rig"', 'id="rig-summary"', 'id="rig-note"',
+      'id="signal-path"', 'id="simulate-first"', 'id="launch"', 'id="launch-form"',
+      'id="rig-section"', 'id="rig"', 'id="rig-config"', 'id="rig-note"', 'id="rig-check-rows"',
+      'id="calibration-panel"', 'id="calibration-preset"',
+      'id="identity"', 'id="mode"', 'id="seed-fields"',
       'id="task-parameters"', 'id="params-config"', 'id="task-settings"', 'id="parameter-set-help"',
-      'class="launch-footer"', 'id="config-dialog"', 'id="fields-tab"',
-      'id="parameter-search"', 'id="parameter-fields"',
+      'class="launch-footer"', 'id="more-options"', 'id="session"', 'id="experimenter"',
+      'id="movie-options"', 'id="extra-args"', 'id="rig-summary"',
+      'id="config-dialog"', 'id="fields-tab"', 'id="parameter-search"', 'id="parameter-fields"',
     ].map(at);
     assert.deepEqual(order, [...order].sort((a, b) => a - b));
+    /* Every field of the launch is inside the one form. */
+    const form = html.slice(at('id="launch-form"'), html.indexOf('</form>'));
+    for (const id of ['mode', 'subject-record', 'session', 'seed', 'trials', 'headless', 'mouse',
+      'windowed', 'extra-args', 'rig-config', 'calibration-preset', 'params-config']) {
+      assert.match(form, new RegExp(`id="${id}"`), id);
+    }
     /* The file menu is inside the Task parameters fieldset, so hiding or
      * disabling the fieldset takes it along; its heading is its label. */
     const fieldset = html.slice(at('id="task-parameters"'), html.indexOf('</fieldset>'));
@@ -1454,9 +1472,11 @@ describe('the launch form', () => {
     assert.doesNotMatch(html, /Parameter preset/);
     /* No Task menu: the Task parameters entry names the task (2026-10-06). */
     assert.doesNotMatch(html, /id="task"|id="task-field"/);
-    /* The Data view's slot, right after the workspace view. */
+    /* Live session and Results follow Session setup, then the Data view's slot. */
     assert.match(html, /<div id="data-view" hidden><\/div>/);
-    assert.ok(at('id="data-view"') > at('id="workspace"'));
+    assert.ok(at('id="live-view"') > at('id="workspace"'));
+    assert.ok(at('id="results-view"') > at('id="live-view"'));
+    assert.ok(at('id="data-view"') > at('id="results-view"'));
   });
 });
 
@@ -1654,21 +1674,26 @@ describe('the sidebar: Experiments, and the open experiment’s pages', () => {
     await settle();
   }
 
-  it('lists the open experiment’s four pages, Run shown, each a real address', async () => {
+  it('lists the open experiment’s pages, Session setup shown, each a real address', async () => {
     const app = await pageWith();
     assert.deepEqual(plain(pages(app)), [
-      ['general', 'General', 'false'], ['run', 'Run', 'page'], ['data', 'Data', 'false'],
-      ['history', 'History', 'false'],
+      ['run', 'Session setup', 'page'], ['live', 'Live session', 'false'],
+      ['history', 'Sessions', 'false'], ['results', 'Results', 'false'],
+      ['general', 'General', 'false'], ['data', 'Data', 'false'],
     ]);
     const links = pageLinks(app, 'p').map((a) => a.href);
     assert.deepEqual(plain(links), [
-      '/?project=p&view=general', '/?project=p&view=run', '/?project=p&view=data',
-      '/?project=p&view=history',
+      '/?project=p&view=run', '/?project=p&view=live', '/?project=p&view=history',
+      '/?project=p&view=results', '/?project=p&view=general', '/?project=p&view=data',
     ]);
+    /* General and Data are set apart under a hairline. */
+    const kids = app.byId('view-nav').children;
+    assert.equal(kids.findIndex((a) => a.className === 'nav-rule'),
+      kids.findIndex((a) => a.dataset.view === 'general') - 1);
     assert.equal(app.byId('nav-experiment').hidden, false);
     assert.equal(app.byId('nav-experiments').getAttribute('aria-current'), 'false');
     assert.equal(app.byId('workspace').hidden, false);
-    assert.equal(app.byId('breadcrumb-view').textContent, '/ Run');
+    assert.equal(app.byId('breadcrumb-view').textContent, '/ Session setup');
   });
 
   it('goes to Data and Back again, telling workspace_data.js each time', async () => {
@@ -1682,7 +1707,7 @@ describe('the sidebar: Experiments, and the open experiment’s pages', () => {
     assert.equal(app.byId('breadcrumb-view').textContent, '/ Data');
     assert.equal(app.byId('view-eyebrow').textContent, 'DATA');
     assert.deepEqual(plain(pages(app)).map(([, , current]) => current),
-      ['false', 'false', 'page', 'false']);
+      ['false', 'false', 'false', 'false', 'false', 'page']);
     assert.deepEqual(calls(), [['show', 'p', 'api,error,link,node,token']]);
     /* A poll keeps the view as it is and does not show it again. */
     await app.run('refresh()');
@@ -1694,7 +1719,7 @@ describe('the sidebar: Experiments, and the open experiment’s pages', () => {
     await settle();
     assert.equal(app.byId('workspace').hidden, false);
     assert.equal(app.byId('data-view').hidden, true);
-    assert.equal(app.byId('view-eyebrow').textContent, 'RUN');
+    assert.equal(app.byId('view-eyebrow').textContent, 'SESSION SETUP');
     assert.deepEqual(calls(), [['show', 'p', 'api,error,link,node,token'], ['hide']]);
   });
 
@@ -1769,10 +1794,9 @@ describe('the sidebar: Experiments, and the open experiment’s pages', () => {
   });
 });
 
-describe('the sidebar: every experiment, each expanding to its pages', () => {
+describe('the rail: Experiments here, and the pages above them', () => {
   const OTHER = Object.freeze({ ...PROJECT, id: 'q', title: 'Other task', slug: 'other' });
   const SHELVED = Object.freeze({ ...PROJECT, id: 'r', title: 'Shelved', archived: true });
-  const NAV_OPEN = 'alhazen-workspace-nav-open';
 
   /** A page on `search` with PROJECT, OTHER and SHELVED registered. */
   async function threeExperiments(options = {}) {
@@ -1783,89 +1807,45 @@ describe('the sidebar: every experiment, each expanding to its pages', () => {
     return app;
   }
 
-  /** Experiment `id`'s disclosure button. */
-  const toggle = (app, id) => navGroup(app, id).querySelector('.nav-group-toggle');
-  /** Whether experiment `id`'s pages show: [aria-expanded, pages hidden]. */
-  const shown = (app, id) => [
-    toggle(app, id).getAttribute('aria-expanded'),
-    navGroup(app, id).querySelector('.experiment-nav').hidden,
-  ];
-  /** The links marked as the page shown, as [experiment, view]. */
-  const marked = (app) => app.byId('experiment-nav').children.flatMap((g) => pageLinks(
-    app, g.dataset.project).filter((a) => a.getAttribute('aria-current') === 'page')
-    .map((a) => [g.dataset.project, a.dataset.view]));
-  const stored = (app) => JSON.parse(app.run(`localStorage.getItem('${NAV_OPEN}')`));
+  /** The page links marked as the page shown, as [experiment, view]. */
+  const marked = (app) => app.byId('view-nav').children
+    .filter((a) => a.getAttribute && a.getAttribute('aria-current') === 'page')
+    .map((a) => [a.dataset.project, a.dataset.view]);
 
-  it('lists every experiment that is not archived, the open one expanded', async () => {
-    const app = await threeExperiments();
-    const groups = app.byId('experiment-nav').children;
-    assert.deepEqual(plain(groups.map((g) => g.dataset.project)), ['p', 'q']);
-    assert.deepEqual(plain(groups.map((g) => g.querySelector('.nav-group-title').textContent)),
-      ['Demo task', 'Other task']);
-    assert.deepEqual(plain(shown(app, 'p')), ['true', false]);
-    assert.deepEqual(plain(shown(app, 'q')), ['false', true]);
-    assert.equal(navGroup(app, 'p').classList.contains('current'), true);
-    assert.equal(navGroup(app, 'q').classList.contains('current'), false);
-    assert.deepEqual(plain(marked(app)), [['p', 'run']]);
-    /* The button names what it shows; the other experiment's pages are real
-     * addresses even while collapsed. */
-    assert.equal(toggle(app, 'q').getAttribute('aria-controls'),
-      navGroup(app, 'q').querySelector('.experiment-nav').id);
-    assert.deepEqual(plain(pageLinks(app, 'q').map((a) => a.href)), [
-      '/?project=q&view=general', '/?project=q&view=run', '/?project=q&view=data',
-      '/?project=q&view=history',
-    ]);
-  });
-
-  it('expands and collapses another experiment without leaving the page or stopping a run',
-    async () => {
-      const app = await threeExperiments({ run: runDetail({ status: 'running' }) });
-      const before = app.fetches.length;
-      toggle(app, 'q').fire('click');
-      assert.deepEqual(plain(shown(app, 'q')), ['true', false]);
-      assert.equal(app.location.search, '?project=p&view=run');
-      assert.equal(app.history.entries.length, 1);
-      assert.equal(app.byId('workspace').hidden, false);
-      assert.deepEqual(plain(marked(app)), [['p', 'run']]);
-      assert.equal(app.fetches.length, before);
-      assert.equal(app.server.posted.length, 0);
-      assert.deepEqual(stored(app), ['p', 'q']);
-      /* The run's lamp is on its own experiment's Run, not on the other. */
-      assert.ok(toggle(app, 'p').querySelector('.nav-lamp'));
-      assert.equal(toggle(app, 'q').querySelector('.nav-lamp'), null);
-      toggle(app, 'q').fire('click');
-      assert.deepEqual(plain(shown(app, 'q')), ['false', true]);
-      assert.deepEqual(stored(app), ['p']);
-    });
-
-  it('keeps the reader’s expanded groups across a reload, and a collapsed open one',
-    async () => {
-      const app = await threeExperiments({ storage: { [NAV_OPEN]: '["q"]' } });
-      /* The open experiment is expanded on opening; q as remembered. */
-      assert.deepEqual(plain(shown(app, 'p')), ['true', false]);
-      assert.deepEqual(plain(shown(app, 'q')), ['true', false]);
-      /* Collapsing the open experiment holds through redraws. */
-      toggle(app, 'p').fire('click');
-      app.server.state.projects = [PROJECT, { ...OTHER, title: 'Other task 2' }, SHELVED];
-      await app.run('refresh()');
-      await settle();
-      assert.deepEqual(plain(shown(app, 'p')), ['false', true]);
-      assert.deepEqual(stored(app), ['q']);
-    });
-
-  it('opens the experiment a link goes to, and marks pages through Back and Forward',
+  it('lists every experiment that is not archived, each with its version, the open one marked',
     async () => {
       const app = await threeExperiments();
-      toggle(app, 'q').fire('click');
-      pageLinks(app, 'q').find((a) => a.dataset.view === 'data')
-        .fire('click', { preventDefault() {}, button: 0 });
+      const items = app.byId('experiment-nav').children;
+      assert.deepEqual(plain(items.map((g) => g.dataset.project)), ['p', 'q']);
+      assert.deepEqual(plain(items.map((g) => g.querySelector('.nav-group-title').textContent)),
+        ['Demo task', 'Other task']);
+      assert.equal(navGroup(app, 'p').classList.contains('current'), true);
+      assert.equal(navGroup(app, 'q').classList.contains('current'), false);
+      assert.deepEqual(plain(marked(app)), [['p', 'run']]);
+      /* Each opens its experiment on the page last used for it. */
+      assert.equal(navGroup(app, 'q').href, '/?project=q&view=run');
+      assert.equal(navGroup(app, 'p').querySelector('.nav-version').textContent,
+        PROJECT.version ? `v${PROJECT.version}` : '');
+    });
+
+  it('lights the running experiment and its Live session, without stopping it', async () => {
+    const app = await threeExperiments({ run: runDetail({ status: 'running' }) });
+    assert.match(navGroup(app, 'p').querySelector('.nav-state').className, /\blive\b/);
+    assert.doesNotMatch(navGroup(app, 'q').querySelector('.nav-state').className, /\blive\b/);
+    assert.ok(pageLinks(app, 'p').find((a) => a.dataset.view === 'live').querySelector('.nav-lamp'));
+    assert.equal(app.server.posted.length, 0);
+  });
+
+  it('opens the experiment a link goes to, and its pages follow Back and Forward',
+    async () => {
+      const app = await threeExperiments({ storage: { 'alhazen-workspace-view:q': 'data' } });
+      assert.equal(navGroup(app, 'q').href, '/?project=q&view=data');
+      navGroup(app, 'q').fire('click', { preventDefault() {}, button: 0 });
       await settle();
       await settle();
       assert.equal(app.location.search, '?project=q&view=data');
       assert.deepEqual(plain(marked(app)), [['q', 'data']]);
       assert.equal(navGroup(app, 'q').classList.contains('current'), true);
-      /* p stays listed and expanded beside it. */
-      assert.deepEqual(plain(shown(app, 'p')), ['true', false]);
       app.back();
       await settle();
       await settle();
@@ -1877,42 +1857,40 @@ describe('the sidebar: every experiment, each expanding to its pages', () => {
       assert.deepEqual(plain(marked(app)), [['q', 'data']]);
     });
 
-  it('adds a newly registered experiment collapsed and leaves out one archived',
-    async () => {
-      const app = await threeExperiments();
-      const NEW = { ...PROJECT, id: 'n', title: 'New task' };
-      app.server.state.projects = [PROJECT, OTHER, SHELVED, NEW];
-      await app.run('refresh()');
-      await settle();
-      assert.deepEqual(plain(app.byId('experiment-nav').children.map((g) => g.dataset.project)),
-        ['p', 'q', 'n']);
-      assert.deepEqual(plain(shown(app, 'n')), ['false', true]);
-      toggle(app, 'q').fire('click');
-      app.server.state.projects = [PROJECT, { ...OTHER, archived: true }, SHELVED, NEW];
-      await app.run('refresh()');
-      await settle();
-      assert.deepEqual(plain(app.byId('experiment-nav').children.map((g) => g.dataset.project)),
-        ['p', 'n']);
-      /* Its expansion is kept, for when it is restored. */
-      assert.deepEqual(stored(app), ['p', 'q']);
-    });
-
-  it('gives keyboard focus back to the sidebar control a redraw replaced', async () => {
+  it('shows the last experiment’s pages on the workspace’s own pages, none marked', async () => {
     const app = await threeExperiments();
-    toggle(app, 'q').focus();
+    await app.run("navigate(null, 'rigs')");
+    await settle();
+    assert.deepEqual(plain(pageLinks(app, 'p').map((a) => a.dataset.view)),
+      ['run', 'live', 'history', 'results', 'general', 'data']);
+    assert.deepEqual(plain(marked(app)), []);
+    assert.equal(app.byId('experiment-nav').querySelector('.current'), null);
+  });
+
+  it('adds a newly registered experiment and leaves out one archived', async () => {
+    const app = await threeExperiments();
+    const NEW = { ...PROJECT, id: 'n', title: 'New task' };
+    app.server.state.projects = [PROJECT, OTHER, SHELVED, NEW];
+    await app.run('refresh()');
+    await settle();
+    assert.deepEqual(plain(app.byId('experiment-nav').children.map((g) => g.dataset.project)),
+      ['p', 'q', 'n']);
+    app.server.state.projects = [PROJECT, { ...OTHER, archived: true }, SHELVED, NEW];
+    await app.run('refresh()');
+    await settle();
+    assert.deepEqual(plain(app.byId('experiment-nav').children.map((g) => g.dataset.project)),
+      ['p', 'n']);
+  });
+
+  it('gives keyboard focus back to the rail control a redraw replaced', async () => {
+    const app = await threeExperiments();
+    navGroup(app, 'q').focus();
     app.server.state.projects = [PROJECT, { ...OTHER, title: 'Renamed' }, SHELVED];
     await app.run('refresh()');
     await settle();
-    assert.equal(app.document.activeElement, toggle(app, 'q'));
+    assert.equal(app.document.activeElement, navGroup(app, 'q'));
     assert.match(app.document.activeElement.textContent, /Renamed/);
   });
-
-  it('treats an unreadable stored state as nothing expanded but the open experiment',
-    async () => {
-      const app = await threeExperiments({ storage: { [NAV_OPEN]: '{not json' } });
-      assert.deepEqual(plain(shown(app, 'p')), ['true', false]);
-      assert.deepEqual(plain(shown(app, 'q')), ['false', true]);
-    });
 });
 
 describe('History: Open brings the details into view', () => {
@@ -2218,14 +2196,14 @@ describe('the Settings menu and the project dialog', () => {
     assert.equal(button.getAttribute('aria-expanded'), 'false');
   });
 
-  it('marks an open experiment’s group, so its pages read as its own', async () => {
+  it('marks the open experiment in Experiments here, so the pages above read as its own', async () => {
     const app = await pageWith();
-    const group = navGroup(app, PROJECT.id);
-    assert.equal(group.classList.contains('open'), true);
-    const toggle = group.querySelector('.nav-group-toggle');
-    assert.equal(toggle.querySelector('.nav-tile').textContent.length, 1);
-    toggle.fire('click');
-    assert.equal(group.classList.contains('open'), false);
+    const item = app.byId('experiment-nav').children.find((a) => a.dataset.project === PROJECT.id);
+    assert.equal(item.classList.contains('current'), true);
+    assert.equal(item.getAttribute('aria-current'), 'true');
+    assert.equal(item.querySelector('.nav-tile').textContent.length, 1);
+    assert.ok(app.byId('view-nav').children.filter((a) => a.dataset.view)
+      .every((a) => a.dataset.project === PROJECT.id));
   });
 
   it('checks the folder as it is typed, and registers only one that can be', async () => {
@@ -2345,7 +2323,7 @@ describe('the Experiments page', () => {
     const app = await pageWith({ run: run, search: '' });
     assert.equal(app.byId('nav-running').hidden, false);
     assert.match(app.byId('nav-running').textContent, /Running · Demo task/);
-    assert.equal(app.byId('nav-running').href, '/?project=p&view=run');
+    assert.equal(app.byId('nav-running').href, '/?project=p&view=live');
     /* Leaving the Run page stopped nothing: no POST was made. */
     assert.equal(app.server.posted.length, 0);
   });
@@ -3036,15 +3014,18 @@ describe('why the last launch failed, beside Start', () => {
      * at the Console as before. */
     assert.match(app.byId('gallery-empty').textContent, /Run refused/);
     assert.match(app.byId('gallery-empty').textContent, /console has the error/);
-    assert.equal(app.byId('console-panel').hidden, true);
+    assert.equal(app.run('view'), 'run');
 
+    /* The console is on Live session: the button goes there and brings it
+     * into view. */
     app.byId('launch-failure-console').fire('click');
-    assert.equal(app.byId('console-panel').hidden, false);
-    assert.equal(app.byId('media-panel').hidden, true);
-    assert.equal(app.byId('console-tab').classList.contains('selected'), true);
-    /* Below the form on a narrow screen, so it is brought into view. */
+    await settle();
+    await settle();
+    assert.equal(app.run('view'), 'live');
+    assert.equal(app.byId('live-view').hidden, false);
+    assert.ok(!app.byId('console-panel').hidden);
     const scrolled = app.document.scrolledIntoView.map((s) => s.element.id);
-    assert.deepEqual(scrolled.slice(-1), ['output-card']);
+    assert.deepEqual(scrolled.slice(-1), ['console-panel']);
   });
 
   it('says an error the same way, in its own words', async () => {

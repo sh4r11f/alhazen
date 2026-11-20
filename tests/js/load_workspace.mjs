@@ -268,6 +268,20 @@ function fakeServer() {
     /* The training ladders' history (GET /api/training): none run yet,
      * unless the test says otherwise. */
     if (path === '/api/training') return response(server.training || { ladders: [] });
+    /* The rail's and Rig check's facts of this machine (GET /api/system) and
+     * the upload servers: what the test says, else a machine with no upload
+     * server and nothing known of its disk. */
+    if (path === '/api/system') {
+      return response(server.system || { alhazen: '3.16.1', machine: 'bench', disk: null,
+        disk_error: null });
+    }
+    if (path === '/api/upload/servers') return response(server.uploadServers || { servers: [], default: null });
+    /* Live session's reports (GET /api/runs/<id>/live): what the test says the
+     * run's live monitor reported, else nothing kept. */
+    if (path.startsWith('/api/runs/') && path.endsWith('/live')) {
+      const id = path.slice('/api/runs/'.length, -'/live'.length);
+      return response((server.live || {})[id] || { available: false, stale: false, problem: null });
+    }
     if (path.startsWith('/api/runs/')) {
       const run = server.details[path.slice('/api/runs/'.length)];
       return run ? response(run) : response({ error: 'Unknown run' }, 404);

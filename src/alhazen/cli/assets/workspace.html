@@ -5,7 +5,14 @@
   Served by alhazen/cli/dashboard.py from this directory. The ids here are
   the contract with workspace.js, which finds every control by id and never
   walks the page's nesting; rename an id in both places or the script fails
-  at load. Structure: a sidebar (the logo; Experiments, the workspace's home;
+  at load. The arrangement follows the Rams + Signal screens
+  (docs/design/rams-signal.md): a rail (the logo and alhazen's version, the
+  machine chip, the open experiment's pages, the experiments here, the rig's
+  lamps, Settings at the foot) and one screen at a time: Session setup
+  (?view=run: the signal path and Start over three panels, Rig check,
+  Calibration and Session, with More options folded under them), Live
+  session (?view=live), Sessions (?view=history), Results (?view=results),
+  General and Data, and the workspace's own pages. Structure: a sidebar (the logo; Experiments, the workspace's home;
   Rigs, this machine's rig configs; Servers, where uploads go; Account, the library's account (read
   only); the open experiment's pages General /
   Run / Data / History; the colour theme switch), then the main column
@@ -96,6 +103,13 @@
        and raised keys, one orange, white fields, and dark display windows
        for what the rig and the system report. -->
   <link rel="stylesheet" href="/workspace_signal.css">
+  <!-- The arrangement (2026-11-20, docs/design/rams-signal.md "Screens"):
+       the rail, Session setup's three panels, Live session, Sessions and
+       Results laid out as the approved mockup. Loaded last. -->
+  <link rel="stylesheet" href="/workspace_layout.css">
+  <!-- Live session's reports and the Results page: window.WorkspaceLive,
+       which workspace.js calls with the run and the page's helpers. -->
+  <script src="/workspace_live.js" defer></script>
 </head>
 <body>
   <!-- Sidebar: logo, the registered experiments (renderState() in
@@ -117,8 +131,10 @@
     <path class="mark-face" d="M22.91 49.24L59.27 49.24L36.26 9.39L28.9 9.39L47.38 41.39L47.45 41.55L47.49 41.75L47.5 41.95L47.46 42.14L47.34 42.41L47.14 42.64L46.89 42.79L46.7 42.85L46.52 42.87L19.23 42.87Z"/>
     <!-- LOGO-END -->
           </svg>
-          <span class="brand-name">Alhazen<small>Experiment workspace</small></span>
+          <span class="brand-name">Alhazen</span>
         </a>
+        <!-- The alhazen this dashboard runs (/api/system). -->
+        <span id="brand-version" class="brand-version"></span>
         <!-- Open or closed: the reader's choice, remembered (setSidebar() in
              workspace.js); the window's width no longer decides it. -->
         <button type="button" id="sidebar-toggle" class="sidebar-toggle" aria-controls="sidebar-inner"
@@ -128,15 +144,24 @@
           </svg>
         </button>
       </div>
+      <!-- The machine chip: this machine's name and the open experiment, in a
+           display window (renderMachineChip() in workspace.js). -->
+      <p id="machine-chip" class="machine-chip display">
+        <span id="machine-lamp" class="lamp off" aria-hidden="true"></span>
+        <span id="machine-name" class="machine-name">This machine</span>
+        <span id="machine-experiment" class="machine-experiment"></span>
+      </p>
       <!-- A run in progress, wherever the reader is: its experiment and a
-           way back to its Run page. Navigating never stops it. -->
+           way to its Live session. Navigating never stops it. -->
       <a id="nav-running" class="nav-running" hidden></a>
-      <!-- Every registered experiment, each a group that expands to its
-           pages (renderNav() in workspace.js). Each page is a link to its
-           address, so Back, Forward, reload and a new tab all land on the
-           same screen. The heading's + registers another. -->
+      <!-- The open experiment's pages, or the last one's when none is open:
+           Session setup, Live session, Sessions and Results, then General
+           and Data. Each is a link to its address (renderNav()). -->
+      <nav id="view-nav" class="view-nav" aria-label="This experiment"></nav>
+      <!-- Every registered experiment, with its version in mono; each opens
+           that experiment (renderNav()). The heading's + registers another. -->
       <div class="nav-section-head">
-        <span class="nav-section-title">Experiments</span>
+        <span class="nav-section-title">Experiments here</span>
         <button type="button" id="nav-add" class="nav-add" aria-label="Register an experiment"
                 title="Register an experiment"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor"
                 stroke-width="1.6" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M10 4.5v11M4.5 10h11"/></svg></button>
@@ -147,13 +172,20 @@
              workspace_library.js draws them, each with Download or Set up. -->
         <div id="library-nav" class="library-nav"></div>
       </section>
+      <!-- The rig the open experiment would run on: a lamp and a word per
+           part, from its rig config and this machine (renderRigLamps()). -->
+      <section id="rail-rig" class="rail-rig" aria-labelledby="rail-rig-title" hidden>
+        <p class="nav-section-title" id="rail-rig-title">Rig</p>
+        <ul id="rig-lamps" class="rig-lamps"></ul>
+      </section>
       <div class="sidebar-bottom">
         <!-- Settings (bottom left): the workspace's own pages, which are not
-             about one experiment (Experiments, the workspace's home; Rigs,
-             this machine's rig configs; Servers, where uploads go; Account,
-             the library's account, read only) and the colour theme. A menu
-             that opens above its button (setUpSettingsMenu() in
-             workspace.js); each page is a link to its address. -->
+             about one experiment (Experiments, the workspace's home and its
+             registration; Rigs, this machine's rig configs; Servers, where
+             uploads go; Account, the library's account, read only), Ask AI,
+             Shut down and the colour theme. A menu that opens above its
+             button (setUpSettingsMenu() in workspace.js); each page is a link
+             to its address. -->
         <div id="settings-menu" class="settings-menu" role="group" aria-label="Settings" hidden>
           <nav class="nav-global" aria-label="Workspace settings">
             <a id="nav-experiments" class="nav-item" href="/?view=experiments" title="Experiments">
@@ -177,6 +209,31 @@
               <span class="nav-label">Account</span>
             </a>
           </nav>
+          <div class="settings-menu-actions">
+            <!-- Ask AI: opens the support chat panel (workspace_ai.js). -->
+            <button type="button" id="ai-open" class="ai-open-button" aria-pressed="false"
+                aria-controls="ai-panel" title="Ask the AI assistant">Ask AI</button>
+            <!-- Shut down: stops this server (POST /api/shutdown), the way
+                 Ctrl+C does in its terminal, for a dashboard started where
+                 nobody has that terminal. Confirmed in place; refused while
+                 a session runs (setUpShutdown() in workspace.js). -->
+            <button type="button" id="shutdown" class="shutdown-button"
+                aria-expanded="false" aria-controls="shutdown-confirm"><svg class="shutdown-icon"
+                viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path
+                d="M8 1.75v5.5M4.4 3.9a5.25 5.25 0 1 0 7.2 0" fill="none" stroke="currentColor"
+                stroke-width="1.7" stroke-linecap="round"/></svg><span>Shut down</span></button>
+        <div id="shutdown-confirm" class="shutdown-popover" role="dialog"
+             aria-labelledby="shutdown-title" hidden>
+          <p id="shutdown-title" class="shutdown-title">Shut down the dashboard?</p>
+          <p id="shutdown-detail">The server stops and this page stops working. Experiments,
+            data and saved sessions are not touched.</p>
+          <p id="shutdown-error" class="shutdown-error" role="alert" hidden></p>
+          <div class="shutdown-actions">
+            <button type="button" id="shutdown-cancel" class="quiet">Keep running</button>
+            <button type="button" id="shutdown-confirmed" class="danger">Shut down</button>
+          </div>
+        </div>
+          </div>
           <div class="settings-menu-row">
             <span class="settings-menu-label">Theme</span>
             <!-- Colour theme: follow the system, or always light or dark;
@@ -214,40 +271,18 @@
   <main>
     <header class="topbar">
       <!-- "Workspace / <experiment title> / <view>"; the view part is
-           empty until an experiment is shown (showView() in workspace.js). -->
+           empty until an experiment is shown (showView() in workspace.js).
+           Read by screen readers; each page has its own heading on screen. -->
       <div class="crumbs">
         Workspace <span class="slash">/</span> <span id="breadcrumb">Experiments</span>
         <span id="breadcrumb-view"></span>
       </div>
-      <!-- The page's search, where the page has one (Experiments, History):
+      <!-- The page's search, where the page has one (Experiments, Sessions):
            the page hands its field here (topSearch() in workspace.js) and it
            shows only while that page does. -->
       <div id="topbar-search" class="topbar-search" role="search" hidden></div>
-      <!-- Shut down: stops this server (POST /api/shutdown), the way Ctrl+C
-           does in its terminal, for a dashboard started where nobody has that
-           terminal. Confirmed in place; refused while a session runs
-           (setUpShutdown() in workspace.js). -->
-      <div class="topbar-actions">
-        <!-- Ask AI: opens the support chat panel (workspace_ai.js). -->
-        <button type="button" id="ai-open" class="ai-open-button" aria-pressed="false"
-                aria-controls="ai-panel" title="Ask the AI assistant">Ask AI</button>
-        <button type="button" id="shutdown" class="shutdown-button"
-                aria-expanded="false" aria-controls="shutdown-confirm"><svg class="shutdown-icon"
-                viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path
-                d="M8 1.75v5.5M4.4 3.9a5.25 5.25 0 1 0 7.2 0" fill="none" stroke="currentColor"
-                stroke-width="1.7" stroke-linecap="round"/></svg><span>Shut down</span></button>
-        <div id="shutdown-confirm" class="shutdown-popover" role="dialog"
-             aria-labelledby="shutdown-title" hidden>
-          <p id="shutdown-title" class="shutdown-title">Shut down the dashboard?</p>
-          <p id="shutdown-detail">The server stops and this page stops working. Experiments,
-            data and saved sessions are not touched.</p>
-          <p id="shutdown-error" class="shutdown-error" role="alert" hidden></p>
-          <div class="shutdown-actions">
-            <button type="button" id="shutdown-cancel" class="quiet">Keep running</button>
-            <button type="button" id="shutdown-confirmed" class="danger">Shut down</button>
-          </div>
-        </div>
-      </div>
+      <!-- The page's own actions beside the search (Sessions: New session). -->
+      <div id="topbar-actions" class="topbar-actions"></div>
     </header>
 
     <!-- Every failed request lands here (see error() in workspace.js). -->
@@ -299,71 +334,121 @@
           <span id="project-slug" class="slug"></span>
           <span id="project-path"></span>
         </p>
-        <p id="title-error" class="title-error" role="alert" hidden></p>
       </div>
     </section>
+    <!-- A title the experiment's pyproject declares but that cannot be used,
+         said under the heading on every page of the experiment. -->
+    <p id="title-error" class="title-error" role="alert" hidden></p>
 
     <!-- The General page of the open experiment: its notes and
          registration, subjects and experimenters (workspace_manage.js). -->
     <div id="general-view" class="manage-page" hidden></div>
 
-    <!-- The Run page of the open experiment. -->
+<!-- Session setup (?view=run), the Rams + Signal arrangement: the signal
+         path across the top, ending in Simulate first and the round Start;
+         under it three panels side by side, Rig check, Calibration and
+         Session; every other option of the launch folded under More options.
+         The panels are one form (#launch-form) whose fields keep their ids:
+         workspace.js finds every control by id, so moving a field between
+         panels changes nothing it does. -->
     <div id="workspace" hidden>
 
-      <!-- The signal path (Rams + Signal): this run's experiment, rig config,
-           eye tracker, subject and mode as raised keys joined by wires, each
-           with its lamp, read from the form below (renderSignalPath() in
-           workspace.js), ending in the one Start control. Start belongs to
-           the form through form="launch-form", so pressing it submits the
-           form as the button inside it did. -->
+      <!-- The signal path: this run's experiment, rig config, eye tracker,
+           subject and mode as raised keys joined by wires, each with its
+           lamp, read from the form below (renderSignalPath() in
+           workspace.js). Simulate first switches the form to Simulate and
+           starts it, the safe first run; Start belongs to the form through
+           form="launch-form", so pressing it submits the form. -->
       <section id="signal-path" class="signal-path" aria-label="This run">
         <ol id="signal-nodes" class="sp-nodes"></ol>
         <div class="sp-end">
+          <button type="button" id="simulate-first" class="sp-simulate" hidden>Simulate first</button>
           <button class="primary launch sp-start" type="submit" form="launch-form" id="launch">Start</button>
         </div>
       </section>
 
-      <div class="workspace-grid">
-        <!-- Left column: the launch form. Which fields show depends on the
-             mode (modeChanged() in workspace.js); hidden fields are also
-             disabled so the browser does not validate what cannot be seen. -->
-        <section class="configuration card">
-          <div class="card-heading">
-            <h2>Configure a run</h2>
-          </div>
-          <!-- The form is a signal path, top to bottom: each stage (Mode,
-               Run options, Rig, Task parameters) is a numbered node on one
-               rail that ends at the launch, and the node of the stage being
-               edited lights up (workspace.css "Instrument"). The numbers are
-               a CSS counter, so a stage the mode hides takes its number
-               with it. -->
-          <form id="launch-form">
-            <section class="stage" id="mode-stage">
-              <label for="mode" class="stage-title">Mode</label>
-              <select id="mode"></select>
-            </section>
+      <form id="launch-form" class="setup">
+        <div class="setup-grid">
 
-            <!-- Who: the subject, the session number and who runs it — the
-                 records the data is filed under. Hidden as a whole for a
-                 mode that names nobody (modeChanged() in workspace.js). -->
+          <!-- Rig check: the rig config this session runs on, then one lamp
+               row per part of the rig with its readout in mono (display,
+               eye tracker, reward line, sync, disk, alhazen, uploads), from
+               the config, the rig's measurements and /api/system
+               (renderRigCheck() in workspace.js); the display's measured
+               timing in a display window when Measure rig has timed it. -->
+          <section id="rig-section" class="setup-panel rig-check" aria-labelledby="rig-check-title">
+            <div class="panel-head">
+              <h2 id="rig-check-title">Rig check</h2>
+            </div>
+            <!-- What a launch sends as `rig`: empty, this machine's config
+                 (sent as `rig_config`). -->
+            <input type="hidden" id="rig" value="">
+            <div id="rig-config-field" class="rig-config-field" hidden>
+                <label for="rig-config">Rig config</label>
+                <div class="config-selector">
+                  <select id="rig-config"></select>
+                  <button type="button" id="rig-machine-edit" class="quiet"
+                          aria-label="Rig settings" aria-haspopup="dialog" disabled>Settings</button>
+                </div>
+                <p id="rig-config-help" class="help" hidden></p>
+              </div>
+            <!-- Until the machine has a rig config, the add-a-config card. -->
+            <div id="rig-setup" hidden></div>
+            <p id="rig-note" class="help" hidden></p>
+            <ul id="rig-check-rows" class="check-rows" aria-label="The rig, part by part"></ul>
+            <div id="rig-timing-wrap" class="rig-timing" hidden>
+              <p class="panel-label" id="rig-timing-title">Display timing</p>
+              <div id="rig-timing" class="display log" aria-labelledby="rig-timing-title"></div>
+            </div>
+          </section>
+
+          <!-- Calibration: the calibration preset and its preview (the target
+               on the rig's grey field), and its settings. The accuracy of a
+               calibration is measured during the session and kept in its
+               record; nothing here claims one. -->
+          <section id="calibration-panel" class="setup-panel calibration-panel" aria-labelledby="calibration-panel-title">
+            <div class="panel-head">
+              <h2 id="calibration-panel-title">Calibration</h2>
+            </div>
+            <div id="calibration" class="calibration" hidden>
+                <label class="calibration-title" for="calibration-preset">Calibration preset</label>
+                <div id="calibration-controls" class="calibration-body">
+                  <div class="config-selector">
+                    <select id="calibration-preset" aria-describedby="calibration-help"></select>
+                    <button type="button" id="calibration-settings" class="quiet"
+                            aria-label="Calibration settings" aria-haspopup="dialog">Settings</button>
+                  </div>
+                  <figure class="calibration-preview">
+                    <div id="calibration-stage" class="calibration-stage" aria-hidden="true"></div>
+                    <figcaption id="calibration-caption"></figcaption>
+                  </figure>
+                </div>
+                <p id="calibration-help" class="help" aria-live="polite"></p>
+              </div>
+            <p id="calibration-none" class="help calibration-none">This launch does not calibrate an eye tracker.</p>
+            <p id="calibration-accuracy" class="help calibration-accuracy" hidden>Accuracy is measured
+              during the session, when the tracker is calibrated, and kept in the session’s record.</p>
+          </section>
+
+          <!-- Session: who, the mode (the mode knob over the real modes), the
+               trials and seed, the task parameters (or, in their place, the
+               training stage or the measurements), and the estimate. -->
+          <section class="setup-panel session-panel" aria-labelledby="session-panel-title">
+            <div class="panel-head">
+              <h2 id="session-panel-title">Session</h2>
+            </div>
+
+            <!-- Who the session is for: a record from the experiment's General
+                 page, by its id (the server takes the subject's ID and
+                 initials from the record); a subject not registered yet can
+                 still be typed, folded away under the menu. The session
+                 number and the experimenter are under More options. -->
             <section class="stage" id="who-stage" aria-labelledby="who-title">
-              <h3 class="stage-title" id="who-title">Subject &amp; session</h3>
-
-              <!-- Who the session is for and who runs it: records from the
-                   experiment's General page, by their ids; the server takes
-                   the subject's ID and initials from the record. The session
-                   number beside them. A subject not registered yet can still
-                   be typed, folded away under the selectors. -->
+              <h3 class="stage-title visually-hidden" id="who-title">Subject</h3>
               <div id="identity" class="identity">
-                <div class="field-pair">
-                  <div id="subject-record-field">
-                    <label for="subject-record">Subject</label>
-                    <select id="subject-record"></select>
-                  </div>
-                  <div>
-                    <label for="session">Session</label>
-                    <input id="session" type="number" min="1" value="1" required>
-                  </div>
+                <div id="subject-record-field">
+                  <label for="subject-record">Subject</label>
+                  <select id="subject-record"></select>
                 </div>
                 <!-- What the chosen subject's record says of its age and sex,
                      which the session records (subjectFacts). -->
@@ -398,16 +483,22 @@
                   </div>
                 </details>
               </div>
-              <div id="experimenter-field" class="experimenter-field">
-                <label for="experimenter">Experimenter</label>
-                <select id="experimenter"></select>
-              </div>
               <p id="identity-help" class="help"></p>
             </section>
 
-            <section class="stage" id="options-stage" aria-labelledby="options-title">
-              <h3 class="stage-title" id="options-title">Run options</h3>
+            <!-- The mode: the knob turns to the chosen mode, and the list
+                 beside it is the real menu (#mode, a list box), so the keys
+                 and a screen reader work as on any select. -->
+            <section class="stage mode-stage" id="mode-stage">
+              <label for="mode" class="stage-title">Mode</label>
+              <div class="mode-knob">
+                <span id="mode-dial" class="mode-dial" aria-hidden="true"></span>
+                <select id="mode" size="4"></select>
+              </div>
+            </section>
 
+            <section class="stage" id="options-stage" aria-labelledby="options-title">
+              <h3 class="stage-title visually-hidden" id="options-title">Trials and seed</h3>
               <!-- The seed starts empty: an empty field sends no --seed, and the
                    session draws a new one and records it, as the command line
                    does. A typed seed is sent, to repeat a session. The
@@ -427,124 +518,6 @@
                 <!-- Under the pair, the width of both: a half-width column made
                      the sentence a tall, narrow block beside an empty one. -->
                 <p id="seed-help" class="help field-pair-note"></p>
-              </div>
-
-              <!-- Each label is a flex row, so the whitespace between the box
-                   and its text is ignored; only the mode decides which show. -->
-              <div class="checks">
-                <label id="headless-field">
-                  <input id="headless" type="checkbox" checked> Headless simulation
-                </label>
-                <label id="mouse-field">
-                  <input id="mouse" type="checkbox"> Mouse as gaze
-                </label>
-                <label id="windowed-field">
-                  <input id="windowed" type="checkbox" checked> Windowed display
-                </label>
-              </div>
-
-              <!-- How the live monitor's two switchable streams start: the
-                   Trial view's gaze traces and the eye camera image. Off,
-                   the session never produces them, which spares a slow
-                   machine; the monitor's own switches turn them back on.
-                   Shown for a mode with a live monitor, on a rig that has
-                   one, by an alhazen that takes the flags (renderLiveStreams
-                   in workspace.js); starts from this rig's last launch here,
-                   else from its live_monitor settings. -->
-              <div id="live-streams-field" class="live-streams-field" hidden>
-                <span class="field-label" id="live-streams-label">Live monitor</span>
-                <div class="checks" role="group" aria-labelledby="live-streams-label">
-                  <label><input id="launch-gaze-traces" type="checkbox" checked> Gaze traces</label>
-                  <label><input id="launch-eye-camera" type="checkbox" checked> Eye camera</label>
-                </div>
-                <p id="live-streams-help" class="help" hidden></p>
-              </div>
-
-              <!-- Movie mode only. -->
-              <div id="movie-options">
-                <div class="field-pair">
-                  <div>
-                    <label for="scale">Movie scale</label>
-                    <select id="scale">
-                      <option value="0.25">¼ resolution</option>
-                      <option value="0.5" selected>½ resolution</option>
-                      <option value="1">Full resolution</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label for="columns">Sheet columns</label>
-                    <input id="columns" type="number" min="1" placeholder="Automatic">
-                  </div>
-                </div>
-                <label class="check">
-                  <input id="sheet" type="checkbox"> Combine clips into a contact sheet
-                </label>
-                <label for="clips">
-                  Clip names <span class="optional">optional · comma separated</span>
-                </label>
-                <input id="clips" placeholder="Leave empty to record every clip">
-              </div>
-
-              <!-- Extra arguments, for every mode and script: what the entry
-                   point takes beyond the form's own flags — a curriculum, a
-                   discovered script's options, or --task for an experiment
-                   that ships several tasks but has no task table for the Task
-                   menu above. The label names run.py or the script and the
-                   help and placeholder say what fits (modeChanged() in
-                   workspace.js). -->
-              <div>
-                <label for="extra-args">
-                  <span id="extra-label">Extra run.py arguments</span>
-                  <span class="optional">optional</span>
-                </label>
-                <input id="extra-args" placeholder="e.g. --task mib-detect">
-                <p class="help" id="extra-help"></p>
-              </div>
-            </section>
-
-            <!-- Rig: one of this machine's rig configs, which every session
-                 here runs on (docs/design/machine-rig-configs.md), directly
-                 above the task parameters. The menu lists this machine's
-                 configs only (the default first chosen; one that does not
-                 load is listed but cannot be chosen). The summary is the
-                 config as this session will run it; Event lines assigns the
-                 task's events to sync lines; the settings below change it
-                 for this session only (loadRig() and renderRig() in
-                 workspace.js, workspace_rig.js). Until the machine has a
-                 config, the add-a-config card stands in. -->
-            <section id="rig-section" class="form-section stage">
-              <div class="rig-heading">
-                <h3 class="section-title">Rig</h3>
-              </div>
-              <!-- What a launch sends as `rig`: empty, this machine's config
-                   (sent as `rig_config`). -->
-              <input type="hidden" id="rig" value="">
-              <div id="rig-config-field" class="rig-config-field" hidden>
-                <label for="rig-config">Rig config</label>
-                <div class="config-selector">
-                  <select id="rig-config"></select>
-                  <button type="button" id="rig-machine-edit" class="quiet"
-                          aria-label="Rig settings" aria-haspopup="dialog" disabled>Settings</button>
-                </div>
-                <p id="rig-config-help" class="help" hidden></p>
-              </div>
-              <div id="rig-setup" hidden></div>
-              <div id="rig-summary" class="rig-summary"></div>
-              <p id="rig-note" class="help" hidden></p>
-              <div id="calibration" class="calibration" hidden>
-                <label class="calibration-title" for="calibration-preset">Calibration preset</label>
-                <div id="calibration-controls" class="calibration-body">
-                  <div class="config-selector">
-                    <select id="calibration-preset" aria-describedby="calibration-help"></select>
-                    <button type="button" id="calibration-settings" class="quiet"
-                            aria-label="Calibration settings" aria-haspopup="dialog">Settings</button>
-                  </div>
-                  <figure class="calibration-preview">
-                    <div id="calibration-stage" class="calibration-stage" aria-hidden="true"></div>
-                    <figcaption id="calibration-caption"></figcaption>
-                  </figure>
-                </div>
-                <p id="calibration-help" class="help" aria-live="polite"></p>
               </div>
             </section>
 
@@ -589,104 +562,222 @@
             </fieldset>
 
             <div class="launch-footer">
-              <!-- What the button will start, in one line: mode, Task
-                   parameters entry, rig and subject (launchSummary()). -->
               <!-- How long that launch would take, asked of the project's own
                    alhazen as the form changes (workspace_duration.js). -->
               <div id="duration-estimate"></div>
+              <!-- What Start will start, in one line: mode, Task parameters
+                   entry, rig and subject (launchSummary()). -->
               <p id="launch-summary" class="launch-summary" aria-live="polite"></p>
               <p id="launch-note" class="help"></p>
               <!-- Why the experiment's last launch failed: the refusal or the
-                   error it printed, beside Start, with the Console for the
-                   rest (renderFailure() in workspace.js). -->
+                   error it printed, with the console for the rest
+                   (renderFailure() in workspace.js). -->
               <div id="launch-failure" class="launch-failure" aria-live="polite" hidden>
                 <h3 id="launch-failure-heading"></h3>
                 <p id="launch-failure-reason"></p>
                 <button type="button" id="launch-failure-console" class="launch-failure-console">Open the console</button>
               </div>
-              <!-- Start is the round control at the end of the signal path
-                   above the form (#launch). -->
-            </div>
-          </form>
-        </section>
-
-        <!-- Right column, the instrument pane (Split): the selected run's
-             output, then the run history. The pane carries the
-             darker surface down the page; the column inside it stays in
-             the window while the form scrolls. -->
-        <div class="instrument-pane">
-        <div class="results-column">
-          <section id="output-card" class="card output-card">
-            <div class="card-heading">
-              <h2>Run output</h2>
-              <span id="run-status" class="status">READY</span>
-            </div>
-            <div id="run-info" class="run-info"></div>
-            <!-- A Measure rig run's queue (workspace_measure.js renderProgress). -->
-            <div id="measure-progress" aria-live="polite" hidden></div>
-            <div class="output-toolbar">
-              <div class="output-tabs">
-                <button id="media-tab" class="selected">
-                  Media <span id="media-count">0</span>
-                </button>
-                <button id="console-tab">Console</button>
-                <button id="monitor-tab">Live monitor</button>
-              </div>
-              <div class="output-actions">
-                <a id="monitor" target="_blank" rel="noreferrer" hidden>
-                  Open in new tab
-                </a>
-                <button id="stop" class="danger" hidden>Stop run</button>
-              </div>
-            </div>
-
-            <!-- Media tab: the run's images and finished movies. The empty
-                 state's heading and text are rewritten per run situation. -->
-            <div id="media-panel">
-              <div id="gallery-empty" class="output-empty">
-                <h3>No run yet</h3>
-                <p></p>
-              </div>
-              <div id="gallery"></div>
-            </div>
-
-            <!-- Console tab: the output tail and the exact command. -->
-            <div id="console-panel" hidden>
-              <pre id="console" tabindex="0">Output will appear when a run starts.</pre>
-              <details>
-                <summary>Command &amp; working directory</summary>
-                <pre id="command"></pre>
-              </details>
-            </div>
-
-            <!-- Live monitor tab: the session's own live monitor, a separate
-                 loopback server the session process starts, framed here while
-                 the run is active (renderMonitor() in workspace.js). The frame
-                 is cross-origin (another port) and sandboxed: it may run its
-                 scripts against its own server, save a figure and show a
-                 dialog, but not navigate this page or open windows from it.
-                 When there is nothing to frame, the note says why. -->
-            <div id="monitor-panel" hidden>
-              <p id="monitor-note" class="monitor-note"></p>
-              <iframe id="monitor-frame" title="Live session monitor"
-                      sandbox="allow-scripts allow-same-origin allow-downloads allow-modals"
-                      referrerpolicy="no-referrer" hidden></iframe>
             </div>
           </section>
+        </div>
 
-          <section class="card history-card">
+        <!-- Every other option of the launch, folded: none is dropped. Which
+             of them show still follows the mode (modeChanged()). -->
+        <details id="more-options" class="more-options">
+          <summary>More options</summary>
+          <div class="more-grid">
+            <div class="more-group">
+              <h3 class="more-title">Session record</h3>
+              <div class="field-pair">
+                <div>
+                  <label for="session">Session</label>
+                  <input id="session" type="number" min="1" value="1" required>
+                </div>
+              </div>
+              <div id="experimenter-field" class="experimenter-field">
+                <label for="experimenter">Experimenter</label>
+                <select id="experimenter"></select>
+              </div>
+            </div>
+            <div class="more-group">
+              <h3 class="more-title">Display and gaze</h3>
+              <!-- Each label is a flex row, so the whitespace between the box
+                   and its text is ignored; only the mode decides which show. -->
+              <div class="checks">
+                <label id="headless-field">
+                  <input id="headless" type="checkbox" checked> Headless simulation
+                </label>
+                <label id="mouse-field">
+                  <input id="mouse" type="checkbox"> Mouse as gaze
+                </label>
+                <label id="windowed-field">
+                  <input id="windowed" type="checkbox" checked> Windowed display
+                </label>
+              </div>
+              <!-- How the live monitor's two switchable streams start: the
+                   Trial view's gaze traces and the eye camera image. Off,
+                   the session never produces them, which spares a slow
+                   machine; the monitor's own switches turn them back on.
+                   Shown for a mode with a live monitor, on a rig that has
+                   one, by an alhazen that takes the flags (renderLiveStreams
+                   in workspace.js); starts from this rig's last launch here,
+                   else from its live_monitor settings. -->
+              <div id="live-streams-field" class="live-streams-field" hidden>
+                <span class="field-label" id="live-streams-label">Live monitor</span>
+                <div class="checks" role="group" aria-labelledby="live-streams-label">
+                  <label><input id="launch-gaze-traces" type="checkbox" checked> Gaze traces</label>
+                  <label><input id="launch-eye-camera" type="checkbox" checked> Eye camera</label>
+                </div>
+                <p id="live-streams-help" class="help" hidden></p>
+              </div>
+            </div>
+            <div class="more-group">
+              <h3 class="more-title">Arguments</h3>
+              <!-- Movie mode only. -->
+              <div id="movie-options">
+                <div class="field-pair">
+                  <div>
+                    <label for="scale">Movie scale</label>
+                    <select id="scale">
+                      <option value="0.25">¼ resolution</option>
+                      <option value="0.5" selected>½ resolution</option>
+                      <option value="1">Full resolution</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="columns">Sheet columns</label>
+                    <input id="columns" type="number" min="1" placeholder="Automatic">
+                  </div>
+                </div>
+                <label class="check">
+                  <input id="sheet" type="checkbox"> Combine clips into a contact sheet
+                </label>
+                <label for="clips">
+                  Clip names <span class="optional">optional · comma separated</span>
+                </label>
+                <input id="clips" placeholder="Leave empty to record every clip">
+              </div>
+              <!-- Extra arguments, for every mode and script: what the entry
+                   point takes beyond the form's own flags — a curriculum, a
+                   discovered script's options, or --task for an experiment
+                   that ships several tasks but has no task table for the Task
+                   menu above. The label names run.py or the script and the
+                   help and placeholder say what fits (modeChanged() in
+                   workspace.js). -->
+              <div>
+                <label for="extra-args">
+                  <span id="extra-label">Extra run.py arguments</span>
+                  <span class="optional">optional</span>
+                </label>
+                <input id="extra-args" placeholder="e.g. --task mib-detect">
+                <p class="help" id="extra-help"></p>
+              </div>
+            </div>
+            <div class="more-group more-rig">
+              <h3 class="more-title">The rig as this session runs it</h3>
+              <!-- The config as this session will run it, Event lines and the
+                   settings changed for this session (renderRig() in
+                   workspace.js, workspace_rig.js). -->
+              <div id="rig-summary" class="rig-summary"></div>
+            </div>
+          </div>
+        </details>
+      </form>
+    </div>
+
+<!-- Live session (?view=live): the run in progress, or the last one when
+         none is. The top bar names it (its experiment, rig, subject and mode
+         as keys), its state and running time in a display window, and the
+         stop control. Left, the session's own live monitor framed large (its
+         trial view and gaze trace), the last trial's phases under it and the
+         console in a display window. Right, what the monitor reports so far:
+         the trial count and outcomes, dials, trials per condition, the
+         experiment's own bias panel and the rig's lamps
+         (workspace_live.js). Anything a session does not report is left out,
+         never drawn from a guess. -->
+    <div id="live-view" class="live-view" hidden>
+      <section class="live-bar" aria-label="This session">
+        <ol id="live-nodes" class="sp-nodes"></ol>
+        <div class="live-end">
+          <p id="live-clock" class="display live-clock" aria-live="polite">
+            <span id="run-status" class="status">READY</span>
+            <span id="live-elapsed" class="live-elapsed"></span>
+          </p>
+          <a id="monitor" class="quiet" target="_blank" rel="noreferrer" hidden>Open in new tab</a>
+          <button id="stop" class="primary stop-button" hidden>Stop run</button>
+        </div>
+      </section>
+      <p id="run-info" class="run-info"></p>
+      <!-- A Measure rig run's queue (workspace_measure.js renderProgress). -->
+      <div id="measure-progress" aria-live="polite" hidden></div>
+      <div class="live-grid">
+        <section class="live-main setup-panel" aria-label="Live monitor and console">
+          <!-- The session's own live monitor, a separate loopback server the
+               session process starts, framed here while the run is active
+               (renderMonitor() in workspace.js). The frame is cross-origin
+               (another port) and sandboxed: it may run its scripts against
+               its own server, save a figure and show a dialog, but not
+               navigate this page or open windows from it. When there is
+               nothing to frame, the note says why. -->
+          <div id="monitor-panel" class="bezel">
+            <p id="monitor-note" class="monitor-note"></p>
+            <iframe id="monitor-frame" title="Live session monitor"
+                    sandbox="allow-scripts allow-same-origin allow-downloads allow-modals"
+                    referrerpolicy="no-referrer" hidden></iframe>
+          </div>
+          <!-- The last trial's events in order, with their times from its
+               start; the newest lit (workspace_live.js). -->
+          <ol id="live-phases" class="phase-strip" aria-label="The last trial’s events" hidden></ol>
+          <!-- The console: the output tail and the exact command. -->
+          <div id="console-panel" class="console-panel">
+            <pre id="console" tabindex="0">Output will appear when a run starts.</pre>
+            <details>
+              <summary>Command &amp; working directory</summary>
+              <pre id="command"></pre>
+            </details>
+          </div>
+        </section>
+        <aside id="live-side" class="live-side setup-panel" aria-label="What the session reports"></aside>
+      </div>
+    </div>
+
+    <!-- Results (?view=results): one session of the experiment, chosen from
+         the runs started here (the list is the Session picker); its dials
+         from its trials file, its figures as the session saved them, and
+         the run's own images and movies (workspace_live.js, the gallery in
+         workspace.js). -->
+    <div id="results-view" class="results-view" hidden>
+      <div class="results-head">
+        <h1>Results</h1>
+        <details id="run-picker" class="run-picker">
+          <summary><span class="picker-label">Session</span> <span id="run-picker-current" class="mono"></span></summary>
+          <div class="run-picker-body">
             <div class="card-heading">
-              <h2>Recent runs</h2>
+              <h2>Runs from this dashboard</h2>
               <!-- Every launch and session, with their records: the
-                   History page (filled by renderHistory()). -->
-              <a id="history-all" href="?view=history">All in History →</a>
+                   Sessions page (filled by renderHistory()). -->
+              <a id="history-all" href="?view=history">All in Sessions →</a>
               <span id="history-count" class="step">0 RUNS</span>
             </div>
             <div id="history"></div>
-          </section>
-        </div>
-        </div>
+          </div>
+        </details>
+        <div id="results-actions" class="results-actions"></div>
       </div>
+      <div id="results-body" class="results-body"></div>
+      <!-- The run's own images and finished movies. The empty state's
+           heading and text are rewritten per run situation. -->
+      <section id="media-panel" class="setup-panel media-section" aria-labelledby="media-title">
+        <div class="panel-head">
+          <h2 id="media-title">Media from this run</h2>
+          <span id="media-count" class="step">0</span>
+        </div>
+        <div id="gallery-empty" class="output-empty">
+          <h3>No run yet</h3>
+          <p></p>
+        </div>
+        <div id="gallery"></div>
+      </section>
     </div>
 
     <!-- The Data view of the selected experiment. Its content belongs to

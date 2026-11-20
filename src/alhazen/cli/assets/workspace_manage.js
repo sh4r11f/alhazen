@@ -1613,18 +1613,69 @@
     return true;
   }
 
+  /* The Sessions page's choices, kept while the page is open: the mode
+   * filter ('' for all, a mode, or 'failed') and the sort. */
+  let historyMode = '';
+  let historySort = 'newest';
+
+  /** A status ring (Rams + Signal): full and dark for a finished session,
+   *  green and part-drawn while one runs, red for one that failed, dashed
+   *  for one no launch here is known for. The word is its accessible name. */
+  function ring(kind, word) {
+    const box = el('span', `ring ring-${kind}`);
+    box.setAttribute('role', 'img');
+    box.setAttribute('aria-label', word);
+    box.title = word;
+    return box;
+  }
+
+  /** A launch's ring kind and word. */
+  function launchRing(l) {
+    if (!l) return ['none', 'no launch here'];
+    if (l.active) return ['live', 'running'];
+    if (l.status === 'completed') return ['done', 'completed'];
+    if (['failed', 'killed', 'interrupted'].includes(l.status)) return ['bad', l.status];
+    return ['done', l.status];
+  }
+
   function drawHistory(container, p, history, training = null) {
-    const toolbar = el('div', 'm-toolbar');
-    const search = input(historyQuery, {type: 'search', placeholder: 'Filter by subject, '
-      + 'experimenter, task, rig or date…', 'aria-label': 'Filter sessions'});
+    const search = input(historyQuery, {type: 'search', placeholder: 'Search sessions by subject, '
+      + 'experimenter, task, rig or date', 'aria-label': 'Search sessions'});
     search.className = 'm-search';
+    const launchById = new Map(history.launches.map((l) => [l.id, l]));
+    const failed = (l) => !!l && ['failed', 'killed', 'interrupted'].includes(l.status);
+    // The heading: "Sessions", how many, and on which machine; New session
+    // (Session setup) at its end.
+    const heading = el('div', 'sessions-heading');
+    const titles = el('div', 'sessions-title');
+    const machine = typeof h.machineName === 'function' ? h.machineName() : null;
+    titles.append(el('h1', '', 'Sessions'), el('span', 'sessions-count',
+      `${history.sessions.length}${machine ? ` on ${machine}` : ''}`));
+    const actions = el('div', 'sessions-actions');
+    if (typeof h.topSearch !== 'function') actions.append(search);
+    actions.append(button('Refresh', 'quiet', () => showHistory(container, p, h)));
+    if (typeof h.link === 'function') actions.append(h.link('primary button-link', 'New session', p.id, 'run'));
+    heading.append(titles, actions);
     if (typeof h.topSearch === 'function') h.topSearch(search, container);
-    else toolbar.append(search);
-    toolbar.append(button('Refresh', 'quiet', () => showHistory(container, p, h)));
-    const sessionsBox = panel('DATA FOLDERS', 'Sessions', el('span', 'm-count',
-      `${history.sessions.length}`));
-    const launchesBox = panel('THIS WORKSPACE', 'Launches', el('span', 'm-count',
-      `${history.launches.length}`));
+    // The mode filter, as a segmented control with each mode's count, and
+    // Failed; the sort beside it.
+    const modes = new Map();
+    for (const s of history.sessions) if (s.mode) modes.set(s.mode, (modes.get(s.mode) || 0) + 1);
+    for (const l of history.launches) if (l.mode && !modes.has(l.mode)) modes.set(l.mode, 0);
+    const failures = history.launches.filter(failed).length;
+    const filters = el('div', 'sessions-filters');
+    const seg = el('div', 'segmented sessions-modes');
+    seg.setAttribute('role', 'group');
+    seg.setAttribute('aria-label', 'Show sessions of');
+    const choices = [['', 'All modes', history.sessions.length],
+      ...[...modes].map(([m, n]) => [m, h.label(m), n]),
+      ...(failures ? [['failed', 'Failed', failures]] : [])];
+    const sort = select([['newest', 'Newest first'], ['oldest', 'Oldest first'],
+      ['subject', 'Subject']], historySort);
+    sort.setAttribute('aria-label', 'Sort by');
+    const sortBox = el('label', 'sessions-sort');
+    sortBox.append(el('span', '', 'Sort by'), sort);
+    filters.append(seg, sortBox);
     const detail = el('div', 'm-detail');
     detail.id = 'history-detail';
     const notes = el('div');
@@ -1633,40 +1684,85 @@
         + `(${root.rigs.join(', ')}).`));
     }
     for (const problem of history.problems) notes.append(message('note', problem));
+    const sessionsBox = el('section', 'm-panel sessions-list');
+    sessionsBox.setAttribute('aria-label', 'Sessions in this experiment’s data folders');
+    const launchesBox = panel('THIS DASHBOARD', 'Launches', el('span', 'm-count',
+      `${history.launches.length}`));
     const sessionTable = el('div', 'm-table-wrap');
     const launchTable = el('div', 'm-table-wrap');
-    // Uploads start from the Data page; History shows each session's latest one.
+    const order = (rows, key) => {
+      const sorted = [...rows];
+      if (historySort === 'subject') {
+        sorted.sort((a, b) => String(a.subject || '').localeCompare(String(b.subject || ''))
+          || String(key(b)).localeCompare(String(key(a))));
+      } else {
+        sorted.sort((a, b) => String(key(b)).localeCompare(String(key(a))));
+        if (historySort === 'oldest') sorted.reverse();
+      }
+      return sorted;
+    };
+    const drawChoices = () => {
+      seg.replaceChildren(...choices.map(([value, text, n]) => {
+        const b = button('', '', () => { historyMode = value; drawChoices(); draw(); });
+        b.setAttribute('aria-pressed', String(historyMode === value));
+        b.append(el('span', '', text), el('span', 'seg-count', String(n)));
+        return b;
+      }));
+    };
     const draw = () => {
       const q = historyQuery.trim().toLowerCase();
       const hit = (...texts) => !q || texts.some((t) => String(t ?? '').toLowerCase()
         .includes(q));
-      const sessions = history.sessions.filter((s) => hit(s.subject, s.initials, s.task, s.rig,
-        s.date, s.mode, experimenterText(s.experimenter), s.id));
-      sessionTable.replaceChildren(sessions.length ? sessionRows(sessions, history, p, detail)
-        : el('p', 'm-empty', history.sessions.length ? 'No session matches the filter.'
+      const byMode = (mode, launch) => !historyMode
+        || (historyMode === 'failed' ? failed(launch) : mode === historyMode);
+      const sessions = order(history.sessions.filter((s) => byMode(s.mode, launchById.get(s.launch))
+        && hit(s.subject, s.initials, s.task, s.rig, s.date, s.mode, experimenterText(s.experimenter),
+          s.id)), (s) => `${s.date || ''} ${s.id}`);
+      sessionTable.replaceChildren(sessions.length
+        ? sessionRows(sessions, history, p, detail, launchById)
+        : el('p', 'm-empty', history.sessions.length ? 'No session matches.'
           : 'No session folders in this experiment’s data folders yet.'));
-      const launches = history.launches.filter((l) => hit(l.subject, l.initials, l.task,
-        l.parameter_set, l.rig, l.started, l.mode, l.status, experimenterText(l.experimenter)));
+      const launches = order(history.launches.filter((l) => byMode(l.mode, l) && hit(l.subject,
+        l.initials, l.task, l.parameter_set, l.rig, l.started, l.mode, l.status,
+        experimenterText(l.experimenter))), (l) => l.started || '');
       launchTable.replaceChildren(launches.length ? launchRows(launches, history, p, detail)
-        : el('p', 'm-empty', history.launches.length ? 'No launch matches the filter.'
-          : 'Nothing launched from this workspace yet.'));
+        : el('p', 'm-empty', history.launches.length ? 'No launch matches.'
+          : 'Nothing launched from this dashboard yet.'));
     };
     search.addEventListener('input', () => { historyQuery = search.value; draw(); });
+    sort.addEventListener('change', () => { historySort = sort.value; draw(); });
+    drawChoices();
     draw();
     sessionsBox.append(sessionTable);
     launchesBox.append(launchTable);
+    // The totals, in a display window: what the folders and this dashboard hold.
+    const trials = history.sessions.reduce((sum, s) => sum + (typeof s.trials === 'number' ? s.trials : 0), 0);
+    const notUploaded = history.sessions.filter((s) => !s.upload).length;
+    const totals = el('section', 'display sessions-totals');
+    totals.setAttribute('aria-label', 'Totals');
+    for (const [term, value, tone] of [
+      ['Sessions', String(history.sessions.length), ''],
+      ['Trials recorded', trials.toLocaleString('en-US'), ''],
+      ['Launches here', String(history.launches.length), ''],
+      ['Failed launches', String(failures), failures ? 'warn' : 'good'],
+      ['Not uploaded', String(notUploaded), notUploaded ? 'warn' : 'good'],
+    ]) {
+      const cell = el('div', 'totals-cell');
+      cell.append(el('span', 'totals-term', term), el('span', `totals-value ${tone}`, value));
+      totals.append(cell);
+    }
     const trainingBox = training && window.TrainingLadder
       ? TrainingLadder.historyPanel(training, {node: h.node, panel})
       : null;
-    container.replaceChildren(toolbar, notes, detail,
-      ...(trainingBox ? [trainingBox] : []), sessionsBox, launchesBox);
+    container.replaceChildren(heading, filters, notes, detail,
+      ...(trainingBox ? [trainingBox] : []), sessionsBox, totals, launchesBox);
   }
 
-  function sessionRows(sessions, history, p, detail) {
-    const t = el('table', 'm-table m-history');
+  function sessionRows(sessions, history, p, detail, launchById = new Map()) {
+    const t = el('table', 'm-table m-history sessions-table');
     const head = el('tr');
-    for (const c of ['Date', 'Subject', 'Experimenter', 'Task', 'Rig', 'Mode', 'Trials',
-      'Folder', 'Upload', '']) {
+    for (const c of ['', 'Session', 'Subject', 'Mode', 'Task', 'Rig', 'Trials', 'Experimenter',
+      'When', 'Upload', '']) {
       head.append(el('th', '', c));
     }
     t.append(head);
@@ -1677,17 +1773,23 @@
       const acts = actionCell();
       acts.box.append(button('Open', 'quiet m-small', () => sessionDetail(detail, s, history, p)));
       const known = s.experimenter.recorded && s.experimenter.name;
+      const [kind, word] = launchRing(launchById.get(s.launch));
+      const status = el('td', 'ring-cell');
+      status.append(ring(kind, word));
+      const folder = el('td', 'm-mono session-id');
+      folder.append(el('span', '', `ses-${String(s.session).padStart(3, '0')} · run-`
+        + `${String(s.run ?? 1).padStart(2, '0')}`), el('span', 'm-cell-path', `${s.root_kind} · ${s.id}`));
       tr.append(
-        el('td', 'm-mono', s.date || '—'),
-        el('td', 'm-mono', `sub-${s.subject}${s.initials ? ` · ${s.initials}` : ''}`
-          + ` · ses ${s.session}`),
-        el('td', known ? '' : 'm-unknown', experimenterText(s.experimenter)),
-        el('td', '', s.task || '—'),
-        el('td', 'm-mono', s.rig_name || s.rig || '—'),
+        status,
+        folder,
+        el('td', 'm-mono', `sub-${s.subject}${s.initials ? ` · ${s.initials}` : ''}`),
         el('td', '', s.mode ? h.label(s.mode) : `? (${s.root_kind})`),
+        el('td', 'm-mono', s.task || '—'),
+        el('td', 'm-mono', s.rig_name || s.rig || '—'),
         el('td', 'm-mono', s.trials === null ? '—'
           : `${s.trials_counted === 'lines' ? '≈' : ''}${s.trials}`),
-        el('td', 'm-mono m-cell-path', `${s.root_kind} · ${s.id}`),
+        el('td', known ? '' : 'm-unknown', experimenterText(s.experimenter)),
+        el('td', 'm-when', s.date || '—'),
         archive,
         acts,
       );
@@ -1697,9 +1799,9 @@
   }
 
   function launchRows(launches, history, p, detail) {
-    const t = el('table', 'm-table m-history');
+    const t = el('table', 'm-table m-history launches-table');
     const head = el('tr');
-    for (const c of ['Started', 'What', 'Subject', 'Experimenter', 'Rig', 'Status', '']) {
+    for (const c of ['', 'Started', 'What', 'Subject', 'Experimenter', 'Rig', 'Status', '']) {
       head.append(el('th', '', c));
     }
     t.append(head);
@@ -1716,9 +1818,12 @@
       else if (l.status === 'completed') kind = 'ok';
       else if (['failed', 'killed', 'interrupted'].includes(l.status)) kind = 'bad';
       status.append(lamp(kind, l.status));
+      const [ringKind, word] = launchRing(l);
+      const ringCell = el('td', 'ring-cell');
+      ringCell.append(ring(ringKind, word));
       const acts = actionCell();
       acts.box.append(button('Open', 'quiet m-small', () => launchDetail(detail, l, history, p)));
-      tr.append(el('td', 'm-mono', when(l.started)), el('td', '', what),
+      tr.append(ringCell, el('td', 'm-mono', when(l.started)), el('td', '', what),
         el('td', 'm-mono', subject),
         el('td', l.experimenter ? '' : 'm-unknown', experimenterText(l.experimenter)),
         el('td', 'm-mono', l.rig_name || l.rig || '—'), status, acts);
@@ -1882,7 +1987,7 @@
         }
       }));
     }
-    actions.append(button('Show on the Run page', 'quiet', () => h.viewRun(l.id)));
+    actions.append(button('Show in Results', 'quiet', () => h.viewRun(l.id)));
     if (l.session_folder) {
       actions.append(button('Its session folder', 'quiet', () => {
         const s = history.sessions.find((x) => x.root === l.session_folder.root
