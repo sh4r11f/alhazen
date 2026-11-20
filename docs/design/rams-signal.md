@@ -1,6 +1,6 @@
 # Rams + Signal: the design of the platform and the dashboard
 
-Status: built on the branch `design/rams-signal` (not released). It applies to the Experiment Platform
+Status: built on the branches `design/rams-signal` and `design/rams-signal-platform-2` (the platform's arrangement), not released. It applies to the Experiment Platform
 (`platform-web`, both the Mana and the standalone hosts) and to the dashboard
 (`src/alhazen/cli/assets`). It changes how things look and where they sit, never what they do:
 every page, control and flow that exists on `main` stays.
@@ -114,13 +114,27 @@ check the numbers, do not judge by eye.
 ## Layout
 
 - Platform Home: a top header (logo, links, sign in or pair). The hero has the headline, a short
-  paragraph and the two buttons on the left and the bird on the right. Then the catalogue.
+  paragraph and the two buttons on the left and the bird on the right. Then the journals of the
+  original papers (from the listings' citations), every experiment as circles in one panel under
+  a search, Watch every trial (an illustration of the dashboard, always labelled as one), How it
+  runs with each host's real commands, and footer columns.
 - Platform app pages (Browse, an experiment, My library, My machines, Account): the rail, a white
-  search bar on top, then the page. Browse lists experiments as dense rows (circular logo, title,
-  id and version in mono, one meta line, the row's action), with a grid as a choice. Below about
-  760 px the rail becomes a top bar.
-- Parts of the mockup that no real data backs (the strip of journals, the year slider, a detail
-  pane beside the Browse list) are left out until there is data for them.
+  search bar on top with the page's actions on its right (the orange one last), then the page.
+  Below about 760 px the rail becomes a top bar.
+- Browse: the list and a detail pane beside it. Rows are larger (circular logo, id in mono, title,
+  one meta line with the version and the number of assumed values, the row's action); choosing one
+  fills the pane (stimulus display, facts, actions, activity) and choosing it again opens it. Below
+  about 1100 px the pane is hidden and a row opens its page. Grid stays a choice. Filters:
+  categories, switches for hardware, subjects and protocol, collections, and a year range.
+- An experiment: breadcrumb in mono, the title with version and alhazen pills, segmented tabs, and
+  on Overview a main panel (the stimulus display drawn from the task guide in a dark monitor, the
+  trial phases, the description, the lead parameters with file and line) beside Design, Versions,
+  Recent runs and About.
+- My library: one table with an Ask bar above it. My machines: cards (state display, facts, Open
+  dashboard and Rig configs, then the rest), a card for pairing, and the list as a choice.
+- Only real data is shown: a part with no source (test results and diffs in My library, a total
+  trial count or condition matrix the listing does not document, a machine's graphics card) is
+  left out, and the landing's trial display is labelled as an illustration.
 - Dashboard: the rail is a raised panel; pages keep their sections; the run page gets the signal
   path; the console, live monitor and media sit in display windows.
 
