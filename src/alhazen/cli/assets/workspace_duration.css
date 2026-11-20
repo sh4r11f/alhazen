@@ -104,7 +104,7 @@
   cursor: pointer;
   width: fit-content;
   font: 600 12px/1.6 var(--mono);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .duration-details > summary:focus-visible {

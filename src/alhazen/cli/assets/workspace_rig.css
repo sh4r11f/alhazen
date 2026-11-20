@@ -139,7 +139,7 @@
 
 .rig-event-undeclared .rig-event-name,
 .rig-event-flag {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .rig-event-flag {
@@ -279,7 +279,7 @@
   margin-left: auto;
   font-size: 13px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .rig-fixed,
@@ -361,7 +361,7 @@
 }
 
 .rig-problem {
-  color: var(--accent);
+  color: var(--accent-ink);
   font-size: 14px;
   margin: 6px 0;
   overflow-wrap: anywhere;
@@ -485,7 +485,7 @@
 .mrc-default-mark {
   font-size: 13px;
   font-weight: 700;
-  color: var(--accent);
+  color: var(--accent-ink);
   border: 1px solid currentColor;
   border-radius: 999px;
   padding: 1px 9px;
@@ -712,7 +712,7 @@
 }
 
 .ac-change a {
-  color: var(--accent);
+  color: var(--accent-ink);
   font-weight: 650;
   text-decoration: underline;
   text-underline-offset: 3px;

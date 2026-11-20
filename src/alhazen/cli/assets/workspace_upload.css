@@ -35,7 +35,7 @@
 }
 
 .up-run { color: var(--ink); font-weight: 600; }
-.up-arrow { color: var(--accent); }
+.up-arrow { color: var(--accent-ink); }
 
 .up-actions {
   display: flex;

@@ -235,7 +235,11 @@
     const search = input(homeQuery, {type: 'search', placeholder: 'Search by name, folder or '
       + 'protocol…', 'aria-label': 'Search experiments'});
     search.className = 'm-search';
-    toolbar.append(search, el('span', 'm-count', `${projects.filter((p) => !p.archived).length} `
+    // The search goes in the page's top bar when the shell has one (Rams +
+    // Signal); otherwise it heads the list, as before.
+    if (typeof h.topSearch === 'function') h.topSearch(projects.length ? search : null, container);
+    else toolbar.append(search);
+    toolbar.append(el('span', 'm-count', `${projects.filter((p) => !p.archived).length} `
       + `registered · ${projects.filter((p) => p.archived).length} archived`));
     const list = el('div', 'm-exp-list');
     const archived = el('details', 'm-archive');
@@ -1614,7 +1618,9 @@
     const search = input(historyQuery, {type: 'search', placeholder: 'Filter by subject, '
       + 'experimenter, task, rig or date…', 'aria-label': 'Filter sessions'});
     search.className = 'm-search';
-    toolbar.append(search, button('Refresh', 'quiet', () => showHistory(container, p, h)));
+    if (typeof h.topSearch === 'function') h.topSearch(search, container);
+    else toolbar.append(search);
+    toolbar.append(button('Refresh', 'quiet', () => showHistory(container, p, h)));
     const sessionsBox = panel('DATA FOLDERS', 'Sessions', el('span', 'm-count',
       `${history.sessions.length}`));
     const launchesBox = panel('THIS WORKSPACE', 'Launches', el('span', 'm-count',

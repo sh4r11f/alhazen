@@ -91,6 +91,11 @@
        it loads last: the collapsible icon rail, the Run page's two panes
        (settings | instrument) and the type that replaces the mono labels. -->
   <link rel="stylesheet" href="/workspace_split.css">
+  <!-- Rams + Signal (2026-11-19, docs/design/rams-signal.md): the layer over
+       every stylesheet above, so it loads last. One instrument: matte panels
+       and raised keys, one orange, white fields, and dark display windows
+       for what the rig and the system report. -->
+  <link rel="stylesheet" href="/workspace_signal.css">
 </head>
 <body>
   <!-- Sidebar: logo, the registered experiments (renderState() in
@@ -210,10 +215,14 @@
     <header class="topbar">
       <!-- "Workspace / <experiment title> / <view>"; the view part is
            empty until an experiment is shown (showView() in workspace.js). -->
-      <div>
+      <div class="crumbs">
         Workspace <span class="slash">/</span> <span id="breadcrumb">Experiments</span>
         <span id="breadcrumb-view"></span>
       </div>
+      <!-- The page's search, where the page has one (Experiments, History):
+           the page hands its field here (topSearch() in workspace.js) and it
+           shows only while that page does. -->
+      <div id="topbar-search" class="topbar-search" role="search" hidden></div>
       <!-- Shut down: stops this server (POST /api/shutdown), the way Ctrl+C
            does in its terminal, for a dashboard started where nobody has that
            terminal. Confirmed in place; refused while a session runs
@@ -300,6 +309,19 @@
 
     <!-- The Run page of the open experiment. -->
     <div id="workspace" hidden>
+
+      <!-- The signal path (Rams + Signal): this run's experiment, rig config,
+           eye tracker, subject and mode as raised keys joined by wires, each
+           with its lamp, read from the form below (renderSignalPath() in
+           workspace.js), ending in the one Start control. Start belongs to
+           the form through form="launch-form", so pressing it submits the
+           form as the button inside it did. -->
+      <section id="signal-path" class="signal-path" aria-label="This run">
+        <ol id="signal-nodes" class="sp-nodes"></ol>
+        <div class="sp-end">
+          <button class="primary launch sp-start" type="submit" form="launch-form" id="launch">Start</button>
+        </div>
+      </section>
 
       <div class="workspace-grid">
         <!-- Left column: the launch form. Which fields show depends on the
@@ -582,7 +604,8 @@
                 <p id="launch-failure-reason"></p>
                 <button type="button" id="launch-failure-console" class="launch-failure-console">Open the console</button>
               </div>
-              <button class="primary launch" type="submit" id="launch">▶ Start run</button>
+              <!-- Start is the round control at the end of the signal path
+                   above the form (#launch). -->
             </div>
           </form>
         </section>

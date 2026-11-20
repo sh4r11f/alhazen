@@ -1969,7 +1969,9 @@ describe('History: Open brings the details into view', () => {
     /* A poll and the filter redraw nothing that moves the page. */
     await app.run('refresh()');
     await settle();
-    const search = app.byId('history-view').querySelector('input');
+    /* The page's filter sits in the top bar (Rams + Signal), still the page's own. */
+    const search = app.byId('topbar-search').querySelector('input');
+    assert.equal(app.byId('topbar-search').hidden, false);
     search.value = 'sub';
     search.fire('input');
     assert.equal(scrolls(app).length, 1);
@@ -2457,11 +2459,11 @@ describe('the colour theme', () => {
   it('keeps every text and control colour readable in both palettes', () => {
     /* WCAG AA: text needs a contrast ratio of 4.5:1 against what it is drawn
      * on; a control's edge (a field's border, the focus ring) 3:1. Both
-     * palettes are the Hub's warm family (Split, 2026-10-09, replacing the
-     * owner's old VS Code dark theme); the dark accent is light enough that
-     * links read on the dark paper, so its button text is dark. Each pair
-     * below is one the stylesheet really draws (text token on background
-     * token). */
+     * palettes are Rams + Signal's (docs/design/rams-signal.md, 2026-11-19):
+     * matte warm greys and one orange in light, a flat near-black in dark.
+     * Orange as text is --accent-ink; the label on the orange fill is dark
+     * (--on-accent), since white on that orange fails AA. Each pair below is
+     * one the stylesheets really draw (text token on background token). */
     const css = readFileSync(
       new URL('../../src/alhazen/cli/assets/workspace.css', import.meta.url), 'utf8',
     );
@@ -2489,43 +2491,50 @@ describe('the colour theme', () => {
       return (hi + 0.05) / (lo + 0.05);
     };
     const TEXT = [
-      ['ink', ['paper', 'surface', 'surface-2', 'surface-3', 'field', 'hover-bg']],
-      ['muted', ['paper', 'surface', 'surface-2', 'surface-3', 'field']],
-      ['accent', ['paper', 'surface', 'accent-soft']],
+      ['ink', ['paper', 'surface', 'surface-2', 'surface-3', 'field', 'hover-bg', 'key']],
+      ['ink-2', ['paper', 'surface', 'surface-2', 'key', 'track', 'field']],
+      ['muted', ['paper', 'surface', 'surface-2', 'surface-3', 'field', 'key']],
+      ['accent-ink', ['paper', 'surface', 'surface-2', 'accent-soft', 'key', 'field']],
       ['on-accent', ['accent', 'accent-hover']],
       ['selected-ink', ['selected-bg']],
       ['run-ink', ['run-bg']],
       ['ok-ink', ['ok-bg', 'surface']],
-      ['bad-ink', ['bad-bg', 'surface', 'paper']],
+      ['live-ink', ['paper', 'surface']],
+      ['bad-ink', ['bad-bg', 'surface', 'paper', 'key']],
+      /* Display windows: the console, the live monitor, readouts. */
       ['console-ink', ['console-bg']],
-      /* The sidebar's rail (2026-10-06): its own text on its own grounds,
-       * and the signal path's step numbers on their nodes. */
+      ['display-ink', ['display']],
+      ['display-muted', ['display']],
+      ['display-live', ['display']],
+      ['display-warn', ['display']],
+      /* The rail: its own text on its own grounds, and the form's step
+       * numbers on their keys. */
       ['rail-ink', ['rail', 'rail-2', 'rail-3']],
       ['rail-muted', ['rail', 'rail-2']],
       ['node-ink', ['node']],
-      ['on-accent', ['accent']],
-      /* The Run page's instrument pane (Split): its text on its grounds,
-       * and the accent, status and selection inks drawn on it. */
+      /* The Run page's instrument panel: its text on its grounds, and the
+       * accent, status and selection inks drawn on it. */
       ['instrument-ink', ['instrument', 'instrument-2']],
       ['instrument-muted', ['instrument', 'instrument-2']],
       ['ink', ['instrument', 'instrument-2']],
       ['muted', ['instrument', 'instrument-2']],
-      ['accent', ['instrument', 'instrument-2', 'selected-bg', 'rail', 'rail-2']],
+      ['accent-ink', ['instrument', 'instrument-2', 'selected-bg', 'rail', 'rail-2']],
       ['selected-ink', ['rail']],
       ['run-ink', ['instrument']],
       ['ok-ink', ['instrument']],
       ['bad-ink', ['instrument']],
     ];
     const EDGES = [
-      ['field-border', ['field', 'surface']],
+      ['field-border', ['field', 'surface', 'paper', 'surface-2']],
       ['focus', ['paper', 'surface', 'instrument']],
       ['field-border', ['instrument']],
     ];
     const light = palette(':root {');
     const dark = palette(':root[data-theme=dark]');
-    // Both palettes are the Hub's: near-white paper, oxblood.
-    assert.equal(light.paper.toLowerCase(), '#ffffff');
-    assert.equal(light.accent.toLowerCase(), '#7f1d1d');
+    // Rams + Signal: the warm grey page and one orange; dark is near-black.
+    assert.equal(light.paper.toLowerCase(), '#e6e4df');
+    assert.equal(light.field.toLowerCase(), '#ffffff');
+    assert.equal(light.accent.toLowerCase(), '#f06c1e');
     assert.equal(dark.paper.toLowerCase(), '#0c0c0e');
     const low = [];
     for (const [name, colours] of [['light', light], ['dark', dark]]) {

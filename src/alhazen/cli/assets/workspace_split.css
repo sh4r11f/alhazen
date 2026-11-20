@@ -148,7 +148,7 @@ button { border-radius: 8px; font-weight: 600; }
 }
 
 .nav-item.selected {
-  color: var(--accent);
+  color: var(--accent-ink);
   background: var(--selected-bg);
   box-shadow: none;
 }
@@ -194,7 +194,7 @@ button { border-radius: 8px; font-weight: 600; }
 
 .experiment-nav .nav-item.selected,
 .experiment-nav .nav-item.selected .nav-glyph {
-  color: var(--accent);
+  color: var(--accent-ink);
   background: var(--selected-bg);
   border: 0;
 }
@@ -768,7 +768,7 @@ input:not([type=checkbox]):not([type=radio]), select, textarea {
 label { font-size: 13px; font-weight: 600; }
 .help { font-size: 12.5px; }
 .linklike {
-  min-height: 0; padding: 0; border: 0; background: none; color: var(--accent);
+  min-height: 0; padding: 0; border: 0; background: none; color: var(--accent-ink);
   font: inherit; text-decoration: underline; text-underline-offset: 2px; text-align: left;
 }
 .linklike:hover { background: none; color: var(--accent-hover); }
@@ -816,7 +816,7 @@ label { font-size: 13px; font-weight: 600; }
 .experiment-nav .nav-item:hover { background: var(--rail-3); color: var(--ink); }
 .nav-glyph, .experiment-nav .nav-glyph { width: 16px; height: 16px; -webkit-mask-size: 16px 16px; mask-size: 16px 16px; }
 .experiment-nav .nav-item.selected, .nav-item.selected { background: var(--surface); color: var(--ink); font-weight: 650; box-shadow: 0 0 0 1px var(--rail-line); }
-.experiment-nav .nav-item.selected .nav-glyph { color: var(--accent); background: currentColor; }
+.experiment-nav .nav-item.selected .nav-glyph { color: var(--accent-ink); background: currentColor; }
 
 /* ---- Settings (bottom left) ---- */
 .sidebar-bottom { position: relative; padding: 10px 0 0; border-top: 1px solid var(--rail-line); }

@@ -126,7 +126,7 @@
 }
 
 .data-table th.data-added {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .data-rows td {
@@ -153,7 +153,7 @@
 }
 
 .data-flag {
-  color: var(--accent);
+  color: var(--accent-ink);
   font-weight: 700;
 }
 

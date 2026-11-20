@@ -890,6 +890,90 @@ function launchSummary() {
 }
 
 /* ------------------------------------------------------------------ */
+/* The signal path (Rams + Signal, docs/design/rams-signal.md)         */
+/* ------------------------------------------------------------------ */
+
+/** The run above its form, left to right as a signal travels: the
+ *  experiment, the rig config, its eye tracker, the subject (once one is
+ *  chosen) and the mode, each a raised key with its lamp, joined by short
+ *  wires and ending in the round Start (#launch). Built only from what the
+ *  form already holds; each key takes the reader to the control that sets
+ *  it. Lamps: live (green) healthy, warn (orange) needs a hand, bad (red) a
+ *  fault, off (a ring) none or idle. */
+function renderSignalPath() {
+  const host = $('signal-nodes');
+  if (!host) return;
+  const p = project();
+  if (!p) {
+    host.replaceChildren();
+    return;
+  }
+  const mode = $('mode').value;
+  const running = state.active ? state.runs.find((r) => r.id === state.active) : null;
+  let rigText;
+  let rigLamp;
+  if (sessionRig) {
+    const changed = RigEditorOr()?.settingChanges(sessionRig).length || 0;
+    rigText = (sessionRig.config?.name ?? sessionRig.machine.name)
+      + (changed ? ` · ${changed} changed` : '');
+    rigLamp = 'live';
+  } else {
+    rigText = rigChoices(p).length ? 'none loads' : 'none yet';
+    rigLamp = 'warn';
+  }
+  const tracker = sessionRig?.current?.devices?.eyetracker;
+  const trackerName = tracker && typeof tracker === 'object'
+    ? String(tracker.backend || 'on') : 'none';
+  const simulatedTracker = ['simulated', 'mouse', 'none'].includes(trackerName);
+  const subject = chosenSubject()?.code || $('subject').value.trim();
+  const experimentLamp = !p.available ? 'bad' : (p.tasks_error ? 'warn' : 'live');
+  const keys = [
+    {key: 'Experiment', value: titleOf(p), mono: p.version ? `v${p.version}` : '',
+      lamp: experimentLamp, page: 'general'},
+    {key: 'Rig', value: rigText, lamp: rigLamp, target: 'rig-config'},
+    {key: 'Eye tracker', value: trackerName, lamp: !sessionRig ? 'off'
+      : (simulatedTracker ? 'off' : 'live'), target: 'rig-config'},
+  ];
+  if (subject) keys.push({key: 'Subject', value: subject, monoValue: true, target: 'subject-record'});
+  keys.push({key: 'Mode', value: label(mode) || mode, target: 'mode',
+    lamp: running?.project === p.id ? 'live' : null});
+  const items = [];
+  keys.forEach((k, index) => {
+    if (index) {
+      const wire = node('li', 'sp-wire');
+      wire.setAttribute('aria-hidden', 'true');
+      items.push(wire);
+    }
+    let control;
+    if (k.page) {
+      control = link('sp-node', '', p.id, k.page);
+      control.title = `${k.key}: ${k.value} (open its General page)`;
+    } else {
+      control = node('button', 'sp-node');
+      control.type = 'button';
+      control.title = `${k.key}: ${k.value} (change it in the form)`;
+      control.addEventListener('click', () => {
+        const field = $(k.target);
+        // A field the mode hides cannot take focus; the form says why.
+        if (!field || field.disabled) return;
+        field.scrollIntoView?.({block: 'center', behavior: 'smooth'});
+        field.focus?.({preventScroll: true});
+      });
+    }
+    control.dataset.key = k.key.toLowerCase().replace(/\s+/g, '-');
+    const value = node('span', 'sp-value');
+    if (k.lamp) value.append(node('span', `lamp ${k.lamp}`));
+    value.append(node('span', k.monoValue ? 'sp-text mono' : 'sp-text', k.value));
+    if (k.mono) value.append(node('span', 'sp-mono', k.mono));
+    control.append(node('span', 'sp-key', k.key), value);
+    const item = node('li', 'sp-item');
+    item.append(control);
+    items.push(item);
+  });
+  host.replaceChildren(...items);
+}
+
+/* ------------------------------------------------------------------ */
 /* Who: the Run page's Subject and Experimenter menus                  */
 /* ------------------------------------------------------------------ */
 
@@ -1183,10 +1267,18 @@ function updateLaunch() {
     || !!identityProblem()
     || !!trainingProblem()
     || (usesMeasurements() && !!MeasureChoice.problem(measureState));
-  if (launching) $('launch').textContent = 'Starting…';
-  else if (state.active) $('launch').textContent = 'A run is in progress';
-  else if (isTraining() && rehearsing()) $('launch').textContent = '▶ Rehearse stage';
-  else $('launch').textContent = `▶ ${label($('mode').value) || 'Start run'}`;
+  // The round Start at the end of the signal path holds one short word; what
+  // it will do in full is its accessible name and tooltip.
+  let word;
+  let action;
+  if (launching) [word, action] = ['Starting', 'Starting…'];
+  else if (state.active) [word, action] = ['Running', 'A run is in progress'];
+  else if (isTraining() && rehearsing()) [word, action] = ['Rehearse', 'Rehearse stage'];
+  else [word, action] = ['Start', `Start ${label($('mode').value) || 'run'}`];
+  $('launch').textContent = word;
+  $('launch').title = action;
+  $('launch').setAttribute('aria-label', action);
+  renderSignalPath();
   const mode = $('mode').value;
   const backend = p ? rigBackend[`${p.id}:${$('rig').value}`] : undefined;
   const headless = takesHeadless(mode) && $('headless').checked;
@@ -2548,6 +2640,44 @@ function renderState() {
   }
   updateLaunch();
   renderHistory();
+  syncTopSearch();
+}
+
+/* ------------------------------------------------------------------ */
+/* The top bar's search (Rams + Signal)                                */
+/* ------------------------------------------------------------------ */
+
+/* A page that can be searched (Experiments, History) hands its search field
+ * to the top bar, which shows it while that page is on screen; the field
+ * keeps its own listeners, so it searches exactly as it did in the page. */
+let searchOwner = null;
+
+/** Put `input` in the top bar for the page drawn in `owner`. */
+function topSearch(input, owner) {
+  const slot = $('topbar-search');
+  if (!input) {
+    slot.replaceChildren();
+    searchOwner = null;
+    syncTopSearch();
+    return;
+  }
+  const field = node('label', 'topbar-search-field');
+  const icon = node('span', 'topbar-search-icon');
+  icon.setAttribute('aria-hidden', 'true');
+  field.append(icon, input);
+  slot.replaceChildren(field);
+  searchOwner = owner;
+  syncTopSearch();
+}
+
+/** Show the top bar's search only while the page that owns it is shown. */
+function syncTopSearch() {
+  const slot = $('topbar-search');
+  let shown = !!searchOwner && searchOwner.isConnected !== false;
+  for (let at = searchOwner; shown && at; at = at.parentNode) {
+    if (at.hidden) shown = false;
+  }
+  slot.hidden = !shown;
 }
 
 /** The address of a screen: the Experiments page, the Rigs page (`id` null,
@@ -2812,8 +2942,17 @@ function navGroup(x, index, open, shown, owner) {
   const tile = node('span', 'nav-tile', (titleOf(x).trim()[0] || '?').toUpperCase());
   tile.setAttribute('aria-hidden', 'true');
   toggle.title = titleOf(x);
-  toggle.append(tile, node('span', 'nav-group-title', titleOf(x)), chevron);
-  if (owner?.id === x.id) toggle.append(node('span', 'nav-lamp', ''));
+  // Its lamp (Rams + Signal): green while it runs, red when its environment
+  // cannot run it, orange when its task table cannot be read, a ring when it
+  // is idle; and its version in mono.
+  let lamp = 'off';
+  if (owner?.id === x.id) lamp = 'live nav-lamp';
+  else if (x.available === false) lamp = 'bad';
+  else if (x.tasks_error) lamp = 'warn';
+  const lampNode = node('span', `lamp nav-state ${lamp}`);
+  lampNode.setAttribute('aria-hidden', 'true');
+  const meta = node('span', 'nav-version', x.version ? `v${x.version}` : '');
+  toggle.append(tile, lampNode, node('span', 'nav-group-title', titleOf(x)), meta, chevron);
   const pages = node('div', 'experiment-nav');
   pages.id = pagesId;
   pages.setAttribute('role', 'group');
@@ -2871,7 +3010,7 @@ function renderHome() {
 function pageHelpers() {
   return {
     api, token, node, error, navigate, link, addressOf,
-    titleOf, slugOf, date, label, sexLabel, demographicsText,
+    titleOf, slugOf, date, label, sexLabel, demographicsText, topSearch,
     sexes: SUBJECT_SEXES,
     state: () => state,
     openSettings: () => openProject(true),
@@ -3046,11 +3185,38 @@ function renderHistory() {
   }
 }
 
+/* A console line's tone in the display window (Rams + Signal): green for a
+ * line that reports something good, orange for a warning or an error, the
+ * display's own ink otherwise; a leading clock time is muted. Words, not
+ * colours alone, carry the meaning: the line's text is unchanged. */
+const CONSOLE_WARN = /\b(warn(ing)?|error|errors|traceback|exception|failed|failure|fatal|refused|retry|lost|abort(ed)?|interrupted)\b/i;
+const CONSOLE_GOOD = /\b(ok|correct|accepted|passed|done|completed?|saved|ready|connected|calibrated|succeeded)\b/i;
+const CONSOLE_CLOCK = /^(\[?\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?\]?\s+)/;
+
+/** The console's text as one span per line, each ending in its newline, so
+ *  the element's text stays exactly `text`. */
+function consoleLines(text) {
+  const lines = String(text).split('\n');
+  return lines.map((line, index) => {
+    const tone = CONSOLE_WARN.test(line) ? 'c-warn' : (CONSOLE_GOOD.test(line) ? 'c-good' : '');
+    const span = node('span', tone ? `c-line ${tone}` : 'c-line');
+    const end = index < lines.length - 1 ? '\n' : '';
+    const clock = line.match(CONSOLE_CLOCK);
+    if (clock) {
+      span.append(node('span', 'c-time', clock[1]), node('span', '', line.slice(clock[1].length) + end));
+    } else {
+      span.textContent = line + end;
+    }
+    return span;
+  });
+}
+
 /** Show one output panel — 'media', 'console' or 'monitor' — and mark its tab. */
 function outputTab(tab) {
   for (const name of ['media', 'console', 'monitor']) {
     $(`${name}-panel`).hidden = tab !== name;
     $(`${name}-tab`).classList.toggle('selected', tab === name);
+    $(`${name}-tab`).setAttribute('aria-pressed', String(tab === name));
   }
 }
 
@@ -3216,7 +3382,7 @@ async function refreshRun() {
   if (run) log = run.log || run.error || 'Waiting for output…';
   else log = 'Output will appear when a run starts.';
   if (consoleEl.textContent !== log) {
-    consoleEl.textContent = log;
+    consoleEl.replaceChildren(...consoleLines(log));
     if (nearBottom) consoleEl.scrollTop = consoleEl.scrollHeight;
   }
   // The exact argument list, quoted only where a reader would need it to
@@ -3682,6 +3848,13 @@ $('fields-tab').addEventListener('click', guard(() => switchEditor('fields')));
 $('yaml-tab').addEventListener('click', guard(() => switchEditor('yaml')));
 $('media-tab').addEventListener('click', () => outputTab('media'));
 $('console-tab').addEventListener('click', () => outputTab('console'));
+/* The signal path's height, for the sticky instrument column under it
+ * (workspace_signal.css): the column starts below the path. */
+if (typeof ResizeObserver === 'function') {
+  new ResizeObserver(([entry]) => {
+    $('workspace').style.setProperty('--signal-h', `${Math.ceil(entry.target.offsetHeight)}px`);
+  }).observe($('signal-path'));
+}
 // The failure beside Start: its full output is the Console, which on a narrow
 // screen is below the form, so the output card is brought into view.
 $('launch-failure-console').addEventListener('click', () => {

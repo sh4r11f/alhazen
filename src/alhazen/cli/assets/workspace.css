@@ -24,183 +24,280 @@
  * dialogs and banners, then the responsive and motion rules.
  */
 
-/* ---- The page's font ----
- * Inter (2026-11-18, was Manrope): drawn for interfaces, so it stays clear
- * at the small sizes the sidebar and the forms use. Shipped with the page
- * (fonts/, served by dashboard.py) because the rigs have no internet.
- * Licence: SIL Open Font License 1.1, fonts/OFL.txt. One variable file,
- * weights 100 to 900; font-display: swap shows the system font until it has
- * loaded, never blank text.
+/* ---- The page's fonts ----
+ * Rams + Signal (2026-11-19, docs/design/rams-signal.md): Albert Sans for
+ * text and controls, JetBrains Mono for every number, id, version, path,
+ * time, command and readout. Shipped with the page (fonts/, served by
+ * dashboard.py) because the rigs have no internet. Licence: SIL Open Font
+ * License 1.1, fonts/OFL-AlbertSans.txt and fonts/OFL-JetBrainsMono.txt.
+ * One variable file each; font-display: swap shows the system font until it
+ * has loaded, never blank text.
  */
 @font-face {
-  font-family: "Inter";
-  src: url("/fonts/Inter-latin.woff2") format("woff2");
+  font-family: "Albert Sans";
+  src: url("/fonts/AlbertSans-latin.woff2") format("woff2");
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;
 }
 
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/JetBrainsMono-latin.woff2") format("woff2");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* ---- Design tokens ----
- * The Hub's palette, so the Hub and the workspace read as one product:
- * white paper (2026-11-18; near-white from 2026-11-06, warm beige before),
- * ink, one oxblood accent.
- * Split (2026-10-09): the Run page's right pane, the instrument, sits on
- * the --instrument surfaces, a step darker than the settings pane in light
- * and in dark. The rail tokens colour the sidebar. Text tokens keep 4.5:1
- * on every ground they are drawn on, edges 3:1 (tests/js/workspace.test.mjs).
+ * Rams + Signal (2026-11-19): one instrument. Matte warm greys for the body
+ * (--page behind everything, --surface for raised panels, --surface-2 for
+ * wells, --key for button faces and the chosen item), white fields, one
+ * orange (--accent: fills, the Start control, selected marks, the logo's
+ * face; --accent-ink where orange is text) and dark display windows
+ * (--display*) for whatever the rig or the system reports. Lamps: --live
+ * green, --warn orange, --bad red, --lamp-off a hollow ring.
+ * The older token names (--paper, --rail*, --instrument*, --node*, --run*,
+ * --ok*, --bad-*) stay, rebound to this palette, because every module's
+ * stylesheet names them. Text tokens keep 4.5:1 on every ground they are
+ * drawn on, edges 3:1 (tests/js/workspace.test.mjs); field outlines are the
+ * 3:1 --field-border, not --line-strong, so a white field still reads as a
+ * field on the light panels.
  */
 :root {
   color-scheme: light;
-  --paper: #ffffff;
-  --surface: #ffffff;
-  --surface-2: #f3f3f1;
-  --surface-3: #e7e7e4;
-  --ink: #1f1b17;
-  --muted: #5e564d;
-  --line: #e3e3df;
+  --page: #e6e4df;
+  --paper: #e6e4df;
+  --surface: #f1efea;
+  --surface-2: #e9e7e1;
+  --surface-3: #e4e1db;
+  --key: #f9f8f5;
+  --track: #dcd9d2;
+  --ink: #2b2b29;
+  --ink-2: #55534d;
+  --muted: #66635c;
+  --line: #dcd9d1;
+  --line-strong: #c9c5bc;
   --field: #ffffff;
-  --field-border: #84847e;
-  --hover-border: #6b6b65;
-  --hover-bg: #f3f3f1;
-  --accent: #7f1d1d;
-  --accent-hover: #5f1515;
-  --accent-soft: #f4e4e0;
-  --on-accent: #fffdf9;
-  --selected-bg: #f1e0da;
-  --selected-ink: #7f1d1d;
-  --focus: #8b1e24;
-  --run-ink: #7a4206;
-  --run-bg: #f9efdc;
-  --run-line: #e2cb94;
-  --ok-ink: #25613d;
-  --ok-bg: #e8f1e8;
-  --ok-line: #b5d3bb;
-  --bad-ink: #a3241c;
-  --bad-bg: #fbebe7;
-  --bad-line: #e6c0b8;
-  --console-bg: #1c1915;
-  --console-ink: #e9e2d6;
-  --media-bg: #e5e5e1;
-  --shadow: #1f1b171a;
-  --backdrop: #1f1b1780;
-  --rail: #f8f8f7;
-  --rail-2: #ebebe8;
-  --rail-3: #e0e0dc;
-  --rail-ink: #1f1b17;
-  --rail-muted: #5e564d;
-  --rail-line: #e0e0dc;
-  --node: #ffffff;
-  --node-ink: #5e564d;
-  --instrument: #ffffff;
-  --instrument-2: #f4f4f2;
-  --instrument-line: #e4e4e0;
-  --instrument-ink: #1f1b17;
-  --instrument-muted: #5a5249;
-  --sans: "Inter","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;
-  --mono: ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --field-border: #7f7b72;
+  --hover-border: #6f6b63;
+  --hover-bg: #fcfbf9;
+  --accent: #f06c1e;
+  --accent-hover: #f58240;
+  --accent-ink: #b23f08;
+  --accent-soft: #fbe6d7;
+  --on-accent: #1c1a17;
+  --selected-bg: #f9f8f5;
+  --selected-ink: #2b2b29;
+  --focus: #b23f08;
+  --run-ink: #b23f08;
+  --run-bg: #fbe6d7;
+  --run-line: #f2b48c;
+  --ok-ink: #17703d;
+  --ok-bg: #dff0e5;
+  --ok-line: #a9d3b6;
+  --bad-ink: #b5351f;
+  --bad-bg: #f8e3dc;
+  --bad-line: #e8b3a6;
+  --live: #3ccf7e;
+  --live-ink: #17703d;
+  --warn: #f06c1e;
+  --bad: #c2412b;
+  --lamp-off: #a8a59c;
+  --display: #1d1d1b;
+  --display-ink: #e9e7e1;
+  --display-muted: #8f8c84;
+  --display-warn: #ff9a5c;
+  --display-live: #3ccf7e;
+  --display-line: #33332f;
+  --console-bg: #1d1d1b;
+  --console-ink: #e9e7e1;
+  --media-bg: #dcd9d2;
+  --wire: #bdb9b0;
+  --wire-end: #9a978f;
+  --shadow: #2b2b2924;
+  --backdrop: #2b2b2980;
+  --rail: #f1efea;
+  --rail-2: #e9e7e1;
+  --rail-3: #e4e1db;
+  --rail-ink: #2b2b29;
+  --rail-muted: #66635c;
+  --rail-line: #dcd9d1;
+  --node: #f9f8f5;
+  --node-ink: #55534d;
+  --instrument: #f1efea;
+  --instrument-2: #e9e7e1;
+  --instrument-line: #dcd9d1;
+  --instrument-ink: #2b2b29;
+  --instrument-muted: #66635c;
+  --sh-panel: 0 1px 0 rgba(255,255,255,.8) inset, 0 1px 3px rgba(0,0,0,.08);
+  --sh-key: 0 1px 0 rgba(255,255,255,.85) inset, 0 1px 2px rgba(0,0,0,.16);
+  --sh-key-press: inset 0 1px 2px rgba(0,0,0,.18);
+  --sh-accent: 0 1px 0 rgba(255,255,255,.25) inset, 0 1px 2px rgba(0,0,0,.22);
+  --sh-field: inset 0 1px 2px rgba(0,0,0,.10);
+  --sh-display: inset 0 2px 3px rgba(0,0,0,.55), 0 1px 0 rgba(255,255,255,.8);
+  --sh-track: inset 0 1px 2px rgba(0,0,0,.08);
+  --sh-pop: 0 12px 32px rgba(0,0,0,.16), 0 1px 3px rgba(0,0,0,.10);
+  --sans: "Albert Sans","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;
+  --mono: "JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 }
 
 /* The dark palette, for "Auto" while the system is dark. Keep identical to
- * the block after it (see the file comment). */
+ * the block after it (see the file comment). One flat near-black, no tinted
+ * gradients; the displays are darker than the panels. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme=light]) {
     color-scheme: dark;
+    --page: #0c0c0e;
     --paper: #0c0c0e;
-    --surface: #141416;
-    --surface-2: #1b1b1e;
-    --surface-3: #27272b;
-    --ink: #ececef;
+    --surface: #141417;
+    --surface-2: #101013;
+    --surface-3: #26262b;
+    --key: #1f1f23;
+    --track: #0a0a0c;
+    --ink: #ededef;
+    --ink-2: #c4c4c8;
     --muted: #a1a1aa;
-    --line: #2e2e33;
-    --field: #0c0c0e;
+    --line: #26262b;
+    --line-strong: #3a3a40;
+    --field: #0a0a0c;
     --field-border: #6e6e76;
     --hover-border: #8e8e96;
-    --hover-bg: #1f1f23;
-    --accent: #d8706a;
-    --accent-hover: #e58a84;
-    --accent-soft: #3a1d1d;
-    --on-accent: #1a0b0a;
-    --selected-bg: #3a1d1d;
-    --selected-ink: #f0b0a8;
-    --focus: #eb9a92;
-    --run-ink: #e8c06a;
-    --run-bg: #2c2312;
-    --run-line: #5e4a1d;
-    --ok-ink: #86cf9f;
-    --ok-bg: #17291e;
-    --ok-line: #2f5a3d;
-    --bad-ink: #f2958c;
-    --bad-bg: #341917;
-    --bad-line: #6e2d28;
+    --hover-bg: #26262b;
+    --accent: #f2782f;
+    --accent-hover: #f58a48;
+    --accent-ink: #ff9a5c;
+    --accent-soft: #2a1a10;
+    --on-accent: #140a04;
+    --selected-bg: #1f1f23;
+    --selected-ink: #ededef;
+    --focus: #f2782f;
+    --run-ink: #ff9a5c;
+    --run-bg: #2a1a10;
+    --run-line: #5a3418;
+    --ok-ink: #5fd895;
+    --ok-bg: #102318;
+    --ok-line: #1f4a30;
+    --bad-ink: #ff6b6b;
+    --bad-bg: #2e1414;
+    --bad-line: #5e2626;
+    --live: #3ccf7e;
+    --live-ink: #5fd895;
+    --warn: #f2782f;
+    --bad: #ff6b6b;
+    --lamp-off: #6e6e76;
+    --display: #050506;
+    --display-ink: #e9e7e1;
+    --display-muted: #8f8c84;
+    --display-warn: #ff9a5c;
+    --display-live: #3ccf7e;
+    --display-line: #1c1c1f;
     --console-bg: #050506;
-    --console-ink: #e4e4e7;
+    --console-ink: #e9e7e1;
     --media-bg: #050506;
+    --wire: #3a3a40;
+    --wire-end: #6e6e76;
     --shadow: #00000066;
     --backdrop: #000000b3;
-    --rail: #101012;
-    --rail-2: #1c1c1f;
-    --rail-3: #27272b;
-    --rail-ink: #ececef;
+    --rail: #141417;
+    --rail-2: #101013;
+    --rail-3: #26262b;
+    --rail-ink: #ededef;
     --rail-muted: #a1a1aa;
-    --rail-line: #27272b;
-    --node: #1b1b1e;
-    --node-ink: #a1a1aa;
-    --instrument: #08080a;
-    --instrument-2: #111113;
-    --instrument-line: #242428;
-    --instrument-ink: #ececef;
+    --rail-line: #26262b;
+    --node: #1f1f23;
+    --node-ink: #c4c4c8;
+    --instrument: #141417;
+    --instrument-2: #101013;
+    --instrument-line: #26262b;
+    --instrument-ink: #ededef;
     --instrument-muted: #a1a1aa;
+    --sh-panel: 0 1px 0 rgba(255,255,255,.04) inset, 0 1px 3px rgba(0,0,0,.5);
+    --sh-key: 0 1px 0 rgba(255,255,255,.06) inset, 0 1px 2px rgba(0,0,0,.6);
+    --sh-key-press: inset 0 1px 2px rgba(0,0,0,.6);
+    --sh-accent: 0 1px 0 rgba(255,255,255,.2) inset, 0 1px 2px rgba(0,0,0,.6);
+    --sh-field: inset 0 1px 2px rgba(0,0,0,.5);
+    --sh-display: inset 0 2px 3px rgba(0,0,0,.8), 0 1px 0 rgba(255,255,255,.04);
+    --sh-track: inset 0 1px 2px rgba(0,0,0,.5);
+    --sh-pop: 0 12px 32px rgba(0,0,0,.6), 0 1px 3px rgba(0,0,0,.5);
   }
 }
 
 /* The dark palette, for the reader's explicit Dark choice. */
 :root[data-theme=dark] {
     color-scheme: dark;
+    --page: #0c0c0e;
     --paper: #0c0c0e;
-    --surface: #141416;
-    --surface-2: #1b1b1e;
-    --surface-3: #27272b;
-    --ink: #ececef;
+    --surface: #141417;
+    --surface-2: #101013;
+    --surface-3: #26262b;
+    --key: #1f1f23;
+    --track: #0a0a0c;
+    --ink: #ededef;
+    --ink-2: #c4c4c8;
     --muted: #a1a1aa;
-    --line: #2e2e33;
-    --field: #0c0c0e;
+    --line: #26262b;
+    --line-strong: #3a3a40;
+    --field: #0a0a0c;
     --field-border: #6e6e76;
     --hover-border: #8e8e96;
-    --hover-bg: #1f1f23;
-    --accent: #d8706a;
-    --accent-hover: #e58a84;
-    --accent-soft: #3a1d1d;
-    --on-accent: #1a0b0a;
-    --selected-bg: #3a1d1d;
-    --selected-ink: #f0b0a8;
-    --focus: #eb9a92;
-    --run-ink: #e8c06a;
-    --run-bg: #2c2312;
-    --run-line: #5e4a1d;
-    --ok-ink: #86cf9f;
-    --ok-bg: #17291e;
-    --ok-line: #2f5a3d;
-    --bad-ink: #f2958c;
-    --bad-bg: #341917;
-    --bad-line: #6e2d28;
+    --hover-bg: #26262b;
+    --accent: #f2782f;
+    --accent-hover: #f58a48;
+    --accent-ink: #ff9a5c;
+    --accent-soft: #2a1a10;
+    --on-accent: #140a04;
+    --selected-bg: #1f1f23;
+    --selected-ink: #ededef;
+    --focus: #f2782f;
+    --run-ink: #ff9a5c;
+    --run-bg: #2a1a10;
+    --run-line: #5a3418;
+    --ok-ink: #5fd895;
+    --ok-bg: #102318;
+    --ok-line: #1f4a30;
+    --bad-ink: #ff6b6b;
+    --bad-bg: #2e1414;
+    --bad-line: #5e2626;
+    --live: #3ccf7e;
+    --live-ink: #5fd895;
+    --warn: #f2782f;
+    --bad: #ff6b6b;
+    --lamp-off: #6e6e76;
+    --display: #050506;
+    --display-ink: #e9e7e1;
+    --display-muted: #8f8c84;
+    --display-warn: #ff9a5c;
+    --display-live: #3ccf7e;
+    --display-line: #1c1c1f;
     --console-bg: #050506;
-    --console-ink: #e4e4e7;
+    --console-ink: #e9e7e1;
     --media-bg: #050506;
+    --wire: #3a3a40;
+    --wire-end: #6e6e76;
     --shadow: #00000066;
     --backdrop: #000000b3;
-    --rail: #101012;
-    --rail-2: #1c1c1f;
-    --rail-3: #27272b;
-    --rail-ink: #ececef;
+    --rail: #141417;
+    --rail-2: #101013;
+    --rail-3: #26262b;
+    --rail-ink: #ededef;
     --rail-muted: #a1a1aa;
-    --rail-line: #27272b;
-    --node: #1b1b1e;
-    --node-ink: #a1a1aa;
-    --instrument: #08080a;
-    --instrument-2: #111113;
-    --instrument-line: #242428;
-    --instrument-ink: #ececef;
+    --rail-line: #26262b;
+    --node: #1f1f23;
+    --node-ink: #c4c4c8;
+    --instrument: #141417;
+    --instrument-2: #101013;
+    --instrument-line: #26262b;
+    --instrument-ink: #ededef;
     --instrument-muted: #a1a1aa;
+    --sh-panel: 0 1px 0 rgba(255,255,255,.04) inset, 0 1px 3px rgba(0,0,0,.5);
+    --sh-key: 0 1px 0 rgba(255,255,255,.06) inset, 0 1px 2px rgba(0,0,0,.6);
+    --sh-key-press: inset 0 1px 2px rgba(0,0,0,.6);
+    --sh-accent: 0 1px 0 rgba(255,255,255,.2) inset, 0 1px 2px rgba(0,0,0,.6);
+    --sh-field: inset 0 1px 2px rgba(0,0,0,.5);
+    --sh-display: inset 0 2px 3px rgba(0,0,0,.8), 0 1px 0 rgba(255,255,255,.04);
+    --sh-track: inset 0 1px 2px rgba(0,0,0,.5);
+    --sh-pop: 0 12px 32px rgba(0,0,0,.6), 0 1px 3px rgba(0,0,0,.5);
 }
 
 /* ---- Element defaults ---- */
@@ -253,7 +350,7 @@ button:hover {
 }
 
 a {
-  color: var(--accent);
+  color: var(--accent-ink);
   text-decoration: none;
 }
 
@@ -1046,7 +1143,7 @@ input[type=checkbox] {
 }
 
 .output-tabs button.selected {
-  color: var(--accent);
+  color: var(--accent-ink);
   border-bottom-color: var(--accent);
 }
 
@@ -1326,7 +1423,7 @@ footer span {
 
 .welcome-art {
   font-size: 70px;
-  color: var(--accent);
+  color: var(--accent-ink);
   margin-bottom: 27px;
 }
 
@@ -1666,7 +1763,7 @@ h1 {
 .eyebrow {
   font: 600 11px/1.6 var(--mono);
   letter-spacing: 1.6px;
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .topbar {

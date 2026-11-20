@@ -40,7 +40,7 @@
 .rmx-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0 0; }
 .rmx-problem { margin: 0; }
 .rmx-lastrun { margin: 10px 0 0; }
-.rmx-live { display: inline-block; margin: 8px 0 0; font-weight: 700; color: var(--accent); }
+.rmx-live { display: inline-block; margin: 8px 0 0; font-weight: 700; color: var(--accent-ink); }
 .rmx-progress { margin-bottom: 8px; }
 
 .rmx-history { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

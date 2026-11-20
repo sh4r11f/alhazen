@@ -57,7 +57,7 @@
 .mx-tag-warn { color: var(--bad-ink); border-color: var(--bad-line); background: var(--bad-bg); }
 .mx-unavailable .mx-title { color: var(--muted); }
 .mx-order { margin: 10px 0 0; font: 600 12px var(--mono); color: var(--ink); line-height: 1.5; }
-.mx-note { margin: 6px 0 0; font-size: 13px; color: var(--accent); }
+.mx-note { margin: 6px 0 0; font-size: 13px; color: var(--accent-ink); }
 
 #measure-progress { padding: 4px 22px 14px; }
 .mx-progress-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -162,7 +162,7 @@
   gap: 8px;
 }
 
-.mx-ask-label { font: 700 11px var(--mono); letter-spacing: 1.2px; text-transform: uppercase; color: var(--accent); }
+.mx-ask-label { font: 700 11px var(--mono); letter-spacing: 1.2px; text-transform: uppercase; color: var(--accent-ink); }
 .mx-ask-text { margin: 0; font-size: 14.5px; font-weight: 650; color: var(--ink); line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; }
 .mx-ask-problem { margin: 0; font-size: 13px; font-weight: 650; color: var(--bad-ink); }
 .mx-ask-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

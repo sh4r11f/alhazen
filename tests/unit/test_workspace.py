@@ -1417,12 +1417,15 @@ class TestHTTP:
         assert b'id="rigs-view"' in page
 
     def test_the_page_font_and_favicon_are_served_from_the_package(self, http):
-        """The workspace ships its own font (the page may load nothing from
+        """The workspace ships its own fonts (the page may load nothing from
         outside, and a rig may have no internet) and its logo as the icon."""
         call, _ = http
-        status, headers, font = call("/fonts/Inter-latin.woff2")
-        assert status == 200 and headers["Content-Type"] == "font/woff2"
-        assert font[:4] == b"wOF2"
+        for name in ("AlbertSans-latin.woff2", "JetBrainsMono-latin.woff2"):
+            status, headers, font = call(f"/fonts/{name}")
+            assert status == 200 and headers["Content-Type"] == "font/woff2"
+            assert font[:4] == b"wOF2"
+        # Inter, the font before Rams + Signal, is gone.
+        assert call("/fonts/Inter-latin.woff2")[0] == 404
         # The CSP names fonts explicitly: from this server only.
         assert "font-src 'self'" in headers["Content-Security-Policy"]
         status, headers, icon = call("/favicon.svg")
@@ -1441,7 +1444,7 @@ class TestHTTP:
             assert status == 200 and headers["Content-Type"] == "image/svg+xml"
             ElementTree.fromstring(body)
         # Only the named files: nothing else under assets/ by URL.
-        assert call("/fonts/OFL.txt")[0] == 404
+        assert call("/fonts/OFL-AlbertSans.txt")[0] == 404
         assert call("/fonts/../workspace.css")[0] in {400, 404}
 
     def test_the_font_and_its_licence_are_package_data(self):
@@ -1459,11 +1462,17 @@ class TestHTTP:
         # cli/assets/* covers it).
         package = root / "src" / "alhazen"
         fonts = package / "cli" / "assets" / "fonts"
-        assert sorted(p.name for p in fonts.iterdir()) == ["Inter-latin.woff2", "OFL.txt"]
+        assert sorted(p.name for p in fonts.iterdir()) == [
+            "AlbertSans-latin.woff2",
+            "JetBrainsMono-latin.woff2",
+            "OFL-AlbertSans.txt",
+            "OFL-JetBrainsMono.txt",
+        ]
         for path in fonts.iterdir():
             relative = path.relative_to(package)
             assert any(relative.match(pattern) for pattern in patterns), relative
-        assert "SIL Open Font License" in (fonts / "OFL.txt").read_text(encoding="utf-8")
+        for licence in ("OFL-AlbertSans.txt", "OFL-JetBrainsMono.txt"):
+            assert "SIL Open Font License" in (fonts / licence).read_text(encoding="utf-8")
 
     @pytest.mark.parametrize(
         "headers",
