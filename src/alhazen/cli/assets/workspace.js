@@ -3338,12 +3338,15 @@ function renderSetupExtras() {
  *  control). */
 function renderModeKnob() {
   const select = $('mode');
-  const count = select.options?.length || 0;
+  const options = [...(select.options || select.children || [])];
+  const count = options.length;
   const rows = Math.max(2, Math.min(count, 9));
   if (Number(select.getAttribute('size')) !== rows) select.setAttribute('size', String(rows));
-  const index = Math.max(0, select.selectedIndex ?? 0);
+  const index = Math.max(0, options.findIndex((o) => o.value === select.value));
   const turn = count > 1 ? -135 + (270 * index) / (count - 1) : 0;
-  $('mode-dial').style?.setProperty?.('--turn', `${turn.toFixed(1)}deg`);
+  const dial = $('mode-dial');
+  if (typeof dial.style?.setProperty === 'function') dial.style.setProperty('--turn', `${turn.toFixed(1)}deg`);
+  dial.dataset.turn = turn.toFixed(1);
 }
 
 /** Simulate first: offered while another mode is chosen and the experiment
@@ -3351,7 +3354,8 @@ function renderModeKnob() {
  *  first run before a person or an animal sits down. */
 function renderSimulateFirst() {
   const button = $('simulate-first');
-  const options = [...($('mode').options || [])].map((o) => o.value);
+  const select = $('mode');
+  const options = [...(select.options || select.children || [])].map((o) => o.value);
   const offered = !!project() && options.includes('simulate') && $('mode').value !== 'simulate';
   button.hidden = !offered;
   button.disabled = !!state.active || launching || !sessionRig || !project()?.available;
@@ -3805,8 +3809,10 @@ async function refresh() {
     connectionError = false;
   }
   if (!routed) {
-    // The first answer: show the screen the address names (route()).
+    // The first answer: show the screen the address names (route()), with
+    // the machine's facts for the rail already read.
     routed = true;
+    await loadSystem();
     await applyRoute(route());
     return;
   }

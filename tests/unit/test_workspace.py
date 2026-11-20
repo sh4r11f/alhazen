@@ -1240,13 +1240,17 @@ class TestHTTP:
     def test_page_state_and_yaml(self, http, workspace):
         call, _ = http
         status, headers, page = call("/")
-        assert status == 200 and b"Configure a run" in page
+        # Session setup's three panels (Rams + Signal arrangement).
+        assert status == 200 and b"Rig check" in page and b"More options" in page
         assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
         # The page frames the live session monitor, which runs on another
         # loopback port; nothing else may be framed.
         assert "frame-src http://127.0.0.1:*" in headers["Content-Security-Policy"]
         assert call("/workspace.js")[0] == 200
         assert call("/workspace.css")[0] == 200
+        # The arrangement's stylesheet and Live session's and Results' module.
+        assert call("/workspace_layout.css")[0] == 200
+        assert call("/workspace_live.js")[0] == 200
         assert json.loads(call("/api/state")[2])["projects"][0]["name"] == "experiment with spaces"
         assert json.loads(call("/api/parameters", {"text": "speed: 2"})[2])["values"] == {
             "speed": 2
@@ -1416,6 +1420,22 @@ class TestHTTP:
         assert b'id="nav-rigs"' in page and b'href="/?view=rigs"' in page
         assert b'id="rigs-view"' in page
 
+    def test_the_rail_and_live_session_read_this_machine_and_the_run(self, http, workspace):
+        """GET /api/system: the dashboard's alhazen and the free space under the
+        experiment; GET /api/runs/<id>/live: an unknown run is refused like
+        its detail, and a run without a monitor has nothing to report."""
+        call, _ = http
+        key = workspace.projects[0]["id"]
+        status, _, body = call(f"/api/system?project={key}")
+        answer = json.loads(body)
+        assert status == 200 and answer["alhazen"] == alhazen.__version__
+        assert answer["disk"]["free"] > 0 and answer["disk"]["path"] == workspace.projects[0]["path"]
+        assert json.loads(call("/api/system")[2])["disk"] is None
+        assert call("/api/runs/no-such-run/live")[0] == 400
+        run = finish(workspace, workspace.start(request_for(workspace)))
+        status, _, body = call(f"/api/runs/{run['id']}/live")
+        assert status == 200 and json.loads(body)["available"] is False
+
     def test_the_page_font_and_favicon_are_served_from_the_package(self, http):
         """The workspace ships its own fonts (the page may load nothing from
         outside, and a rig may have no internet) and its logo as the icon."""
@@ -1439,7 +1459,8 @@ class TestHTTP:
         assert [p.get("class") for p in root.iter(f"{svg}path")] == ["mark-ink", "mark-face"]
         assert root.find(f".//{svg}text") is None
         # The sidebar's page icons are served the same way.
-        for name in ("experiments", "rigs", "general", "run", "data", "history"):
+        for name in ("experiments", "rigs", "general", "run", "data", "history", "setup", "live",
+                     "sessions", "results"):
             status, headers, body = call(f"/icon-{name}.svg")
             assert status == 200 and headers["Content-Type"] == "image/svg+xml"
             ElementTree.fromstring(body)

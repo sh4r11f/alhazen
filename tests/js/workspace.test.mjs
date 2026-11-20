@@ -3115,3 +3115,125 @@ describe('the Live monitor switches on the Run page', () => {
     assert.equal(app.byId('live-streams-field').hidden, true);
   });
 });
+
+/** pageWith, with /api/system answering `system` from the first request. */
+function loadWorkspaceWithSystem(system) {
+  return async (options = {}) => {
+    const original = loadWorkspace;
+    void original;
+    const app = loadWorkspace({ search: options.search });
+    app.server.system = { disk: null, disk_error: null, machine: null, ...system };
+    app.server.state = { projects: [options.project || PROJECT], runs: [], active: null };
+    app.server.details = {};
+    app.server.configs = { 'configs/task.yaml': { text: 'trials: 4\n', values: { trials: 4 } } };
+    app.server.rigs = { ...(options.rigs || {}) };
+    if (!('configs/rig-mac.yaml' in app.server.rigs)) app.server.rigs['configs/rig-mac.yaml'] = rig(true);
+    app.server.schemas = {};
+    await app.run('refresh()');
+    await settle();
+    await app.run('refresh()');
+    await settle();
+    return app;
+  };
+}
+
+describe('Session setup’s panels and the rail (Rams + Signal)', () => {
+  const EYELINK = {
+    configs: {},
+    rigs: { 'configs/rig-lab.yaml': { name: 'lab', source: 'experiment', extends: null, values: {
+      monitor: { width_px: 1920, height_px: 1080, refresh_rate_hz: 120, width_cm: 52, distance_cm: 57 },
+      display: { backend: 'psychopy' },
+      live_monitor: { enabled: true },
+      devices: {
+        eyetracker: { backend: 'eyelink', accuracy_max_deg: 1.0 },
+        reward: { backend: 'nidaq', device: 'Dev1', channel: 'ao0' },
+        sync: { backend: 'nidaq', pulse_ms: 2 },
+      },
+    } } },
+  };
+
+  /** The Rig check's rows as [part, lamp, readout]. */
+  const rows = (app) => app.byId('rig-check-rows').children.map((li) => [li.dataset.part,
+    li.children[0].className.replace('lamp ', ''), li.children[2].textContent]);
+
+  it('checks the rig part by part from its config, the disk and the alhazen in use', async () => {
+    const app = loadWorkspaceWithSystem({ disk: { path: 'C:/projects/demo', free: 31 * 1024 ** 3,
+      total: 500 * 1024 ** 3 }, alhazen: '1.9.0', machine: 'lab-pc' });
+    const page = await app({ ...EYELINK, project: { ...PROJECT, alhazen_version: '3.16.1' } });
+    assert.deepEqual(plain(rows(page)), [
+      ['display', 'off', '120.0 Hz · 1920 × 1080 · psychopy · not measured'],
+      ['tracker', 'off', 'eyelink · limit 1° · not measured'],
+      ['reward', 'off', 'nidaq · Dev1/ao0 · not measured'],
+      ['sync', 'off', 'nidaq · 2 ms pulses'],
+      ['disk', 'live', '31 GB free of 500 GB'],
+      ['alhazen', 'warn', '3.16.1 · dashboard runs 1.9.0'],
+      ['uploads', 'off', 'no upload server set up'],
+    ]);
+    /* The rail: the machine's name and the experiment, alhazen's version, and
+     * a lamp and a few words for the display, tracker, reward line and disk. */
+    assert.equal(page.byId('machine-name').textContent, 'lab-pc');
+    assert.equal(page.byId('machine-experiment').textContent, PROJECT.slug || 'demo');
+    assert.equal(page.byId('brand-version').textContent, '1.9.0');
+    assert.deepEqual(plain(page.byId('rig-lamps').children.map((li) => li.textContent)),
+      ['Display 120 Hz', 'EyeLink', 'Reward line', 'Disk 31 GB free']);
+    assert.equal(page.byId('rail-rig').hidden, false);
+  });
+
+  it('says a simulated device is simulated, with a ring, never a green lamp', async () => {
+    const page = await pageWith({ rigs: { 'configs/rig-sim.yaml': { name: 'sim', source: 'experiment',
+      extends: null, values: { monitor: { refresh_rate_hz: 60 }, display: { backend: 'simulated' },
+        devices: { eyetracker: { backend: 'mouse_sim' }, reward: { backend: 'simulated' } } } } } });
+    const found = Object.fromEntries(rows(page).map(([part, lamp, text]) => [part, [lamp, text]]));
+    assert.deepEqual(plain(found.display), ['off', '60.0 Hz · simulated']);
+    assert.deepEqual(plain(found.tracker), ['off', 'mouse_sim · no hardware']);
+    assert.deepEqual(plain(found.reward), ['off', 'simulated · no valve']);
+    /* The signal path's tracker key has no green lamp for it either. */
+    const key = page.byId('signal-nodes').querySelector('[data-key="eye-tracker"]');
+    assert.doesNotMatch(key.querySelector('.lamp').className, /\blive\b/);
+  });
+
+  it('shows every mode in the knob’s list and turns the dial to the chosen one', async () => {
+    const page = await pageWith();
+    const select = page.byId('mode');
+    assert.equal(Number(select.getAttribute('size')), Math.max(2, Math.min(select.children.length, 9)));
+    chooseMode(page, 'simulate');
+    const first = page.byId('mode-dial').dataset.turn;
+    chooseMode(page, 'movie');
+    assert.notEqual(page.byId('mode-dial').dataset.turn, first);
+  });
+
+  it('starts a Simulate run from Simulate first, and offers it only for another mode', async () => {
+    const page = await pageWith();
+    chooseMode(page, 'movie');
+    assert.equal(page.byId('simulate-first').hidden, false);
+    /* The browser's requestSubmit: the form's submit, as Start would send it. */
+    const form = page.byId('launch-form');
+    form.requestSubmit = () => form.fire('submit', { preventDefault() {} });
+    page.byId('simulate-first').fire('click');
+    await settle();
+    await settle();
+    assert.equal(page.byId('mode').value, 'simulate');
+    assert.equal(launched(page).mode, 'simulate');
+    assert.equal(page.byId('simulate-first').hidden, true);
+  });
+
+  it('says the calibration accuracy is measured in the session, only when the launch calibrates',
+    async () => {
+      const page = await pageWith();
+      chooseMode(page, 'movie');
+      assert.equal(page.byId('calibration-none').hidden, page.byId('calibration').hidden === false);
+      assert.equal(page.byId('calibration-accuracy').hidden, page.byId('calibration').hidden !== false);
+    });
+
+  it('names the run on Live session’s bar from its own record, with its running time', async () => {
+    const run = runDetail({ subject: 's01', session: 2, started: new Date(Date.now() - 65000).toISOString() });
+    const page = await pageWith({ run, search: '?project=p&view=live' });
+    const keys = page.byId('live-nodes').querySelectorAll('.sp-node').map((n) => [
+      n.querySelector('.sp-key').textContent, n.querySelector('.sp-text').textContent]);
+    assert.deepEqual(plain(keys), [['Experiment', 'Demo task'], ['Rig', 'mac'],
+      ['Subject', 's01 · ses 2'], ['Mode', 'Simulate']]);
+    assert.equal(page.byId('run-status').textContent, 'RUNNING');
+    assert.equal(page.byId('live-clock').classList.contains('running'), true);
+    assert.equal(page.byId('stop').hidden, false);
+  });
+});

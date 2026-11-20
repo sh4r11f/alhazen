@@ -368,6 +368,22 @@ class TestRunDetail:
         with pytest.raises(FileNotFoundError):
             view.text(key, roots["data"], run_id, "params.yaml")  # not written by this run
 
+    def test_a_figures_notes_are_read_and_nothing_else_under_figures(
+        self, view, workspace, project
+    ):
+        """Results shows the text alhazen writes beside each figure
+        (figures/<name>.txt); only that shape of name is read."""
+        key, roots = ids(view, workspace)
+        run_id = "v1.2.0/sub-01/ses-001/run-01_task-demo"
+        figures = project / "data" / run_id / "figures"
+        figures.mkdir(exist_ok=True)
+        (figures / "behavior.txt").write_text("a  Reaction time. n 10\n", encoding="utf-8")
+        answer = view.text(key, roots["data"], run_id, "figures/behavior.txt")
+        assert answer["text"].startswith("a  Reaction time") and not answer["truncated"]
+        for name in ["figures/../session.json", "figures/sub/x.txt", "figures/x.csv", "x.txt"]:
+            with pytest.raises(ValueError, match="not a record"):
+                view.text(key, roots["data"], run_id, name)
+
 
 class TestTables:
     def test_one_runs_trials_as_text_cells(self, view, workspace):

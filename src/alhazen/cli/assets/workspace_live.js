@@ -108,7 +108,8 @@ const WorkspaceLive = (() => {
     const rows = (table && table.rows) || [];
     const col = (name) => columns.indexOf(name);
     const truth = (v) => String(v).toLowerCase() === 'true';
-    const out = {trials: rows.length, outcomes: [], success: null, rt: null, rewarded: null};
+    const out = {trials: rows.length, outcomes: [], success: null, rt: null, rewarded: null,
+      completed: null};
     if (col('outcome') >= 0) {
       const counts = new Map();
       for (const r of rows) {
@@ -132,6 +133,9 @@ const WorkspaceLive = (() => {
         out.rt = {median: median(rts), q1: quantile(rts, 0.25), q3: quantile(rts, 0.75),
           max: Math.max(...rts), n: rts.length};
       }
+    }
+    if (col('completed') >= 0) {
+      out.completed = {completed: rows.filter((r) => truth(r[col('completed')])).length};
     }
     if (col('rewarded') >= 0) {
       const judged = rows.filter((r) => ['true', 'false'].includes(String(r[col('rewarded')])
@@ -542,9 +546,14 @@ const WorkspaceLive = (() => {
         dials.append(dial(node, {fraction: share, value: `${Math.round(share * 100)}%`,
           label: 'Rewarded', caption: `${stats.rewarded.rewarded} of ${stats.rewarded.of}`, size: 120}));
       }
-      dials.append(dial(node, {fraction: 1, value: String(stats.trials), label: 'Trials',
-        caption: (stats.outcomes || []).map((o) => `${o.count} ${o.name.toLowerCase()}`).join(' · '),
-        size: 120}));
+      const outcomes = (stats.outcomes || []).map((o) => `${o.count} ${o.name.toLowerCase()}`).join(' · ');
+      if (stats.completed) {
+        const share = stats.completed.completed / Math.max(stats.trials, 1);
+        dials.append(dial(node, {fraction: share, value: String(stats.completed.completed),
+          label: `Completed of ${stats.trials} trials`, caption: outcomes, size: 120}));
+      } else {
+        dials.append(node('p', 'results-count', `${stats.trials} trials${outcomes ? ` · ${outcomes}` : ''}`));
+      }
     } else {
       dials.append(node('p', 'live-empty', 'This session has no trials file.'));
     }
