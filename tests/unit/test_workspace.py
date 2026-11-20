@@ -1429,7 +1429,8 @@ class TestHTTP:
         status, _, body = call(f"/api/system?project={key}")
         answer = json.loads(body)
         assert status == 200 and answer["alhazen"] == alhazen.__version__
-        assert answer["disk"]["free"] > 0 and answer["disk"]["path"] == workspace.projects[0]["path"]
+        assert answer["disk"]["free"] > 0
+        assert answer["disk"]["path"] == workspace.projects[0]["path"]
         assert json.loads(call("/api/system")[2])["disk"] is None
         assert call("/api/runs/no-such-run/live")[0] == 400
         run = finish(workspace, workspace.start(request_for(workspace)))
@@ -1459,8 +1460,18 @@ class TestHTTP:
         assert [p.get("class") for p in root.iter(f"{svg}path")] == ["mark-ink", "mark-face"]
         assert root.find(f".//{svg}text") is None
         # The sidebar's page icons are served the same way.
-        for name in ("experiments", "rigs", "general", "run", "data", "history", "setup", "live",
-                     "sessions", "results"):
+        for name in (
+            "experiments",
+            "rigs",
+            "general",
+            "run",
+            "data",
+            "history",
+            "setup",
+            "live",
+            "sessions",
+            "results",
+        ):
             status, headers, body = call(f"/icon-{name}.svg")
             assert status == 200 and headers["Content-Type"] == "image/svg+xml"
             ElementTree.fromstring(body)

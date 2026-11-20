@@ -38,18 +38,46 @@ STATE = {
         {"trial_index": 3, "event": "SACCADE_ONSET", "t": 2.8125},
     ],
     "panels": [
-        {"kind": "outcomes", "data": {"form": "bars", "items": [
-            {"label": "CORRECT", "value": 2, "display_label": "Correct"},
-            {"label": "FIX_BREAK", "value": 1, "display_label": "Fix break"},
-        ]}},
-        {"kind": "histogram", "title": "Reaction time", "data": {
-            "form": "histogram", "median": 268.5, "x_label": "RT (ms)",
-            "bins": [{"x0": 250.0, "x1": 275.0, "count": 2}]}},
-        {"kind": "grouped_mean", "title": "Bias by coherence", "y_label": "Bias (°)", "data": {
-            "form": "dots", "groups": [
-                {"label": "0.1", "display_label": "0.1", "series": "1", "display_series": "Up",
-                 "mean": 0.2, "low": -0.1, "high": 0.5, "n": 2},
-            ]}},
+        {
+            "kind": "outcomes",
+            "data": {
+                "form": "bars",
+                "items": [
+                    {"label": "CORRECT", "value": 2, "display_label": "Correct"},
+                    {"label": "FIX_BREAK", "value": 1, "display_label": "Fix break"},
+                ],
+            },
+        },
+        {
+            "kind": "histogram",
+            "title": "Reaction time",
+            "data": {
+                "form": "histogram",
+                "median": 268.5,
+                "x_label": "RT (ms)",
+                "bins": [{"x0": 250.0, "x1": 275.0, "count": 2}],
+            },
+        },
+        {
+            "kind": "grouped_mean",
+            "title": "Bias by coherence",
+            "y_label": "Bias (°)",
+            "data": {
+                "form": "dots",
+                "groups": [
+                    {
+                        "label": "0.1",
+                        "display_label": "0.1",
+                        "series": "1",
+                        "display_series": "Up",
+                        "mean": 0.2,
+                        "low": -0.1,
+                        "high": 0.5,
+                        "n": 2,
+                    },
+                ],
+            },
+        },
         {"kind": "rewards", "data": {"stats": [{"label": "total", "value": "0.60 s"}]}},
     ],
     "controls": {"available": ["skip_trial", "quit"]},
@@ -87,8 +115,12 @@ class TestSummarize:
     def test_what_a_state_does_not_report_is_left_out(self):
         """No panels: the outcomes are counted from the trials; nothing else
         is made up."""
-        bare = {"status": "running", "n_trials": 1, "trials": [{"trial_index": 1,
-                "outcome": "NO_SACCADE"}], "events": []}
+        bare = {
+            "status": "running",
+            "n_trials": 1,
+            "trials": [{"trial_index": 1, "outcome": "NO_SACCADE"}],
+            "events": [],
+        }
         summary = live.summarize(bare)
         assert summary["outcomes"] == [{"label": "NO_SACCADE", "name": "No saccade", "count": 1}]
         assert summary["success"] is None
@@ -97,8 +129,10 @@ class TestSummarize:
 
 
 def test_the_monitor_url_is_the_last_one_printed():
-    tail = ("live monitor: http://127.0.0.1:1/?token=old\n"
-            "live monitor: http://127.0.0.1:45678/?token=abc_DEF-1\n")
+    tail = (
+        "live monitor: http://127.0.0.1:1/?token=old\n"
+        "live monitor: http://127.0.0.1:45678/?token=abc_DEF-1\n"
+    )
     assert live.monitor_url(tail) == "http://127.0.0.1:45678/?token=abc_DEF-1"
     assert live.monitor_url("") is None
 
@@ -163,9 +197,7 @@ class TestLiveReports:
         kept = json.loads((tmp_path / "runs" / "r1" / live.KEPT).read_text(encoding="utf-8"))
         assert kept["outcomes"] == answer["outcomes"]
 
-    def test_once_the_session_ended_the_kept_report_is_served_marked_stale(
-        self, tmp_path, monitor
-    ):
+    def test_once_the_session_ended_the_kept_report_is_served_marked_stale(self, tmp_path, monitor):
         url, seen = monitor
         workspace = FakeWorkspace(tmp_path, {"id": "r1", "status": "running", "monitor": url})
         reports = live.LiveReports(workspace)
@@ -185,7 +217,9 @@ class TestLiveReports:
     def test_a_run_without_a_monitor_has_nothing_to_report(self, tmp_path):
         workspace = FakeWorkspace(tmp_path, {"id": "r1", "status": "completed", "monitor": None})
         assert live.LiveReports(workspace).report("r1") == {
-            "available": False, "stale": False, "problem": None,
+            "available": False,
+            "stale": False,
+            "problem": None,
         }
 
 
@@ -204,8 +238,9 @@ class TestSystemInfo:
         def unknown(key):
             raise ValueError("Unknown experiment")
 
-        workspace = SimpleNamespace(rig_sync=None, project=unknown,
-                                    machine=SimpleNamespace(machine_name=lambda: None))
+        workspace = SimpleNamespace(
+            rig_sync=None, project=unknown, machine=SimpleNamespace(machine_name=lambda: None)
+        )
         answer = live.system_info(workspace, "gone")
         assert answer["disk"] is None and "Unknown experiment" in answer["disk_error"]
         assert answer["machine"] is None

@@ -22,6 +22,7 @@ left out (None, or an empty list), and the page leaves its element out too.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
@@ -124,8 +125,10 @@ def _outcomes(state: dict[str, Any]) -> list[dict[str, Any]]:
         outcome = trial.get("outcome") if isinstance(trial, dict) else None
         if outcome:
             counts[str(outcome)] = counts.get(str(outcome), 0) + 1
-    return [{"label": k, "name": k.replace("_", " ").capitalize(), "count": v}
-            for k, v in counts.items()]
+    return [
+        {"label": k, "name": k.replace("_", " ").capitalize(), "count": v}
+        for k, v in counts.items()
+    ]
 
 
 def _success(state: dict[str, Any]) -> dict[str, int] | None:
@@ -196,8 +199,11 @@ def _last_trial(state: dict[str, Any]) -> dict[str, Any] | None:
     shown = []
     for event in mine[-PHASE_EVENTS:]:
         t = event.get("t")
-        ms = round((t - start) * 1000) if isinstance(t, (int, float)) and isinstance(
-            start, (int, float)) else None
+        ms = (
+            round((t - start) * 1000)
+            if isinstance(t, (int, float)) and isinstance(start, (int, float))
+            else None
+        )
         shown.append({"event": str(event["event"]), "ms": ms})
     outcome = None
     for trial in state.get("trials") or []:
@@ -221,8 +227,11 @@ def summarize(state: dict[str, Any]) -> dict[str, Any]:
         "conditions": _grouped(state),
         "last_trial": _last_trial(state),
         "reward": next(
-            (s.get("value") for s in reward_stats if isinstance(s, dict)
-             and str(s.get("label", "")).lower() == "total"),
+            (
+                s.get("value")
+                for s in reward_stats
+                if isinstance(s, dict) and str(s.get("label", "")).lower() == "total"
+            ),
             None,
         ),
         "has_eye_tracker": state.get("has_eye_tracker"),
@@ -253,11 +262,10 @@ class LiveReports:
                 problem = str(exc)
             else:
                 answer = {"available": True, "stale": False, "at": time.time(), **summary}
-                with self.lock:
-                    try:
-                        kept_path.write_text(json.dumps(answer), encoding="utf-8")
-                    except OSError:
-                        pass
+                # Kept for when the monitor is gone; a folder that cannot take it
+                # costs only that.
+                with self.lock, contextlib.suppress(OSError):
+                    kept_path.write_text(json.dumps(answer), encoding="utf-8")
                 return answer
         try:
             kept = json.loads(kept_path.read_text(encoding="utf-8"))

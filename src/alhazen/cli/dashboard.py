@@ -502,7 +502,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path.startswith("/api/runs/") and path.endswith("/live"):
                 # Live session: what the run's own live monitor reports
                 # (workspace_live.LiveReports), or the last report kept.
-                self._json(self.server.live.report(path.removeprefix("/api/runs/")[: -len("/live")]))
+                run_id = path.removeprefix("/api/runs/")[: -len("/live")]
+                self._json(self.server.live.report(run_id))
             elif path.startswith("/api/runs/"):
                 self._json(workspace.detail(path.removeprefix("/api/runs/")))
             elif path.startswith("/media/"):

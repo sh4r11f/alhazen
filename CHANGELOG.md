@@ -55,20 +55,52 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   the rig's readout, and lamps with words for every state. Text is set in
   Albert Sans and every number, id, path and time in JetBrains Mono, both
   shipped with the page; Inter is gone. Light and dark both, as before.
-- The sidebar is a raised rail: the Penrose logo and the name, each
-  experiment with its lamp and its version in mono, its pages, and Settings at
-  the foot; the chosen page is a raised key. The favicon is the Penrose
-  triangle in the new ink and orange.
-- The Run page opens with the run's signal path: the experiment, rig config,
-  eye tracker (or none), subject and mode as keys joined by wires, each with
-  its lamp, ending in a round orange Start. It is the page's one Start
-  control (it submits the form as before) and stays in view while the form
-  scrolls. Media, Console and Live monitor are a segmented control; console
-  lines that report something good are green and warnings orange.
-- The top bar holds the page's search where it has one (the Experiments
-  search and the History filter, white, searching exactly as before), and Ask
-  AI and Shut down as keys. Run options' on/off choices are switches; they
-  stay checkboxes for keyboards and screen readers.
+- The dashboard is arranged as the Rams + Signal screens. The rail shows the
+  logo with the alhazen version in mono, a machine chip (this machine's name
+  and the open experiment) in a display window, the open experiment's pages
+  (Session setup, Live session, Sessions, Results, then General and Data),
+  Experiments here with each version in mono, and the rig as lamps with words
+  (display, eye tracker, reward line, disk). Settings at the foot holds
+  Experiments, Rigs, Servers, Account, Ask AI, Shut down and the theme. The
+  favicon is the Penrose triangle in the new ink and orange. Old addresses
+  still land: `?view=run` is Session setup and `?view=history` is Sessions.
+- Session setup (the Run page) opens with the signal path: experiment, rig
+  config, eye tracker, subject and mode as keys joined by wires, Simulate
+  first (switches the form to Simulate and starts it) and the round orange
+  Start. Under it, three panels side by side: Rig check (the rig config, then
+  one lamp row per part with its readout in mono, lit by its latest
+  measurement, plus the disk, the experiment's alhazen against the
+  dashboard's and the upload servers; the display's measured timing in a
+  display window once Measure rig has timed it), Calibration (the preset, its
+  preview on the grey field and its settings; accuracy is measured during the
+  session) and Session (subject, the mode knob over the real modes, seed and
+  trials, task parameters, the estimate and the launch summary). Every other
+  option (session number, experimenter, headless, mouse as gaze, windowed,
+  live monitor streams, movie options, extra arguments, the rig as the session
+  runs it) is under More options; none was dropped.
+- Live session is a page of its own. It opens when a run starts from Session
+  setup and shows the last run when none is running: the run's keys, its
+  state and running time in a display window and Stop; the session's live
+  monitor framed large, the last trial's events with their times, and the
+  console; on the right, the trial count and outcomes in a display window,
+  dials for correct and median reaction time, trials per condition, the
+  experiment's own grouped means (its bias by condition) and the rig's lamps.
+  The values come from the session's live monitor (`GET /api/runs/<id>/live`,
+  kept beside the run as `live.json` once the monitor closes); anything a
+  session does not report is left out.
+- Sessions (the History page) is one list in the mockup's form: a heading
+  with the count and the machine, New session, the modes as a segmented
+  control with counts (and Failed), Sort by, status rings, then the totals in
+  a display window (sessions, trials recorded, launches, failed launches, not
+  uploaded) and the launches.
+- Results shows one session: a Session picker (the runs from this dashboard),
+  dials from its trials file (correct, median reaction time with its IQR,
+  rewarded, completed), each saved figure as a panel with the notes alhazen
+  wrote beside it, Open in Data, the saved live monitor, Download trials, and
+  the run's own images and movies. The Data page can read a figure's notes
+  (`figures/<name>.txt`).
+- Console lines that report something good are green and warnings orange.
+  The top bar holds a page's search where it has one (Experiments, Sessions).
 
 ## 3.16.1 - 2026-11-19
 

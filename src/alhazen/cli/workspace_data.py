@@ -38,8 +38,8 @@ from __future__ import annotations
 
 import csv
 import hashlib
-import re
 import json
+import re
 import secrets
 import threading
 import time
