@@ -129,9 +129,21 @@ let homePage = 'experiments';
 /* The workspace's own pages besides Experiments: each is `?view=<page>` with
  * no experiment open (Rigs; Servers, where uploads go; Account, read only). */
 const HOME_PAGES = ['rigs', 'servers', 'account'];
-const VIEWS = {general: 'General', run: 'Run', data: 'Data', history: 'History'};
-/* The sidebar's glyph for each page, drawn with the page's name. */
-const VIEW_GLYPHS = {general: '◇', run: '▶', data: '▦', history: '↺'};
+/* An experiment's pages by address (?view=), with the names the rail shows,
+ * in the rail's order (Rams + Signal): the four of a session first —
+ * Session setup (the form, ?view=run), Live session, Sessions (the history,
+ * ?view=history) and Results — then General and Data. The addresses are the
+ * ones every earlier dashboard used, so old links still land. */
+const VIEWS = {
+  run: 'Session setup', live: 'Live session', history: 'Sessions', results: 'Results',
+  general: 'General', data: 'Data',
+};
+/* The pages the rail sets apart under a hairline: not about one session. */
+const SECONDARY_VIEWS = ['general', 'data'];
+/* The rail's glyph for each page, drawn with the page's name. */
+const VIEW_GLYPHS = {
+  general: '◇', run: '▶', live: '◉', history: '↺', results: '◫', data: '▦',
+};
 const VIEW_KEY = 'alhazen-workspace-view:';
 /* The colour theme the reader chose: 'system' (follow the operating
  * system's light or dark setting; the default), 'light' or 'dark'. */
@@ -924,7 +936,7 @@ function renderSignalPath() {
   const tracker = sessionRig?.current?.devices?.eyetracker;
   const trackerName = tracker && typeof tracker === 'object'
     ? String(tracker.backend || 'on') : 'none';
-  const simulatedTracker = ['simulated', 'mouse', 'none'].includes(trackerName);
+  const simulatedTracker = ['simulated', 'mouse', 'mouse_sim', 'none'].includes(trackerName);
   const subject = chosenSubject()?.code || $('subject').value.trim();
   const experimentLamp = !p.available ? 'bad' : (p.tasks_error ? 'warn' : 'live');
   const keys = [
@@ -1279,6 +1291,7 @@ function updateLaunch() {
   $('launch').title = action;
   $('launch').setAttribute('aria-label', action);
   renderSignalPath();
+  renderSetupExtras();
   const mode = $('mode').value;
   const backend = p ? rigBackend[`${p.id}:${$('rig').value}`] : undefined;
   const headless = takesHeadless(mode) && $('headless').checked;
@@ -1439,6 +1452,9 @@ async function loadMeasureKept(config) {
     if (measureKept?.config !== config.id) return;
     measureKept.view = view;
     renderMeasurements();
+    // The Rig check and the rail light each part by its latest measurement.
+    renderRigCheck();
+    renderRigLamps();
   } catch (e) {
     // The checklist works without them; the Rigs page says why.
   }
@@ -2620,8 +2636,13 @@ function renderState() {
   $('project-heading').hidden = !p;
   $('general-view').hidden = !p || view !== 'general';
   $('workspace').hidden = !p || view !== 'run';
+  $('live-view').hidden = !p || view !== 'live';
+  $('results-view').hidden = !p || view !== 'results';
   $('data-view').hidden = !p || view !== 'data';
   $('history-view').hidden = !p || view !== 'history';
+  // The page on screen, for the arrangement's stylesheet (workspace_layout.css):
+  // which pages carry the experiment's heading, which the top bar.
+  document.documentElement.dataset.page = p ? view : homePage;
   $('project-count').textContent = state.projects.filter((x) => !x.archived).length;
   // The title can change under a registered experiment (its pyproject is
   // re-read on every poll), so the heading and tab follow it here too.
@@ -2834,48 +2855,15 @@ function link(className, text, id, page) {
   return a;
 }
 
-/* The experiments whose pages the sidebar shows, by id, in localStorage:
- * the reader's own choice of which groups are open, kept across pages and
- * reloads. The open experiment is added when it is opened (so its pages
- * show), and stays collapsed if the reader then closes it. */
-const NAV_OPEN_KEY = 'alhazen-workspace-nav-open';
-/* The experiment last opened, so it is expanded once on opening, not on
- * every redraw. */
-let navOpened = null;
-
-/** The ids of the expanded sidebar groups, as stored; anything unreadable
- *  is reported in the console and treated as none expanded. */
-function navExpanded() {
-  const stored = localStorage.getItem(NAV_OPEN_KEY);
-  if (stored === null) return new Set();
-  let ids;
-  try {
-    ids = JSON.parse(stored);
-  } catch (e) {
-    if (!(e instanceof SyntaxError)) throw e;
-    console.warn(`Ignoring the unreadable sidebar state ${JSON.stringify(stored)}: ${e.message}`);
-    return new Set();
-  }
-  if (Array.isArray(ids)) return new Set(ids.filter((x) => typeof x === 'string'));
-  console.warn(`Ignoring the unreadable sidebar state ${JSON.stringify(stored)}`);
-  return new Set();
-}
-
-/** Store `ids` as the expanded groups. Ids of experiments not listed now
- *  are kept: a poll may briefly list fewer, and the list stays as small as
- *  the number of experiments ever registered here. */
-function storeNavExpanded(ids) {
-  localStorage.setItem(NAV_OPEN_KEY, JSON.stringify([...ids]));
-}
-
-/**
- * The sidebar: Experiments (the workspace's home), marked when shown; the
- * run in progress, whichever page is open; and every registered experiment
- * that is not archived, each a group that expands to its pages — General,
- * Run, Data, History — with the shown page marked. Expanding or collapsing
- * a group only shows or hides its pages (a button, aria-expanded); going
- * to a page is always a link, so opening another experiment's group never
- * changes the page shown or stops a run.
+/*
+ * The rail (Rams + Signal): the open experiment's pages, then every
+ * registered experiment that is not archived, each a link that opens it on
+ * the page last used for it, its lamp and its version in mono; the run in
+ * progress, whichever page is open. With no experiment open (the
+ * workspace's own pages), the pages are the last-used experiment's, so
+ * Session setup is always one click away. Every item is a link to its
+ * address, so Back, Forward, reload and a new tab all land on the same
+ * screen, and following one never stops a run.
  */
 function renderNav() {
   const p = project();
@@ -2890,31 +2878,32 @@ function renderNav() {
   const pill = $('nav-running');
   pill.hidden = !owner;
   if (owner) {
-    pill.href = addressOf(owner.id, 'run');
+    pill.href = addressOf(owner.id, 'live');
     pill.title = `Running · ${titleOf(owner)}`;
     pill.replaceChildren(
       node('span', 'nav-running-lamp'),
       node('span', 'nav-running-text', `Running · ${titleOf(owner)}`),
     );
   }
-  const expanded = navExpanded();
-  if (p && p.id !== navOpened && !expanded.has(p.id)) {
-    expanded.add(p.id);
-    storeNavExpanded(expanded);
-  }
-  navOpened = p ? p.id : null;
   const listed = state.projects.filter((x) => !x.archived);
+  // The pages: the open experiment's, else the one used last (or the first).
+  const remembered = localStorage.getItem('alhazen-workspace-project');
+  const pagesOf = p || listed.find((x) => x.id === remembered) || listed[0] || null;
+  // A redraw replaces the rail's links; the one that had keyboard focus gets
+  // it back, so a poll never drops the reader's place.
+  const focused = document.activeElement?.dataset?.navKey;
+  $('view-nav').replaceChildren(...(pagesOf ? viewLinks(pagesOf, p, owner) : []));
+  $('view-nav').hidden = !pagesOf;
   // The library's copies (workspace_library.js) share the section.
   $('nav-experiment').hidden = listed.length === 0 && !$('library-nav')?.hasChildNodes();
-  // A redraw replaces the sidebar's links and buttons; the one that had
-  // keyboard focus gets it back, so a poll never drops the reader's place.
-  const focused = document.activeElement?.dataset?.navKey;
-  const groups = listed.map((x, index) => navGroup(x, index, expanded.has(x.id), p, owner));
-  $('experiment-nav').replaceChildren(...groups);
+  $('experiment-nav').replaceChildren(...listed.map((x) => experimentLink(x, p, owner)));
   if (focused) {
-    const again = $('experiment-nav').querySelector(`[data-nav-key="${attributeValue(focused)}"]`);
+    const again = [$('view-nav'), $('experiment-nav')].map((box) => box.querySelector(
+      `[data-nav-key="${attributeValue(focused)}"]`)).find(Boolean);
     again?.focus();
   }
+  renderMachineChip();
+  renderRigLamps();
   window.WorkspaceLibrary?.redraw?.();
 }
 
@@ -2923,67 +2912,52 @@ function attributeValue(text) {
   return String(text).replace(/["\\]/g, '\\$&');
 }
 
-/** One experiment in the sidebar: its disclosure button (its title, and a
- *  lamp while it is running) and its four pages. */
-function navGroup(x, index, open, shown, owner) {
-  const group = node('div', 'nav-group');
-  group.dataset.project = x.id;
-  const here = shown?.id === x.id;
-  group.classList.toggle('current', here);
-  const pagesId = `nav-pages-${index}`;
-  const toggle = node('button', 'nav-group-toggle');
-  toggle.type = 'button';
-  toggle.dataset.navKey = `toggle:${x.id}`;
-  toggle.setAttribute('aria-expanded', String(open));
-  toggle.setAttribute('aria-controls', pagesId);
-  const chevron = node('span', 'nav-chevron', '▸');
-  chevron.setAttribute('aria-hidden', 'true');
-  // The experiment's initial, in a tile: what the closed rail shows of it.
-  const tile = node('span', 'nav-tile', (titleOf(x).trim()[0] || '?').toUpperCase());
-  tile.setAttribute('aria-hidden', 'true');
-  toggle.title = titleOf(x);
-  // Its lamp (Rams + Signal): green while it runs, red when its environment
-  // cannot run it, orange when its task table cannot be read, a ring when it
-  // is idle; and its version in mono.
-  let lamp = 'off';
-  if (owner?.id === x.id) lamp = 'live nav-lamp';
-  else if (x.available === false) lamp = 'bad';
-  else if (x.tasks_error) lamp = 'warn';
-  const lampNode = node('span', `lamp nav-state ${lamp}`);
-  lampNode.setAttribute('aria-hidden', 'true');
-  const meta = node('span', 'nav-version', x.version ? `v${x.version}` : '');
-  toggle.append(tile, lampNode, node('span', 'nav-group-title', titleOf(x)), meta, chevron);
-  const pages = node('div', 'experiment-nav');
-  pages.id = pagesId;
-  pages.setAttribute('role', 'group');
-  pages.setAttribute('aria-label', `${titleOf(x)}: pages`);
-  pages.hidden = !open;
+/** The rail's page links for experiment `x`: one per page in VIEWS' order,
+ *  the shown one marked (only while `x` is the open experiment), a hairline
+ *  before the pages that are not about one session, and a lamp on Live
+ *  session while `x` runs. */
+function viewLinks(x, shown, owner) {
+  const items = [];
   for (const [name, text] of Object.entries(VIEWS)) {
-    const selected = here && name === view;
+    if (name === SECONDARY_VIEWS[0]) items.push(node('span', 'nav-rule'));
+    const selected = shown?.id === x.id && name === view;
     const item = link('nav-item view-button' + (selected ? ' selected' : ''), '', x.id, name);
     item.dataset.view = name;
+    item.dataset.project = x.id;
     item.dataset.navKey = `${name}:${x.id}`;
     item.setAttribute('aria-current', selected ? 'page' : 'false');
     item.title = text;
     item.append(node('span', 'nav-glyph', VIEW_GLYPHS[name]), node('span', 'nav-label', text));
-    if (name === 'run' && owner?.id === x.id) item.append(node('span', 'nav-lamp', ''));
-    pages.append(item);
+    if (name === 'live' && owner?.id === x.id) item.append(node('span', 'nav-lamp', ''));
+    items.push(item);
   }
-  toggle.addEventListener('click', () => {
-    const now = navExpanded();
-    const opening = toggle.getAttribute('aria-expanded') !== 'true';
-    if (opening) now.add(x.id);
-    else now.delete(x.id);
-    storeNavExpanded(now);
-    toggle.setAttribute('aria-expanded', String(opening));
-    pages.hidden = !opening;
-  });
-  group.classList.toggle('open', open);
-  toggle.addEventListener('click', () => {
-    group.classList.toggle('open', toggle.getAttribute('aria-expanded') === 'true');
-  });
-  group.append(toggle, pages);
-  return group;
+  return items;
+}
+
+/** One experiment in the rail's "Experiments here": a link that opens it on
+ *  the page last used for it; its lamp (green while it runs, red when its
+ *  environment cannot run it, orange when its task table cannot be read, a
+ *  ring when idle), its title and its version in mono. Its initial, in a
+ *  tile, is what the closed rail shows of it. */
+function experimentLink(x, shown, owner) {
+  const here = shown?.id === x.id;
+  const item = link('nav-experiment-link' + (here ? ' current' : ''), '', x.id,
+    rememberedView(x.id));
+  item.dataset.project = x.id;
+  item.dataset.navKey = `experiment:${x.id}`;
+  item.setAttribute('aria-current', here ? 'true' : 'false');
+  item.title = titleOf(x);
+  const tile = node('span', 'nav-tile', (titleOf(x).trim()[0] || '?').toUpperCase());
+  tile.setAttribute('aria-hidden', 'true');
+  let lamp = 'off';
+  if (owner?.id === x.id) lamp = 'live';
+  else if (x.available === false) lamp = 'bad';
+  else if (x.tasks_error) lamp = 'warn';
+  const lampNode = node('span', `lamp nav-state ${lamp}`);
+  lampNode.setAttribute('aria-hidden', 'true');
+  item.append(tile, lampNode, node('span', 'nav-group-title', titleOf(x)),
+    node('span', 'nav-version', x.version ? `v${x.version}` : ''));
+  return item;
 }
 
 /** The Experiments page, drawn by workspace_manage.js; a plain message when
@@ -3026,8 +3000,11 @@ function pageHelpers() {
     viewRun: (id) => {
       runId = id;
       gallerySignature = '';
-      return navigate(selected, 'run');
+      const run = state.runs.find((r) => r.id === id);
+      return navigate(selected, run && ['running', 'stopping'].includes(run.status) ? 'live' : 'results');
     },
+    /* This machine's name, as the rail's chip shows it (/api/system). */
+    machineName: () => systemInfo?.machine || null,
   };
 }
 
@@ -3095,13 +3072,25 @@ function showView(next) {
   const manage = window.WorkspaceManage;
   if (view === 'data' && next !== 'data') data?.hide?.();
   if (['general', 'history'].includes(view)) manage?.hide?.();
+  if (view === 'results' && next !== 'results') window.WorkspaceLive?.hideResults?.();
   view = next;
   localStorage.setItem(VIEW_KEY + p.id, next);
   nameView(p);
   $('general-view').hidden = next !== 'general';
   $('workspace').hidden = next !== 'run';
+  $('live-view').hidden = next !== 'live';
+  $('results-view').hidden = next !== 'results';
   $('data-view').hidden = next !== 'data';
   $('history-view').hidden = next !== 'history';
+  document.documentElement.dataset.page = next;
+  // Live session and Results draw the selected run (refreshRun); entering
+  // either draws it at once rather than at the next poll.
+  if (next === 'live' || next === 'results') {
+    gallerySignature = '';
+    liveDrawn = '';
+    resultsDrawn = '';
+    if (runId) guard(refreshRun)();
+  }
   if (next === 'data') {
     if (typeof data?.show === 'function') {
       data.show(p, {api, token, node, error, link});
@@ -3211,13 +3200,15 @@ function consoleLines(text) {
   });
 }
 
-/** Show one output panel — 'media', 'console' or 'monitor' — and mark its tab. */
-function outputTab(tab) {
-  for (const name of ['media', 'console', 'monitor']) {
-    $(`${name}-panel`).hidden = tab !== name;
-    $(`${name}-tab`).classList.toggle('selected', tab === name);
-    $(`${name}-tab`).setAttribute('aria-pressed', String(tab === name));
-  }
+/** Bring one of the run's outputs into view — 'monitor' or 'console' (both
+ *  on Live session) or 'media' (Results) — going to that page of the open
+ *  experiment first. The three used to be tabs of one card on the Run page;
+ *  in the Rams + Signal arrangement each has its place on a page. */
+async function outputTab(tab) {
+  const page = tab === 'media' ? 'results' : 'live';
+  if (selected && view !== page) await navigate(selected, page);
+  const target = {media: 'media-panel', console: 'console-panel', monitor: 'monitor-panel'}[tab];
+  $(target)?.scrollIntoView?.({block: 'start'});
 }
 
 /** Fill the Live monitor tab's note. Strings become spans so a <code> part
@@ -3254,13 +3245,9 @@ function renderMonitor(run, active) {
     }
     frame.hidden = false;
     note.hidden = true;
-    // Bring the tab up once, for the run the reader started from this page:
-    // they are waiting for exactly this. A run picked from the history, or a
-    // reader who has moved to another tab since, keeps the tab they chose.
-    if (run.id === launchedRun && monitorShown !== run.id) {
-      monitorShown = run.id;
-      outputTab('monitor');
-    }
+    // Live session came up when this run was started from this page
+    // (launch); a run picked from the history keeps the page the reader is on.
+    if (run.id === launchedRun && monitorShown !== run.id) monitorShown = run.id;
     return;
   }
   if (framedMonitor) {
@@ -3330,6 +3317,332 @@ function renderFailure(run) {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* Session setup's panels (Rams + Signal)                              */
+/* ------------------------------------------------------------------ */
+
+/** What Session setup draws beside the form's own fields: the mode knob, the
+ *  Simulate first key, the Calibration panel's notes and the Rig check. */
+function renderSetupExtras() {
+  renderModeKnob();
+  renderSimulateFirst();
+  const calibrating = !$('calibration').hidden;
+  $('calibration-none').hidden = calibrating;
+  $('calibration-accuracy').hidden = !calibrating;
+  renderRigCheck();
+  renderRigLamps();
+}
+
+/** The mode knob: the menu (#mode) shown whole as a list box, one row per
+ *  mode, and the dial turned to the chosen one (decoration: the list is the
+ *  control). */
+function renderModeKnob() {
+  const select = $('mode');
+  const options = [...(select.options || select.children || [])];
+  const count = options.length;
+  const rows = Math.max(2, Math.min(count, 9));
+  if (Number(select.getAttribute('size')) !== rows) select.setAttribute('size', String(rows));
+  const index = Math.max(0, options.findIndex((o) => o.value === select.value));
+  const turn = count > 1 ? -135 + (270 * index) / (count - 1) : 0;
+  const dial = $('mode-dial');
+  if (typeof dial.style?.setProperty === 'function') dial.style.setProperty('--turn', `${turn.toFixed(1)}deg`);
+  dial.dataset.turn = turn.toFixed(1);
+}
+
+/** Simulate first: offered while another mode is chosen and the experiment
+ *  has Simulate; it switches the form to Simulate and starts it, the safe
+ *  first run before a person or an animal sits down. */
+function renderSimulateFirst() {
+  const button = $('simulate-first');
+  const select = $('mode');
+  const options = [...(select.options || select.children || [])].map((o) => o.value);
+  const offered = !!project() && options.includes('simulate') && $('mode').value !== 'simulate';
+  button.hidden = !offered;
+  button.disabled = !!state.active || launching || !sessionRig || !project()?.available;
+  button.title = `Start ${label('simulate')}: ${MODES.simulate[1]}`;
+}
+
+$('simulate-first').addEventListener('click', () => {
+  $('mode').value = 'simulate';
+  modeChanged();
+  if ($('launch').disabled) return;
+  const form = $('launch-form');
+  if (typeof form.requestSubmit === 'function') form.requestSubmit($('launch'));
+  else $('launch').click();
+});
+
+/* ------------------------------------------------------------------ */
+/* Live session and Results (Rams + Signal)                            */
+/* ------------------------------------------------------------------ */
+
+/* What Live session and Results last drew, so a poll does not redraw them
+ * for nothing (cleared when either page is entered, showView). */
+let liveDrawn = '';
+let resultsDrawn = '';
+
+/** Hand the run to workspace_live.js (`method`: renderLive or renderResults)
+ *  with the page's helpers; a plain message when that script is missing. */
+async function liveModule(method, run) {
+  const module = window.WorkspaceLive;
+  const target = method === 'renderLive' ? $('live-side') : $('results-body');
+  if (typeof module?.[method] !== 'function') {
+    target.replaceChildren(node('p', 'data-unavailable', 'Live session and Results are not available'));
+    return;
+  }
+  await module[method]({
+    project: project(), run, api, token, node, link, navigate, label, title, date, error,
+    rigParts: rigParts(),
+  });
+}
+
+/** Live session's top bar: the run on screen as keys (its experiment, rig,
+ *  subject, session and mode, from the run's own record, not the form), its
+ *  state and running time in the display window, and Stop while it runs. */
+function renderLiveBar(run, active) {
+  const p = project();
+  const keys = [];
+  if (p) keys.push({key: 'Experiment', value: titleOf(p), mono: p.version ? `v${p.version}` : ''});
+  if (run) {
+    keys.push({key: 'Rig', value: run.rig_name || run.rig || '—', lamp: active ? 'live' : null});
+    if (run.subject) {
+      keys.push({key: 'Subject', value: run.session ? `${run.subject} · ses ${run.session}` : run.subject,
+        monoValue: true});
+    }
+    keys.push({key: 'Mode', value: label(run.mode) || run.mode});
+  }
+  const items = [];
+  keys.forEach((k, index) => {
+    if (index) {
+      const wire = node('li', 'sp-wire');
+      wire.setAttribute('aria-hidden', 'true');
+      items.push(wire);
+    }
+    const item = node('li', 'sp-item');
+    const box = node('span', 'sp-node');
+    const value = node('span', 'sp-value');
+    if (k.lamp) value.append(node('span', `lamp ${k.lamp}`));
+    value.append(node('span', k.monoValue ? 'sp-text mono' : 'sp-text', k.value));
+    if (k.mono) value.append(node('span', 'sp-mono', k.mono));
+    box.append(node('span', 'sp-key', k.key), value);
+    item.append(box);
+    items.push(item);
+  });
+  $('live-nodes').replaceChildren(...items);
+  // Running time: from the start to now while it runs, to its end after.
+  let elapsed = '';
+  if (run?.started) {
+    const start = Date.parse(run.started);
+    const end = active || !run.finished ? Date.now() : Date.parse(run.finished);
+    if (Number.isFinite(start) && Number.isFinite(end) && window.WorkspaceLive) {
+      elapsed = WorkspaceLive.clock((end - start) / 1000);
+    }
+  }
+  $('live-elapsed').textContent = elapsed;
+  $('live-clock').classList.toggle('running', active);
+}
+
+/** The Session picker on Results: the run on screen, by its title, subject
+ *  and start (the list under it is the history, renderHistory()). */
+function renderRunPicker(run) {
+  const text = run ? `${title(run)}${who(run) ? ` · ${who(run)}` : ''} · ${date(run.started)}`
+    : 'none yet';
+  if ($('run-picker-current').textContent !== text) $('run-picker-current').textContent = text;
+}
+
+/* ------------------------------------------------------------------ */
+/* The rig, part by part (Rig check, the rail's lamps, Live session)    */
+/* ------------------------------------------------------------------ */
+
+/* What /api/system last said (the dashboard's alhazen, this machine's
+ * name, the free space where the experiment writes), its upload servers,
+ * and when and for which experiment they were read. */
+let systemInfo = null;
+let uploadServers = null;
+let systemRead = {at: 0, project: null};
+/* Below this, the disk's lamp turns orange. */
+const DISK_LOW_BYTES = 10 * 1024 ** 3;
+
+/** Read /api/system (and the upload servers) again when the experiment
+ *  changed or half a minute passed. A failure is said in the Rig check row,
+ *  never in the banner: these are facts beside the launch, not the launch. */
+async function loadSystem() {
+  const now = Date.now();
+  if (systemRead.project === selected && now - systemRead.at < 30000) return;
+  systemRead = {at: now, project: selected};
+  try {
+    systemInfo = await api(`/api/system${selected ? `?project=${encodeURIComponent(selected)}` : ''}`);
+  } catch (e) {
+    systemInfo = {error: e.message};
+  }
+  try {
+    uploadServers = await api('/api/upload/servers');
+  } catch (e) {
+    uploadServers = {error: e.message};
+  }
+  $('brand-version').textContent = systemInfo?.alhazen ? systemInfo.alhazen : '';
+  renderMachineChip();
+  renderRigLamps();
+  renderRigCheck();
+}
+
+/** Bytes as "31 GB" (one decimal under 10). */
+function gigabytes(bytes) {
+  const gb = bytes / 1024 ** 3;
+  return `${gb < 10 ? gb.toFixed(1) : Math.round(gb)} GB`;
+}
+
+/** A measurement's lamp: green when it passed, red when it failed, a ring
+ *  when it was never taken (RigMeasure's tones). */
+function measuredLamp(row) {
+  if (!row || !row.measured) return 'off';
+  if (row.tone === 'ok') return 'live';
+  if (row.tone === 'bad') return 'bad';
+  return 'off';
+}
+
+/** The latest measurement of `keys` (the first measured) on the session's
+ *  rig config, as RigMeasure.rows reads it; null when none was taken. */
+function lastMeasured(...keys) {
+  const config = sessionRig?.config || null;
+  const view = window.RigMeasure && config && measureKept?.config === config.id
+    ? measureKept.view : null;
+  if (!view) return null;
+  const rows = RigMeasure.rows(view);
+  return keys.map((k) => rows.find((r) => r.key === k && r.measured)).find(Boolean) || null;
+}
+
+/**
+ * The rig the open experiment would run on, part by part, each {key, name,
+ * word (the rail's few words), readout (mono), lamp}: the display, eye
+ * tracker, reward line and sync from the session's rig config (a simulated
+ * device says so, with a ring), each lit by its latest measurement on Rigs
+ * when there is one; the disk from /api/system (orange below 10 GB); the
+ * experiment's alhazen against this dashboard's; the upload servers. A part
+ * the config does not name is left out.
+ */
+function rigParts() {
+  const p = project();
+  const parts = [];
+  const values = sessionRig?.current || null;
+  const simulated = (backend) => ['simulated', 'mouse_sim', 'mouse', 'none', 'null'].includes(
+    String(backend || '').toLowerCase());
+  const measured = (row) => (row ? ` · ${row.word.toLowerCase()}${row.at ? ` ${date(row.at)}` : ''}`
+    : ' · not measured');
+  if (values) {
+    const monitor = values.monitor || {};
+    const display = values.display || {};
+    if (monitor.refresh_rate_hz || display.backend) {
+      const row = lastMeasured('monitor.refresh');
+      const hz = monitor.refresh_rate_hz ? `${Number(monitor.refresh_rate_hz).toFixed(1)} Hz` : '';
+      const size = monitor.width_px && monitor.height_px ? `${monitor.width_px} × ${monitor.height_px}` : '';
+      parts.push({key: 'display', name: 'Display',
+        word: `Display ${monitor.refresh_rate_hz ? `${Math.round(monitor.refresh_rate_hz)} Hz` : ''}`.trim(),
+        readout: [hz, size, simulated(display.backend) ? 'simulated' : display.backend]
+          .filter(Boolean).join(' · ') + (simulated(display.backend) ? '' : measured(row)),
+        lamp: simulated(display.backend) ? 'off' : measuredLamp(row)});
+    }
+    const devices = values.devices || {};
+    const tracker = devices.eyetracker;
+    if (tracker && typeof tracker === 'object') {
+      const row = lastMeasured('tracker.accuracy', 'tracker.calibration');
+      const backend = String(tracker.backend || 'none');
+      const limit = typeof tracker.accuracy_max_deg === 'number' ? ` · limit ${tracker.accuracy_max_deg}°` : '';
+      parts.push({key: 'tracker', name: 'Eye tracker', word: simulated(backend) ? `Eye tracker: ${backend}`
+        : backend.replace(/^eyelink$/i, 'EyeLink'),
+      readout: simulated(backend) ? `${backend} · no hardware` : `${backend}${limit}${measured(row)}`,
+      lamp: simulated(backend) ? 'off' : measuredLamp(row)});
+    }
+    const reward = devices.reward;
+    if (reward && typeof reward === 'object') {
+      const row = lastMeasured('reward.connection', 'reward.volume');
+      const line = reward.device && reward.channel ? ` · ${reward.device}/${reward.channel}` : '';
+      parts.push({key: 'reward', name: 'Reward line', word: 'Reward line',
+        readout: simulated(reward.backend) ? 'simulated · no valve'
+          : `${reward.backend}${line}${measured(row)}`,
+        lamp: simulated(reward.backend) ? 'off' : measuredLamp(row)});
+    }
+    const sync = devices.sync;
+    if (sync && typeof sync === 'object') {
+      parts.push({key: 'sync', name: 'Sync lines', word: 'Sync lines',
+        readout: simulated(sync.backend) ? 'simulated' : `${sync.backend}`
+          + (sync.pulse_ms ? ` · ${sync.pulse_ms} ms pulses` : ''),
+        lamp: 'off'});
+    }
+  }
+  if (systemInfo?.disk) {
+    const free = systemInfo.disk.free;
+    parts.push({key: 'disk', name: 'Disk', word: `Disk ${gigabytes(free)} free`,
+      readout: `${gigabytes(free)} free of ${gigabytes(systemInfo.disk.total)}`,
+      lamp: free < DISK_LOW_BYTES ? 'warn' : 'live'});
+  } else if (systemInfo?.disk_error || systemInfo?.error) {
+    parts.push({key: 'disk', name: 'Disk', word: 'Disk unknown',
+      readout: systemInfo.disk_error || systemInfo.error, lamp: 'warn'});
+  }
+  if (p && systemInfo?.alhazen) {
+    const same = p.alhazen_version === systemInfo.alhazen;
+    parts.push({key: 'alhazen', name: 'alhazen', word: `alhazen ${p.alhazen_version || '?'}`,
+      readout: p.alhazen_version
+        ? `${p.alhazen_version} · ${same ? 'matches this dashboard' : `dashboard runs ${systemInfo.alhazen}`}`
+        : 'not found in its environment',
+      lamp: same ? 'live' : 'warn'});
+  }
+  if (uploadServers && !uploadServers.error) {
+    const servers = uploadServers.servers || [];
+    const chosen = servers.find((s) => s.id === uploadServers.default) || servers[0];
+    parts.push({key: 'uploads', name: 'Uploads', word: 'Uploads',
+      readout: chosen ? `${chosen.name} · ${chosen.protocol} · not tested here`
+        : 'no upload server set up',
+      lamp: 'off'});
+  }
+  return parts;
+}
+
+/** The rail's chip: this machine's name and the open experiment's slug. */
+function renderMachineChip() {
+  const p = project();
+  $('machine-name').textContent = systemInfo?.machine || 'This machine';
+  $('machine-experiment').textContent = p ? slugOf(p) : '';
+  $('machine-lamp').className = `lamp ${connectionError ? 'bad' : (state ? 'live' : 'off')}`;
+}
+
+/** The rail's Rig group: a lamp and a few words per part of the rig. */
+function renderRigLamps() {
+  const parts = project() ? rigParts().filter((x) => ['display', 'tracker', 'reward', 'disk']
+    .includes(x.key)) : [];
+  $('rail-rig').hidden = !parts.length;
+  $('rig-lamps').replaceChildren(...parts.map((part) => {
+    const li = node('li', 'rig-lamp');
+    const lamp = node('span', `lamp ${part.lamp}`);
+    lamp.setAttribute('aria-hidden', 'true');
+    li.title = part.readout;
+    li.append(lamp, node('span', '', part.word));
+    return li;
+  }));
+}
+
+/** Session setup's Rig check: one lamp row per part, and the display's
+ *  measured timing in a display window when Measure rig has timed it. */
+function renderRigCheck() {
+  const rows = rigParts().map((part) => {
+    const li = node('li', 'check-row');
+    li.dataset.part = part.key;
+    const lamp = node('span', `lamp ${part.lamp}`);
+    lamp.setAttribute('aria-hidden', 'true');
+    li.append(lamp, node('span', 'check-name', part.name), node('span', 'check-readout', part.readout));
+    return li;
+  });
+  $('rig-check-rows').replaceChildren(...rows);
+  const timing = lastMeasured('monitor.refresh');
+  $('rig-timing-wrap').hidden = !timing;
+  if (timing) {
+    const lines = [timing.summary || timing.word, `${timing.word.toLowerCase()} ${timing.at ? date(timing.at) : ''}`
+      + ` · ${timing.title}`];
+    $('rig-timing').replaceChildren(...lines.filter(Boolean).map((text, i) => node('div',
+      i === lines.length - 1 ? (timing.tone === 'ok' ? 'c-good' : (timing.tone === 'bad' ? 'c-warn' : ''))
+        : '', text)));
+  }
+}
+
 /**
  * Fetch the selected run and draw it: status badge, summary line, stop
  * button, live-monitor link, console tail, the command that started it and
@@ -3393,6 +3706,11 @@ async function refreshRun() {
     command = `${run.cwd}\n\n${quoted.join(' ')}\n\nSaved in ${run.directory}`;
   }
   $('command').textContent = command;
+  // Live session's bar and reports, and Results, for the run on screen.
+  renderLiveBar(run, active);
+  renderRunPicker(run);
+  if (view === 'live') await liveModule('renderLive', run);
+  if (view === 'results') await liveModule('renderResults', run);
   const artifacts = run?.artifacts || [];
   $('media-count').textContent = artifacts.length;
   // Do not replace a playing video on every poll. Defer videos until the
@@ -3491,8 +3809,10 @@ async function refresh() {
     connectionError = false;
   }
   if (!routed) {
-    // The first answer: show the screen the address names (route()).
+    // The first answer: show the screen the address names (route()), with
+    // the machine's facts for the rail already read.
     routed = true;
+    await loadSystem();
     await applyRoute(route());
     return;
   }
@@ -3504,6 +3824,8 @@ async function refresh() {
     return;
   }
   renderState();
+  // The rail's and Rig check's facts of this machine (at most every 30 s).
+  await loadSystem();
   // A config added, renamed, saved, deleted or made the default on another
   // page, in a terminal or by a sync: the Run page reads the section again.
   if (selected && view === 'run' && rigSignature(project()) !== loadedRigSignature) {
@@ -3735,14 +4057,15 @@ function setSidebar(choice, remember = true) {
 }
 
 /** The sidebar state remembered from the last visit. With none yet: open on
- *  a window wide enough for it (1500 px and up, where it always was), closed
- *  otherwise, as before the choice existed; nothing is stored until the
+ *  a window wide enough for the rail beside Session setup's panels (1200 px
+ *  and up; the Rams + Signal rail is narrower than the old sidebar, which
+ *  opened from 1500 px), closed otherwise; nothing is stored until the
  *  reader chooses. An unknown stored value is reported and not applied. */
 function rememberedSidebar() {
   const stored = localStorage.getItem(SIDEBAR_KEY);
   if (SIDEBAR_STATES.includes(stored)) return stored;
   if (stored !== null) console.warn(`Ignoring the unknown sidebar state ${JSON.stringify(stored)}`);
-  return window.matchMedia?.('(min-width: 1500px)').matches ? 'open' : 'closed';
+  return window.matchMedia?.('(min-width: 1200px)').matches ? 'open' : 'closed';
 }
 
 /* ------------------------------------------------------------------ */
@@ -3846,8 +4169,6 @@ $('session').addEventListener('input', () => updateLaunch());
 $('parameter-search').addEventListener('input', filterParameters);
 $('fields-tab').addEventListener('click', guard(() => switchEditor('fields')));
 $('yaml-tab').addEventListener('click', guard(() => switchEditor('yaml')));
-$('media-tab').addEventListener('click', () => outputTab('media'));
-$('console-tab').addEventListener('click', () => outputTab('console'));
 /* The signal path's height, for the sticky instrument column under it
  * (workspace_signal.css): the column starts below the path. */
 if (typeof ResizeObserver === 'function') {
@@ -3855,13 +4176,8 @@ if (typeof ResizeObserver === 'function') {
     $('workspace').style.setProperty('--signal-h', `${Math.ceil(entry.target.offsetHeight)}px`);
   }).observe($('signal-path'));
 }
-// The failure beside Start: its full output is the Console, which on a narrow
-// screen is below the form, so the output card is brought into view.
-$('launch-failure-console').addEventListener('click', () => {
-  outputTab('console');
-  $('output-card').scrollIntoView({block: 'start'});
-});
-$('monitor-tab').addEventListener('click', () => outputTab('monitor'));
+// The failure under Start: its full output is the console, on Live session.
+$('launch-failure-console').addEventListener('click', guard(() => outputTab('console')));
 $('stop').addEventListener('click', guard(async () => {
   await api('/api/stop', {id: runId});
   await refresh();
@@ -4039,11 +4355,11 @@ $('launch-form').addEventListener('submit', guard(async (event) => {
     }
     const run = await api('/api/runs', request);
     runId = run.id;
-    // Remembered so the Live monitor tab comes up on its own when this run's
-    // monitor appears (renderMonitor); until then the media tab shows.
+    // The run started from this page: Live session comes up for it at once,
+    // and shows its live monitor as soon as the session opens one.
     launchedRun = run.id;
     gallerySignature = '';
-    outputTab('media');
+    await navigate(selected, 'live');
     if (request.project === selected) {
       if (calibration?.temporary && calibrationApplies()) {
         calibration.temporary = null;

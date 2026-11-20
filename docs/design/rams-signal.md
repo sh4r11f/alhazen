@@ -135,8 +135,28 @@ check the numbers, do not judge by eye.
 - Only real data is shown: a part with no source (test results and diffs in My library, a total
   trial count or condition matrix the listing does not document, a machine's graphics card) is
   left out, and the landing's trial display is labelled as an illustration.
-- Dashboard: the rail is a raised panel; pages keep their sections; the run page gets the signal
-  path; the console, live monitor and media sit in display windows.
+- Dashboard (arranged as the mockup's four dashboard screens, 2026-11-20; the stylesheet is
+  `workspace_layout.css`):
+  - Rail (every page): logo and the alhazen version in mono; the machine chip (this machine's
+    name and the open experiment) in a display window; the open experiment's pages (Session
+    setup, Live session, Sessions, Results; General and Data under a hairline); Experiments here
+    with versions in mono; the Rig as lamps with words; Settings at the foot (the workspace's own
+    pages, Ask AI, Shut down, the theme). Below 861 px it is the compact band above the page.
+  - Session setup: the signal path as the top bar, ending in Simulate first (a light key) and the
+    round Start; three panels side by side, Rig check | Calibration | Session (330 px); More
+    options folded under them, holding every other option of the launch.
+  - Live session: the run's keys, its state and time in a display window, Stop; left, the live
+    monitor framed in a bezel, the last trial's events as a phase strip, the console; right
+    (352 px), the counter display, dials, trials per condition, the experiment's grouped means
+    and the rig's lamps.
+  - Sessions: heading with the count and the machine, New session; the modes as a segmented
+    control with counts, Sort by; the list with status rings; the totals in a display window;
+    the launches.
+  - Results: heading with the Session picker and the actions (one orange); a panel of dials;
+    the session's figures two across; the run's media.
+  - Every value comes from a real source (the rig config and its measurements, `/api/system`,
+    the session's live monitor, the saved session). An element whose value is not there is
+    left out, never filled from the mockup's illustrative numbers.
 
 ## Reference
 

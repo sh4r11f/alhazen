@@ -39,6 +39,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import re
 import secrets
 import threading
 import time
@@ -85,6 +86,10 @@ TEXT_RECORDS = (
     "manifest.yaml",
     "session.log",
 )
+# A figure's notes: the text file alhazen writes beside each figure it saves
+# (figures/<name>.txt, one line per panel), which Results shows under the
+# figure. Read like the records above, from inside the run folder only.
+FIGURE_NOTE = re.compile(r"figures/[A-Za-z0-9_.-]+\.txt")
 # The tables a run folder holds: `<base>_<kind>.csv` (data.paths.SessionPaths).
 TABLE_KINDS = ("trials", "events", "frames", "paradigm")
 # The saved live monitor page, as alhazen.live_monitor.runtime.SAVED_PAGE
@@ -547,9 +552,10 @@ class DataView:
         }
 
     def text(self, project_id: str, root_id: str, run_id: str, name: str) -> dict[str, Any]:
-        """One of the run's text records (TEXT_RECORDS), whole when small; the
-        log's tail; any other file's head, marked ``truncated``."""
-        if name not in TEXT_RECORDS:
+        """One of the run's text records (TEXT_RECORDS) or a figure's notes
+        (FIGURE_NOTE), whole when small; the log's tail; any other file's
+        head, marked ``truncated``."""
+        if name not in TEXT_RECORDS and not FIGURE_NOTE.fullmatch(name):
             raise ValueError(f"{name!r} is not a record the viewer shows")
         folder = _run_folder(self._root(project_id, root_id).path, run_id)
         path = path_inside(folder, name)

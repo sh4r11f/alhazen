@@ -361,7 +361,7 @@ describe('the Rigs page in the workspace', () => {
     assert.equal(app.byId('rigs-view').querySelector('h1').textContent, 'Rigs');
     /* Both experiments stay in the sidebar, neither of them open. */
     assert.equal(app.byId('experiment-nav').querySelector('.current'), null);
-    assert.equal(app.byId('experiment-nav').querySelectorAll('.nav-group').length, 2);
+    assert.equal(app.byId('experiment-nav').querySelectorAll('.nav-experiment-link').length, 2);
     assert.ok(rowOf(machinePanel(app), 'c-booth'));
     assert.ok(rowOf(machinePanel(app), 'c-bench'));
     /* A poll does not draw the page again (an open editor would be lost). */

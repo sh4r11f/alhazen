@@ -38,6 +38,7 @@ from alhazen.cli.workspace_account import AccountView
 from alhazen.cli.workspace_data import DataView
 from alhazen.cli.workspace_estimate import DurationEstimator, EstimateRequest
 from alhazen.cli.workspace_library import Library, session_summaries
+from alhazen.cli.workspace_live import LiveReports, system_info
 from alhazen.cli.workspace_manage import Management
 from alhazen.cli.workspace_upload import Uploads
 from alhazen.errors import AlhazenError
@@ -87,6 +88,10 @@ PAGE_ASSETS = {
     # masks in the text colour.
     "/workspace_split.css": ("workspace_split.css", "text/css; charset=utf-8"),
     "/workspace_signal.css": ("workspace_signal.css", "text/css; charset=utf-8"),
+    # The arrangement over it (Session setup's panels, Live session, Sessions,
+    # Results; loaded last) and Live session's and Results' module.
+    "/workspace_layout.css": ("workspace_layout.css", "text/css; charset=utf-8"),
+    "/workspace_live.js": ("workspace_live.js", "text/javascript; charset=utf-8"),
     "/icon-experiments.svg": ("icon-experiments.svg", "image/svg+xml"),
     "/icon-general.svg": ("icon-general.svg", "image/svg+xml"),
     "/icon-run.svg": ("icon-run.svg", "image/svg+xml"),
@@ -95,6 +100,10 @@ PAGE_ASSETS = {
     "/icon-rigs.svg": ("icon-rigs.svg", "image/svg+xml"),
     "/icon-servers.svg": ("icon-servers.svg", "image/svg+xml"),
     "/icon-account.svg": ("icon-account.svg", "image/svg+xml"),
+    "/icon-setup.svg": ("icon-setup.svg", "image/svg+xml"),
+    "/icon-live.svg": ("icon-live.svg", "image/svg+xml"),
+    "/icon-sessions.svg": ("icon-sessions.svg", "image/svg+xml"),
+    "/icon-results.svg": ("icon-results.svg", "image/svg+xml"),
     # The Data view (workspace_data.py serves its reads).
     "/workspace_data.js": ("workspace_data.js", "text/javascript; charset=utf-8"),
     "/workspace_data.css": ("workspace_data.css", "text/css; charset=utf-8"),
@@ -276,6 +285,9 @@ class DashboardServer(ThreadingHTTPServer):
         self.manage = Management(workspace, self.data)
         # The Run page's duration estimate (workspace_estimate.py).
         self.estimates = DurationEstimator(workspace)
+        # Live session's reports, read from a session's own live monitor
+        # (workspace_live.py).
+        self.live = LiveReports(workspace)
         # Uploads of saved sessions to an upload server (workspace_upload.py), and the
         # servers, synced with the library's account like the rig configs (upload_servers.py).
         self.uploads = Uploads(workspace, self.data, connection=self._rig_connection)
@@ -483,6 +495,15 @@ class Handler(BaseHTTPRequestHandler):
                         query.get("config", [None])[0] or None,
                     )
                 )
+            elif path == "/api/system":
+                # The rail and the Rig check: this dashboard's alhazen, this
+                # machine's name and the free space where the experiment writes.
+                self._json(system_info(workspace, query.get("project", [""])[0] or None))
+            elif path.startswith("/api/runs/") and path.endswith("/live"):
+                # Live session: what the run's own live monitor reports
+                # (workspace_live.LiveReports), or the last report kept.
+                run_id = path.removeprefix("/api/runs/")[: -len("/live")]
+                self._json(self.server.live.report(run_id))
             elif path.startswith("/api/runs/"):
                 self._json(workspace.detail(path.removeprefix("/api/runs/")))
             elif path.startswith("/media/"):
