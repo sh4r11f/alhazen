@@ -877,7 +877,7 @@ html[data-page=history] #project-heading, html[data-page=results] #project-headi
   .sp-simulate { min-height: 34px; padding: 6px 12px; font-size: 13px; }
   .live-bar { flex-wrap: wrap; padding: 10px; gap: 10px; }
   .live-bar .sp-nodes { flex: 1 1 100%; }
-  .live-end { margin-left: 0; padding-left: 0; flex-wrap: wrap; }
+  .live-end { flex: 1 1 100%; min-width: 0; margin-left: 0; padding-left: 0; flex-wrap: wrap; }
   .bezel #monitor-frame { height: 420px; }
   .bezel .monitor-note { min-height: 180px; }
   .phase-strip { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -891,6 +891,7 @@ html[data-page=history] #project-heading, html[data-page=results] #project-headi
   .figure-grid { grid-template-columns: minmax(0, 1fr); }
   .run-picker > summary { max-width: calc(100vw - 48px); }
   .mode-dial { width: 64px; height: 64px; }
+  .mode-knob select[size] option { padding: 8px; }
   .mode-dial::before { top: 10px; height: 22px; transform-origin: 50% 22px; }
   .mode-dial::after { transform-origin: 4px 45px; }
 }

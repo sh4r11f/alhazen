@@ -210,7 +210,7 @@
     const actions = el('div', 'm-exp-actions');
     actions.append(
       h.link('m-action', 'General', p.id, 'general'),
-      h.link('m-action', 'History', p.id, 'history'),
+      h.link('m-action', 'Sessions', p.id, 'history'),
       h.link('m-action m-action-primary', 'Run ▸', p.id, 'run'),
     );
     if (p.archived) {

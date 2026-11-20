@@ -3408,7 +3408,7 @@ function renderLiveBar(run, active) {
       keys.push({key: 'Subject', value: run.session ? `${run.subject} · ses ${run.session}` : run.subject,
         monoValue: true});
     }
-    keys.push({key: 'Mode', value: title(run)});
+    keys.push({key: 'Mode', value: label(run.mode) || run.mode});
   }
   const items = [];
   keys.forEach((k, index) => {

@@ -493,7 +493,7 @@ working for `run.py` and `alhazen run` (§3, §4); the workspace can still
 read their event lines (below) but does not offer them as presets. Each
 experiment's data folders are still found from its own rigs as well as from
 each config's `data_root`, so data recorded before (or from the command line)
-stays on the Data and History pages.
+stays on the Data and Sessions pages.
 
 ### On the platform, and keeping the two in sync
 
@@ -595,7 +595,7 @@ workspace's run folder as `rig-<name>.yaml` (with the machine's gamma and
 reward calibration beside it) and launched as `--rig <that file>`. An
 unchanged rig is the machine's file byte for byte; a changed one is its
 settings under a header listing each change. `rig.yaml` beside it is the same
-bytes, for the History page. The session copies the file into its data run
+bytes, for the Sessions page. The session copies the file into its data run
 folder as it copies any rig (`rig-source.yaml`, `rig.yaml`), and records
 where it came from in `session.json`:
 
@@ -619,7 +619,7 @@ alhazen that takes it (the `rig-origin` capability); an older one runs the
 same file and records `origin` as nothing, while the workspace's `run.json`
 and `launch.json` say the same either way (`rig: "machine"`, `rig_name`,
 `rig_source: "machine"`, `rig_config` (the config's id, since 3.6),
-`rig_changes`, `rig_carried`, `rig_events_source`, `machine_rig: {file, sha256}`). The History page shows a session's rig, its
+`rig_changes`, `rig_carried`, `rig_events_source`, `machine_rig: {file, sha256}`). The Sessions page shows a session's rig, its
 changes and its event lines.
 
 ### Rigs named by a client

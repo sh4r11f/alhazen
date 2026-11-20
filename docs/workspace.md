@@ -96,7 +96,7 @@ stop the download. Nothing is downloaded twice: a folder already at that revisio
 used as it is, and a folder holding another revision and saved sessions is updated only when
 you answer *Update the files, keep the data* (files are written over the old ones, nothing is
 deleted). Copies already on this machine with saved sessions are registered when the library
-is refreshed, so their data shows on the Data and History pages.
+is refreshed, so their data shows on the Data and Sessions pages.
 
 **Where each experiment is.** Once the library has been read, every registered experiment
 is marked with its place in it, beside its title in the sidebar (an icon), on its
@@ -864,7 +864,7 @@ starts, so unsupported values produce the same errors as the CLI. An
 Each session runs on one of this machine's rig configs: its own copy,
 `rig-<name>.yaml` in the run folder (with the config's gamma and reward
 calibration beside it), passed as `--rig <that file>` and copied as
-`rig.yaml` for the History page; Measure rig runs the config's file itself. Relative paths in it (a relative
+`rig.yaml` for the Sessions page; Measure rig runs the config's file itself. Relative paths in it (a relative
 `data_root`) keep their meaning, because the session's working directory is
 the experiment's folder. `run.json` records `rig: "machine"`, the config's
 name (`rig_name`) and id (`rig_config`), `rig_source: "machine"`, what the session changed
