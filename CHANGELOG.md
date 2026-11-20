@@ -36,16 +36,36 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   lamp with words; commands, a machine's state and other system output sit in dark display
   windows in JetBrains Mono. Text is Albert Sans. Light and dark themes both; every text colour
   pair passes WCAG AA.
-- Home opens on a header with the Penrose logo, the hero with the alhazen bird in orange, the
-  catalogue as circles with a search that goes to Browse, and How it runs with the real commands.
+- Home opens on a header with the Penrose logo and the hero with the alhazen bird in orange. Below
+  it, a strip names the journals the classics were rebuilt from (read from their citations), then
+  every experiment as a circle in one panel with a search above it, Watch every trial (an
+  illustration of the dashboard, labelled as one), How it runs with the real commands, and footer
+  columns. Shared with you and Featured stay below the catalogue.
 - The other pages have a rail on the left (pages with counts, collections, and on Mana the paired
   machines with lamps) and a search bar on top that searches the catalogue (`/` puts the cursor
   there); My library and My machines put their actions on the right of it. Below about 760 px the
   rail becomes a top bar.
-- Browse lists experiments as dense rows by default (grid stays a choice), with categories and
-  collections as segmented controls and hardware and subjects as switches above the list.
-- Each machine on My machines shows what it is doing in a small display: running a copy, its
-  dashboard open, idle with its terminal windows, or offline.
+- Browse is three columns: the rail, the list and a detail pane. Choosing a row fills the pane
+  without leaving the list: the experiment's stimulus display from its task guide (its emblem until
+  the guide is there), its facts, its actions (Run on a machine with a menu of machines, Change
+  with Mana, a copy) and its activity (recorded versions and the runs of your copy); choosing it
+  again, or Open page, opens it. Below about 1100 px a row opens its page. Above the list:
+  categories as a segmented control, hardware, subjects and protocol as switches, collections, and
+  a range for the year of the original paper. Rows are larger, with the number of assumed values;
+  grid stays a choice.
+- An experiment page keeps its actions on the top bar (the orange Run on a machine last) and opens
+  on Overview: the stimulus display drawn from its task guide in a dark monitor, the trial phases
+  from its timeline, the description, and its first parameters with the file and line each value
+  is read from, with Design, Versions, Recent runs and About (who can see it, needs, subjects,
+  alhazen, licence, source links) beside it. Tabs: Overview, Methods, Tasks & parameters,
+  Versions and Files (a copy adds Changes and Runs).
+- My library is one table: the experiment, its last change, its kind, its last run, and Change,
+  Run and More (publish, delete, remove from library). An Ask bar above it sends a change to one
+  of your copies on Mana.
+- My machines shows each machine as a card: what it is doing in a small display (running a copy,
+  its dashboard open, idle with its terminal windows, or offline), its system, user, alhazen
+  version, rig configs and when it was paired, Open dashboard and Rig configs, then Shut down,
+  History and Delete; a last card says how to pair one. The list stays a choice.
 - The standalone build vendors Albert Sans and JetBrains Mono with their licences; Manrope stays
   for the lettering inside the experiment emblems. Exported method figures keep a white page.
 - The dashboard (`alhazen dashboard`) has the Rams + Signal look
