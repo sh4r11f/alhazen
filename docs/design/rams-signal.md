@@ -1,6 +1,6 @@
 # Rams + Signal: the design of the platform and the dashboard
 
-Status: in progress on the branch `design/rams-signal`. It applies to the Experiment Platform
+Status: built on the branch `design/rams-signal` (not released). It applies to the Experiment Platform
 (`platform-web`, both the Mana and the standalone hosts) and to the dashboard
 (`src/alhazen/cli/assets`). It changes how things look and where they sit, never what they do:
 every page, control and flow that exists on `main` stays.
@@ -42,23 +42,25 @@ Light theme (default):
 | ink-2 | `#55534d` | secondary text |
 | muted | `#66635c` | labels, meta (AA on page and surface) |
 | line | `#dcd9d1` | hairlines |
-| line-strong | `#c9c5bc` | field outlines, dividers that must show |
-| accent | `#f06c1e` | filled buttons, the Start control, focus ring, selected marks, logo |
+| line-strong | `#c9c5bc` | dividers that must show |
+| field-border | `#7f7b72` | the outline of every field (4.2:1 on white, 3.7:1 on a panel) |
+| accent | `#f06c1e` | filled buttons, the Start control, selected marks, logo |
 | on-accent | `#1c1a17` | labels on orange (white on this orange fails AA) |
-| accent-ink | `#b23f08` | orange used as text on light surfaces |
+| accent-ink | `#b23f08` | orange used as text on light surfaces; the focus ring |
 | live | `#3ccf7e` | lamps for live or healthy, live readouts inside displays |
 | live-ink | `#17703d` | green used as text on light surfaces |
 | warn | `#f06c1e` | lamps that need attention (same orange: "needs your hand") |
-| bad | `#c2412b` | faults; danger text on keys |
+| bad | `#c2412b` | fault lamps |
+| bad-ink | `#a3301c` | red text: danger keys, errors (5.5:1 on the page) |
 | display | `#1d1d1b` | display windows |
 | display-ink | `#e9e7e1` | text in displays |
 | display-muted | `#8f8c84` | timestamps and labels in displays |
 | display-warn | `#ff9a5c` | warnings in displays |
 
 Dark theme: one flat near-black, no tinted gradients. page `#0c0c0e`, surface `#141417`,
-surface-2 `#101013`, key `#1f1f23`, field `#0a0a0c` with a `#3a3a40` outline, ink `#ededef`,
+surface-2 `#101013`, key `#1f1f23`, field `#0a0a0c` with a `#6e6e76` outline, ink `#ededef`,
 ink-2 `#c4c4c8`, muted `#a1a1aa`, line `#26262b`, line-strong `#3a3a40`, accent `#f2782f`,
-on-accent `#140a04`, accent-ink `#ff9a5c`, live `#3ccf7e`, live-ink `#5fd895`, bad `#ff6b6b`,
+on-accent `#140a04`, accent-ink `#ff9a5c` (also the focus ring), live `#3ccf7e`, live-ink `#5fd895`, bad `#ff6b6b`, bad-ink `#ff8a80`,
 display `#050506` (darker than the panels), display-ink `#e9e7e1`.
 
 Every text colour pair must pass WCAG AA (4.5:1, or 3:1 for text of 18.66 px bold or 24 px);
@@ -76,12 +78,14 @@ check the numbers, do not judge by eye.
   `JetBrainsMono-latin.woff2` (sha256 `1e06740a02a443fb7f3eeda8fcaa685a0f6c620e3f01e6666e847295469ce3ad`),
   with `OFL-AlbertSans.txt` and `OFL-JetBrainsMono.txt`, in `platform-web/assets/fonts` and
   `src/alhazen/cli/assets/fonts`. The Mana host may load the same families from Google Fonts.
+- Manrope stays in the platform only for the lettering inside the experiment emblems, which keep
+  their drawing.
 
 ## Shape and depth
 
 - Panels: radius 20 px, `0 1px 0 rgba(255,255,255,.8) inset, 0 1px 3px rgba(0,0,0,.08)`.
 - Keys and buttons: pill (radius 999 px), `0 1px 0 rgba(255,255,255,.85) inset, 0 1px 2px rgba(0,0,0,.16)`.
-- Fields: radius 12 px, white, `inset 0 1px 2px rgba(0,0,0,.10)` plus a 1 px `line-strong` outline.
+- Fields: radius 12 px, white, `inset 0 1px 2px rgba(0,0,0,.10)` plus a 1 px `field-border` outline.
 - Display windows: radius 12 px, recessed: `inset 0 2px 3px rgba(0,0,0,.55), 0 1px 0 rgba(255,255,255,.8)`.
 - Thumbnails of experiments: circles with a light ring.
 - No card inside a card: inside a panel, group with spacing and hairlines.
@@ -113,7 +117,10 @@ check the numbers, do not judge by eye.
   paragraph and the two buttons on the left and the bird on the right. Then the catalogue.
 - Platform app pages (Browse, an experiment, My library, My machines, Account): the rail, a white
   search bar on top, then the page. Browse lists experiments as dense rows (circular logo, title,
-  id and version in mono, one meta line, Run). Below about 760 px the rail becomes a top bar.
+  id and version in mono, one meta line, the row's action), with a grid as a choice. Below about
+  760 px the rail becomes a top bar.
+- Parts of the mockup that no real data backs (the strip of journals, the year slider, a detail
+  pane beside the Browse list) are left out until there is data for them.
 - Dashboard: the rail is a raised panel; pages keep their sections; the run page gets the signal
   path; the console, live monitor and media sit in display windows.
 
