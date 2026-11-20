@@ -26,6 +26,29 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## Unreleased
+
+### Changed
+
+- The Experiment Platform has a new look, Rams + Signal (`docs/design/rams-signal.md`), on Mana
+  and on the standalone hosts. Matte warm greys and raised pill keys; filled buttons are orange
+  with a dark label, there are no black buttons; inputs and search bars are white; state is a
+  lamp with words; commands, a machine's state and other system output sit in dark display
+  windows in JetBrains Mono. Text is Albert Sans. Light and dark themes both; every text colour
+  pair passes WCAG AA.
+- Home opens on a header with the Penrose logo, the hero with the alhazen bird in orange, the
+  catalogue as circles with a search that goes to Browse, and How it runs with the real commands.
+- The other pages have a rail on the left (pages with counts, collections, and on Mana the paired
+  machines with lamps) and a search bar on top that searches the catalogue (`/` puts the cursor
+  there); My library and My machines put their actions on the right of it. Below about 760 px the
+  rail becomes a top bar.
+- Browse lists experiments as dense rows by default (grid stays a choice), with categories and
+  collections as segmented controls and hardware and subjects as switches above the list.
+- Each machine on My machines shows what it is doing in a small display: running a copy, its
+  dashboard open, idle with its terminal windows, or offline.
+- The standalone build vendors Albert Sans and JetBrains Mono with their licences; Manrope stays
+  for the lettering inside the experiment emblems. Exported method figures keep a white page.
+
 ## 3.16.1 - 2026-11-19
 
 ### Fixed
