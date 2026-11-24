@@ -72,7 +72,8 @@ WALK_KEYS = {"resume": ACCEPT_KEYS[0], "back": REDO_KEY, "pause": ABORT_KEY}
 _NOTES = {
     "resume": "SPACE for the walk: starts it at the guide, or accepts the target on screen",
     "back": "BACKSPACE for the walk: back one target",
-    "pause": "the walk stops; the previous calibration and gaze model are kept",
+    "pause": "the walk stops; the gaze model is kept (a TRACKPixx3 walk that had begun "
+    "has cleared the device's calibration)",
 }
 # The page's Reward button, offered during a walk on a rig with a reward line.
 REWARD_COMMAND = "manual_reward"

@@ -399,7 +399,10 @@ class EyeTrackerMonitor:
         self.calibration = result
         self._end_guide(ended_calibration, result, result.summary())
         log.log(logging.INFO if result.ok else logging.WARNING, result.summary())
-        if result.ok:
+        if result.ok or self._calibration_was_cleared(result):
+            # The gaze model changed — a new fit, or none at all: a TRACKPixx3
+            # walk stopped after it began has cleared the device. What was
+            # measured against the old model says nothing about this one.
             self.correction.reset(result.t)
             self.validation = None
             self.drift = None
@@ -456,6 +459,15 @@ class EyeTrackerMonitor:
         if self._cfg.validate_after_calibration and not result.aborted and result.ok is not False:
             self.validate()
         return result
+
+    def _calibration_was_cleared(self, result: CalibrationResult) -> bool:
+        """Did a calibration that was not completed leave the tracker with no
+        calibration? Only a tracker that can say (``calibration_state``) is
+        asked, and only after an abort."""
+        if not result.aborted:
+            return False
+        state = getattr(self._tracker, "calibration_state", None)
+        return state is not None and state() is False
 
     def _no_result(self) -> CalibrationResult:
         """The record for a tracker whose calibrate() reports nothing (the
@@ -1130,13 +1142,21 @@ class EyeTrackerMonitor:
         ]
         mean, worst = result.mean_error_deg, result.max_error_deg
         stats: list[dict[str, Any]] = [
-            {"label": "mean error", "value": f"{mean:.2f}°" if mean is not None else "—"},
+            {
+                "label": "mean error",
+                "value": f"{mean:.2f}°" if mean is not None else "—",
+                **(
+                    {"status": "critical"}
+                    if mean is not None and mean > result.threshold_deg
+                    else {}
+                ),
+            },
             {
                 "label": "worst",
                 "value": f"{worst:.2f}°" if worst is not None else "—",
                 **(
                     {"status": "critical"}
-                    if worst is not None and worst > result.threshold_deg
+                    if worst is not None and worst > result.worst_limit_deg
                     else {}
                 ),
             },
@@ -1153,6 +1173,11 @@ class EyeTrackerMonitor:
             f"{i + 1}: {t.error_deg:.2f}°" if t.error_deg is not None else f"{i + 1}: missed"
             for i, t in enumerate(result.targets)
         )
+        limit = (
+            f"limit {result.threshold_deg:g}°"
+            if result.worst_limit_deg == result.threshold_deg
+            else f"limit: mean {result.threshold_deg:g}°, worst {result.worst_limit_deg:g}°"
+        )
         return {
             "form": "scatter",
             "series": [{"name": "gaze", "slot": 1, "points": points}],
@@ -1162,7 +1187,7 @@ class EyeTrackerMonitor:
             "equal_aspect": True,
             "stats": stats,
             "color_label": "",
-            "note": f"limit {result.threshold_deg:g}° · {result.advance} · {per_target}",
+            "note": f"{limit} · {result.advance} · {per_target}",
         }
 
     def _drift(self) -> dict[str, Any]:

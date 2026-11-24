@@ -26,6 +26,55 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## 3.17.0 - 2026-11-23
+
+TRACKPixx3 calibration, validation and live gaze, brought into line with
+VPixx's own calibration code and pypixxlib's documentation after a review
+(calibrations were hard to get and fixations broke during trials).
+
+### Changed
+
+- **A calibration target is sampled only once the eye rests on it**
+  (`eyetracker.calibration_fixation_check`, on by default). The walk waits
+  `calibration_auto_settle_ms` after a target appears (VPixx: no sooner than
+  about 500 ms) and for the device's raw eye vector to hold still for
+  300 ms, within `calibration_fixation_tolerance_deg` (1.0). A SPACE pressed
+  earlier waits for that, up to 2 s, instead of sampling at once; the
+  automated routine requires it too.
+- **The walk clears the device's calibration before its first target**
+  (`TPxClearDeviceCalibration`), as VPixx's demo does. A walk stopped after
+  it began therefore leaves the device with no calibration; a stop at the
+  guide still keeps the previous one.
+- **A target is accepted only with the eye the session reads in the camera
+  image**, also when both eyes are calibrated. Before, either eye was enough.
+- **Pupil sizes and pupil centres are read left eye first**, as pypixxlib
+  documents `TPxGetPupilSize` and `TPxGetPupilCoordinatesInPixels`. They
+  were read right eye first, by analogy and unmeasured; they decide the
+  calibration screen's `eyes:` line, which targets are accepted, and the
+  camera panel's L and R circles. The gaze report's order is unchanged.
+- **Every live gaze read refreshes the register cache first**
+  (`DPxUpdateRegCache`), as VPixx's gaze loops do.
+- **A validation passes on its mean error**, at most `accuracy_max_deg`, with
+  the worst target at most the new `accuracy_worst_max_deg` (twice
+  `accuracy_max_deg` when left out). Before, the worst target was held to
+  `accuracy_max_deg`. Each target's gaze is the median of its window, not
+  the mean. The VALIDATION event gains `worst_threshold_deg`.
+- A calibration stopped after its walk began drops the session's
+  validation and drift correction with the calibration it cleared, so a
+  block break asks for a new validation.
+
+### Added
+
+- `scripts/trackpixx_eye_order.py`: the cover-one-eye rig test as one
+  command. It prints, for the device's gaze, raw-vector, pupil-size and
+  pupil-centre arrays, which of the two positions holds an eye, so covering
+  one eye shows each array's eye order.
+- `HoldFixation(missing_grace_s=...)`: how long gaze may be unverifiable
+  before the hold breaks (0 by default, as before). About 0.1 s keeps a
+  single lost sample of the TRACKPixx3's unfiltered live gaze from ending a
+  trial, while a blink still does. A gaze measured outside the window
+  breaks at once.
+
 ## 3.16.1 - 2026-11-19
 
 ### Fixed

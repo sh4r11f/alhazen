@@ -167,6 +167,16 @@ class HoldFixation:
     ``FutureWarning``). A name
     that is not a plain identifier, or that is one of the columns alhazen
     writes itself (``core.trial.TRIAL_RECORD_COLUMNS``), is refused here.
+
+    ``missing_grace_s`` (default 0: the blink rule as written above the
+    module) is how long gaze may be *unverifiable* before that is a break. A
+    tracker whose live gaze is unfiltered, the TRACKPixx3's, reports no eye
+    for a frame when one sample loses the corneal reflection; with a grace
+    of about 0.1 s that frame is waited out, while a real blink (150 ms and
+    more) still breaks. Only a missing sample is waited for: a measured gaze
+    outside the window breaks at once, and the hold never ends on a frame
+    whose gaze is missing — it runs on until gaze is back, or the grace is
+    over.
     """
 
     name = "hold_fixation"
@@ -182,9 +192,13 @@ class HoldFixation:
         onset_event: str | None = None,
         *,
         duration_record_key: str = "hold_duration_s",
+        missing_grace_s: float = 0.0,
     ) -> None:
         if on_break is None:
             raise ValueError("HoldFixation needs an on_break outcome")
+        if missing_grace_s < 0:
+            raise ValueError("missing_grace_s must be >= 0")
+        self._missing_grace_s = missing_grace_s
         if jitter_s < 0:
             raise ValueError("jitter_s must be >= 0")
         if jitter_s > duration_s:
@@ -211,6 +225,7 @@ class HoldFixation:
 
     def on_enter(self, ctx: TrialContext) -> None:
         self._t0 = ctx.clock.now()
+        self._missing_since: float | None = None
         self._duration = (
             ctx.rng.uniform(self._duration_s - self._jitter_s, self._duration_s + self._jitter_s)
             if self._jitter_s > 0
@@ -233,6 +248,16 @@ class HoldFixation:
         # Checked before the completion check below, deliberately: even on the
         # frame the hold would otherwise finish on, an unverifiable sample is a
         # break, never a lucky completion.
+        if ctx.inputs.gaze is None and self._missing_grace_s > 0:
+            now = ctx.clock.now()
+            if self._missing_since is None:
+                self._missing_since = now
+            if now - self._missing_since > self._missing_grace_s:
+                return self._on_break
+            # Within the grace: neither a break nor a completion.
+            draw_stimuli(ctx, [self._fixation_key, *self._concurrent])
+            return PhaseAction.CONTINUE
+        self._missing_since = None
         if not ctx.regions[self._region].contains(ctx.inputs.gaze):
             return self._on_break
         # Then the time, before drawing: on the frame it runs out the next

@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import logging
 import math
+import statistics
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal
@@ -145,7 +146,7 @@ class ValidationResult:
     """Every target's error, and the verdict against the rig's threshold."""
 
     targets: tuple[TargetError, ...]
-    threshold_deg: float
+    threshold_deg: float  # the limit on the MEAN target error
     t: float  # session clock, when the procedure finished
     advance: str = "manual"
     aborted: bool = False  # ESC before the last target: what was measured is kept, no verdict
@@ -153,6 +154,17 @@ class ValidationResult:
     # display, or a caller's own make_target) and each one shown, in order.
     target_style: str = ""
     shown: tuple[TargetShown, ...] = ()
+
+    # The limit on the WORST target (eyetracker.accuracy_worst_max_deg). None:
+    # the worst is held to ``threshold_deg`` itself, the rule until 3.17 and
+    # still the one for a result built without it.
+    worst_threshold_deg: float | None = None
+
+    @property
+    def worst_limit_deg(self) -> float:
+        if self.worst_threshold_deg is None:
+            return self.threshold_deg
+        return self.worst_threshold_deg
 
     @property
     def measured(self) -> list[TargetError]:
@@ -174,18 +186,21 @@ class ValidationResult:
 
     @property
     def accepted(self) -> bool:
-        """Passed: every target measured, and the worst within the threshold.
+        """Passed: every target measured, the mean error within the
+        threshold and the worst target within its own, wider limit.
 
         A missed target fails the validation rather than being left out of
         the average: the region of the screen it stands for is unmeasured,
         and "accurate everywhere we could measure" is not the question.
         """
-        worst = self.max_error_deg
+        mean, worst = self.mean_error_deg, self.max_error_deg
         return (
             not self.aborted
             and self.n_missed == 0
+            and mean is not None
             and worst is not None
-            and worst <= self.threshold_deg
+            and mean <= self.threshold_deg
+            and worst <= self.worst_limit_deg
         )
 
     def summary(self) -> str:
@@ -196,10 +211,12 @@ class ValidationResult:
         if mean is None or worst is None:
             return f"validation FAILED: no target measured ({len(self.targets)} missed)"
         verdict = "passed" if self.accepted else "FAILED"
-        line = (
-            f"validation {verdict}: mean {mean:.2f}°, worst {worst:.2f}° "
-            f"(limit {self.threshold_deg:g}°)"
+        limit = (
+            f"limit {self.threshold_deg:g}°"
+            if self.worst_limit_deg == self.threshold_deg
+            else f"limits: mean {self.threshold_deg:g}°, worst {self.worst_limit_deg:g}°"
         )
+        line = f"validation {verdict}: mean {mean:.2f}°, worst {worst:.2f}° ({limit})"
         if self.n_missed:
             line += f", {self.n_missed} target(s) missed"
         return line
@@ -211,6 +228,7 @@ class ValidationResult:
             "aborted": self.aborted,
             "advance": self.advance,
             "threshold_deg": self.threshold_deg,
+            "worst_threshold_deg": self.worst_limit_deg,
             "mean_error_deg": self.mean_error_deg,
             "max_error_deg": self.max_error_deg,
             "n_targets": len(self.targets),
@@ -345,6 +363,12 @@ def validation_targets(cfg: EyeTrackerConfig, screen: Screen) -> list[tuple[floa
 def _mean(points: Sequence[tuple[float, float]]) -> tuple[float, float]:
     n = float(len(points))
     return (sum(p[0] for p in points) / n, sum(p[1] for p in points) / n)
+
+
+def _median(points: Sequence[tuple[float, float]]) -> tuple[float, float]:
+    """The per-axis median: where the eye rested, whatever a few samples of a
+    partial blink or a lost reflection said meanwhile."""
+    return (statistics.median(p[0] for p in points), statistics.median(p[1] for p in points))
 
 
 def _spread_px(points: Sequence[tuple[float, float]]) -> float:
@@ -495,18 +519,21 @@ class _Walk:
         position: tuple[float, float],
         window: list[tuple[float, tuple[float, float] | None]],
     ) -> TargetError:
-        """The mean of the usable samples in the window, or a missed target.
+        """The median of the usable samples in the window, or a missed target.
 
-        In manual mode a blink inside the window is dropped rather than
-        failing the target: the experimenter saw the fixation, the mean of
-        the rest is what they accepted. No usable sample at all is a miss.
+        The median, not the mean (the mean until 3.17): a tracker's live gaze
+        is unfiltered, and one sample thrown far off by a half-closed lid
+        moves a mean of twenty by a fraction of a degree and a median not at
+        all. In manual mode a blink inside the window is dropped rather than
+        failing the target: the experimenter saw the fixation, the rest is
+        what they accepted. No usable sample at all is a miss.
         """
         points = [gaze for _, gaze in window if gaze is not None]
         if not points:
             return TargetError(position, None, None, 0)
-        mean = _mean(points)
-        error = self._screen.px2deg(math.dist(position, mean))
-        return TargetError(position, mean, error, len(points))
+        centre = _median(points)
+        error = self._screen.px2deg(math.dist(position, centre))
+        return TargetError(position, centre, error, len(points))
 
 
 def _walk_targets(
@@ -668,8 +695,9 @@ def validate(
     ``make_target`` replaces it altogether (a test's). The result is
     returned, not acted on: the caller decides what a failed validation means.
     ``on_target_accepted`` fires once per target whose measured error meets
-    ``cfg.accuracy_max_deg``, before showing the next target. Returning False
-    aborts the walk and keeps the measurements taken so far.
+    the worst-target limit (``cfg.accuracy_worst_limit_deg``), before showing
+    the next target. Returning False aborts the walk and keeps the
+    measurements taken so far.
     """
     advance = cfg.calibration_advance if advance is None else advance
     timing = rig_timing(cfg, timing)
@@ -693,7 +721,7 @@ def validate(
         measured, aborted = _walk_targets(
             walk,
             positions,
-            threshold_deg=cfg.accuracy_max_deg,
+            threshold_deg=cfg.accuracy_worst_limit_deg,
             on_target_accepted=on_target_accepted,
         )
     finally:
@@ -708,6 +736,7 @@ def validate(
         aborted=aborted,
         target_style=style,
         shown=shown,
+        worst_threshold_deg=cfg.accuracy_worst_limit_deg,
     )
     log.log(logging.INFO if result.accepted or aborted else logging.WARNING, result.summary())
     return result
