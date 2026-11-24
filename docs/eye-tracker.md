@@ -958,6 +958,7 @@ devices:
     accuracy_worst_max_deg: 2.0    # worst target error; left out: twice accuracy_max_deg
     drift_max_deg: 3.0             # largest offset a drift correction will apply
     camera_image: true             # TRACKPixx3 only: the live monitor's camera panel
+    species: human                 # TRACKPixx3 only: human or nhp (non-human primate)
     iris_size_px: 120              # TRACKPixx3 only: expected iris size, camera px
     led_intensity: 5               # TRACKPixx3 only: IR illuminator, 1-8
     pupil_threshold: 0             # TRACKPixx3 only: pupil grey level, 1-255; 0 = automatic
@@ -965,6 +966,14 @@ devices:
                                    #   (default: 50 on an EyeLink, 100 on a TRACKPixx3)
     max_consecutive_dropouts: 3    # dropouts in a row before the session pauses
 ```
+
+Set `devices.eyetracker.species` to `human` or `nhp` in the rig YAML, or
+choose **Species** under **Eye tracker** in the rig's Settings. The request
+is sent at session setup, before calibration, and recorded in the run's rig
+snapshot. Omit it or select **Not set** to leave the device unchanged.
+Older VPixx libraries without `TPxSpecies` log a warning and leave the
+setting unchanged; the mode values are undocumented and have not been
+verified on hardware. Recalibrate after changing the mode.
 
 Every field is checked when the rig loads: a layout the EyeLink does not
 accept, a limit of zero, or a TRACKPixx3-only field on an EyeLink rig fails

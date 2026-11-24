@@ -314,6 +314,16 @@ class TestDeviceModels:
             EyeTrackerConfig(backend="viewpixx", led_intensity=9)
         assert EyeTrackerConfig(backend="viewpixx", led_intensity=8).led_intensity == 8
 
+    def test_species_is_an_optional_viewpixx_setting(self):
+        assert EyeTrackerConfig(backend="viewpixx").species is None
+        for species in ("human", "nhp"):
+            assert EyeTrackerConfig(backend="viewpixx", species=species).species == species
+        with pytest.raises(ValueError, match="species"):
+            EyeTrackerConfig(backend="viewpixx", species="other")
+        for backend in ("eyelink", "mouse_sim", "scripted"):
+            with pytest.raises(ValueError, match="ignores species"):
+                EyeTrackerConfig(backend=backend, species="nhp")
+
     def test_the_iris_size_is_a_viewpixx_setting_within_the_image(self):
         assert EyeTrackerConfig(backend="viewpixx").iris_size_px is None
         assert EyeTrackerConfig(backend="viewpixx", iris_size_px=512).iris_size_px == 512

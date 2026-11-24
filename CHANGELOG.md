@@ -26,6 +26,20 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## Unreleased
+
+### Added
+
+- TRACKPixx3 rigs can request human or non-human primate (`nhp`) species
+  optimization in the rig YAML or Eye tracker settings. Leaving it unset
+  preserves the device setting.
+
+### Fixed
+
+- Clearing TRACKPixx3 species removes the setting in both rig editors. The
+  Experiment Platform checks rig field types and choices before saving and
+  removes incompatible settings when changing device backends.
+
 ## 3.17.0 - 2026-11-23
 
 TRACKPixx3 calibration, validation and live gaze, brought into line with

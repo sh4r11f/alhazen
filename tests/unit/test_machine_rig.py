@@ -176,6 +176,25 @@ class TestTheConfigFiles:
         assert saved["saved"] == ["monitor.distance_cm"]
         assert "event_lines" not in rigs.require().values["devices"]["sync"]
 
+    @pytest.mark.parametrize("backend", ["viewpixx", "eyelink"])
+    def test_saving_settings_does_not_reinherit_species_from_yaml(self, tmp_path, backend):
+        rigs = mr.MachineRigs(tmp_path)
+        status = rigs.setup("lab", RIG, shared=None, template={})
+        text = status["text"] + (
+            "devices:\n"
+            "  eyetracker:\n"
+            "    <<: [&base {species: nhp}, *base]\n"
+            "    backend: viewpixx\n"
+        )
+        rigs.save_text(None, text, status["sha256"], by="test")
+        machine = rigs.require()
+        values = machine.values
+        tracker = values["devices"]["eyetracker"]
+        assert tracker.pop("species") == "nhp"
+        tracker["backend"] = backend
+        rigs.save_values(None, values, machine.sha256, by="general page")
+        assert rigs.require().values["devices"]["eyetracker"] == {"backend": backend}
+
     def test_several_configs_one_default_rename_and_delete(self, tmp_path):
         rigs = mr.MachineRigs(tmp_path)
         lab = rigs.setup("lab", RIG, shared=None, template={})

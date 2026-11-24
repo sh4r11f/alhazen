@@ -347,6 +347,7 @@ class DatabaseConfig(Model):
 # would ever tell them otherwise. Fields absent from both maps are shared.
 EYELINK_ONLY_FIELDS = ("host_ip", "edf_host_filename")
 VIEWPIXX_ONLY_FIELDS = (
+    "species",
     "led_intensity",
     "camera_image",
     "iris_size_px",
@@ -749,6 +750,8 @@ class EyeTrackerConfig(Model):
     #     analysis/io/viewpixx.py refuses to read that eye.
     # False (the default) leaves both trackers exactly as before.
     monocular: bool = False
+    # TRACKPixx3 species optimization. None leaves the device setting alone.
+    species: Literal["human", "nhp"] | None = None
     # TRACKPixx3 IR illuminator, 1-8. None leaves whatever VPixx's own tools
     # set on the device — the same division of labour as the EyeLink, whose
     # camera setup lives on its Host PC and not in this file.

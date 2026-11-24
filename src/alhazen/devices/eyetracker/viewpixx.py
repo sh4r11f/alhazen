@@ -109,6 +109,9 @@ from alhazen.errors import TrackerError
 
 log = logging.getLogger(__name__)
 
+# Undocumented TPxSpecies mode values; unverified on hardware.
+_SPECIES_MODES = {"human": 0, "nhp": 1}
+
 # The TRACKPixx3 parks a coordinate at this magnitude when it could not find
 # the eye. VPixx's demos filter on the literal number rather than exposing a
 # named constant, so it is named here instead.
@@ -1457,6 +1460,8 @@ class ViewPixxTracker:
         self._targets.prepare(screen, self._cfg.calibration_area)
         if not self._cfg.calibration_target.is_default:
             log.info("TRACKPixx3 calibration target: %s", self._targets.style)
+        if self._cfg.species is not None:
+            self._configure_species(self._cfg.species)
         if self._cfg.led_intensity is not None:
             # Only when the rig asked. Left alone, the illuminator keeps
             # whatever VPixx's own camera-setup tool left on the device —
@@ -2254,6 +2259,22 @@ class ViewPixxTracker:
         if key != self._marker_problem:
             log.warning("%s", message)
         self._marker_problem = key
+
+    def _configure_species(self, species: str) -> None:
+        set_species = getattr(self._libdpx, "TPxSpecies", None)
+        if set_species is None:
+            log.warning(
+                "TRACKPixx3 species %s not applied: this VPixx library has no TPxSpecies",
+                species,
+            )
+            return
+        with self._device_lock:
+            set_species(1, _SPECIES_MODES[species])
+            self._libdpx.DPxUpdateRegCache()
+            fault = dpx_fault(self._libdpx)
+        if fault is not None:
+            raise TrackerError(f"the TRACKPixx3 refused species {species}: {fault}")
+        log.info("TRACKPixx3 species %s requested (rig config; no device readback)", species)
 
     def iris_size(self) -> int:
         """The expected iris size the device holds now, in camera px.

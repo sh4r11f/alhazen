@@ -36,6 +36,7 @@ const RigEditor = (() => {
   const PHOTODIODE_EVENTS = ['display', 'photodiode', 'events'];
   const EDF = ['devices', 'eyetracker', 'edf_host_filename'];
   const ACCURACY = ['devices', 'eyetracker', 'accuracy_max_deg'];
+  const SPECIES = ['devices', 'eyetracker', 'species'];
   /* The settings the Event lines block edits (each experiment's own), which
    * the fields leave out; real_data, which only the machine's rig decides. */
   const EVENT_PATHS = [EVENT_LINES.join('.'), PHOTODIODE_EVENTS.join('.')];
@@ -293,9 +294,15 @@ const RigEditor = (() => {
     host.replaceChildren();
     const changed = new Map(settingChanges(rig).map((c) => [c.path, c]));
     const rows = leaves(rig.current).filter((l) => !isEventPath(l.path.join('.')));
+    const unsetSpecies = get(rig.current, ['devices', 'eyetracker', 'backend']).value === 'viewpixx'
+      && !get(rig.current, SPECIES).found
+      && typeof ParameterChoices !== 'undefined' && ParameterChoices.field(schema, SPECIES).anyOf;
+    if (unsetSpecies) rows.push({path: SPECIES, value: null});
     // A setting the session removed is still listed, so it can be put back.
     for (const c of changed.values()) {
-      if (c.absent === 'session') rows.push({path: c.path.split('.'), value: undefined});
+      if (c.absent === 'session' && !(unsetSpecies && c.path === SPECIES.join('.'))) {
+        rows.push({path: c.path.split('.'), value: undefined});
+      }
     }
     const buckets = new Map(SECTIONS.map(([key]) => [key, []]));
     let number = 0;
@@ -381,24 +388,34 @@ const RigEditor = (() => {
         },
       });
     }
-    const choice = typeof value === 'string' && typeof ParameterChoices !== 'undefined' && schema
-      ? ParameterChoices.describe(schema, path, value) : null;
+    const nullable = dotted === SPECIES.join('.') && typeof ParameterChoices !== 'undefined'
+      && ParameterChoices.field(schema, path).anyOf?.some((branch) => branch.type === 'null');
+    const choice = (typeof value === 'string' || (value === null && nullable))
+      && typeof ParameterChoices !== 'undefined' && schema
+      ? ParameterChoices.describe(schema, path, value ?? '') : null;
     const write = (next) => {
-      set(rig.current, path, next);
+      if (nullable && next === null) remove(rig.current, path);
+      else set(rig.current, path, next);
       followBackend(rig, path, schema);
       onChange();
     };
     if (choice && !choice.multiple && choice.choices.length > 1) {
       const select = node('select');
       select.id = id;
+      if (nullable) {
+        const unset = node('option', '', 'Not set');
+        unset.value = '';
+        select.append(unset);
+      }
       for (const option of choice.choices) {
+        if (nullable && option === '') continue;
         const o = node('option', '', option || '(empty)');
         o.value = option;
         select.append(o);
       }
-      select.value = value;
+      select.value = value ?? '';
       select.disabled = disabled;
-      select.addEventListener('change', () => write(select.value));
+      select.addEventListener('change', () => write(nullable && select.value === '' ? null : select.value));
       return select;
     }
     const complex = Array.isArray(value) || value === null || isObject(value);

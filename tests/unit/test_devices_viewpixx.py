@@ -2326,6 +2326,24 @@ class TestVendorChatter:
         assert any(level == logging.DEBUG for level in levels.values())
 
 
+class TestSpecies:
+    @pytest.mark.parametrize(("species", "mode"), [("human", 0), ("nhp", 1), (None, None)])
+    def test_species_request_at_setup(self, fake_pypixxlib, monkeypatch, caplog, species, mode):
+        requests = []
+        monkeypatch.setattr(
+            fake_pypixxlib.libdpx, "TPxSpecies", lambda *args: requests.append(args), raising=False
+        )
+        with caplog.at_level(logging.INFO, logger="alhazen.devices.eyetracker.viewpixx"):
+            connected(species=species)
+        assert requests == ([] if mode is None else [(1, mode)])
+        if species is not None:
+            assert f"TRACKPixx3 species {species} requested" in caplog.text
+
+    def test_old_library_warns_and_continues(self, fake_pypixxlib, caplog):
+        connected(species="nhp")
+        assert "species nhp not applied: this VPixx library has no TPxSpecies" in caplog.text
+
+
 class TestIrisSize:
     """The expected iris size: the setting that decides whether the device
     finds a pupil in its image, read and set from the session."""

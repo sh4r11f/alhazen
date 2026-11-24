@@ -15,6 +15,7 @@ const ASSETS = new URL('../../src/alhazen/cli/assets/', import.meta.url);
 
 function load() {
   const context = vm.createContext({});
+  vm.runInContext(readFileSync(new URL('workspace_parameters.js', ASSETS), 'utf8'), context);
   vm.runInContext(readFileSync(new URL('workspace_rig.js', ASSETS), 'utf8') + '\nthis.RigEditor = RigEditor;', context);
   return context.RigEditor;
 }
@@ -240,6 +241,47 @@ const IGNORES = {
     },
   },
 };
+
+test('TRACKPixx3 species can be selected and cleared from an existing config', () => {
+  const node = fakeNode();
+  const host = node('div');
+  const r = trackerRig();
+  const schema = {
+    properties: {devices: {properties: {eyetracker: {properties: {
+      species: {anyOf: [{type: 'string', enum: ['human', 'nhp']}, {type: 'null'}], default: null},
+    }}}}},
+  };
+  const render = () => {
+    R.renderFields(host, r, { node, schema, onChange: () => {} });
+    return host.querySelectorAll('.parameter-row')
+      .find((row) => row.dataset.key === 'devices.eyetracker.species')?.querySelector('select');
+  };
+  let select = render();
+  assert.equal(select.value, '');
+  assert.deepEqual(select.children.map((option) => [option.value, option.textContent]),
+    [['', 'Not set'], ['human', 'human'], ['nhp', 'nhp']]);
+  assert.equal(Object.hasOwn(r.current.devices.eyetracker, 'species'), false);
+  select.value = 'nhp';
+  select.fire('change');
+  assert.equal(r.current.devices.eyetracker.species, 'nhp');
+  select = render();
+  assert.equal(select.value, 'nhp');
+  select.value = '';
+  select.fire('change');
+  assert.equal(Object.hasOwn(r.current.devices.eyetracker, 'species'), false);
+  r.machine.values.devices.eyetracker.species = 'human';
+  select = render();
+  assert.equal(select.value, '');
+  select.value = 'nhp';
+  select.fire('change');
+  assert.equal(r.current.devices.eyetracker.species, 'nhp');
+  select.value = '';
+  select.fire('change');
+  delete r.machine.values.devices.eyetracker.species;
+  r.current.devices.eyetracker.backend = 'mouse_sim';
+  assert.equal(render(), undefined);
+});
+
 function trackerRig() {
   const values = { devices: { eyetracker: { backend: 'viewpixx', eye: 'left', led_intensity: 8, calibration_area: 0.6 } } };
   return { machine: { values }, current: plain(values) };
