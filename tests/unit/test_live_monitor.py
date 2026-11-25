@@ -999,7 +999,7 @@ class TestTheBreaksValidationFromTheBrowser:
         paused = [s["message"] for s in live_monitor.states if s["status"] == "paused"]
         assert any(m.startswith("validation FAILED") for m in paused), paused
         headings = [title for title, _body, _color in harness.display.menus]
-        assert any(h.startswith("VALIDATION ABOVE THE 1° LIMIT") for h in headings), headings
+        assert any(h.startswith("VALIDATION ABOVE THE 2° LIMIT") for h in headings), headings
 
 
 class FinalPublishFails(FakeLiveMonitor):

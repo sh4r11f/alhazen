@@ -1107,14 +1107,17 @@ class TestValidationPanel:
         assert stats["worst"]["value"] == "0.50°" and "status" not in stats["worst"]
         assert stats["missed"]["value"] == "0"
         assert stats["verdict"] == {"label": "verdict", "value": "passed"}
-        assert data["note"].startswith("limit 1° · auto · 1: 0.50°, 2: 0.50°")
+        assert data["note"].startswith("limit: mean 1°, worst 2° · auto · 1: 0.50°, 2: 0.50°")
 
     def test_failed_validation_is_critical(self, session) -> None:
         s = session(accuracy_max_deg=0.25)
         s.tracker.offset_px = (20.0, 0.0)
         s.monitor.validate()
         stats = {st["label"]: st for st in s.panel("Validation")["data"]["stats"]}
-        assert stats["worst"]["status"] == "critical"
+        # Every target is off by the same amount: over the mean limit, and
+        # within the worst-target limit of twice that.
+        assert stats["mean error"]["status"] == "critical"
+        assert "status" not in stats["worst"]
         assert stats["verdict"] == {"label": "verdict", "value": "FAILED", "status": "critical"}
 
     def test_missed_targets_and_aborts_are_shown(self, session) -> None:
@@ -1479,3 +1482,25 @@ class TestACalibration:
         assert first["available"] == []
         assert "own setup screen" in first["refused"]["resume"]
         assert w["views"][0]["shapes"] == [] and not w["views"][0]["procedure"]["targets_known"]
+
+
+class TestACalibrationThatClearedTheDevice:
+    """A TRACKPixx3 walk stopped after it began leaves the device with no
+    calibration: what was validated against the old one no longer stands."""
+
+    def test_the_validation_is_dropped_with_the_calibration(self, session) -> None:
+        s = session(validate_after_calibration=False)
+        s.monitor.validate()
+        assert s.monitor.validation is not None
+        s.tracker.calibration_state = lambda: False
+        s.tracker.calibration = result(None, aborted=True, note="stopped at target 2 of 5")
+        s.monitor.calibrate()
+        assert s.monitor.validation is None
+
+    def test_an_abort_that_kept_the_calibration_keeps_the_validation(self, session) -> None:
+        s = session(validate_after_calibration=False)
+        s.monitor.validate()
+        s.tracker.calibration_state = lambda: True
+        s.tracker.calibration = result(None, aborted=True, note="stopped at the guide")
+        s.monitor.calibrate()
+        assert s.monitor.validation is not None

@@ -347,10 +347,13 @@ class DatabaseConfig(Model):
 # would ever tell them otherwise. Fields absent from both maps are shared.
 EYELINK_ONLY_FIELDS = ("host_ip", "edf_host_filename")
 VIEWPIXX_ONLY_FIELDS = (
+    "species",
     "led_intensity",
     "camera_image",
     "iris_size_px",
     "pupil_threshold",
+    "calibration_fixation_check",
+    "calibration_fixation_tolerance_deg",
 )
 
 # The TRACKPixx3's expected iris size, in camera px: from 1 up to the height of
@@ -690,16 +693,33 @@ class EyeTrackerConfig(Model):
     # the ten seconds a walk waits before recording a target as missed.
     calibration_auto_fixation_ms: float = Field(default=500.0, ge=100, le=5000, allow_inf_nan=False)
     calibration_auto_settle_ms: float = Field(default=500.0, ge=0, le=2000, allow_inf_nan=False)
+    # The TRACKPixx3 walk's fixation check. A target is handed to the device
+    # only once the eye has been on it: at least ``calibration_auto_settle_ms``
+    # after it appeared (VPixx: no sooner than about 500 ms; their own demo
+    # waits 950), and with the camera's raw eye vector steady for the 300 ms
+    # before the sample — within ``calibration_fixation_tolerance_deg``, once
+    # the walk has sampled enough targets to know what a degree is in raw
+    # units. In the manual routine a SPACE pressed too early waits for the
+    # fixation rather than sampling a saccade; in the automated one it is
+    # required on top of the eye being in the camera image. Off restores the
+    # walk that samples the instant the key is pressed.
+    calibration_fixation_check: bool = True
+    calibration_fixation_tolerance_deg: float = Field(default=1.0, gt=0, le=10, allow_inf_nan=False)
     # Run a validation right after every calibration that took — not one the
     # experimenter aborted, nor one the tracker itself called bad, since there
     # is nothing to measure against then: the same targets shown again, gaze
     # measured against them, and the errors reported on the live monitor. Off
     # only for a rig that validates some other way.
     validate_after_calibration: bool = True
-    # A validation passes when its WORST target error is at most this many
-    # degrees of visual angle. The worst, not the mean: one corner the model
-    # gets wrong is one region of the screen the whole session gets wrong.
+    # A validation passes when its MEAN target error is at most
+    # ``accuracy_max_deg`` degrees of visual angle and its WORST target is at
+    # most ``accuracy_worst_max_deg`` — twice the mean limit when left out.
+    # VPixx calls a calibration under 1 deg good; the worst target still has
+    # a limit, because one corner the model gets wrong is one region of the
+    # screen the whole session gets wrong. Until 3.17 the worst target was
+    # held to ``accuracy_max_deg`` itself.
     accuracy_max_deg: float = 1.0
+    accuracy_worst_max_deg: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     # A drift correction is refused when the measured offset exceeds this.
     # A drift is a small shift from a headrest settling or a camera nudge; an
     # offset of several degrees is a calibration that no longer applies, and
@@ -730,6 +750,8 @@ class EyeTrackerConfig(Model):
     #     analysis/io/viewpixx.py refuses to read that eye.
     # False (the default) leaves both trackers exactly as before.
     monocular: bool = False
+    # TRACKPixx3 species optimization. None leaves the device setting alone.
+    species: Literal["human", "nhp"] | None = None
     # TRACKPixx3 IR illuminator, 1-8. None leaves whatever VPixx's own tools
     # set on the device — the same division of labour as the EyeLink, whose
     # camera setup lives on its Host PC and not in this file.
@@ -814,6 +836,15 @@ class EyeTrackerConfig(Model):
         if self.backend in DEFAULT_MAX_SAMPLE_GAP_MS:
             self._valid_dropout_detection()
         return self
+
+    @property
+    def accuracy_worst_limit_deg(self) -> float:
+        """The worst-target limit a validation is held to:
+        ``accuracy_worst_max_deg``, or twice ``accuracy_max_deg`` when the rig
+        does not say."""
+        if self.accuracy_worst_max_deg is not None:
+            return self.accuracy_worst_max_deg
+        return 2.0 * self.accuracy_max_deg
 
     @property
     def sample_gap_limit_s(self) -> float:

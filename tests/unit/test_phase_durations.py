@@ -1033,3 +1033,34 @@ class TestHoldFixationRefusesAJitterWiderThanItsDuration:
 
     def test_a_jitter_equal_to_the_duration_is_allowed(self) -> None:
         HoldFixation(duration_s=0.1, jitter_s=0.1, on_break=BROKE)
+
+
+class TestMissingGazeGrace:
+    """``HoldFixation(missing_grace_s=...)``: a missing sample is waited out,
+    a blink and a look away are not."""
+
+    @staticmethod
+    def hold(grace: float) -> list:
+        return [HoldFixation(duration_s=0.2, on_break=BROKE, missing_grace_s=grace), Next()]
+
+    def test_without_it_one_missing_frame_breaks(self) -> None:
+        rig = Rig(60.0, [IN_FIX] * 3 + [BLINK] + [IN_FIX] * 20)
+        assert rig.run(self.hold(0.0)).outcome is BROKE
+
+    def test_a_short_gap_is_waited_out(self) -> None:
+        rig = Rig(60.0, [IN_FIX] * 3 + [BLINK] * 3 + [IN_FIX] * 20)
+        assert rig.run(self.hold(0.1)).outcome is not BROKE
+
+    def test_a_gap_longer_than_the_grace_breaks(self) -> None:
+        rig = Rig(60.0, [IN_FIX] * 3 + [BLINK] * 12 + [IN_FIX] * 20)
+        assert rig.run(self.hold(0.1)).outcome is BROKE
+
+    def test_a_look_away_breaks_at_once(self) -> None:
+        rig = Rig(60.0, [IN_FIX] * 3 + [AWAY] + [IN_FIX] * 20)
+        assert rig.run(self.hold(0.1)).outcome is BROKE
+
+    def test_the_hold_does_not_end_on_a_missing_frame(self) -> None:
+        # Gaze goes missing just before the 12-frame hold would end and
+        # never comes back: a break, not a completion.
+        rig = Rig(60.0, [IN_FIX] * 10 + [BLINK] * 30)
+        assert rig.run(self.hold(0.1)).outcome is BROKE

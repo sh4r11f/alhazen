@@ -109,6 +109,9 @@ from alhazen.errors import TrackerError
 
 log = logging.getLogger(__name__)
 
+# Undocumented TPxSpecies mode values; unverified on hardware.
+_SPECIES_MODES = {"human": 0, "nhp": 1}
+
 # The TRACKPixx3 parks a coordinate at this magnitude when it could not find
 # the eye. VPixx's demos filter on the literal number rather than exposing a
 # named constant, so it is named here instead.
@@ -146,6 +149,15 @@ TRACKING_LOST_PX = 9000.0
 # no recording can say; docs/eye-tracker.md has the cover-one-eye test.
 NATIVE_EYE_ORDER: tuple[str, str] = ("right", "left")
 
+# The camera-side arrays are the exception, read as pypixxlib documents them:
+# ``TPxGetPupilSize`` is "(leftMajor, leftMinor, rightMajor, rightMinor)" and
+# ``TPxGetPupilCoordinatesInPixels`` is "[leftX, leftY, rightX, rightY]".
+# Until 3.17 both were read right eye first, by analogy with the arrays above
+# and never measured; nothing contradicts the documentation for these two, so
+# the documentation is what is followed. They decide which eye the
+# calibration screen says the camera sees, and so which targets it accepts.
+PUPIL_EYE_ORDER: tuple[str, str] = ("left", "right")
+
 # How each `eyetracker.eye` names the recording's own columns, written into
 # every EYE_USED mark (eye_used_message) so that a run states its channel in
 # the file's words. Since 2.2.1 the backend names eyes as VPixx does, so each
@@ -156,26 +168,32 @@ EYE_USED_PREFIX = "EYE_USED "
 FILE_TOKEN = "file:"
 
 
-def split_by_eye(values: Sequence[float], width: int, what: str) -> dict[str, list[float]]:
+def split_by_eye(
+    values: Sequence[float],
+    width: int,
+    what: str,
+    order: tuple[str, str] = NATIVE_EYE_ORDER,
+) -> dict[str, list[float]]:
     """One per-eye array from the device, split into each eye's values.
 
     ``width`` is how many values each eye has: 2 for a gaze report, its raw
     eye vectors or the pupil sizes (x and y, or the major and minor
     semi-axis), 18 for the calibration coefficients (nine for x, nine for y).
-    The array is in NATIVE_EYE_ORDER, right eye first. ``what`` names it in
+    The array is in ``order``: NATIVE_EYE_ORDER, right eye first, unless the
+    call is one of the camera-side ones (PUPIL_EYE_ORDER). ``what`` names it in
     the error a short one raises: an array missing an eye is a device or
     pypixxlib that does not answer the way this backend was built against,
     and guessing which eye is missing would be reading the wrong one.
     """
-    expected = width * len(NATIVE_EYE_ORDER)
+    expected = width * len(order)
     if len(values) < expected:
         raise TrackerError(
             f"TRACKPixx3 reported {len(values)} {what} values; expected {expected} "
-            f"({width} per eye, right eye first). Check the pypixxlib version on this rig."
+            f"({width} per eye, {order[0]} eye first). Check the pypixxlib version on this rig."
         )
     return {
         eye: [float(value) for value in values[index * width : (index + 1) * width]]
-        for index, eye in enumerate(NATIVE_EYE_ORDER)
+        for index, eye in enumerate(order)
     }
 
 
@@ -275,8 +293,10 @@ def parse_eye_used(text: str) -> tuple[str, str | None]:
 # The session's pause key (core/commands.py), honoured inside the walk too.
 # An experimenter who wants the pause menu mid-calibration presses the key
 # that means "pause" everywhere else in the session. The walk then stops
-# exactly as ESC stops it, keeping the previous calibration, and hands back to
-# the pause menu, where C starts again from the first target.
+# exactly as ESC stops it and hands back to the pause menu, where C starts
+# again from the first target. The previous calibration survives a stop at
+# the guide only: the walk clears the device when it begins
+# (_clear_device_calibration).
 PAUSE_KEYS = tuple(key for key, command in DEFAULT_KEYMAP.items() if command is Command.PAUSE)
 # Every key the walk answers to while a target is up.
 WALK_KEYS = (*ACCEPT_KEYS, REDO_KEY, ABORT_KEY, *PAUSE_KEYS)
@@ -284,8 +304,7 @@ WALK_KEYS = (*ACCEPT_KEYS, REDO_KEY, ABORT_KEY, *PAUSE_KEYS)
 STOP_KEYS_LABEL = " or ".join([*(key.upper() for key in PAUSE_KEYS), "ESC"])
 # The live monitor's commands during the walk (protocol.py
 # set_command_source), as the keys that mean the same at the rig: Resume is
-# SPACE, Back is BACKSPACE, Pause is the pause key (the walk stops and the
-# previous calibration is kept).
+# SPACE, Back is BACKSPACE, Pause is the pause key (the walk stops).
 COMMAND_WALK_KEYS = {"resume": ACCEPT_KEYS[0], "back": REDO_KEY, "pause": PAUSE_KEYS[0]}
 
 
@@ -305,7 +324,11 @@ def command_keys(source: CommandSource | None, key_list: Sequence[str]) -> list[
 GUIDE_KEYS = (
     ("SPACE", "accept this target (refused while no eye is in the image)"),
     ("BACKSPACE", "go back one target"),
-    (STOP_KEYS_LABEL, "stop and go back to the pause menu — the previous calibration is kept"),
+    (
+        STOP_KEYS_LABEL,
+        "stop and go back to the pause menu — here the previous calibration is kept; "
+        "once the first target is up it has been cleared",
+    ),
 )
 
 # Auto advance: a target is accepted once the camera has seen the eye
@@ -314,6 +337,140 @@ GUIDE_KEYS = (
 # before a calibration exists — the gaze report is the lost sentinel until
 # then — and the device's own per-target call then waits for the fixation
 # itself.
+
+
+# The calibration walk's fixation check (eyetracker.calibration_fixation_check).
+# How much of the raw eye vector's recent past has to be steady before a
+# target is sampled, and how long a SPACE pressed too early waits for that
+# before it is dropped and has to be pressed again.
+FIXATION_WINDOW_S = 0.3
+FIXATION_WAIT_S = 2.0
+
+
+class FixationGate:
+    """Is the eye resting on the calibration target? The walk asks before it
+    hands a target to the device.
+
+    VPixx's per-target call fits whatever the eye is doing when it is made.
+    Their own code never makes it at target onset: the documentation says no
+    sooner than about 500 ms after, their Python demo waits 950 ms, and the
+    TrackPixxToolbox shrinks the target for 500 ms first. This is that wait,
+    plus a check the eye has stopped moving, from the device's raw eye
+    vectors (pupil centre to corneal reflection) read once per refresh of
+    the walk:
+
+    - nothing counts before ``settle_s`` after the target appeared;
+    - every read of the last ``FIXATION_WINDOW_S`` must have the eye in the
+      camera image and measured;
+    - and the vectors of that window must lie within ``tolerance_deg`` of
+      their mean. The raw vector has no documented scale, so the gate learns
+      one from the walk itself: each sampled target gives a raw vector for a
+      known screen position, and two of them give pixels per raw unit. Until
+      then (the first target or two) steadiness cannot be put in degrees and
+      only the first two conditions apply.
+
+    A device that never reports a raw vector for an eye whose pupil it sees
+    cannot be checked this way; the gate then falls back to the wait alone,
+    and says so once (``unverifiable``).
+    """
+
+    def __init__(self, eye: str, settle_s: float, tolerance_deg: float, screen: Screen) -> None:
+        self._eyes = ("left", "right") if eye == "average" else (eye,)
+        self._settle_s = settle_s
+        self._tolerance_deg = tolerance_deg
+        self._screen = screen
+        self._shown_at = 0.0
+        # (time, eye in the camera image, {eye: raw vector or None})
+        self._reads: list[tuple[float, bool, dict[str, tuple[float, float] | None]]] = []
+        self._sampled: list[tuple[tuple[float, float], dict[str, tuple[float, float]]]] = []
+        self._raw_seen = False
+        self.unverifiable = False
+
+    def new_target(self, shown_at: float) -> None:
+        self._shown_at = shown_at
+        self._reads.clear()
+
+    def _vectors(self, raw: Sequence[float] | None) -> dict[str, tuple[float, float] | None]:
+        if raw is None:
+            return dict.fromkeys(self._eyes)
+        by_eye = split_by_eye(raw, 2, "raw eye vector")
+        return {
+            eye: (by_eye[eye][0], by_eye[eye][1]) if raw_eye_measured(*by_eye[eye]) else None
+            for eye in self._eyes
+        }
+
+    def add(self, now: float, in_view: bool, raw: Sequence[float] | None) -> None:
+        """One refresh's look at the eye: is it in the camera image, and the
+        device's raw vectors (None when they could not be read)."""
+        vectors = self._vectors(raw)
+        if all(vector is not None for vector in vectors.values()):
+            self._raw_seen = True
+        self._reads.append((now, in_view, vectors))
+        # Keep the window, and one read from before it so the window is
+        # known to be covered from its start.
+        cutoff = now - FIXATION_WINDOW_S
+        while len(self._reads) > 1 and self._reads[1][0] <= cutoff:
+            self._reads.pop(0)
+
+    def learn(self, target: tuple[float, float], raw: Sequence[float] | None) -> None:
+        """A target the device just sampled, with the raw vectors it measured
+        there: what later targets' steadiness is scaled by."""
+        vectors = {eye: v for eye, v in self._vectors(raw).items() if v is not None}
+        # A target sampled again (BACKSPACE) replaces its earlier reading:
+        # the one the experimenter threw away must not set the scale.
+        self._sampled = [entry for entry in self._sampled if entry[0] != target]
+        if vectors:
+            self._sampled.append((target, vectors))
+
+    def _px_per_raw(self, eye: str) -> float | None:
+        ratios: list[float] = []
+        points = [(target, vectors[eye]) for target, vectors in self._sampled if eye in vectors]
+        for index, (target_a, raw_a) in enumerate(points):
+            for target_b, raw_b in points[index + 1 :]:
+                apart_px, apart_raw = math.dist(target_a, target_b), math.dist(raw_a, raw_b)
+                if apart_px > 0.0 and apart_raw > 0.0:
+                    ratios.append(apart_px / apart_raw)
+        if not ratios:
+            return None
+        ratios.sort()
+        return ratios[len(ratios) // 2]
+
+    def spread_deg(self) -> float | None:
+        """How far the raw vectors of the window stray from their mean, in
+        degrees, for the worse eye; None while it cannot be said (no scale
+        yet, or an unmeasured read)."""
+        worst: float | None = None
+        for eye in self._eyes:
+            scale = self._px_per_raw(eye)
+            points = [vectors[eye] for _, _, vectors in self._reads]
+            if scale is None or not points:
+                return None
+            measured = [point for point in points if point is not None]
+            if len(measured) != len(points):
+                return None
+            cx = sum(point[0] for point in measured) / len(measured)
+            cy = sum(point[1] for point in measured) / len(measured)
+            spread = max(math.dist((cx, cy), point) for point in measured)
+            deg = self._screen.px2deg(spread * scale)
+            worst = deg if worst is None else max(worst, deg)
+        return worst
+
+    def held(self, now: float) -> bool:
+        if now - self._shown_at < self._settle_s - 1e-9 or not self._reads:
+            return False
+        if now - self._reads[0][0] < FIXATION_WINDOW_S * 0.9:
+            return False  # the window is not covered yet
+        if not all(in_view for _, in_view, _ in self._reads):
+            return False
+        measured = all(v is not None for _, _, vectors in self._reads for v in vectors.values())
+        if not measured:
+            if self._raw_seen:
+                return False
+            # Pupils the whole window, and never one raw vector this walk.
+            self.unverifiable = True
+            return True
+        spread = self.spread_deg()
+        return spread is None or spread <= self._tolerance_deg
 
 
 def auto_fixation_held(now: float, shown_at: float, steady_since: float | None, cfg: Any) -> bool:
@@ -417,11 +574,20 @@ def read_device_gaze(libdpx: Any) -> DeviceGaze:
     ``libdpx`` directly for the raw vectors; the ctypes buffers start at zero,
     so a call that writes nothing leaves zeros, which :func:`eye_in_raw`
     reads as "no measurement".
+
+    The register cache is refreshed first (``DPxUpdateRegCache``), as VPixx's
+    own gaze loops do before every read (their calibration demo's gaze
+    follower, and ``Datapixx('RegWrRd')`` before ``GetEyePosition`` in
+    MATLAB). The gaze call reads the device's registers through that cache;
+    without the refresh it can hand back the position of the last refresh
+    anyone made, which until 3.17 was the recording check's, every half
+    dropout limit.
     """
     import ctypes
 
     packed = (ctypes.c_double * 4)(0.0, 0.0, 0.0, 0.0)
     raw = (ctypes.c_double * 4)(0.0, 0.0, 0.0, 0.0)
+    libdpx.DPxUpdateRegCache()
     libdpx.TPxBestPolyGetEyePosition(packed, raw)
     return DeviceGaze(
         screen=(float(packed[0]), float(packed[1]), float(packed[2]), float(packed[3])),
@@ -502,12 +668,11 @@ def eyes_detected(libdpx: Any) -> tuple[bool, bool]:
     sentinel until then — so this is what the calibration screen shows the
     experimenter, who otherwise accepts every target blind.
 
-    Read in NATIVE_EYE_ORDER, right eye first, like every other per-eye
-    array the device returns. For this call that is inferred from the
-    others, not separately measured; the rig test in docs/eye-tracker.md
-    checks it (the calibration screen's "eyes:" line with one eye covered).
+    Read left eye first (PUPIL_EYE_ORDER), as pypixxlib documents this call;
+    the rig test in docs/eye-tracker.md checks it (the calibration screen's
+    "eyes:" line with one eye covered).
     """
-    sizes = split_by_eye(libdpx.TPxGetPupilSize(), 2, "pupil size")
+    sizes = split_by_eye(libdpx.TPxGetPupilSize(), 2, "pupil size", PUPIL_EYE_ORDER)
     # Each eye's pair is (major, minor) semi-axis; a found pupil has a major axis.
     return sizes["left"][0] > 0.0, sizes["right"][0] > 0.0
 
@@ -599,14 +764,14 @@ def camera_eyes(
       is the circle's diameter. It is the setting the camera panel adjusts,
       so the circle shows what a change to it did.
 
-    Both per-eye arrays are read right eye first (NATIVE_EYE_ORDER). For the
-    pupil centres that is inferred from the other arrays, not measured.
+    Both per-eye arrays are read left eye first (PUPIL_EYE_ORDER), as
+    pypixxlib documents them.
     """
     read_centres = getattr(libdpx, "TPxGetPupilCoordinatesInPixels", None)
     if read_centres is None:
         return None, {}
     left, right = eyes_detected(libdpx)
-    centres = split_by_eye(read_centres(), 2, "pupil centre")
+    centres = split_by_eye(read_centres(), 2, "pupil centre", PUPIL_EYE_ORDER)
     iris_px = float(libdpx.TPxGetIrisExpectedSize())
     eyes: list[CameraEye] = []
     outside: dict[str, tuple[float, float]] = {}
@@ -1295,6 +1460,8 @@ class ViewPixxTracker:
         self._targets.prepare(screen, self._cfg.calibration_area)
         if not self._cfg.calibration_target.is_default:
             log.info("TRACKPixx3 calibration target: %s", self._targets.style)
+        if self._cfg.species is not None:
+            self._configure_species(self._cfg.species)
         if self._cfg.led_intensity is not None:
             # Only when the rig asked. Left alone, the illuminator keeps
             # whatever VPixx's own camera-setup tool left on the device —
@@ -1436,10 +1603,10 @@ class ViewPixxTracker:
         has held the configured eye for a while — for a subject who cannot be
         watched, at that price.
 
-        Aborting leaves the *previous* calibration on the device untouched,
-        because the fit is only committed by the ``finishCalibration()`` at
-        the end. That is the same deliberate-experimenter-action-not-a-fault
-        treatment the EyeLink backend gives an ESC during calibration.
+        Aborting at the guide leaves the *previous* calibration on the device
+        untouched. Once the first target is up the device has been cleared
+        (_clear_device_calibration, as VPixx's own calibration does), so a
+        walk aborted after that leaves it with none until one completes.
         """
         if self._display is None:
             raise TrackerError(
@@ -1499,6 +1666,44 @@ class ViewPixxTracker:
                 f"the TRACKPixx3 could not sample calibration target ({x:g}, {y:g}): {fault}"
             )
         return raw
+
+    def _clear_device_calibration(self) -> None:
+        """Clear the device's calibration before the first target, as VPixx's
+        calibration demo and the TrackPixxToolbox both do
+        (``TPxClearDeviceCalibration``, then the register write).
+
+        The device's per-target call adds a point to the fit it is building.
+        Left uncleared, what an earlier walk handed it — one aborted halfway,
+        say — is still there when this one starts. So from here until
+        ``finishCalibration()`` the device holds no calibration, and a walk
+        aborted past this point leaves it with none: get_gaze() reports no
+        position until a calibration completes.
+        """
+        clear = getattr(self._libdpx, "TPxClearDeviceCalibration", None)
+        if clear is None:
+            log.warning(
+                "this pypixxlib has no TPxClearDeviceCalibration; calibrating on top of "
+                "whatever the device holds"
+            )
+            return
+        with self._device_lock:
+            clear()
+            write = getattr(self._libdpx, "DPxWriteRegCache", None)
+            if write is not None:
+                write()
+            fault = dpx_fault(self._libdpx)
+        if fault is not None:
+            raise TrackerError(f"the TRACKPixx3 could not clear its calibration: {fault}")
+        self._calibrated = False
+
+    def _raw_eye_vectors(self) -> tuple[float, float, float, float] | None:
+        """The raw eye vectors right now, for the walk's fixation check; None
+        when the read failed (the check then treats the eye as unmeasured,
+        and the fault is not left for the next device call to trip over)."""
+        with self._device_lock:
+            raw = read_device_gaze(self._libdpx).raw
+            fault = dpx_fault(self._libdpx)
+        return None if fault is not None else raw
 
     def _fitted_calibration(
         self,
@@ -1717,6 +1922,19 @@ class ViewPixxTracker:
             window.flip()
             return result(None, note, aborted=True)
 
+        self._clear_device_calibration()
+        gate = (
+            FixationGate(
+                cfg.eye,
+                cfg.calibration_auto_settle_ms / 1000.0,
+                cfg.calibration_fixation_tolerance_deg,
+                self._screen,
+            )
+            if cfg.calibration_fixation_check
+            else None
+        )
+        warned_unverifiable = False
+
         index = 0
         # The raw eye vectors the device measured at each accepted target, by
         # target index: a redo overwrites, so each target keeps its last.
@@ -1729,6 +1947,11 @@ class ViewPixxTracker:
             # screen as it is: the same picture, its pulse uninterrupted.
             target.show((x, y))
             shown_at = self._clock.now()
+            if gate is not None:
+                gate.new_target(shown_at)
+            # A SPACE that came before the eye had settled on the target:
+            # kept until it has, or dropped at this time.
+            armed_until: float | None = None
             # auto mode: since when the configured eye has been in view without a gap
             steady_since: float | None = None
             logged_status = None  # each target's eye line is logged once, then on change
@@ -1737,6 +1960,8 @@ class ViewPixxTracker:
             shown = False
             while pressed is None:
                 eyes, status = self._eye_status()
+                if gate is not None:
+                    gate.add(self._clock.now(), eye_in_view(eyes, cfg.eye), self._raw_eye_vectors())
                 if status != logged_status:
                     log.info("TRACKPixx3 calibration, target %d of %d: %s", index + 1, n, status)
                     logged_status = status
@@ -1755,25 +1980,55 @@ class ViewPixxTracker:
                 keys = self._wait_for_keys(event, window, target)
                 if self._advance != "auto":
                     steady_since = None  # a switch to auto starts its count afresh
-                if keys:
+                now = self._clock.now()
+                held = gate is None or gate.held(now)
+                if keys and keys[0] in ACCEPT_KEYS and not held:
+                    # Too early: the sample waits for the fixation (a second
+                    # SPACE meanwhile changes nothing).
+                    if armed_until is None:
+                        armed_until = now + FIXATION_WAIT_S
+                        log.info(
+                            "target %d of %d: accept waits for a steady fixation", index + 1, n
+                        )
+                elif keys:
                     pressed = keys[0]
                 elif getattr(window, "_closed", False):
                     # The window went away: abort, never accept.
                     pressed = ABORT_KEY
+                elif armed_until is not None:
+                    if held:
+                        pressed = ACCEPT_KEYS[0]
+                    elif now >= armed_until:
+                        armed_until = None
+                        log.warning(
+                            "target %d of %d not accepted: the %s eye did not hold still on "
+                            "it within %g s of the key; press SPACE again",
+                            index + 1,
+                            n,
+                            cfg.eye,
+                            FIXATION_WAIT_S,
+                        )
                 elif self._advance == "auto":
                     # The configured eye has to stay in the image, without
                     # a gap, for the fixation time; one lost refresh restarts it.
-                    now = self._clock.now()
                     if not eye_in_view(eyes, cfg.eye):
                         steady_since = None
                     elif steady_since is None:
                         steady_since = now
-                    if auto_fixation_held(now, shown_at, steady_since, cfg):
+                    if held and auto_fixation_held(now, shown_at, steady_since, cfg):
                         pressed = ACCEPT_KEYS[0]
+            if gate is not None and gate.unverifiable and not warned_unverifiable:
+                warned_unverifiable = True
+                log.warning(
+                    "TRACKPixx3 calibration: the device reports no raw eye vector for an "
+                    "eye it has a pupil for, so the fixation check is only the wait after "
+                    "each target appears"
+                )
             if pressed == ABORT_KEY or pressed in PAUSE_KEYS:
                 how = "stopped for the pause menu" if pressed in PAUSE_KEYS else "aborted"
                 note = (
-                    f"{how} at target {index + 1} of {n}; the device keeps its previous calibration"
+                    f"{how} at target {index + 1} of {n}; the device holds NO calibration now "
+                    f"(the previous one was cleared when the walk began) — calibrate again"
                 )
                 log.warning("TRACKPixx3 calibration %s", note)
                 window.flip()
@@ -1784,19 +2039,21 @@ class ViewPixxTracker:
                 # accepted, not the one still on screen.
                 index = max(0, index - 1)
                 continue
-            if not (eye_in_view(eyes, cfg.eye) if cfg.monocular else any(eyes)):
+            if not eye_in_view(eyes, cfg.eye):
                 # A target accepted with no eye in the image fits the model
                 # to nothing, and the device reports the whole calibration as
                 # absent at the end (it did, on the rig). Stay on this one.
-                # Monocular, the one eye being calibrated is what must be
-                # there; the other may be anywhere, or nowhere.
+                # The eye that must be there is the one the session reads,
+                # whether or not the other is calibrated too: a target fitted
+                # without it is a region of the screen where that eye's gaze
+                # is a guess. (Until 3.17 a binocular walk took either eye.)
                 log.warning(
                     "target %d of %d not accepted: %s",
                     index + 1,
                     n,
-                    f"no {cfg.eye} eye in the camera image"
-                    if cfg.monocular
-                    else "no eye in the camera image",
+                    "an eye is missing from the camera image (eye: average needs both)"
+                    if cfg.eye == "average"
+                    else f"no {cfg.eye} eye in the camera image",
                 )
                 continue
             # Screen coordinates here are the device's own frame — centered
@@ -1804,6 +2061,8 @@ class ViewPixxTracker:
             # position passes through unconverted.
             first_sample = index not in raw_by_target
             raw_by_target[index] = self._sample_calibration_target(x, y)
+            if gate is not None:
+                gate.learn((x, y), raw_by_target[index])
             if first_sample and self._on_calibration_target is not None:
                 self._on_calibration_target(index + 1)
             index += 1
@@ -2000,6 +2259,22 @@ class ViewPixxTracker:
         if key != self._marker_problem:
             log.warning("%s", message)
         self._marker_problem = key
+
+    def _configure_species(self, species: str) -> None:
+        set_species = getattr(self._libdpx, "TPxSpecies", None)
+        if set_species is None:
+            log.warning(
+                "TRACKPixx3 species %s not applied: this VPixx library has no TPxSpecies",
+                species,
+            )
+            return
+        with self._device_lock:
+            set_species(1, _SPECIES_MODES[species])
+            self._libdpx.DPxUpdateRegCache()
+            fault = dpx_fault(self._libdpx)
+        if fault is not None:
+            raise TrackerError(f"the TRACKPixx3 refused species {species}: {fault}")
+        log.info("TRACKPixx3 species %s requested (rig config; no device readback)", species)
 
     def iris_size(self) -> int:
         """The expected iris size the device holds now, in camera px.

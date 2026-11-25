@@ -272,7 +272,7 @@ class TestAFailedProcedureIsSaidOnTheRigsOwnScreen:
             if title.startswith("VALIDATION")
         ]
         assert warned, headings
-        assert all("ABOVE THE 1° LIMIT" in title for title, _color in warned), warned
+        assert all("ABOVE THE 2° LIMIT" in title for title, _color in warned), warned
         assert all("SPACE resumes on it, C recalibrates" in title for title, _color in warned)
         # A warning, not a fault: its own colour, and SPACE did resume.
         assert all(color == WARNING_COLOR for _title, color in warned)
@@ -868,7 +868,7 @@ class TestTheBreakEndsWithAValidation:
         )
         assert rest == back == "BLOCK 1 OF 2 COMPLETE — REST"
         assert "validate the calibration, then resume" in rest_body
-        assert failed.startswith("VALIDATION ABOVE THE 1° LIMIT")
+        assert failed.startswith("VALIDATION ABOVE THE 2° LIMIT")
         assert failed.endswith("SPACE resumes on it, C recalibrates")
         assert failed_color == WARNING_COLOR
         assert back_color == REST_COLOR

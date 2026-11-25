@@ -47,6 +47,7 @@ from alhazen.devices.eyetracker.viewpixx import (
     eye_in_raw,
     eye_in_view,
     eye_used_message,
+    eyes_detected,
     image_from_pointer,
     is_tracking_lost,
     parse_eye_used,
@@ -829,6 +830,10 @@ def calibrating(fake_pypixxlib, fake_psychopy=None, **cfg_kwargs) -> ViewPixxTra
     that running out of queued keys closes the window and every wait moves
     the session clock on — what the guide loop and auto advance need.
     """
+    # The fixation check makes a key wait for the eye, which takes several
+    # refreshes; the walks tested here queue one key per refresh, so they
+    # run with it off. TestCalibrationFixationCheck turns it on.
+    cfg_kwargs.setdefault("calibration_fixation_check", False)
     cfg = EyeTrackerConfig(backend="viewpixx", **cfg_kwargs)
     clock = FakeClock()
     display = FakeDisplay()
@@ -1534,8 +1539,9 @@ class TestDropoutDetection:
         assert fake_pypixxlib.libdpx.error == "DPX_SUCCESS"  # consumed by the tracker
 
     def test_a_register_read_that_fails_alone_is_still_named(self, fake_pypixxlib, monkeypatch):
-        # The gaze report carries on; only the recording check's register
-        # round trip fails: the check's own wording, as before.
+        # A register round trip that fails. The gaze read makes one too now
+        # (DPxUpdateRegCache before every read, as VPixx does), and it comes
+        # first, so the fault is named as the gaze read's.
         clock = FakeClock(start=10.0)
         tracker = recording_trial(clock)
         libdpx = fake_pypixxlib.libdpx
@@ -1550,7 +1556,7 @@ class TestDropoutDetection:
         clock.advance(0.050)
         detail = tracker.recording_fault()
         assert detail is not None
-        assert detail.startswith("the TRACKPixx3 did not answer a register read (")
+        assert detail.startswith("the TRACKPixx3 did not answer a gaze read (")
 
     def test_blinks_never_read_as_a_dropout(self, fake_pypixxlib):
         # A blink is the device reporting "no eye", at full rate.
@@ -1832,7 +1838,7 @@ class TestCalibrationRecording:
         # And each refused SPACE is in the log, naming the target, so a
         # session log alone explains why the walk did not move.
         refusals = [r.message for r in caplog.records if "not accepted" in r.message]
-        assert refusals == ["target 1 of 5 not accepted: no eye in the camera image"] * 2
+        assert refusals == ["target 1 of 5 not accepted: no left eye in the camera image"] * 2
 
     def test_the_tracked_eyes_reach_the_live_monitor_and_the_log_not_the_screen(
         self, fake_pypixxlib, fake_psychopy, caplog
@@ -2320,6 +2326,24 @@ class TestVendorChatter:
         assert any(level == logging.DEBUG for level in levels.values())
 
 
+class TestSpecies:
+    @pytest.mark.parametrize(("species", "mode"), [("human", 0), ("nhp", 1), (None, None)])
+    def test_species_request_at_setup(self, fake_pypixxlib, monkeypatch, caplog, species, mode):
+        requests = []
+        monkeypatch.setattr(
+            fake_pypixxlib.libdpx, "TPxSpecies", lambda *args: requests.append(args), raising=False
+        )
+        with caplog.at_level(logging.INFO, logger="alhazen.devices.eyetracker.viewpixx"):
+            connected(species=species)
+        assert requests == ([] if mode is None else [(1, mode)])
+        if species is not None:
+            assert f"TRACKPixx3 species {species} requested" in caplog.text
+
+    def test_old_library_warns_and_continues(self, fake_pypixxlib, caplog):
+        connected(species="nhp")
+        assert "species nhp not applied: this VPixx library has no TPxSpecies" in caplog.text
+
+
 class TestIrisSize:
     """The expected iris size: the setting that decides whether the device
     finds a pupil in its image, read and set from the session."""
@@ -2682,3 +2706,204 @@ class TestMonocular:
         texts = [text for _, _, text in tracker._messages]
         assert texts == ["TRIAL 7 attempt 2", "EYE_USED right file:Right", "CALIBRATED_EYE right"]
         assert viewpixx_module.parse_calibrated_eye(texts[-1]) == "right"
+
+
+class TestVPixxDocumentedOrders:
+    """The camera-side arrays are read as pypixxlib documents them."""
+
+    def test_pupil_sizes_are_left_eye_first(self):
+        # (leftMajor, leftMinor, rightMajor, rightMinor): only a left pupil.
+        libdpx = types.SimpleNamespace(TPxGetPupilSize=lambda: (3.0, 2.0, 0.0, 0.0))
+        assert eyes_detected(libdpx) == (True, False)
+
+    def test_the_fake_device_answers_in_that_order(self, fake_pypixxlib):
+        fake_pypixxlib.libdpx.pupils = per_eye(right=(0.0, 0.0), left=(3.0, 2.0))
+        assert fake_pypixxlib.libdpx.TPxGetPupilSize() == [3.0, 2.0, 0.0, 0.0]
+
+
+class TestGazeReadRefreshesTheRegisters:
+    def test_every_gaze_read_updates_the_register_cache_first(self, fake_pypixxlib):
+        # VPixx's own gaze loops call DPxUpdateRegCache before each read; a
+        # read without it can return the position of the last refresh.
+        libdpx = fake_pypixxlib.libdpx
+        order: list[str] = []
+        update, read = libdpx.DPxUpdateRegCache, libdpx.TPxBestPolyGetEyePosition
+        libdpx.DPxUpdateRegCache = lambda: (order.append("update"), update())[1]
+        libdpx.TPxBestPolyGetEyePosition = lambda packed, raw: (
+            order.append("read"),
+            read(packed, raw),
+        )[1]
+        viewpixx_module.read_device_gaze(libdpx)
+        viewpixx_module.read_device_gaze(libdpx)
+        assert order == ["update", "read", "update", "read"]
+
+
+class TestCalibrationClearsTheDevice:
+    def test_the_old_calibration_is_cleared_before_the_first_target(
+        self, fake_pypixxlib, fake_psychopy
+    ):
+        tracker = calibrating(fake_pypixxlib, fake_psychopy, calibration_type="HV5")
+        fake_psychopy.keys.extend([START] + ["space"] * 5)
+        result = tracker.calibrate()
+        assert result.ok is True
+        assert fake_pypixxlib.libdpx.calibration_clears == 1
+        # Cleared before any target was handed over, not between them.
+        assert fake_pypixxlib.calibration_points_at_clear == 0
+
+    def test_an_abort_at_the_guide_clears_nothing(self, fake_pypixxlib, fake_psychopy):
+        tracker = calibrating(fake_pypixxlib, fake_psychopy, calibration_type="HV5")
+        fake_psychopy.keys.extend(["escape"])
+        result = tracker.calibrate()
+        assert result.aborted and "keeps its previous calibration" in result.note
+        assert fake_pypixxlib.libdpx.calibration_clears == 0
+        assert tracker.calibration_state() is True
+
+    def test_an_abort_during_the_walk_leaves_no_calibration_and_says_so(
+        self, fake_pypixxlib, fake_psychopy
+    ):
+        tracker = calibrating(fake_pypixxlib, fake_psychopy, calibration_type="HV5")
+        fake_psychopy.keys.extend([START, "space", "escape"])
+        result = tracker.calibrate()
+        assert result.aborted and "NO calibration" in result.note
+        assert tracker.get_gaze() is None
+
+
+class TestCalibrationFixationCheck:
+    """``calibration_fixation_check``: a target is sampled once the eye rests
+    on it, never the instant the key arrives."""
+
+    # Refreshes from a target's onset until the wait after it (the rig's
+    # calibration_auto_settle_ms) is over, with one to spare.
+    SETTLE = math.ceil(AUTO_SETTLE_S / STATUS_REFRESH_S) + 1
+
+    def test_an_early_accept_does_not_sample(self, fake_pypixxlib, fake_psychopy):
+        tracker = calibrating(
+            fake_pypixxlib, fake_psychopy, calibration_type="HV5", calibration_fixation_check=True
+        )
+        # SPACE on the first refresh after the target appeared, then the
+        # window goes away before the settle time is over.
+        fake_psychopy.keys.extend([START, "space", None])
+        tracker.calibrate()
+        assert fake_pypixxlib.calibration_points == []
+
+    def test_the_accept_is_kept_until_the_eye_has_settled(self, fake_pypixxlib, fake_psychopy):
+        tracker = calibrating(
+            fake_pypixxlib, fake_psychopy, calibration_type="HV5", calibration_fixation_check=True
+        )
+        per_target: list[str | None] = ["space", *[None] * self.SETTLE]
+        fake_psychopy.keys.extend([START] + per_target * 5 + [None] * 5)
+        result = tracker.calibrate()
+        assert result.ok is True
+        assert len(fake_pypixxlib.calibration_points) == 5
+
+    def test_an_eye_that_never_rests_drops_the_accept(self, fake_pypixxlib, fake_psychopy, caplog):
+        tracker = calibrating(
+            fake_pypixxlib, fake_psychopy, calibration_type="HV5", calibration_fixation_check=True
+        )
+        libdpx = fake_pypixxlib.libdpx
+        read = libdpx.TPxBestPolyGetEyePosition
+        reads = iter(range(10_000))
+
+        def blinking(packed, raw):
+            # Measured on one read, unmeasured (zeros) on the next.
+            stamp = read(packed, raw)
+            if next(reads) % 2:
+                for index in range(4):
+                    raw[index] = 0.0
+            return stamp
+
+        libdpx.TPxBestPolyGetEyePosition = blinking
+        wait = math.ceil(viewpixx_module.FIXATION_WAIT_S / STATUS_REFRESH_S) + 2
+        fake_psychopy.keys.extend([START, "space", *[None] * wait])
+        with caplog.at_level(logging.WARNING):
+            tracker.calibrate()
+        assert fake_pypixxlib.calibration_points == []
+        assert "did not hold still" in caplog.text
+
+    def test_the_eye_the_session_reads_must_be_in_view(self, fake_pypixxlib, fake_psychopy):
+        # Binocular, reading the left eye; only the right is in the image.
+        tracker = calibrating(fake_pypixxlib, fake_psychopy, calibration_type="HV5", eye="left")
+        fake_pypixxlib.libdpx.pupils = per_eye(right=(3.0, 2.0), left=(0.0, 0.0))
+        fake_psychopy.keys.extend([START, "space", "space"])
+        tracker.calibrate()
+        assert fake_pypixxlib.calibration_points == []
+
+
+class TestFixationGate:
+    TOLERANCE_DEG = SCREEN.px2deg(10.0)
+
+    def gate(self) -> viewpixx_module.FixationGate:
+        gate = viewpixx_module.FixationGate("left", 0.5, self.TOLERANCE_DEG, SCREEN)
+        # Two sampled targets 100 px apart, one raw unit apart: 100 px per unit.
+        gate.learn((0.0, 0.0), per_eye(right=(1.0, 1.0), left=(1.0, 1.0)))
+        gate.learn((100.0, 0.0), per_eye(right=(2.0, 1.0), left=(2.0, 1.0)))
+        gate.new_target(0.0)
+        return gate
+
+    @staticmethod
+    def raw(x: float) -> list[float]:
+        return per_eye(right=(9.0, 9.0), left=(x, 1.0))
+
+    def test_a_steady_eye_is_held_after_the_settle_time(self):
+        gate = self.gate()
+        for step in range(1, 7):
+            gate.add(step * 0.1, True, self.raw(1.5))
+            assert gate.held(step * 0.1) is (step >= 5)
+        assert gate.spread_deg() == pytest.approx(0.0)
+
+    def test_a_moving_eye_is_not_held(self):
+        gate = self.gate()
+        for step in range(1, 9):
+            # 0.5 raw units a refresh: 50 px, five times the tolerance.
+            gate.add(step * 0.1, True, self.raw(1.0 + 0.5 * step))
+        assert not gate.held(0.8)
+
+    def test_the_other_eye_moving_does_not_matter(self):
+        gate = self.gate()
+        for step in range(1, 7):
+            gate.add(step * 0.1, True, per_eye(right=(float(step), 0.5), left=(1.5, 1.0)))
+        assert gate.held(0.6)
+
+    def test_a_target_sampled_again_replaces_its_first_reading(self):
+        gate = self.gate()
+        # The second target redone: 100 px is now half a raw unit, 200 px/unit.
+        gate.learn((100.0, 0.0), per_eye(right=(1.5, 1.0), left=(1.5, 1.0)))
+        gate.add(0.5, True, self.raw(1.0))
+        gate.add(0.9, True, self.raw(1.01))
+        # 0.005 raw units from the mean: 1 px at 200 px/unit.
+        assert gate.spread_deg() == pytest.approx(SCREEN.px2deg(1.0))
+
+    def test_an_unmeasured_read_breaks_the_fixation(self):
+        gate = self.gate()
+        for step in range(1, 7):
+            gate.add(step * 0.1, True, self.raw(1.5))
+        gate.add(0.7, True, per_eye(right=(9.0, 9.0), left=(0.0, 0.0)))
+        assert not gate.held(0.7)
+
+    def test_an_eye_out_of_the_camera_image_breaks_it(self):
+        gate = self.gate()
+        for step in range(1, 7):
+            gate.add(step * 0.1, step != 5, self.raw(1.5))
+        assert not gate.held(0.6)
+
+    def test_without_a_scale_only_the_wait_and_the_eye_count(self):
+        gate = viewpixx_module.FixationGate("left", 0.5, self.TOLERANCE_DEG, SCREEN)
+        gate.new_target(0.0)
+        for step in range(1, 7):
+            gate.add(step * 0.1, True, self.raw(float(step)))
+        assert gate.spread_deg() is None
+        assert gate.held(0.6)
+
+    def test_a_device_with_no_raw_vectors_falls_back_to_the_wait(self):
+        gate = viewpixx_module.FixationGate("left", 0.5, self.TOLERANCE_DEG, SCREEN)
+        gate.new_target(0.0)
+        for step in range(1, 7):
+            gate.add(step * 0.1, True, None)
+        assert gate.held(0.6) and gate.unverifiable
+
+
+class TestFixationSettingsAreTheTrackPixxs:
+    @pytest.mark.parametrize("backend", ["eyelink", "mouse_sim"])
+    def test_another_backend_refuses_them(self, backend):
+        with pytest.raises(ValueError, match="ignores calibration_fixation_check"):
+            EyeTrackerConfig(backend=backend, calibration_fixation_check=False)

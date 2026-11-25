@@ -209,25 +209,26 @@ class TestManualValidation:
         assert "FAILED" in result.summary()
         assert "FAILED" in caplog.text  # loud, not just returned
 
-    def test_the_verdict_is_the_worst_target_not_the_mean(self):
-        """Four targets at 0.2° and one corner at 1.5° average to 0.46°,
+    def test_the_worst_target_has_a_limit_of_its_own(self):
+        """Four targets at 0.2° and one corner at 2.5° average to 0.66°,
         under a 1° limit — and the validation still FAILS, because the corner
-        that target stands for is not calibrated to the limit."""
+        that target stands for is past the 2° worst-target limit."""
         rig = Rig(calibration_type="HV5", accuracy_max_deg=1.0)
 
         def off_on_the_last(position: tuple[float, float]) -> FakeStimulus:
             fifth = len(rig.subject.shown) == 4
-            rig.subject.offset_px = (SCREEN.deg2px(1.5 if fifth else 0.2), 0.0)
+            rig.subject.offset_px = (SCREEN.deg2px(2.5 if fifth else 0.2), 0.0)
             return rig.subject.make_target(position)
 
         rig.accept_each_target(5)
         result = rig.validate(make_target=off_on_the_last)
         assert result.n_missed == 0
-        assert result.mean_error_deg == pytest.approx(0.46)
-        assert result.max_error_deg == pytest.approx(1.5)
-        assert result.mean_error_deg < result.threshold_deg < result.max_error_deg
+        assert result.mean_error_deg == pytest.approx(0.66)
+        assert result.max_error_deg == pytest.approx(2.5)
+        assert result.mean_error_deg < result.threshold_deg
+        assert result.max_error_deg > result.worst_limit_deg
         assert not result.accepted
-        assert "FAILED" in result.summary() and "worst 1.50°" in result.summary()
+        assert "FAILED" in result.summary() and "worst 2.50°" in result.summary()
 
     def test_only_accurate_targets_report_acceptance_before_the_next_target(self):
         rig = Rig(calibration_type="HV5", accuracy_max_deg=1.0)
@@ -236,7 +237,7 @@ class TestManualValidation:
         def mixed_gaze(position: tuple[float, float]) -> FakeStimulus:
             index = len(rig.subject.shown) + 1
             rig.subject.blink = index == 2
-            rig.subject.offset_px = (SCREEN.deg2px(2.0) if index == 3 else 0.0, 0.0)
+            rig.subject.offset_px = (SCREEN.deg2px(2.5) if index == 3 else 0.0, 0.0)
             return rig.subject.make_target(position)
 
         rig.accept_each_target(5)
@@ -444,11 +445,12 @@ class TestAutoValidation:
         SPACE at 0.5 s takes the full window that is there, jitter and all."""
         rig = Rig(calibration_type="HV5", calibration_advance="auto")
         rig.subject.offset_px = (SCREEN.deg2px(2.0), 0.0)
-        flip = {"sign": 1.0}
+        step = {"n": 0}
 
         def jitter(t: float) -> tuple[float, float]:
-            flip["sign"] = -flip["sign"]
-            return (0.0, flip["sign"] * SCREEN.deg2px(1.5))
+            # Below, on, above, below, ...: the median of any window is on.
+            step["n"] += 1
+            return (0.0, (step["n"] % 3 - 1) * SCREEN.deg2px(1.5))
 
         rig.subject.perturb = jitter
         rig.experimenter.press(0.5, "space")
@@ -456,7 +458,7 @@ class TestAutoValidation:
         assert result.n_missed == 0
         # Accepted when SPACE was pressed, not at the timeout.
         assert rig.clock.now() == pytest.approx(0.5, abs=2 * FRAME_S)
-        # The mean of the window: the 2° offset, with the jitter averaged out
+        # The median of the window: the 2° offset, with the jitter left out
         # to within a sample's worth.
         assert result.targets[0].error_deg == pytest.approx(2.0, abs=0.4)
         assert result.targets[0].n_samples >= round(FAST.sample_s / FRAME_S)
@@ -673,3 +675,44 @@ class TestProtocol:
     def test_a_target_error_records_a_miss_explicitly(self):
         miss = TargetError((0.0, 0.0), None, None, 0)
         assert miss.gaze_px is None and miss.error_deg is None
+
+
+class TestThePassRule:
+    """Mean within ``accuracy_max_deg``, worst within the wider worst limit."""
+
+    @staticmethod
+    def result(errors: list[float], worst_limit: float | None = 2.0) -> ValidationResult:
+        return ValidationResult(
+            targets=tuple(TargetError((0.0, 0.0), (0.0, 0.0), error, 10) for error in errors),
+            threshold_deg=1.0,
+            t=0.0,
+            worst_threshold_deg=worst_limit,
+        )
+
+    def test_one_target_over_the_mean_limit_still_passes(self):
+        result = self.result([0.3, 0.3, 0.3, 0.3, 1.5])
+        assert result.accepted
+        assert "limits: mean 1°, worst 2°" in result.summary()
+
+    def test_a_target_over_the_worst_limit_fails(self):
+        assert not self.result([0.1, 0.1, 0.1, 0.1, 2.5]).accepted
+
+    def test_a_mean_over_its_limit_fails(self):
+        assert not self.result([1.2, 1.2, 1.2, 1.2, 1.2]).accepted
+
+    def test_without_a_worst_limit_the_worst_is_held_to_the_threshold(self):
+        result = self.result([0.3, 0.3, 0.3, 0.3, 1.5], worst_limit=None)
+        assert not result.accepted
+        assert "(limit 1°)" in result.summary()
+
+    def test_the_rig_default_is_twice_the_mean_limit(self):
+        cfg = EyeTrackerConfig(backend="mouse_sim", accuracy_max_deg=0.5)
+        assert cfg.accuracy_worst_limit_deg == 1.0
+        stated = EyeTrackerConfig(backend="mouse_sim", accuracy_worst_max_deg=1.2)
+        assert stated.accuracy_worst_limit_deg == 1.2
+
+    def test_a_validation_is_held_to_the_rigs_limits(self):
+        rig = Rig(calibration_type="HV5", accuracy_max_deg=1.0)
+        rig.accept_each_target(5)
+        result = rig.validate()
+        assert (result.threshold_deg, result.worst_limit_deg) == (1.0, 2.0)

@@ -300,6 +300,7 @@ class FakeLibdpx:
         self.overlay_hidden = False
         self.awake = False
         self.cache_updates = 0
+        self.calibration_clears = 0
         self.error = "DPX_SUCCESS"
         self.error_string = "Function executed successfully"
         # The sample ring: where the device says it is, and whether it runs.
@@ -445,11 +446,26 @@ class FakeLibdpx:
     def TPxGetBuffBaseAddr(self) -> int:  # noqa: N802 - vendor's name
         return self.buffer_base
 
+    def TPxClearDeviceCalibration(self) -> None:  # noqa: N802 - vendor's name
+        self._call("TPxClearDeviceCalibration")
+        self.calibration_clears += 1
+        if self.device is not None:
+            self.device.holds_calibration = False
+            self.device.finished_calibration = False
+            self.device.calibration_points_at_clear = len(self.device.calibration_points)
+
+    def DPxWriteRegCache(self) -> None:  # noqa: N802 - vendor's name
+        self._call("DPxWriteRegCache")
+
     def TPxGetPupilSize(self) -> list[float]:  # noqa: N802 - vendor's name
-        return list(self.pupils)
+        # pypixxlib documents this call, and the pupil centres below, LEFT eye
+        # first: (leftMajor, leftMinor, rightMajor, rightMinor). ``pupils`` and
+        # ``pupil_centres`` are kept right first like every other array here
+        # (per_eye), so the answer is turned round on the way out.
+        return [*self.pupils[2:4], *self.pupils[0:2]]
 
     def TPxGetPupilCoordinatesInPixels(self) -> list[float]:  # noqa: N802 - vendor's name
-        return list(self.pupil_centres)
+        return [*self.pupil_centres[2:4], *self.pupil_centres[0:2]]
 
     def TPxBestPolyGetEyePosition(self, packed, raw) -> float:  # noqa: N802 - vendor's name
         """The gaze report, both forms, written into the caller's buffers
@@ -863,6 +879,9 @@ class FakeTrackPixx:
         self.device_time = 100.0
         self.drains = 0
         self.calibration_points: list[tuple[float, float, int]] = []
+        # How many points the device had been handed when its calibration was
+        # last cleared: the fit is over the points after that.
+        self.calibration_points_at_clear = 0
         self.libdpx.device = self
         self.finished_calibration = False
         # What the device answers after finishCalibration(); False is the

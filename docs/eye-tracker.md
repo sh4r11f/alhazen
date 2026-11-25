@@ -103,7 +103,7 @@ advance   MANUAL — press SPACE when the subject is fixating each target
 keys
 SPACE       accept this target (refused while no eye is in the image)
 BACKSPACE   go back one target
-P or ESC    stop and go back to the pause menu — the previous calibration is kept
+P or ESC    stop and go back to the pause menu — here the previous calibration is kept; once the first target is up it has been cleared
 
 eyes: both tracked
 
@@ -227,17 +227,20 @@ event's shape; a simulated display draws nothing, and its events carry
 neither. Up to alhazen 2.16 these procedures drew a 0.5° white disc.
 
 **Validation** shows the calibration's own targets (centre first). It
-*passes* when the **worst** target error is at most `accuracy_max_deg`
-(1.0° by default) and no target was missed — the worst, not the mean,
-because one corner the model gets wrong is one region of the screen the
-whole session gets wrong. It runs by itself after every calibration that was
+*passes* when the **mean** target error is at most `accuracy_max_deg`
+(1.0° by default; VPixx calls a calibration under 1° good), the **worst**
+target is at most `accuracy_worst_max_deg` (twice `accuracy_max_deg` when
+left out) and no target was missed. The worst target keeps a limit because
+one corner the model gets wrong is one region of the screen the whole
+session gets wrong. Each target's gaze is the median of its sample window.
+It runs by itself after every calibration that was
 not aborted and that the tracker did not itself call bad — there is nothing
 to measure against a calibration that did not take — unless
 `validate_after_calibration: false`.
 
 Monkey tasks can set [`reward.on_calibration_target`](how-to.md#run-a-task-for-humans-and-for-monkeys)
 to pay immediately after each TRACKPixx3 calibration target is sampled and
-after each Alhazen validation target whose error is within `accuracy_max_deg`.
+after each Alhazen validation target whose error is within the worst-target limit.
 The validation reward is decided target by target, even if another target
 fails. A redo can earn the first reward for its target. EyeLink Host PC
 calibration and validation are outside this per-target reward path.
@@ -468,6 +471,36 @@ for them as usual.
 A session with one block has no break, and so no validation from this
 setting.
 
+## How the TRACKPixx3 walk follows VPixx's calibration
+
+The walk is alhazen's, but each step is the one VPixx's Python calibration
+demo and the TrackPixxToolbox take:
+
+- **The device is cleared first** (`TPxClearDeviceCalibration`) when the
+  first target goes up. A walk stopped after that leaves the device with no
+  calibration; one stopped at the guide keeps the previous one.
+- **A target is sampled only once the eye rests on it.** VPixx documents the
+  per-target call for no sooner than about 500 ms after the target appears
+  (their demo waits 950 ms). The walk waits `calibration_auto_settle_ms`,
+  then for the raw eye vector to hold still for 300 ms within
+  `calibration_fixation_tolerance_deg`. SPACE pressed earlier is kept until
+  then, for up to 2 s; after that the log says the eye did not hold still
+  and SPACE has to be pressed again. The tolerance is in degrees from the
+  third target on: the raw vector has no documented scale, so the walk takes
+  one from the targets it has sampled. `calibration_fixation_check: false`
+  samples the instant the key is pressed, as before.
+- **The eye the session reads must be in the camera image** for a target to
+  be accepted, whether or not the other eye is calibrated too.
+- **Live gaze reads refresh the register cache** (`DPxUpdateRegCache`)
+  before each `TPxBestPolyGetEyePosition`.
+
+The live gaze is one unfiltered sample of the device's 2 kHz stream. A lost
+corneal reflection or a half blink reads as no eye for a frame, and
+`HoldFixation` treats a frame with no position as a break. A task for this
+tracker gives its holds `missing_grace_s=0.1`: a missing sample is waited
+out for that long, a real blink still breaks, and a gaze measured outside
+the window breaks at once.
+
 ## A TRACKPixx3 with no calibration
 
 The TRACKPixx3's gaze report is a *calibrated* read: the device evaluates its
@@ -527,7 +560,9 @@ cover-one-eye test below is the check.
 
 The TRACKPixx3 hands back both eyes in every per-eye array: the gaze report
 and its raw eye vectors, the pupil sizes, the calibration's raw vectors and
-coefficients. VPixx's own order is **right eye first**. Until 2.2.1 the
+coefficients. The pupil sizes and pupil centres are read **left eye first**,
+as pypixxlib documents those two calls. For the others the order alhazen
+reads is **right eye first**. Until 2.2.1 the
 backend read the gaze report left eye first instead, because pypixxlib's
 docstring for `TRACKPixx3.getEyePosition` says "screen_x_left_eye,
 screen_y_left_eye, screen_x_right_eye, screen_y_right_eye". Everything else
@@ -587,6 +622,14 @@ What 2.2.1 changes:
 test below now checks VPixx's own naming against the subject.
 
 ### The rig test: cover one eye
+
+The quickest form needs no session: `uv run python scripts/trackpixx_eye_order.py`
+prints, twice a second, which position of each of the device's per-eye
+arrays (gaze, raw vectors, pupil sizes, pupil centres) holds an eye. Cover
+the subject's left eye, read the line, then the right. The position that
+goes `--` is the covered eye's, which settles whether an array is left or
+right eye first. The checklist below does the same through a session, and
+also checks the recording's columns.
 
 Do it once per rig, and again after a pypixxlib or firmware update. It needs
 a subject, a card to hold in front of one eye, and a rig config with
@@ -908,10 +951,14 @@ devices:
     calibration_advance: manual    # or auto; the live monitor can switch it during a session
     calibration_auto_fixation_ms: 500   # automated routine: fixation that moves the target on (100-5000)
     calibration_auto_settle_ms: 500     # ...counted from this long after the target appears
+    calibration_fixation_check: true    # TRACKPixx3: sample a target only once the eye rests on it
+    calibration_fixation_tolerance_deg: 1.0   # ...how still the raw eye vector must be for 300 ms
     validate_after_calibration: true
-    accuracy_max_deg: 1.0          # worst target error a validation may have
+    accuracy_max_deg: 1.0          # mean target error a validation may have
+    accuracy_worst_max_deg: 2.0    # worst target error; left out: twice accuracy_max_deg
     drift_max_deg: 3.0             # largest offset a drift correction will apply
     camera_image: true             # TRACKPixx3 only: the live monitor's camera panel
+    species: human                 # TRACKPixx3 only: human or nhp (non-human primate)
     iris_size_px: 120              # TRACKPixx3 only: expected iris size, camera px
     led_intensity: 5               # TRACKPixx3 only: IR illuminator, 1-8
     pupil_threshold: 0             # TRACKPixx3 only: pupil grey level, 1-255; 0 = automatic
@@ -919,6 +966,14 @@ devices:
                                    #   (default: 50 on an EyeLink, 100 on a TRACKPixx3)
     max_consecutive_dropouts: 3    # dropouts in a row before the session pauses
 ```
+
+Set `devices.eyetracker.species` to `human` or `nhp` in the rig YAML, or
+choose **Species** under **Eye tracker** in the rig's Settings. The request
+is sent at session setup, before calibration, and recorded in the run's rig
+snapshot. Omit it or select **Not set** to leave the device unchanged.
+Older VPixx libraries without `TPxSpecies` log a warning and leave the
+setting unchanged; the mode values are undocumented and have not been
+verified on hardware. Recalibrate after changing the mode.
 
 Every field is checked when the rig loads: a layout the EyeLink does not
 accept, a limit of zero, or a TRACKPixx3-only field on an EyeLink rig fails

@@ -86,9 +86,12 @@ def _validation_shortfall(validation: ValidationResult) -> str:
     worst = validation.max_error_deg
     if worst is None:
         return "VALIDATION MEASURED NO TARGET"
-    limit = f"{validation.threshold_deg:g}°"
-    if worst > validation.threshold_deg:
+    mean = validation.mean_error_deg
+    limit = f"{validation.worst_limit_deg:g}°"
+    if worst > validation.worst_limit_deg:
         line = f"VALIDATION ABOVE THE {limit} LIMIT — worst {worst:.2f}°"
+    elif mean is not None and mean > validation.threshold_deg:
+        line = f"VALIDATION ABOVE THE {validation.threshold_deg:g}° MEAN LIMIT — mean {mean:.2f}°"
     else:
         line = f"VALIDATION INCOMPLETE — worst {worst:.2f}° within the {limit} limit"
     if validation.n_missed:
@@ -581,6 +584,7 @@ class PauseController:
                 "mean_error_deg": validation.mean_error_deg,
                 "max_error_deg": validation.max_error_deg,
                 "threshold_deg": validation.threshold_deg,
+                "worst_threshold_deg": validation.worst_limit_deg,
                 "n_missed": validation.n_missed,
             }
             # Nobody chose it when nobody was there: an unattended run, or a
