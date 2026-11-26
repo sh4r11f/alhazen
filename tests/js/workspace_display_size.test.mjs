@@ -82,6 +82,8 @@ test('values used for this run only that match the screen release the launch', a
   Object.assign(values.monitor, {width_px: 4112, height_px: 2658});
   page.K.tempRig = {name: rig.name, values};
   assert.equal(page.S4.gate('demo'), null);
+  /* Measure rig is not sent these values, so it is still held by the saved config. */
+  assert.notEqual(page.S4.gate('measure'), null);
   values.monitor.width_px = 2056;
   assert.notEqual(page.S4.gate('demo'), null);
   values.monitor.fullscreen = false;
