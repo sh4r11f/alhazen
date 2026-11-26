@@ -93,7 +93,15 @@
     'archive-experimenter': async (el) => { const e = K.experimenters.find((x) => x.id === el.dataset.arg); await api('/api/manage/people/experimenter-status', {project: pid(), id: e.id, revision: e.revision, status: e.status === 'archived' ? 'active' : 'archived'}); await again('subjects'); },
     assign: async (el) => { await api('/api/manage/people/assign', {project: pid(), experimenter: el.dataset.arg}); await again('subjects'); },
     unassign: async (el) => { await api('/api/manage/people/unassign', {project: pid(), experimenter: el.dataset.arg}); await again('subjects'); },
-    'csv-apply': async (el) => { const kind = el.dataset.arg, path = `/api/manage/csv-plan?project=${encodeURIComponent(pid())}&kind=${kind}`, plan = K.need(path); await api('/api/manage/people/csv-apply', {project: pid(), kind, digest: plan.digest}); K.drop('/api/manage/'); await again('subjects'); },
+    'csv-apply': async (el) => { const kind = el.dataset.arg, st = (K.csvImport || {})[kind] || {}, plan = st.plan || K.need(`/api/manage/csv-plan?project=${encodeURIComponent(pid())}&kind=${kind}`);
+      await api('/api/manage/people/csv-apply', {project: pid(), kind, digest: plan.digest, ...(st.plan ? {name: st.name, content: st.content} : {})}); delete K.csvImport[kind]; K.drop('/api/manage/'); await again('subjects'); },
+    /* The chosen file's text goes to the server, which answers with the plan the exported copy's path gives. */
+    'csv-preview': async (el) => { const kind = el.dataset.arg, file = (document.querySelector('dialog[open] input[type="file"]').files || [])[0];
+      if (!file) throw new Error('Choose a file first');
+      const content = await file.text(), plan = await api('/api/manage/csv-preview', {project: pid(), kind, name: file.name, content});
+      (K.csvImport = K.csvImport || {})[kind] = {name: file.name, content, plan}; K.open('import-csv', kind); },
+    'csv-copy': async (el) => { (K.csvImport = K.csvImport || {})[el.dataset.arg] = {copy: true}; K.drop('/api/manage/csv-plan'); K.open('import-csv', el.dataset.arg); },
+    'csv-again': async (el) => { delete (K.csvImport || {})[el.dataset.arg]; K.open('import-csv', el.dataset.arg); },
     /* One table of the chosen sessions, joined: the rows the backend reads, written as CSV here. */
     'pool-download': async (el, c) => { const v = c.values, list = K.sessions.filter((s) => s.hasData && (v.sessions || []).includes(s.id)); if (!list.length) throw new Error('Choose at least one session.');
       const cols = [], rows = [];
@@ -152,4 +160,6 @@
     finally { if (el.isConnected) { el.disabled = was; el.removeAttribute('aria-busy'); } }
   };
   K.acts.do = (el) => A.run(el.dataset.do, el, {});
+  /* Import from a file starts at the file chooser each time it is opened from a menu. */
+  document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('[data-act="open"][data-name="import-csv"]')) K.csvImport = {}; }, true);
 })();
