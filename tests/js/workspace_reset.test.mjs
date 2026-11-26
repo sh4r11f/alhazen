@@ -70,6 +70,17 @@ test('Reset all brings the saved config back whole, with a part that was taken o
   assert.deepEqual(await e.update(), e.saved);
 });
 
+test('Reset all takes a pump that was added to a saved device without one out again, whole', async () => {
+  const e = await editor((values) => { values.devices = Object.assign({}, values.devices, {reward: {backend: 'datapixx'}}); });
+  const pump = e.box('devices.reward.pump');
+  assert.ok(pump, 'the DATAPixx reward device offers a pump');
+  await e.part('devices.reward.pump', true);
+  await e.type('devices.reward.pump.model', 'NE-500');
+  await e.resetAll();
+  assert.deepEqual(e.live.form.values, e.saved);
+  assert.equal(e.box('devices.reward.pump.model').hidden || !e.box('devices.reward.pump.model').querySelector('input').value, true);
+});
+
 for (const [path, group] of [['devices.eyetracker.backend', 'eyetracker'], ['devices.reward.backend', 'reward'], ['devices.sync.backend', 'sync'], ['devices.recording.backend', 'recording'], ['devices.spikes.backend', 'spikes']]) {
   test(`Reset on ${path} leaves nothing of the other backends behind`, async () => {
     for (const savedBackend of [null, 'simulated']) {
