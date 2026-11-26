@@ -98,7 +98,7 @@
     const disk = fx.system.disk, free = disk ? ` · ${Math.round(disk.free / 1e9)} of ${Math.round(disk.total / 1e9)} GB free` : '';
     return [
       lamp('Display', 'live', 'Ready', `${m.width_px} × ${m.height_px} px · ${m.refresh_rate_hz} Hz · ${m.width_cm} cm at ${m.distance_cm} cm`),
-      dv.eyetracker ? lamp('Eye tracker', 'live', 'Configured', `${dv.eyetracker.backend} · ${dv.eyetracker.calibration_type}`) : lamp('Eye tracker', 'off', 'None', 'No eye tracker in this rig config; Simulate brings its own'),
+      dv.eyetracker ? lamp('Eye tracker', 'live', 'Configured', [dv.eyetracker.backend, dv.eyetracker.calibration_type].filter(Boolean).join(' · ')) : lamp('Eye tracker', 'off', 'None', 'No eye tracker in this rig config; Simulate brings its own'),
       dv.reward ? lamp('Reward', 'live', 'Configured', `${dv.reward.backend} · ${dv.reward.channel}`) : lamp('Reward', 'off', 'None', 'No dispenser; deliveries are logged, not pumped'),
       dv.sync ? lamp('Event lines', 'live', 'Configured', `${dv.sync.backend} · ${dv.sync.pulse_ms} ms pulses`) : lamp('Event lines', 'off', 'None', 'No event goes out on a line'),
       lamp('Data folder', v.real_data ? 'live' : 'warn', v.real_data ? 'Real data' : 'Rehearsal only', `${v.data_root}/${free}`),
@@ -107,19 +107,24 @@
 
   /* ---- Setup state (defaults from the last session) ---- */
   const presets = () => Object.keys((fx.session_rig.calibration_presets || {}).presets || {});
-  const defaults = {
-    experiment: proj.id, rig: K.rig().name, subject: (K.last && K.subjects.some((x) => x.code === K.last.subject) ? K.last.subject : (K.subjects[0] || {}).code) || '',
-    experimenter: (K.last && K.last.experimenter) || (K.experimenters[0] || {}).name || '', mode: 'simulate',
-    paramSet: proj.default_parameter_set || ((proj.parameter_sets || [])[0] || {}).label || '', trials: '2', seed: '', preset: presets()[0] || '', autoCal: false, rewardCal: false,
+  /* Who the form may choose: archived records, and experimenters taken off this experiment, are kept but not offered. */
+  K.activeSubjects = () => K.subjects.filter((x) => x.status !== 'archived');
+  K.assigned = (id) => (fx.subjects.assigned || []).some((x) => (x && x.id ? x.id === id && x.assignment_status !== 'archived' : x === id));
+  K.activeExperimenters = () => K.experimenters.filter((x) => x.status !== 'archived' && K.assigned(x.id));
+  const defaults = () => { const subs = K.activeSubjects(), exps = K.activeExperimenters(), L = K.last || {}, sets = proj.parameter_sets || []; return {
+    experiment: proj.id, rig: L.rig && K.rigs.some((r) => r.name === L.rig) ? L.rig : K.rig().name, subject: (subs.some((x) => x.code === L.subject) ? L.subject : (subs[0] || {}).code) || '',
+    experimenter: (exps.some((x) => x.name === L.experimenter) ? L.experimenter : (exps[0] || {}).name) || '', mode: K.modes.some((m) => m.id === L.mode) ? L.mode : 'simulate',
+    paramSet: (sets.some((p) => p.label === L.paramSet) ? L.paramSet : proj.default_parameter_set) || (sets[0] || {}).label || '', trials: '2', seed: '', preset: presets()[0] || '', autoCal: false, rewardCal: false,
     sessionNo: String(K.last && Number(K.last.ses) ? Number(K.last.ses) + 1 : 1), headless: true, mouseGaze: false, windowed: false,
     gazeTraces: (fx.session_rig.live_streams || {}).gaze_traces !== false, camera: (fx.session_rig.live_streams || {}).camera !== false,
     extra: '', species: '', usubject: K.last && K.last.subject && !K.subjects.some((x) => x.code === K.last.subject) ? String(K.last.subject) : '', uinitials: '', uage: '', usex: '',
     /* Not in the prototype's form: Record movies' own options, Training's ladder and stage. */
     scale: '0.5', sheet: false, columns: '', clips: '', ladder: ((proj.ladders || [])[0] || {}).label || '', stage: '', rehearse: false, measurements: (proj.measurements || []).slice(0, 2).map((m) => m.key),
-  };
-  K.setup = Object.assign({}, defaults, store.get('setup.' + proj.id, {}));
+  }; };
+  K.setupDefaults = defaults;
+  K.setup = Object.assign({}, defaults(), store.get('setup.' + proj.id, {}));
   K.setSetup = (k, v) => { K.setup[k] = v; store.set('setup.' + proj.id, K.setup); K.refresh(); };
-  K.resetSetup = () => { K.setup = Object.assign({}, defaults); store.set('setup.' + proj.id, K.setup); };
+  K.resetSetup = () => { K.setup = Object.assign({}, defaults()); store.set('setup.' + proj.id, K.setup); };
   K.summary = () => {
     const s = K.setup, sub = K.subjects.find((x) => x.code === s.subject);
     return {
@@ -158,7 +163,7 @@
   /* ---- Components ---- */
   K.lamp = (state, word) => `<span class="status"><span class="lamp ${state}" aria-hidden="true"></span>${esc(word)}</span>`;
   K.lampList = (rig) => K.lamps(rig).map((l) => `<div class="lampline"><span class="lamp ${l.state}" aria-hidden="true"></span><span><b>${esc(l.name)}</b> · ${esc(l.word)}</span><span class="reading">${esc(l.reading)}</span></div>`).join('');
-  K.statusTag = (s) => ['cancelled', 'killed', 'stopped'].includes(s.status) ? '<span class="tag">Stopped</span>' : s.status === 'completed' ? '<span class="tag ok">Completed</span>' : s.status === 'running' ? '<span class="tag run">Running</span>' : '<span class="tag bad">Failed</span>';
+  K.statusTag = (s) => ['cancelled', 'killed', 'stopped'].includes(s.status) ? '<span class="tag">Stopped</span>' : s.status === 'completed' ? '<span class="tag ok">Completed</span>' : s.status === 'running' ? '<span class="tag run">Running</span>' : s.status === 'stopping' ? '<span class="tag run">Stopping</span>' : '<span class="tag bad">Failed</span>';
   K.uploadTag = (s) => !s.hasData ? '<span class="tag">Nothing recorded</span>' : s.upload ? `<span class="tag ok">Uploaded · ${esc(s.upload.server)}</span>` : '<span class="tag run">Not uploaded</span>';
   K.illus = (t) => `<span class="illus">${esc(t || 'Illustrative')}</span>`;
   K.dial = ({fraction, value, label, size = 104}) => {

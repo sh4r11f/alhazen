@@ -124,8 +124,9 @@
     if (proj.psychopy_version !== null) return '';
     return `${opens}, and this experiment’s interpreter (${proj.python}${proj.alhazen_version ? ` with alhazen ${proj.alhazen_version}` : ''}) has no PsychoPy, so the run will stop with an error. Update that environment (${PSYCHOPY_INSTALL_UV} in a project that pins alhazen 3.8.15 or later, or ${PSYCHOPY_INSTALL}), or choose another interpreter in General, Project settings.`; };
   /* What a launch of the form would run: POST /api/estimate is asked about it, and Start sends it with who. */
-  /* Only Run, Test (with a tracker) and Training calibrate the eye tracker. */
-  S4.calibrates = (m = S().mode) => ['run', 'test', 'training'].includes(m) && !(m === 'test' && S().mouseGaze) && !(m === 'training' && S().rehearse);
+  /* Only Run, Test (without the mouse as gaze) and Training calibrate the eye tracker, and only on a rig that has one. */
+  const tracked = () => { const r = K.rig(S().rig), v = K.tempRig && K.tempRig.name === r.name ? K.tempRig.values : r.values; return !!(v && v.devices && v.devices.eyetracker); };
+  S4.calibrates = (m = S().mode) => ['run', 'test', 'training'].includes(m) && !(m === 'test' && S().mouseGaze) && !(m === 'training' && S().rehearse) && tracked();
   S4.draft = (m = S().mode) => {
     const s = S(), script = isScript(m), ps = (proj.parameter_sets || []).find((x) => x.label === s.paramSet), rig = K.rig(s.rig);
     const d = {project: proj.id, mode: m, task: script ? null : (ps && ps.task) || proj.default_task || null, parameter_set: !script && usesParams(m) && ps ? ps.label : null,
@@ -170,9 +171,9 @@
     const s = S(), last = refused() || K.last, presets = K.presets;
     const mode = stage('mode', '<label for="f-mode">Mode</label>', `<select id="f-mode" data-bind="mode" name="mode">${K.opts(K.modes.map((m) => [m.id, m.label]), s.mode)}</select><p class="muted" data-mode-desc aria-live="polite"></p>`);
     const who = stage('who', 'Subject &amp; session', `<div class="who-row">
-        ${f('Subject', `<select data-bind="subject" name="subject">${K.opts(K.subjects.length ? K.subjects.map((x) => [x.code, `sub-${x.code}${x.initials ? ' · ' + x.initials : ''}`]) : [['', 'No subject registered']], s.subject)}</select>`)}
+        ${f('Subject', `<select data-bind="subject" name="subject">${K.opts(K.activeSubjects().length ? K.activeSubjects().map((x) => [x.code, `sub-${x.code}${x.initials ? ' · ' + x.initials : ''}`]) : [['', 'No subject registered']], s.subject)}</select>`)}
         ${f('Session', `<input class="num" type="number" min="1" data-bind="sessionNo" name="sessionNo" autocomplete="off" value="${esc(s.sessionNo)}">`)}
-        ${f('Experimenter', `<select data-bind="experimenter" name="experimenter">${K.opts([['', 'Not recorded']].concat(K.experimenters.map((e) => [e.name, e.name])), s.experimenter)}</select>`)}</div>
+        ${f('Experimenter', `<select data-bind="experimenter" name="experimenter">${K.opts([['', 'Not recorded']].concat(K.activeExperimenters().map((e) => [e.name, e.name])), s.experimenter)}</select>`)}</div>
       <p class="taskline" data-r4="facts"></p>
       <details class="fold typed"${s.usubject ? ' open' : ''}><summary>Type an unregistered subject instead</summary><div class="frow">
         ${f('Subject ID', `<input data-bind="usubject" name="usubject" autocomplete="off" spellcheck="false" placeholder="e.g. s01…" value="${esc(s.usubject)}">`)}

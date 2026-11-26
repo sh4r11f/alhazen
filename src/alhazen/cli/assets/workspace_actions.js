@@ -29,7 +29,8 @@
   /* A task parameter file is checked by the experiment's own Python, then kept for this run, written back, or saved as a new one. */
   const task = (action, label, v, more) => { const ps = (proj.parameter_sets || []).find((x) => x.label === label) || {}, file = ps.params ? K.need(`/api/config?project=${encodeURIComponent(pid())}&path=${encodeURIComponent(ps.params)}`) : null;
     return api('/api/task-settings', Object.assign({action, project: pid(), selected: label || null, values: v, sha256: file ? file.sha256 : null}, more)); };
-  const cal = (action, v, more) => api('/api/calibration-settings', Object.assign({project: pid(), action, target: v.target, sha256: (fx.session_rig.calibration_presets || {}).sha256}, more));
+  const target = (t) => { t = Object.assign({}, t); (t.appearance === 'standard' ? ['images', 'image_size_dva'] : ['dot_color', 'dot_size_px']).concat(t.motion === 'pulse' ? [] : ['pulse'], t.appearance === 'random_images' && !(t.images || []).length ? ['images'] : []).forEach((k) => delete t[k]); return t; };
+  const cal = (action, v, more) => api('/api/calibration-settings', Object.assign({project: pid(), action, target: target(v.target), sha256: (fx.session_rig.calibration_presets || {}).sha256}, more));
 
   const node = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const upCtx = (server) => ({api, node, project: pid(), server: server ? server.id : null, serverName: server ? server.name : '', protocol: server ? server.protocol : '',
@@ -105,7 +106,7 @@
       a.download = `${proj.slug || proj.name}_${v.kind}_pooled.csv`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); },
     'people-export': async () => { await api('/api/manage/people/export', {project: pid()}); await again('subjects'); },
     'import-apply': async () => { const path = `/api/manage/participants-plan?project=${encodeURIComponent(pid())}`, plan = K.need(path); await api('/api/manage/people/participants-apply', {project: pid(), digest: plan.digest}); K.drop('/api/manage/'); await again('subjects'); },
-    readback: async (el) => { const kind = el.dataset.arg || 'subjects', plan = K.need(`/api/manage/csv-plan?project=${encodeURIComponent(pid())}&kind=${kind}`); await api('/api/manage/people/csv-apply', {project: pid(), kind, digest: plan.digest}); K.drop('/api/manage/'); await again('subjects'); },
+    readback: async () => { const plan = K.need(`/api/manage/participants-plan?project=${encodeURIComponent(pid())}`); await api('/api/manage/people/participants-apply', {project: pid(), digest: plan.digest}); K.drop('/api/manage/'); await again('subjects'); },
     /* ---- Rigs ---- */
     'rig-default': async (el) => { await api('/api/machine-rigs/default', {id: el.dataset.arg}); await again('rig_configs', 'session_rig'); },
     'rig-delete': async (el) => { const r = K.rigs.find((x) => x.id === el.dataset.arg); if (!window.confirm(`Remove the rig config “${r.name}” from this machine?`)) { throw new Error(''); } await api('/api/machine-rigs/delete', {id: r.id, sha256: r.sha256}); await again('rig_configs', 'session_rig'); },
