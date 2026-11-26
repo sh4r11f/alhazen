@@ -1,0 +1,216 @@
+/* Feature blocks shared by the four concepts: one function per inventory
+ * item, returning HTML built from the fixtures. The concepts differ in where
+ * they put these blocks and how you move between them, not in the blocks. */
+(function () {
+  'use strict';
+  const fx = window.FX, K = window.K, esc = K.esc, B = (window.B = {});
+  const proj = K.proj, S = () => K.setup;
+  const f = (label, control, hint) => `<label class="f"><span>${label}</span>${control}${hint ? `<span class="hint">${hint}</span>` : ''}</label>`;
+  const check = (bind, label) => `<label class="check"><input type="checkbox" data-bind="${bind}"${S()[bind] ? ' checked' : ''}> ${label}</label>`;
+  const key = (label, name, arg, cls = '') => `<button type="button" class="${cls}" data-act="open" data-name="${name}"${arg ? ` data-arg="${esc(arg)}"` : ''}>${label}</button>`;
+  const say = (label, msg, cls = '') => `<button type="button" class="${cls}" data-act="toast" data-msg="${esc(msg)}">${label}</button>`;
+  /* A key that does something real: workspace_actions.js holds A[name](el). */
+  const act = (label, name, arg, cls = '') => `<button type="button" class="${cls}" data-act="do" data-do="${name}"${arg != null && arg !== '' ? ` data-arg="${esc(arg)}"` : ''}>${label}</button>`;
+  B.key = key; B.say = say; B.f = f; B.act = act;
+
+  /* ================= Session setup ================= */
+  B.fExperiment = () => f('Experiment', `<select data-bind="experiment" name="experiment">${K.opts([[proj.id, `${proj.title} · v${proj.version}`]], S().experiment)}</select>`);
+  B.fSubject = () => `${f('Subject', `<select data-bind="subject" name="subject">${K.opts(K.activeSubjects().map((s) => [s.code, `sub-${s.code} · ${s.initials}${s.age ? ` · ${s.age} y · ${s.sex}` : ''}`]).concat([['_new', 'Unregistered subject…']]), S().subject)}</select>`)}
+    <div class="well stack tight" data-when="subject=_new"><div class="grid2">${f('Subject id', `<input data-bind="usubject" name="usubject" autocomplete="off" spellcheck="false" placeholder="e.g. 021…" value="${esc(S().usubject)}">`)}${f('Initials', `<input data-bind="uinitials" name="uinitials" autocomplete="off" spellcheck="false" value="${esc(S().uinitials)}">`)}${f('Age', `<input data-bind="uage" name="uage" inputmode="numeric" autocomplete="off" value="${esc(S().uage)}">`)}${f('Sex', `<select data-bind="usex" name="usex">${K.opts([['', 'Not recorded'], 'female', 'male', 'other', 'prefer_not_to_say'], S().usex)}</select>`)}</div></div>`;
+  B.fExperimenter = () => f('Experimenter', `<select data-bind="experimenter" name="experimenter">${K.opts(K.activeExperimenters().map((e) => e.name), S().experimenter)}</select>`);
+  B.fMode = (style) => style === 'select'
+    ? f('Mode', `<select data-bind="mode" name="mode">${K.opts(K.modes.map((m) => [m.id, m.label]), S().mode)}</select>`, `<span data-mode-desc></span>`)
+    : `<fieldset class="stack tight" data-css="border:0;padding:0;margin:0;min-width:0"><legend class="f" data-css="padding:0;margin-bottom:5px">Mode</legend><div class="seg">${K.modes.map((m) => `<label><input type="radio" name="mode" value="${m.id}" data-bind="mode"${S().mode === m.id ? ' checked' : ''}>${m.label}</label>`).join('')}</div><p class="muted" data-mode-desc aria-live="polite"></p><p class="small muted">Measure rig is offered with the rig, where it is used.</p></fieldset>`;
+  B.fRig = (withLamps = true) => `<div class="stack tight">${f('Rig config', `<select data-bind="rig" name="rig">${K.opts(K.rigs.map((r) => [r.name, r.name + (r.default ? ' (default)' : '')]), S().rig)}</select>`)}
+    ${withLamps ? '<div class="well stack tight" data-rig-lamps></div>' : ''}
+    <div class="row">${key('Rig settings', 'rig-settings')}${key('Measure rig', 'measure')}</div></div>`;
+  B.fEye = () => `<div class="stack tight"><div class="label">Eye tracker</div><p data-eye-line></p>
+    <div data-eye-species>${f('TRACKPixx3 species', `<select data-bind="species" name="species">${K.opts([['', 'Not set'], 'human', 'nhp'], S().species)}</select>`, 'Human or non-human primate optimization. Not set keeps the device setting.')}</div></div>`;
+  B.fSeed = () => f('Seed', `<input class="num" data-bind="seed" name="seed" inputmode="numeric" autocomplete="off" placeholder="New seed each run…" value="${esc(S().seed)}">`);
+  B.fTrials = () => `<div class="stack tight">${f('Trials per condition', `<input class="num" type="number" min="1" data-bind="trials" name="trials" value="${esc(S().trials)}">`, 'The task file says 100; rehearsal modes reduce it.')}
+    ${f('Task parameters', `<select data-bind="paramSet" name="paramSet">${K.opts(proj.parameter_sets.map((p) => [p.label, `${p.label} · ${p.params}`]), S().paramSet)}</select>`)}<div class="row">${key('Edit task parameters', 'params')}</div></div>`;
+  B.fCalibration = () => {
+    const ps = fx.session_rig.calibration_presets.presets;
+    return `<div class="stack tight">${f('Calibration preset', `<select data-bind="preset" name="preset">${K.opts(Object.entries(ps).map(([k, v]) => [k, v.label]), S().preset)}</select>`)}
+    <div class="row"><div class="display" data-css="width:120px;height:68px;display:grid;place-items:center;background:#8a8a8a" data-preset-preview role="img" aria-label="Calibration target preview"></div><div class="stack tight">${key('Calibration settings', 'calibration')}</div></div>
+    ${check('autoCal', 'Automated calibration')}${check('rewardCal', 'Reward during calibration')}</div>`;
+  };
+  B.fOptions = () => `<div class="stack tight"><div class="grid2">${f('Session number', `<input class="num" type="number" min="1" data-bind="sessionNo" name="sessionNo" value="${esc(S().sessionNo)}">`)}${B.fSeed()}</div>
+    ${check('windowed', 'Windowed display')}${check('headless', 'Headless (no window)')}${check('mouseGaze', 'Mouse as gaze')}
+    <div class="label">Live monitor streams</div>${check('gazeTraces', 'Gaze traces')}${check('camera', 'Eye camera')}
+    <div class="well stack tight" data-when="mode=movie"><div class="label">Movie options ${K.illus('Illustrative values')}</div><div class="grid2">${f('Trials to record', '<input class="num" type="number" name="movie-n" value="3">')}${f('Frame rate', '<input class="num" type="number" name="movie-fps" value="60">')}</div></div>
+    ${f('Extra run.py arguments', `<input class="mono" data-bind="extra" name="extra" autocomplete="off" spellcheck="false" placeholder="--flag value…" value="${esc(S().extra)}">`)}</div>`;
+  /* The duration estimate as POST /api/estimate answered it (the shell asks; S4.est holds the answer). */
+  B.estimate = () => { const st = (window.S4 && window.S4.est) || {}, e = st.answer;
+    if (!e) return `<p class="muted">${st.pending ? 'Estimating…' : esc(st.error || 'No estimate yet: the form does not describe a launch that can be estimated.')}</p>`;
+    const c = e.counts || {}, spans = (e.per_trial && e.per_trial.spans) || [], notes = (e.assumptions || []).concat((e.basis && e.basis.reductions) || []);
+    return `<div class="stack tight"><div class="row"><span class="label">Estimated duration</span><span class="num est-big">${esc(e.headline || '')}</span></div>${e.reason ? `<p class="small muted">${esc(e.reason)}</p>` : ''}<p class="small muted">${c.trials != null ? `${c.trials} trials in ${c.conditions} ${c.conditions === 1 ? 'condition' : 'conditions'}${c.blocks ? `, ${c.blocks} ${c.blocks === 1 ? 'block' : 'blocks'}` : ''}. ` : ''}${esc((e.basis && e.basis.refresh) || '')}${e.basis && e.basis.refresh ? '.' : ''}</p>
+    ${spans.length || notes.length || (e.excluded || []).length ? `<details class="fold"><summary>What a trial is made of</summary>${spans.length ? `<div class="tablewrap"><table class="tbl"><thead><tr><th>Span</th><th class="num">Min</th><th class="num">Max</th></tr></thead><tbody>${spans.map((x) => `<tr><td>${esc(x.label)}</td><td class="num">${esc(x.min_s)} s</td><td class="num">${esc(x.max_s)} s</td></tr>`).join('')}</tbody></table></div>` : ''}${notes.map((x) => `<p class="small muted">${esc(x)}</p>`).join('')}${(e.excluded || []).length ? `<p class="small muted">Not counted: ${e.excluded.map(esc).join('; ')}.</p>` : ''}</details>` : ''}</div>`; };
+  B.checks = () => { const same = proj.alhazen_version === fx.system.alhazen, r = K.rig(S().rig), ok = (v) => (v ? 'live' : 'bad');
+    return `<div class="stack tight">
+    <div class="lampline"><span class="lamp ${ok(proj.available)}" aria-hidden="true"></span><span><b>Environment</b> · ${proj.available ? 'Ready' : 'Not ready'}</span><span class="reading mono">${esc(proj.python || 'no interpreter found')}${proj.python_version ? ` · Python ${esc(String(proj.python_version).split(' ')[0])}` : ''}</span></div>
+    <div class="lampline"><span class="lamp ${proj.alhazen_version ? (same ? 'live' : 'warn') : 'bad'}" aria-hidden="true"></span><span><b>alhazen</b> · <span class="num">${esc(proj.alhazen_version || 'not installed')}</span></span><span class="reading">${same ? 'Same as this dashboard' : 'This dashboard runs'} (<span class="num">${esc(fx.system.alhazen)}</span>)</span></div>
+    <div class="lampline"><span class="lamp ${proj.psychopy_version ? 'live' : 'warn'}" aria-hidden="true"></span><span><b>PsychoPy</b> · <span class="num">${esc(proj.psychopy_version || 'not found')}</span></span><span class="reading">${proj.psychopy_version ? 'Imports in the experiment’s interpreter' : 'Simulate and Record movies run without it; a real display needs it.'}</span></div>
+    ${r.problem ? `<div class="lampline"><span class="lamp bad" aria-hidden="true"></span><span><b>Rig config</b> · ${esc(r.name)}</span><span class="reading">Does not load</span></div>${K.rigProblemHtml(r.name)}` : ''}
+    ${[proj.error, proj.tasks_error, proj.parameter_sets_error, proj.measurements_error, proj.version_error, proj.rigs_note].filter(Boolean).map((x) => `<div class="lampline"><span class="lamp warn" aria-hidden="true"></span><span><b>Experiment</b></span><span class="reading">${esc(K.errLine(x))}</span></div>${window.Problem.read(x) ? K.err(x) : ''}`).join('')}
+    <div class="row">${act('Re-check environment', 'recheck')}</div></div>`; };
+  B.simulateFirst = () => `<div class="banner"><span class="lamp off" aria-hidden="true"></span><div><b>Safe first run.</b> Simulate runs the whole session with a simulated subject and keeps its data out of the rig’s own. <a href="#" data-act="simfirst">Simulate first</a></div></div>`;
+  K.acts.simfirst = () => { K.setSetup('mode', 'simulate'); document.querySelectorAll('[data-bind=mode]').forEach((n) => { if (n.type === 'radio') n.checked = n.value === 'simulate'; else n.value = 'simulate'; }); K.toast('Mode set to Simulate'); };
+  (K.onRefresh = K.onRefresh || []).push(() => {
+    document.querySelectorAll('[data-mode-desc]').forEach((n) => { n.textContent = K.mode(S().mode).desc; });
+    const et = (K.rig(S().rig).values.devices || {}).eyetracker;
+    document.querySelectorAll('[data-eye-line]').forEach((n) => { n.textContent = et ? `${et.backend === 'viewpixx' ? 'TRACKPixx3 (viewpixx)' : et.backend} · ${et.calibration_type}${et.eye ? ' · ' + et.eye + ' eye' : ''}` : `None in “${S().rig}”. Simulate brings a simulated tracker; Test session can use the mouse as gaze.`; });
+    document.querySelectorAll('[data-eye-species]').forEach((n) => { n.hidden = !(et && et.backend === 'viewpixx'); });
+    const p = fx.session_rig.calibration_presets.presets[S().preset];
+    document.querySelectorAll('[data-preset-preview]').forEach((n) => { n.innerHTML = p.target.appearance === 'standard' ? `<span data-css="display:block;width:${p.target.dot_size_px / 1.5}px;height:${p.target.dot_size_px / 1.5}px;border-radius:50%;background:${p.target.dot_color}"></span>` : '<span data-css="color:#111;font-size:13px">random pictures</span>'; });
+  });
+
+  /* Setup dialogs */
+  const rigForm = (r, withName) => { const v = r.values, m = v.monitor, et = (v.devices || {}).eyetracker;
+    return `${withName ? f('Name', `<input name="rig-name" autocomplete="off" value="${esc(r.name)}">`) : ''}
+    <h3>Display</h3><div class="grid3">${f('Width (px)', `<input class="num" name="w" value="${m.width_px}">`)}${f('Height (px)', `<input class="num" name="h" value="${m.height_px}">`)}${f('Refresh (Hz)', `<input class="num" name="hz" value="${m.refresh_rate_hz}">`)}${f('Width (cm)', `<input class="num" name="cm" value="${m.width_cm}">`)}${f('Distance (cm)', `<input class="num" name="dist" value="${m.distance_cm}">`)}${f('Data folder', `<input class="mono" name="root" value="${esc(v.data_root)}">`)}</div>
+    <h3>Eye tracker</h3><div class="grid2">${f('Backend', `<select name="et-backend">${K.opts([['', 'None'], 'eyelink', ['viewpixx', 'viewpixx (TRACKPixx3)'], 'mouse_sim'], et ? et.backend : '')}</select>`)}${f('Calibration type', `<select name="et-cal">${K.opts(['HV5', 'HV9', 'HV13'], et ? et.calibration_type : 'HV5')}</select>`)}
+    ${f('TRACKPixx3 species', `<select name="et-species"${et && et.backend === 'viewpixx' ? '' : ' disabled'}>${K.opts([['', 'Not set'], 'human', 'nhp'], '')}</select>`, et && et.backend === 'viewpixx' ? 'Not set keeps the device setting.' : 'Only for the viewpixx backend.')}</div>
+    <h3>Reward and event lines</h3><p class="muted">${esc(K.lamps(r.name).filter((l) => ['Reward', 'Event lines'].includes(l.name)).map((l) => `${l.name}: ${l.reading}`).join(' · '))}</p>
+    <details class="fold"><summary>YAML</summary><pre class="display log" data-css="max-height:220px;margin:0" tabindex="0">${esc(r.text.split('\n').filter((l) => !l.startsWith('#') && l.trim()).slice(0, 40).join('\n'))}</pre></details>`; };
+  K.dialogs['rig-settings'] = (name) => { const r = K.rig(name || S().rig); return {title: `Rig config “${r.name}”`, scope: 'Machine', body: `<form class="stack">${rigForm(r, true)}<div class="row end">${key('Measure rig', 'measure', r.name)}${say('Save rig config', 'Rig config saved', 'primary')}</div></form>`}; };
+  K.dialogs.measure = (name) => ({title: `Measure rig “${name || S().rig}”`, scope: 'Machine', body: `<p class="muted">Measurements this experiment’s alhazen offers. Each runs on the rig and writes its result into the rig config.</p><div class="tablewrap"><table class="tbl"><thead><tr><th>Measurement</th><th>Group</th><th><span class="sr">Run</span></th></tr></thead><tbody>${proj.measurements.map((m) => `<tr><td><b>${esc(m.title)}</b><div class="small muted">${esc(m.description)}</div></td><td>${esc(m.group)}</td><td>${say('Run', m.title + ' started')}</td></tr>`).join('')}</tbody></table></div>`});
+  K.dialogs.calibration = () => { const p = fx.session_rig.calibration_presets.presets[S().preset], t = p.target; return {title: `Calibration preset “${p.label}”`, scope: 'Session', body: `<form class="stack"><div class="grid2">${f('Target', `<select name="appearance">${K.opts([['standard', 'Dot'], ['random_images', 'Random pictures']], t.appearance)}</select>`)}${f('Dot size (px)', `<input class="num" name="dot" value="${t.dot_size_px}">`)}${f('Dot colour', `<input class="mono" name="colour" value="${esc(t.dot_color)}">`)}${f('Motion', `<select name="motion">${K.opts(['still', 'pulse'], t.motion)}</select>`)}${f('Picture size (°)', `<input class="num" name="img" value="${t.image_size_dva}">`)}${f('Pulse rate (Hz)', `<input class="num" name="pulse" value="${t.pulse.rate_hz}">`)}</div><p class="small muted">${proj.calibration_targets.images.length} calibration pictures ship with alhazen (animal, food, monkey, tree).</p>${check('autoCal', 'Automated calibration')}${check('rewardCal', 'Reward during calibration')}<div class="row end">${say('Save preset', 'Preset saved', 'primary')}</div></form>`}; };
+  K.dialogs.params = () => { const props = fx.task_schema.properties, sec = {}; for (const [k, v] of Object.entries(props)) (sec[v['x-alhazen-section'] || 'other'] = sec[v['x-alhazen-section'] || 'other'] || []).push([k, v]);
+    const val = (v) => (v.default == null ? '' : typeof v.default === 'object' ? JSON.stringify(v.default) : v.default);
+    return {title: 'Task parameters', scope: 'Session', body: `<p class="muted">${esc(S().paramSet)}. Fields and defaults from the task’s schema; changes apply to this session only.</p>${Object.entries(sec).map(([name, items]) => `<details class="fold"${name === 'session' ? ' open' : ''}><summary>${name[0].toUpperCase() + name.slice(1)} (${items.length})</summary><div class="grid2">${items.map(([k, v]) => f(`<span class="mono">${esc(k)}</span>`, v.enum ? `<select name="p-${k}">${K.opts(v.enum, v.default)}</select>` : `<input class="mono" name="p-${k}" autocomplete="off" spellcheck="false" value="${esc(val(v))}">`)).join('')}</div></details>`).join('')}<div class="row end">${say('Use for this session', 'Parameters kept for this session', 'primary')}</div>`}; };
+
+  /* ================= Live ================= */
+  B.liveNote = () => '';
+  B.stage = () => '<div class="display stage" data-live="stage"></div>';
+  B.watch = (cls = 'display') => { const cell = (k, v) => `<div class="readout"><span class="v" data-live="${v}">–</span><span class="k">${k}</span></div>`;
+    return `<div class="${cls} watch"><div class="readout"><span class="v"><span data-live="trial">–</span><span class="of" data-live-of> of <span data-live="of"></span></span></span><span class="k">Trial</span></div>${cell('Correct', 'correct')}${cell('Fixation breaks, aborts', 'breaks')}${cell('Reward', 'reward')}${cell('Frame drops', 'drops')}</div>`; };
+  B.liveWarn = () => '<div data-live="warn" aria-live="polite"></div>';
+  B.liveProgress = () => '<div class="progress" role="img" aria-label="Session progress"><i data-live="bar"></i></div>';
+  const panelDefs = {
+    trial: ['Trial', () => `<dl class="kv"><dt>Condition</dt><dd data-live="condition"></dd><dt>Result</dt><dd data-live="result"></dd><dt>Gaze now</dt><dd class="num" data-live="gaze"></dd><dt>Session clock</dt><dd class="num" data-live="elapsed"></dd></dl>`],
+    session: ['Session', () => `<dl class="kv"><dt>Finished trials</dt><dd class="num"><span data-live="done"></span><span data-live-of> of <span data-live="of"></span></span></dd><dt>Outcomes</dt><dd data-live="outcomes"></dd><dt>Correct</dt><dd class="num" data-live="correct"></dd></dl>`],
+    behaviour: ['Behaviour', () => `<p>Median reaction time <b class="num" data-live="rt"></b></p><div data-live="rtchart"></div>`],
+    gaze: ['Gaze', () => `<p>Gaze now <b class="num" data-live="gaze"></b>. The trace is drawn on the trial view.</p><p class="small muted">Stream: gaze traces ${S().gazeTraces ? 'on' : 'off'}.</p>`],
+    conditions: ['Conditions', () => `<h3 data-live="conditions-title">Conditions</h3><div data-live="conditions"></div><p class="small muted">The task’s own grouped panel; the two colours are its two series.</p>`],
+    reward: ['Reward', () => `<p>Reward so far <b class="num" data-live="reward"></b></p><p class="small muted" data-reward-note></p>`],
+    rig: ['Rig lamps', () => '<div class="stack tight" data-rig-lamps></div>'],
+    tracker: ['Eye tracker', () => `<p data-eye-line></p>`],
+    camera: ['Eye camera', () => `<div class="display camnote"><span class="dim" data-live="camera">The eye camera is shown in the monitor’s own window while the session reads frames.</span></div>`],
+    phases: ['Phase timings', () => `<h3 data-live="phase-title">Last trial</h3><div class="stack tight" data-live="phases"></div>`],
+    console: ['Console', () => `<div class="display log h300" data-live="console" tabindex="0" role="log" aria-label="Console"></div>`],
+  };
+  B.livePanel = (id) => panelDefs[id][1]();
+  B.livePanelNames = Object.fromEntries(Object.entries(panelDefs).map(([k, v]) => [k, v[0]]));
+  B.livePanels = (ids = Object.keys(panelDefs), cur) => { cur = cur || ids[0];
+    return `<div class="stack" data-ptabs><div class="tabs" role="tablist" aria-label="Live monitor panels">${ids.map((id) => `<button type="button" role="tab" id="pt-${id}" aria-controls="pp-${id}" aria-selected="${id === cur}" data-act="ptab" data-arg="${id}">${panelDefs[id][0]}</button>`).join('')}</div>${ids.map((id) => `<div role="tabpanel" id="pp-${id}" aria-labelledby="pt-${id}" class="stack tight"${id === cur ? '' : ' hidden'}>${panelDefs[id][1]()}</div>`).join('')}</div>`; };
+  K.acts.ptab = (el) => { const box = el.closest('[data-ptabs]'); box.querySelectorAll('[role=tab]').forEach((t) => t.setAttribute('aria-selected', String(t === el))); box.querySelectorAll('[role=tabpanel]').forEach((p) => { p.hidden = p.id !== 'pp-' + el.dataset.arg; }); };
+  B.liveAllPanels = () => `<div class="grid2">${Object.keys(panelDefs).map((id) => `<section class="panel"><h3>${panelDefs[id][0]}</h3>${panelDefs[id][1]()}</section>`).join('')}</div>`;
+  B.pauseKey = () => `<button type="button" data-act="livepause" aria-pressed="false">Pause monitor</button>`;
+  K.acts.livepause = (el) => { const p = window.Live.toggle(); el.setAttribute('aria-pressed', String(!p)); el.textContent = p ? 'Pause monitor' : 'Resume monitor'; };
+
+  /* ================= Records ================= */
+  /* opts.href(s) -> link; opts.id list id */
+  B.sessionFilters = (id = 'sessions') => `<div class="row" data-filters="${id}" role="group" aria-label="Filter sessions">
+    <label class="f grow150"><span>Mode</span><select data-f="mode" name="f-mode">${K.opts([['', 'All modes']].concat(K.modes.map((m) => [m.id, m.label])), '')}</select></label>
+    <label class="f grow150"><span>Subject</span><select data-f="subject" name="f-subject">${K.opts([['', 'All subjects']].concat(K.subjects.map((s) => [s.code, 'sub-' + s.code])), '')}</select></label>
+    <label class="f grow150"><span>Sort</span><select data-f="sort" name="f-sort">${K.opts([['started:desc', 'Newest first'], ['started:asc', 'Oldest first'], ['trials:desc', 'Most trials'], ['subject:asc', 'Subject']], '')}</select></label>
+    <label class="check"><input type="checkbox" data-f="failed" name="f-failed"> Failed</label><label class="check"><input type="checkbox" data-f="notup" name="f-notup"> Not uploaded</label>
+    <span class="muted num" data-count aria-live="polite"></span></div>`;
+  const rowData = (s) => `data-row data-mode="${s.mode}" data-subject="${s.subject}" data-status="${s.status}" data-upload="${s.hasData && !s.upload ? 'no' : 'yes'}" data-trials="${s.trials}" data-started="${s.started}"`;
+  B.rowData = rowData;
+  B.sessionsTable = (href, id = 'sessions', list = K.sessions) => `<div class="tablewrap"><table class="tbl" id="${id}"><caption class="sr">Sessions</caption><thead><tr><th>Session</th><th>Started</th><th>Mode</th><th class="num">Trials</th><th>Status</th><th>Upload</th></tr></thead><tbody>${list.map((s) => `<tr ${rowData(s)}><td><a class="rowlink" href="${href(s)}">${esc(s.name)}</a></td><td class="num">${K.date(s.started)} ${K.time(s.started)}</td><td>${esc(s.modeLabel)}</td><td class="num">${s.trials}</td><td>${K.statusTag(s)}</td><td>${K.uploadTag(s)}</td></tr>`).join('')}</tbody></table></div><p class="muted" id="${id}-empty" hidden>No session matches these filters.</p>`;
+  B.sessionHead = (s) => `<div class="row"><h1>${esc(s.name)}</h1>${K.statusTag(s)}${K.uploadTag(s)}</div><p class="muted">${esc(proj.title)} · ${esc(s.modeLabel)} · ${K.date(s.started)} ${K.time(s.started)} · ${K.dur(s.seconds)} · ${s.trials} trials</p>`;
+  B.sessionFailure = (s) => s.failure ? `<div class="banner bad"><span class="lamp bad" aria-hidden="true"></span><div><b>${esc(s.failure.heading)}.</b> ${esc(s.failure.reason)}</div></div>` : '';
+  B.sessionSetup = (s) => `<dl class="kv"><dt>Experiment</dt><dd>${esc(proj.title)} <span class="num">v${esc(proj.version)}</span></dd><dt>Subject</dt><dd>${s.subject ? `sub-${esc(s.subject)}` : 'none'}${s.initials ? ` · ${esc(s.initials)}` : ''}${s.age ? ` · ${esc(s.age)} y · ${esc(s.sex)}` : ''}</dd><dt>Experimenter</dt><dd>${esc(s.experimenter || 'not recorded')}</dd><dt>Mode</dt><dd>${esc(s.modeLabel)}</dd><dt>Task parameters</dt><dd>${esc(s.paramSet || 'the task’s own file')}</dd><dt>Rig config</dt><dd>${esc(s.rig)}${K.machine.name ? ` on ${esc(K.machine.name)}` : ''}</dd><dt>Seed</dt><dd class="num">${s.seed ?? 'none drawn'}</dd><dt>Session, run</dt><dd class="num">${s.ses ? `ses ${s.ses}` : '–'}${s.data ? ` · run ${s.data.run}` : ''}</dd><dt>Data folder</dt><dd class="mono">${s.dataId ? esc(s.rootPath + '/' + s.dataId) : 'nothing recorded'}</dd></dl>
+    ${s.launch ? `<details class="fold" data-need-launch="${esc(s.launch)}"><summary>Command and log</summary>${B.launchLog(s)}</details>` : ''}`;
+  /* A launch's command and the end of its console (GET /api/runs/<id>). */
+  B.launchLog = (s) => { const d = K.need(`/api/runs/${s.launch}`); if (!d) return K.loading('Reading the log…'); if (d.error) return `<div class="muted">${K.err(d.error)}</div>`;
+    return `<pre class="display log h260 flush" tabindex="0">${esc((d.command || []).map((c, i) => (i ? c : c.split('/').pop())).join(' '))}\n\n${esc((d.log || '').trim().split('\n').slice(-12).join('\n'))}</pre>`; };
+  /* The dashboard keeps no notes of a session: the experiment's own notes are on General. */
+  /* A session's notes are a file beside its run folder (GET/POST /api/data/notes). What is typed and not yet saved is kept through a redraw. */
+  const drafts = (K.noteDrafts = K.noteDrafts || {});
+  B.sessionNotes = (s) => { if (!s.hasData) return '<p class="muted">Notes are kept with a session’s data, and this one saved none.</p>';
+    const d = K.need(`/api/data/notes?${K.runQuery(s)}`); if (!d) return K.loading('Reading the notes…'); if (d.error) return `<div class="muted">${K.err(d.error)}</div>`;
+    const text = s.id in drafts ? drafts[s.id] : d.text.replace(/\n$/, '');
+    return `<label class="f"><span>Notes</span><textarea name="notes-${s.id}" data-notes="${esc(s.id)}" maxlength="20000" placeholder="What happened in this session…">${esc(text)}</textarea></label><div class="row end"><span class="small muted">${d.saved ? `Saved ${K.date(d.saved)} ${K.time(d.saved)} in <span class="mono">${esc(d.name)}</span>` : 'Nothing saved yet'}</span>${act('Save notes', 'notes-save', s.id)}</div>`; };
+  document.addEventListener('input', (e) => { const t = e.target; if (t.dataset && t.dataset.notes) drafts[t.dataset.notes] = t.value; });
+  const col = (t, n) => t.columns.indexOf(n);
+  const trialStats = (t) => { const ok = col(t, 'success'), rt = col(t, 'rt_ms');
+    const rts = rt < 0 ? [] : t.rows.map((r) => parseFloat(r[rt])).filter((x) => Number.isFinite(x)).sort((x, y) => x - y);
+    const mid = rts.length ? (rts.length % 2 ? rts[(rts.length - 1) / 2] : (rts[rts.length / 2 - 1] + rts[rts.length / 2]) / 2) : null;
+    return {n: t.rows.length, ok: ok < 0 ? null : t.rows.filter((r) => String(r[ok]).toLowerCase() === 'true').length, rt: mid}; };
+  /* A run stopped before its first trial has no trials table: say so rather than ask for a file that is not there. */
+  B.table = (s, kind) => (kind === 'trials' && s.noTable ? {error: 'This session saved no trials table.'} : K.need(`/api/data/table?project=${encodeURIComponent(proj.id)}&root=${encodeURIComponent(s.root)}&runs=${encodeURIComponent(s.dataId)}&kind=${kind}`));
+  B.sessionDials = (s) => { if (!s.hasData) return '<p class="muted">No trials file: this session recorded nothing.</p>';
+    const t = B.table(s, 'trials'); if (!t) return K.loading('Reading the trials…');
+    if (t.error || !t.rows) return `<div class="dials">${K.dial({fraction: 1, value: String(s.trials), label: 'Trials'})}</div><p class="small muted">${esc(t.error || 'The trials file could not be read.')}</p>`;
+    const st = trialStats(t), fr = K.need(`/api/data/table?project=${encodeURIComponent(proj.id)}&root=${encodeURIComponent(s.root)}&runs=${encodeURIComponent(s.dataId)}&kind=frames`);
+    const dc = fr && fr.columns ? col(fr, 'dropped') : -1, drops = dc < 0 ? null : fr.rows.filter((r) => String(r[dc]).toLowerCase() === 'true').length;
+    return `<div class="dials">${st.ok == null ? K.dial({fraction: 1, value: String(st.n), label: 'Trials'}) : K.dial({fraction: st.n ? st.ok / st.n : 0, value: (st.n ? Math.round((100 * st.ok) / st.n) : 0) + '%', label: `Correct (${st.ok} of ${st.n})`})}${st.rt == null ? '' : K.dial({fraction: st.rt / 500, value: String(Math.round(st.rt)), label: 'Median RT (ms)'})}${drops == null ? '' : K.dial({fraction: fr.total ? Math.min(1, (drops / fr.total) * 20) : 0, value: String(drops), label: `Dropped frames (${fr.total ? ((100 * drops) / fr.total).toFixed(1) : 0}%)`})}</div><p class="small muted">From the session’s trials and frames files.</p>`; };
+  const figName = (i) => String(i.name || i).split('/').pop().replace(/\.\w+$/, '');
+  B.sessionFigures = (s) => { if (!s.hasData) return '<p class="muted">No figures: this session recorded nothing.</p>';
+    const d = K.dataDetail(s); if (!d) return K.loading('Reading the figures…'); if (d.error) return `<div class="muted">${K.err(d.error)}</div>`;
+    if (!d.images.length) return '<p class="muted">This session saved no figure.</p>';
+    const fig = (i) => `<figure class="figure"><img src="${esc(K.fileUrl(s, i.name || i))}" alt="Figure ${esc(figName(i))} of ${esc(s.name)}" loading="lazy"><figcaption><b>${esc(figName(i))}</b></figcaption></figure>`;
+    /* One picture per figure: the PNG where a figure was saved in two formats. */
+    const byName = new Map(); d.images.forEach((i) => { const n = figName(i); if (!byName.has(n) || /\.png$/i.test(String(i.name || i))) byName.set(n, i); });
+    const imgs = [...byName.values()], first = imgs.slice(0, 2), rest = imgs.slice(2);
+    return `${first.map(fig).join('')}${rest.length ? `<details class="fold"><summary>The other saved figures (${rest.length})</summary><div class="stack tight">${rest.map(fig).join('')}</div></details>` : ''}`; };
+  /* What a launch itself saved (Demo's screenshots, Record movies' clips), and the saved monitor page. */
+  B.sessionMedia = (s) => { const d = s.launch ? K.need(`/api/runs/${s.launch}`) : null, arts = (d && d.artifacts) || [];
+    const url = (a) => `/media/${s.launch}/${String(a.path || a.name || a).split('/').map(encodeURIComponent).join('/')}?token=${encodeURIComponent(window.Boot.token())}`;
+    const one = (a) => { const n = String(a.path || a.name || a); return /\.(png|jpe?g|gif|webp)$/i.test(n) ? `<figure class="figure"><img src="${esc(url(a))}" alt="${esc(n)}" loading="lazy"><figcaption><b>${esc(n)}</b></figcaption></figure>` : /\.(mp4|webm|mov)$/i.test(n) ? `<figure class="figure"><video src="${esc(url(a))}" controls preload="metadata"></video><figcaption><b>${esc(n)}</b></figcaption></figure>` : `<p><a class="mono" href="${esc(url(a))}" target="_blank" rel="noopener">${esc(n)}</a></p>`; };
+    return `${s.launch && d === undefined ? K.loading('Reading the media…') : arts.length ? arts.map(one).join('') : `<p class="muted">${s.hasData ? 'No screenshots or movies: this mode saved none.' : 'No media.'}</p>`}${s.hasData && s.page ? `<div class="row">${act('Open saved live monitor', 'open-page', s.id)}</div>` : ''}`; };
+  /* What a session paid through the reward line, trial by trial (workspace_juice.js draws it). */
+  B.sessionJuice = (s) => { const d = s.hasData ? K.dataDetail(s) : null, j = d && d.juice; if (!j || !j.form) return '';
+    return j.form === 'juice' ? `<div data-mount="juice" data-arg="${esc(s.id)}"></div>` : j.form === 'empty' ? '<p class="muted">The reward line was open; no juice was delivered.</p>' : ''; };
+  B.sessionFiles = (s) => { if (!s.hasData) return '<p class="muted">No data files.</p>'; const d = K.dataDetail(s); if (!d) return K.loading('Reading the files…'); if (d.error) return `<div class="muted">${K.err(d.error)}</div>`;
+    const trials = d.tables.find((t) => t.kind === 'trials');
+    return `<div class="row">${trials ? `<a class="key" href="${esc(K.fileUrl(s, trials.name, true))}" download>Download trials (CSV)</a>` : ''}${act('Copy folder path', 'copy', d.path || s.rootPath + '/' + s.dataId)}</div><p class="mono small wrap">${esc(d.path || s.rootPath + '/' + s.dataId)}</p>
+    <details class="fold"><summary>${d.files.length} files${d.files_capped ? ' (the first of more)' : ''}</summary><div class="tablewrap"><table class="tbl"><thead><tr><th>File</th><th class="num">Size</th><th><span class="sr">Open</span></th></tr></thead><tbody>${d.files.map((x) => `<tr><td class="mono"><a href="${esc(K.fileUrl(s, x.name, true))}" download>${esc(x.name)}</a></td><td class="num">${K.size(x.size)}</td><td>${d.texts.includes(x.name) ? `<button type="button" data-act="open" data-name="text" data-arg="${esc(s.id + '|' + x.name)}">Read</button>` : ''}</td></tr>`).join('')}</tbody></table></div></details>`; };
+  /* A table as GET /api/data/table gives it: the first n rows and 7 columns here, all of it in the table viewer. */
+  B.tableView = (t, n = 8, what = '') => { if (!t) return K.loading('Reading the table…'); if (t.error) return `<div class="muted">${K.err(t.error)}</div>`; const cols = t.columns.slice(0, 7), shown = Math.min(n, t.rows.length);
+    return `<div class="tablewrap"><table class="tbl data"><caption class="sr">${esc(t.kind)} table</caption><thead><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${t.rows.slice(0, n).map((r) => `<tr>${cols.map((c, i) => `<td class="num">${esc(String(r[i]).slice(0, 14))}</td>`).join('')}</tr>`).join('')}</tbody></table></div><p class="small muted">${shown} of ${t.total} rows, ${cols.length} of ${t.columns.length} columns${what ? ` (${esc(what)})` : ''}.${t.capped ? ` Only the first ${t.limit} rows were read.` : ''}${(t.problems || []).map((x) => ' ' + esc(x.message || x)).join('')}</p>`; };
+  B.tablePreview = (kind = 'trials', n = 8, s = K.recorded) => (s && s.hasData ? B.tableView(B.table(s, kind), n, s.name) : '<p class="muted">No session with data yet.</p>');
+  B.sessionTables = (s) => { const d = K.dataDetail(s); if (!d || d.error) return ''; return `<div class="row" data-ptabs>${d.tables.map((t) => `<button type="button" class="tag mono" data-act="open" data-name="table" data-arg="${esc(s.id + '|' + t.kind)}">${esc(t.kind)}</button>`).join('')}</div>${B.tablePreview('trials', 6, s)}`; };
+  const servers = () => fx.servers.servers || [];
+  B.serverPick = (name = 'up-server') => f('Server', `<select name="${name}" data-up-server>${K.opts(servers().map((x) => [x.id, `${x.name} · ${x.protocol === 'local' ? 'folder' : x.protocol}`]), fx.servers.default || (servers()[0] || {}).id)}</select>`);
+  /* The upload in progress (GET /api/upload/job), wherever an Upload block is drawn. */
+  B.uploadJob = () => `<div class="up-host" data-upload-job aria-live="polite"><div data-up-progress></div><div data-up-box></div></div>`;
+  B.sessionUpload = (s) => { if (!s.hasData) return '<p class="muted">Nothing to upload.</p>';
+    if (!servers().length) return `<div class="stack tight"><p>${K.lamp(s.upload ? 'live' : 'warn', s.upload ? 'Uploaded' : 'Not uploaded')}</p><p class="muted">No upload server yet. <a href="#/settings/servers">Add one in Settings, Servers.</a></p></div>`;
+    if (!s.upload) return `<div class="stack tight"><p>${K.lamp('warn', 'Not uploaded')}</p>${B.serverPick()}<div class="row">${act('Upload this session', 'upload', s.id, B.orangeUpload ? 'primary' : '')}</div>${B.uploadJob()}</div>`;
+    const rs = K.need(`/api/upload/receipts?${K.runQuery(s)}`), r = rs && rs.receipts ? rs.receipts[0] : null, u = s.upload;
+    return `<div class="stack tight"><p>${K.lamp('live', u.verified === false ? 'Uploaded' : 'Uploaded and verified')}</p><dl class="kv"><dt>Server</dt><dd>${esc(u.server)}</dd><dt>Destination</dt><dd class="mono">${esc(u.destination)}</dd><dt>Files</dt><dd class="num">${esc(u.files)}</dd><dt>Finished</dt><dd class="num">${K.date(u.finished)} ${K.time(u.finished)}</dd>${r ? `<dt>Check</dt><dd>${esc(r.verify_method)}</dd>` : ''}</dl>
+    ${r ? `<details class="fold"><summary>Receipt <span class="mono">${esc(r.file)}</span></summary><div class="tablewrap"><table class="tbl"><thead><tr><th>File</th><th class="num">Size</th><th>SHA-256</th></tr></thead><tbody>${r.files.slice(0, 8).map((x) => `<tr><td class="mono">${esc(x.path.split('/').slice(-2).join('/'))}</td><td class="num">${K.size(x.size)}</td><td class="mono">${esc(String(x.sha256 || '').slice(0, 12))}…</td></tr>`).join('')}</tbody></table></div><p class="small muted">${Math.min(8, r.files.length)} of ${r.files.length} files.</p></details>` : ''}
+    <div class="row">${B.serverPick()}${act('Upload again', 'upload', s.id)}</div>${B.uploadJob()}</div>`; };
+  B.dataFolders = (href) => { const roots = fx.data_roots, withData = K.sessions.filter((s) => s.hasData), left = withData.filter((s) => !s.upload).length;
+    return `<div class="stack"><div class="grid2">${(roots.roots || []).map((r) => `<div class="well"><b>${esc(r.name)}</b> <span class="tag">${esc(r.kind)}</span><div class="mono small">${esc(r.path)}</div><div class="small muted">${withData.filter((s) => s.root === r.id).length} sessions with data</div></div>`).join('')}${(roots.missing || []).map((r) => `<div class="well"><b>${esc(r.name)}</b> <span class="tag">${esc(r.kind)}</span><div class="mono small">${esc(r.path)}</div><div class="small muted">Not created yet: no ${r.kind === 'real' ? 'Run experiment' : 'rehearsal'} session has been recorded.</div></div>`).join('')}</div>${(roots.problems || []).map((x) => `<div class="banner warn"><span class="lamp warn" aria-hidden="true"></span><div>${esc(x.message || x)}</div></div>`).join('')}
+    <div class="row" data-filters="dataruns" role="group" aria-label="Filter data"><label class="f grow200"><span>Find</span><input type="search" data-f="q" name="q-data" autocomplete="off" placeholder="Subject, mode, date…"></label><label class="check"><input type="checkbox" data-f="notup" name="d-notup"> Not uploaded</label><span class="muted num" data-count></span></div>
+    ${B.sessionsTable(href, 'dataruns', withData)}
+    <div class="row">${key('Load and pool tables', 'pool')}${servers().length && left ? `${B.serverPick('up-all-server')}${act('Upload all not uploaded', 'upload-all')}` : ''}</div>${B.uploadJob()}</div>`; };
+
+  /* ================= Experiments ================= */
+  const env = () => (proj.available ? K.lamp('live', 'Environment ready') : K.lamp('bad', 'Environment not ready'));
+  B.envLamp = env;
+  B.projectSettings = () => `<div class="stack"><dl class="kv"><dt>Folder</dt><dd class="mono">${esc(proj.path)}</dd><dt>Interpreter</dt><dd class="mono">${esc(proj.python || 'not found')}</dd><dt>Python</dt><dd class="num">${esc(String(proj.python_version || '–').split(' ')[0])}</dd><dt>alhazen</dt><dd class="num">${esc(proj.alhazen_version || '–')}</dd><dt>PsychoPy</dt><dd class="num">${esc(proj.psychopy_version || '–')}</dd><dt>Protocol</dt><dd>${(proj.capabilities || []).map((c) => `<span class="tag mono">${esc(c)}</span>`).join(' ') || 'none'}</dd><dt>Tasks</dt><dd>${(proj.tasks || []).map((t) => `<span class="mono">${esc(t.name || t)}</span>`).join(', ') || 'one task'} · parameter sets: ${(proj.parameter_sets || []).map((x) => esc(x.label)).join(', ') || 'none'}</dd><dt>Registered</dt><dd class="num">${proj.registered ? K.date(proj.registered) : '–'}</dd></dl>
+    <div class="row">${key('Project settings…', 'project')}${act('Re-check environment', 'recheck')}</div></div>`;
+  B.descNotes = () => `<form class="stack" data-meta>${f('Description', `<textarea name="exp-desc">${esc((proj.meta || {}).description || '')}</textarea>`, 'Shown in lists and on the Experiment Platform.')}${f('Notes', `<textarea name="exp-notes" placeholder="Lab notes for this experiment…">${esc((proj.meta || {}).notes || '')}</textarea>`)}<div class="row end">${act('Save', 'meta-save')}</div></form>`;
+
+  /* ================= Machine ================= */
+  const KINDS = {platform: 'Experiment Platform', mana: 'Mana', local: 'Local platform'};
+  const facts = (rows) => `<dl class="kv">${rows.filter((r) => r[1] != null && r[1] !== '').map(([k, v, mono]) => `<dt>${esc(k)}</dt><dd${mono ? ' class="mono"' : ''}>${esc(v)}</dd>`).join('')}</dl>`;
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  B.account = () => { const A = fx.account, s = A.summary, lib = A.library, links = A.links || {};
+    const link = (k, t) => (links[k] ? `<a class="key" href="${esc(links[k])}" target="_blank" rel="noopener">${t}</a>` : '');
+    if (!A.configured || !lib) return `<div class="stack"><div class="banner"><span class="lamp off" aria-hidden="true"></span><div>${esc(A.message || 'No library is connected, so there is no account to show.')}</div></div><div class="row">${key('Connect a library…', 'library-connect')}${act('Refresh', 'account-refresh')}</div></div>`;
+    const when = (t) => (t ? `${K.date(t)} ${K.time(t)}` : null), a = (s && s.account) || {}, m = s && s.machine, sv = (s && s.uploadServers) || {}, ai = (s && s.ai) || {}, gh = (s && s.githubTokens) || {}, rg = (s && s.rigConfigs) || {}, ls = (s && s.listings) || {};
+    return `<div class="stack"><p class="muted">Read only here. The account is edited on the Experiment Platform.</p>${A.message ? `<div class="banner${A.state === 'connected' ? '' : ' warn'}"><span class="lamp ${A.state === 'connected' ? 'live' : 'warn'}" aria-hidden="true"></span><div>${esc(A.message)}${A.stale ? ' Shown as last read.' : ''}</div></div>` : ''}
+      <h3>Library</h3>${facts([['Platform', lib.label], ['Kind', KINDS[lib.kind] || lib.kind], ['Address', lib.address, 1], ['Last synced', when(lib.readAt) || 'Not yet'], ['Link expires', when(lib.expires)], ['Copies folder', lib.copies, 1]])}
+      ${s ? `<h3>Account</h3>${facts([['Name', a.name], ['Username', a.username], ['Email', a.email], ['Lab', a.affiliation], ['Account id', a.uid, 1], ['Created', when(a.created)], ['Role', a.role]])}
+      <h3>This machine</h3>${facts(m ? [['Name', m.name], ['Machine id', m.id, 1], ['Added', when(m.created)], ['Token', m.token && m.token.name], ['Token used', when(m.token && m.token.lastUsed)]] : [['Name', lib.machine || K.machine]])}
+      <h3>Kept on the account</h3>${facts([['Upload servers', sv.kept ? (sv.servers || []).map((x) => x.name).join(', ') || 'None' : 'Not kept on this platform'], ['Rig configs', rg.kept ? `${plural(rg.configs || 0, 'config', 'configs')} on ${plural(rg.machines || 0, 'machine', 'machines')}` : 'Not kept'], ['AI providers', ai.kept ? (ai.providers || []).map((x) => x.provider).join(', ') || 'None' : 'Not kept'], ['GitHub tokens', gh.kept ? (gh.tokens || []).map((x) => x.repo).join(', ') || 'None' : 'Not kept'], ['My library', plural(s.copies || 0, 'copy', 'copies')], ['Listings', String(ls.total || 0)]])}` : '<p class="muted">This platform does not describe the account to a dashboard yet.</p>'}
+      <div class="row">${link('account', 'Open account on the platform')}${link('library', 'Open the library')}${act('Refresh', 'account-refresh')}</div></div>`; };
+  B.machineIntro = () => { const d = fx.system.disk; return `<p class="muted">Machine <b>${esc(K.machine)}</b> · alhazen <span class="num">${esc(fx.system.alhazen)}</span>${d ? ` · <span class="num">${Math.round(d.free / 1e9)} GB</span> free` : ''}</p>`; };
+})();

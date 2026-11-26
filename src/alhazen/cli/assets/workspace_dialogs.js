@@ -1,0 +1,324 @@
+/* Idea 1b's dialogs, menus, popovers and settings pages, built on ui5.js
+ * with the option lists of options5.js. It replaces the kit's dialogs and
+ * the shell's list pages for the page that loads it; nothing else changes.
+ * Needs fixtures.js, kit.js, live.js, blocks.js, shell4.js, ui5.js, options5.js. */
+(function () {
+  'use strict';
+  const fx = window.FX, K = window.K, B = window.B, S4 = window.S4, U = window.U5, O = window.O5, esc = K.esc, proj = K.proj;
+  const S = () => K.setup, D = U.dialogs, clone = (v) => JSON.parse(JSON.stringify(v));
+  const doAttr = (name, arg) => (name ? ` data-do="${name}"${arg != null && arg !== '' ? ` data-arg="${esc(arg)}"` : ''}` : '');
+  const say = (label, msg, cls = '', name = '', arg = '') => `<button type="button" class="${cls}" data-act="${name ? 'do' : 'toast'}" data-msg="${esc(msg)}"${doAttr(name, arg)}>${label}</button>`;
+  /* A footer key that finishes the dialog: refused while a field breaks its rule. */
+  const done = (label, msg, cls = '', name = '', arg = '') => `<button type="button" class="${cls}" data-act="d5-done" data-msg="${esc(msg)}"${doAttr(name, arg)}>${label}</button>`;
+  const cancel = (label = 'Cancel') => `<button type="button" data-act="close">${label}</button>`;
+  K.acts['d5-done'] = (el) => {
+    const l = U.live(), d = el.closest('dialog, .popover5'), dl = document.querySelector('dialog[open]');
+    /* Nothing is saved or used while a field or the text is wrong, from the footer or from Save as. */
+    if (l && dl && dl.contains(l.root) && U.tryForm()) { const te = l.root.querySelector('[data-terr]');
+      if (te && !te.hidden) { K.toast('Fix the text first: it cannot be read yet'); l.root.querySelector('#u5-text').focus(); return; }
+      const bad = l.root.querySelector('.fld5.bad:not([hidden]) :is(input, textarea, .lb5-btn)'); K.toast(`${l.form.errors} ${l.form.errors === 1 ? 'field needs' : 'fields need'} fixing first`); U.closePop(); if (bad) bad.focus(); return; }
+    const shut = () => { if (d && d.tagName === 'DIALOG') K.close(); else U.closePop(); };
+    /* A key that names an action does it with the form's values; the dialog stays open if it is refused. */
+    if (el.dataset.do && window.A) { window.A.run(el.dataset.do, el, {values: l && dl && dl.contains(l.root) ? l.form.values : null, form: l && dl && dl.contains(l.root) ? l.form : null, msg: el.dataset.msg, shut}); return; }
+    shut();
+    K.toast(el.dataset.msg);
+  };
+  const when = (iso) => `${K.date(iso)}, ${K.time(iso)}`;
+  const sexLabel = (v) => (O.sexes.options.find((o) => o[0] === v) || [v, v || 'not recorded'])[1];
+  const protoLabel = (p) => (O.protocols.options.find((o) => o[0] === p) || [p, p])[1];
+  const rigSummary = (r) => { const t = (fx.rig_templates.templates || []).find((x) => x.name === r.name); return `${t && t.summary ? t.summary + ' · ' : ''}${r.values.real_data ? 'real data' : 'rehearsal data only'}`; };
+  const presets = K.presets;
+  const targetOf = (key) => Object.assign({}, clone(proj.calibration_targets.defaults), clone(presets[key].target), {pulse: Object.assign({}, proj.calibration_targets.defaults.pulse, presets[key].target.pulse || {})});
+  const targetLine = (t) => (t.appearance === 'standard' ? `Dot · ${t.dot_size_px} px · ${t.dot_color}` : t.appearance === 'images' ? 'Pictures, in order' : 'Random pictures') + (t.motion === 'pulse' ? ' · pulsating' : '');
+  const form = (id, sections, values, more = {}) => Object.assign({id, sections, values, saved: clone(values)}, more);
+  const simple = (f, spec) => Object.assign({body: U.fields(f), ready: (d) => U.bind(d, f), reset: f.sections.some((s) => s.fields.some((x) => x.def !== undefined))}, spec);
+
+  /* ---- The second line of an option, by the select's name ---- */
+  Object.assign(U.describe, {
+    mode: (v) => K.mode(v).desc,
+    'f-mode': (v) => (v ? K.mode(v).desc : ''),
+    subject: (v) => { const s = K.subjects.find((x) => x.code === v); return s ? (s.age ? `${s.age} years · ${sexLabel(s.sex)}` : 'No age or sex recorded') : ''; },
+    experimenter: (v) => { const e = K.experimenters.find((x) => x.name === v); return e && e.initials ? `Initials ${e.initials}` : ''; },
+    rig: (v) => rigSummary(K.rig(v)),
+    preset: (v) => (presets[v] ? targetLine(targetOf(v)) : ''),
+    paramSet: (v) => { const p = proj.parameter_sets.find((x) => x.label === v); return p ? `${p.task ? `Task ${p.task} · ` : ""}${p.params}` : ''; },
+    species: (v) => ({'': 'Keeps the setting on the device.', human: 'Human optimization.', nhp: 'Non-human primate optimization.'}[v]),
+    'up-server': (v) => { const s = fx.servers.servers.find((x) => x.id === v); return s ? `${protoLabel(s.protocol)} · ${s.localPath || s.host}` : ''; },
+    'results-session': (v) => { const s = K.session(v.split('/').pop()); return s ? `${s.trials} trials · ${s.upload ? 'uploaded' : 'not uploaded'}` : ''; },
+  });
+
+  /* ---- Session setup: what differs from the last run, and the rules of its fields ---- */
+  const LAST = new Proxy({}, {get: (_, k) => K.setupDefaults()[k]});
+  const NAMES = {mode: 'Mode', subject: 'Subject', sessionNo: 'Session', experimenter: 'Experimenter', usubject: 'Subject ID', uinitials: 'Initials', uage: 'Age', usex: 'Sex', seed: 'Random seed', trials: 'Trials per condition', headless: 'Headless simulation', mouseGaze: 'Mouse as gaze', windowed: 'Windowed display', gazeTraces: 'Gaze traces', camera: 'Eye camera', extra: 'Extra arguments', rig: 'Rig config', species: 'TRACKPixx3 species', preset: 'Calibration preset', paramSet: 'Task parameters'};
+  const num = (v) => (String(v).trim() === '' ? null : Number(v));
+  const RULES = {
+    sessionNo: (v) => (num(v) >= 1 && Number.isInteger(num(v)) ? '' : O.rules.session.rule),
+    usubject: (v) => (!v || new RegExp(O.rules.subject.pattern).test(v) ? '' : O.rules.subject.rule),
+    uinitials: (v) => (!v || new RegExp(O.rules.initials.pattern).test(v) ? '' : O.rules.initials.rule),
+    uage: (v) => (!v || (/^\d+(\.\d)?$/.test(v) && Number(v) <= O.rules.age.max) ? '' : O.rules.age.rule),
+    trials: (v) => (num(v) >= 1 && Number.isInteger(num(v)) ? '' : 'Trials per condition must be a whole number, 1 or more.'),
+    seed: (v) => (v === '' || (Number.isInteger(num(v)) && num(v) >= 0) ? '' : 'The seed is a whole number, 0 or more; leave it empty for a new one each run.'),
+    columns: (v) => (v === '' || (Number.isInteger(num(v)) && num(v) >= 1) ? '' : 'Sheet columns must be a whole number, 1 or more; leave it empty for automatic.'),
+  };
+  function setupMarks() {
+    const formEl = document.getElementById('launch-form'); if (!formEl) return;
+    const changed = [], off = /[?&]state=refused/.test(location.hash);
+    for (const [k, name] of Object.entries(NAMES)) {
+      const c = formEl.querySelector(`[data-bind="${k}"]`); if (!c) continue;
+      const box = c.closest('.sw, .f, .cstage'); if (!box) continue;
+      const diff = !off && String(S()[k]) !== String(LAST[k]); if (diff && !c.closest('[hidden]')) changed.push(name);
+      let m = box.querySelector(':scope > .chg5, :scope > .pick > .chg5');
+      if (!m) { m = document.createElement('span'); m.className = 'chg5'; m.innerHTML = `<span class="fchg">Changed</span><button type="button" class="link5" data-act="s5-reset" data-arg="${k}" aria-label="Reset ${esc(name)} to the last run’s">Reset</button>`; if (box.classList.contains('cstage')) box.querySelector('.stage-title').after(m); else if (box.classList.contains('f') && box.firstElementChild) box.firstElementChild.after(m); else box.append(m); box.classList.add('has-chg5'); }
+      m.hidden = !diff;
+    }
+    for (const [k, rule] of Object.entries(RULES)) {
+      const c = formEl.querySelector(`[name="${k}"]`); if (!c) continue;
+      const box = c.closest('.f'); let e = box.querySelector('.ferr');
+      if (!e) { e = document.createElement('span'); e.className = 'ferr'; e.setAttribute('role', 'alert'); box.append(e); }
+      const msg = c.closest('[hidden]') ? '' : rule(c.value); e.hidden = !msg; e.textContent = msg; box.classList.toggle('bad', !!msg);
+      if (msg) c.setAttribute('aria-invalid', 'true'); else c.removeAttribute('aria-invalid');
+    }
+    const line = document.querySelector('.cfg .lastline');
+    if (line) { if (!line.dataset.same) line.dataset.same = line.textContent;
+      line.innerHTML = changed.length ? `Changed from the last run: ${esc(changed.join(', '))}. <button type="button" class="link5" data-act="s5-resetall">Reset all</button>` : esc(line.dataset.same); }
+  }
+  (K.onRefresh = K.onRefresh || []).push(setupMarks);
+  document.addEventListener('input', (e) => { if (e.target.closest && e.target.closest('#launch-form')) setupMarks(); });
+  const putBack = (keys) => { keys.forEach((k) => { K.setup[k] = LAST[k]; }); K.store.set('setup.' + proj.id, K.setup);
+    const raw = location.hash.slice(1), i = raw.indexOf('?'), q = new URLSearchParams(i < 0 ? '' : raw.slice(i + 1));
+    if (keys.includes('mode') && q.has('mode')) { q.delete('mode'); const t = q.toString(); location.replace('#' + (i < 0 ? raw : raw.slice(0, i)) + (t ? '?' + t : '')); }
+    else window.dispatchEvent(new HashChangeEvent('hashchange')); };
+  K.acts['s5-reset'] = (el) => { const k = el.dataset.arg; putBack([k]); const c = document.querySelector(`#launch-form [data-bind="${k}"]`); if (c) (c._lb || c).focus(); };
+  K.acts['s5-resetall'] = () => { putBack(Object.keys(NAMES)); K.toast('The form is back to the last run’s choices'); };
+
+  /* ---- Config editors: rig, calibration preset, task parameters ---- */
+  /* The dashboard writes rig configs; a preset or a parameter file is the experiment's own and is changed for one run. */
+  const NOWRITE = 'The dashboard does not write this file: change it for this run here, or edit the file in the experiment’s folder.';
+  const editorSpec = (f, view, spec) => { const e = U.editor(f, view === 'text' ? 'text' : 'fields');
+    return Object.assign(e, {wide: true, reset: true, left: [`<button type="button" data-pop="saveas" data-align="start">Save as new…</button><div id="pop-saveas" hidden><h3>Save as a new ${spec.kind}</h3><label class="f"><span>Name</span><input name="saveas-name" autocomplete="off" spellcheck="false" value="${esc(spec.copyName)}"></label><p class="fhint">${spec.nameRule}</p><div class="row end">${spec.writes ? done('Save', `Saved as the new ${spec.kind}`, '', 'cfg-saveas', spec.arg) : ''}</div>${spec.writes ? '' : `<p class="fhint">${NOWRITE}</p>`}</div>`, spec.writes ? done('Update config', spec.updated, '', 'cfg-update', spec.arg) : `<button type="button" disabled title="${NOWRITE}">Update config</button>`, ...(spec.check ? [done('Check', '', '', 'cfg-check', spec.arg)] : [])],
+      primary: done('Use for this run', 'Kept for this run only; the saved config is unchanged', 'primary', 'cfg-use', spec.arg)}, spec); };
+  D['rig-settings'] = D['r4-rig'] = (name, view) => { const r = K.rig(name || S().rig);
+    const f = form('rig', O.rig(), clone(r.values));
+    return editorSpec(f, view, {title: `Rig config “${r.name}”`, what: `Changes how alhazen drives this rig. Saved on this machine (${esc(K.machine)}) as <span class="mono">${esc(r.file.split('/').pop())}</span>.`, check: true, kind: 'rig config', copyName: r.name + '-copy', nameRule: 'Letters, digits, “-” and “_”. The copy is listed under Settings, Rigs.', updated: `Rig config “${r.name}” updated`, writes: true, arg: 'rig:' + r.name}); };
+  D.calibration = D['r4-cal'] = (key, view) => { key = presets[key] ? key : S().preset; const p = presets[key];
+    const f = form('cal', O.bySchema([{title: 'Preset', fields: [{path: 'label', label: 'Name shown in the list', type: 'text', required: true, maxlength: 100, free: true, src: 'config/calibration_presets.py:20'}, {path: 'key', label: 'Key in the file', type: 'static', mono: true}]}, {title: 'Target', note: 'What the subject looks at during calibration. Where the targets go and how gaze is fitted do not change.', fields: O.targetFields('target.')}, {title: 'Preview', cols: 1, fields: [{path: 'preview', label: 'Preview', type: 'static'}]}], Object.assign({$defs: fx.rig_schema.$defs}, fx.rig_schema['x-calibration-preset'])), {label: p.label, key, target: targetOf(key)},
+      {onSync: (root, fm) => { const n = root.querySelector('[data-fld=preview]'); if (n) { const t = fm.values.target, img = t.appearance !== 'standard'; n.innerHTML = `<span class="flabel">At its still size, on the calibration grey</span><div class="calprev5" role="img" aria-label="Calibration target preview: ${esc(targetLine(t))}">${img ? ((pics) => (pics.length ? `<span class="pics">${pics.slice(0, 6).map((nm) => `<img src="/calibration-picture?project=${encodeURIComponent(proj.id)}&name=${encodeURIComponent(nm)}&token=${encodeURIComponent(window.Boot.token())}" alt="${esc(nm.replace('_', ' '))}" loading="lazy">`).join('')}</span>` : `<span class="pic">${t.appearance === 'images' ? 'no picture chosen' : 'a random picture'}</span>`))((t.images || []).length ? t.images : ((proj.calibration_targets || {}).images || [])) : `<span class="dot" data-css="width:${Math.min(96, Math.max(4, t.dot_size_px || 0))}px;height:${Math.min(96, Math.max(4, t.dot_size_px || 0))}px;background:${/^#[0-9a-f]{6}$/i.test(t.dot_color || '') ? t.dot_color : '#000'}"></span>`}</div><p class="fhint">${esc(targetLine(t))}</p>`; } }});
+    const spec = editorSpec(f, view, {title: `Calibration preset “${p.label}”`, what: `Changes the calibration target of this preset, kept in <span class="mono">configs/calibration.yaml</span> of the experiment.`, kind: 'preset', copyName: key + '-copy', nameRule: 'Lower-case letters, digits, “-” and “_”, starting with a letter or digit.', updated: `Preset “${p.label}” updated`, writes: true, arg: 'cal:' + key});
+    f.toText = (v) => ({presets: {[v.key]: {label: v.label, target: v.target}}});
+    f.fromText = (o) => { const ps = (o && o.presets) || {}, k = Object.keys(ps)[0] || key, x = ps[k] || {}; return {key: k, label: x.label ?? '', target: Object.assign(targetOf(key), x.target || {})}; };
+    return spec; };
+  D.params = D['r4-params'] = (label, view) => { const ps = proj.parameter_sets.find((p) => p.label === (label || S().paramSet)) || proj.parameter_sets[0];
+    /* The file's own values over the task's defaults; what was changed for this run comes first. */
+    const file = ps.params ? K.need(`/api/config?project=${encodeURIComponent(proj.id)}&path=${encodeURIComponent(ps.params)}`) : {values: {}};
+    if (!file) return {waits: true, title: `Task parameters “${ps.label}”`, what: 'Reading the parameter file…', wide: true, body: '<p class="muted">Reading the parameter file…</p>', right: [cancel('Close')]};
+    const temp = K.tempParams && K.tempParamsOf === ps.label ? K.tempParams : null;
+    const f = form('par', O.task(), Object.assign(O.taskDefaults(), clone(temp || file.values || {})));
+    if (temp) f.saved = Object.assign(O.taskDefaults(), clone(file.values || {}));
+    return editorSpec(f, view, {writes: !file.error, title: `Task parameters “${ps.label}”`, what: `Changes what the task <span class="mono">${esc(ps.task)}</span> runs with, kept in <span class="mono">${esc(ps.params)}</span>. ${K.illus('Values: the task’s defaults')}`, kind: 'parameter set', copyName: ps.label + ' copy', nameRule: 'The name shown in the Task parameters list.', updated: `“${ps.label}” updated`, arg: 'par:' + ps.label}); };
+
+  /* ---- Measure rig ---- */
+  D.measure = (name) => { const r = K.rig(name || S().rig), groups = [...new Set(proj.measurements.map((m) => m.group))];
+    const input = (m, t) => { const mm = t.match(/^(\w+) \((.+)\)$/) || [0, t, '']; const [key, unit] = [mm[1], mm[2]]; const isNum = !/path|text/.test(unit);
+      return `<label class="f"><span>${esc(key.replace(/_(cm|ms|s|ml)$/, '').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()))}</span>${isNum ? `<span class="unit5"><input class="num" type="number" min="0" step="any" name="mi-${esc(m.key)}-${esc(key)}" autocomplete="off" placeholder="Its own default…"><span class="u" aria-hidden="true">${esc(unit.replace(/,.*$/, ''))}</span></span>` : `<input name="mi-${esc(m.key)}-${esc(key)}" autocomplete="off" spellcheck="false"${/path/.test(unit) ? ' class="mono"' : ''} placeholder="${/path/.test(unit) ? 'A CSV file of readings…' : 'Optional…'}">`}</label>`; };
+    /* The measurements themselves are the rig's own section (workspace_rig_measure.js): what to measure, the
+     * run with its prompts answered here or at the rig, Stop, every earlier measurement with its report, Apply gamma. */
+    return {title: `Measure rig “${r.name}”`, what: 'Runs a measurement on the rig; its result is written into this rig config.', wide: true,
+      body: r.id && window.RigMeasure ? '<div class="rmx-host" data-measure></div>' : '<div class="empty"><h3>No rig config to measure</h3><p class="muted">Add a rig config in Settings, Rigs first.</p></div>',
+      ready: (d) => { const host = d.querySelector('[data-measure]'); if (host) window.RigMeasure.render(host, {config: r, api: window.Boot.api, date: (t) => `${K.date(t)}, ${K.time(t)}`, document}); },
+      right: [cancel('Close')]}; };
+
+  /* ---- People ---- */
+  D.subject = (code) => { const s = K.subjects.find((x) => x.code === code) || {};
+    const f = form('sub', [{title: '', fields: [
+      {path: 'code', label: 'Subject ID', type: 'text', mono: true, required: true, free: true, pattern: O.rules.subject.pattern, rule: O.rules.subject.rule, placeholder: 'e.g. 009…'},
+      {path: 'initials', label: 'Initials', type: 'text', free: true, maxlength: 5, pattern: O.rules.initials.pattern, rule: O.rules.initials.rule, placeholder: 'e.g. HD…'},
+      {path: 'age', label: 'Age', type: 'number', def: null, nullable: true, none: 'Not recorded', unit: 'years', min: 0, max: O.rules.age.max, step: 0.1, rule: O.rules.age.rule},
+      {path: 'sex', label: 'Sex', type: 'enum', def: null, nullable: true, none: 'Not recorded', options: O.sexes.options},
+      {path: 'notes', label: 'Notes', type: 'area', free: true, wide: true, placeholder: 'Anything the next experimenter should know…'}]}],
+    {code: s.code || '', initials: s.initials || '', age: s.age == null || s.age === '' ? null : Number(s.age), sex: s.sex || null, notes: s.notes || ''});
+    return simple(f, {title: code ? `Edit sub-${code}` : 'Add a subject', what: `${code ? 'Changes' : 'Adds'} a subject of ${esc(proj.title)}; the subjects file is written again.`, right: [cancel()], primary: done(code ? 'Save subject' : 'Add subject', code ? `sub-${code} saved` : 'Subject added', 'primary', 'subject-save', code)}); };
+  D.experimenter = (name) => { const e = K.experimenters.find((x) => x.name === name) || {};
+    const f = form('exp', [{title: '', fields: [{path: 'name', label: 'Name', type: 'text', required: true, free: true}, {path: 'initials', label: 'Initials', type: 'text', free: true, maxlength: 5, pattern: O.rules.initials.pattern, rule: O.rules.initials.rule}, {path: 'notes', label: 'Notes', type: 'area', free: true, wide: true}]}], {name: e.name || '', initials: e.initials || '', notes: e.notes || ''});
+    return simple(f, {title: name ? `Edit ${name}` : 'Add an experimenter', what: `${name ? 'Changes' : 'Adds'} an experimenter on this machine; every experiment can choose them.`, small: true, right: [cancel()], primary: done(name ? 'Save experimenter' : 'Add experimenter', 'Experimenter saved', 'primary', 'experimenter-save', name)}); };
+  /* The CSV copy of a list (General, Export writes it) read back after it was edited: what would change is shown before anything is written. */
+  D['import-csv'] = (kind) => { kind = kind === 'experimenters' ? kind : 'subjects'; const title = `Import ${kind} from a file`, what = `Adds the ${kind} listed in a file; you see what would change before anything is written.`;
+    const st = (K.csvImport = K.csvImport || {})[kind], again = say('Choose another file…', '', '', 'csv-again', kind);
+    /* First the prototype's file chooser; the exported copy is the second way in. */
+    if (!st) { const f = form('imp', [{title: '', cols: 1, fields: [{path: 'file', label: 'CSV or TSV file', type: 'file', accept: '.csv,.tsv', hint: kind === 'subjects' ? `Columns: participant_id, initials, age, sex. Sex is one of: ${O.sexes.options.map((o) => o[0]).join(', ')}. The exported copy of the list is read too.` : 'Columns: name, initials, notes. The exported copy of the list is read too.'}]}], {});
+      return simple(f, {title, what, small: true, left: [say('Read the exported copy instead…', '', '', 'csv-copy', kind)], right: [cancel()], primary: say('Preview the import', 'Import preview ready', 'primary', 'csv-preview', kind)}); }
+    const p = st.plan || K.need(`/api/manage/csv-plan?project=${encodeURIComponent(proj.id)}&kind=${kind}`);
+    if (!p || p.error) return {waits: true, title, what, small: true, body: `<p class="muted wrapany">${p ? esc(p.error) : 'Reading the file…'}</p>${p ? `<p class="fhint">Export writes <span class="mono">${kind}.csv</span>; edit it, then import it here.</p>` : ''}`, left: [again], right: [cancel('Close')], primary: p ? say('Export the CSV copy', 'CSV copy written', 'primary', 'people-export') : ''};
+    const who = (id) => { const r = (kind === 'subjects' ? K.subjects : K.experimenters).find((x) => x.id === id); return r ? (kind === 'subjects' ? `sub-${r.code}` : r.name) : id; };
+    const rows = p.changes.filter((c) => c.action !== 'unchanged'), line = (c) => (c.action === 'update' ? `Update ${who(c.record_id)}: ${Object.keys(c.fields || {}).join(', ')}${c.status ? ` status → ${c.status}` : ''}` : c.action === 'add' ? `Add ${kind === 'subjects' ? `sub-${c.fields.code}` : c.fields.name}` : `${c.action}: ${c.reason || ''}`);
+    return {title, what, body: `<p class="mono small wrapany flush">${esc(p.path)}${st.plan ? '' : ' · the exported copy'}</p>${rows.length ? `<div class="tablewrap"><table class="tbl"><caption class="sr">What would change</caption><thead><tr><th>Line</th><th>What would be done</th></tr></thead><tbody>${rows.map((c) => `<tr><td class="num">${c.line}</td><td>${esc(line(c))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">The file matches the records.</p>'}${p.absent.length ? `<p class="fhint">${p.absent.length} ${p.absent.length === 1 ? 'record is' : 'records are'} not in the file and stay as they are.</p>` : ''}`,
+      left: [again], right: [cancel()], primary: rows.length ? done('Apply the import', 'Import applied', 'primary', 'csv-apply', kind) : ''}; };
+  D.readback = () => { const p = K.need(`/api/manage/participants-plan?project=${encodeURIComponent(proj.id)}`);
+    if (!p || p.error || !p.rows) return {title: 'Read back the edited subjects file', what: 'Takes the edits made to the subjects file outside the dashboard into its records.', body: `<p class="muted">${p ? esc(p.error || 'The subjects file holds nothing to read back.') : 'Reading the subjects file…'}</p>`, right: [cancel('Close')]};
+    return {title: 'Read back the edited subjects file', what: 'Takes the edits made to the subjects file outside the dashboard into its records.', wide: true,
+      body: `${(p.files || []).map((x) => `<p class="mono small wrapany flush">${esc(x.path)} · ${x.rows} rows</p>`).join('')}<div class="tablewrap"><table class="tbl"><caption class="sr">What the file holds and what would be done</caption><thead><tr><th>Line</th><th>Subject</th><th>Initials</th><th class="num">Age</th><th>Sex</th><th>What would be done</th></tr></thead><tbody>${p.rows.map((r) => `<tr><td class="num">${r.line}</td><td class="mono">sub-${esc(r.code)}</td><td>${esc(r.initials)}</td><td class="num">${esc(r.age)}</td><td>${esc(sexLabel(r.sex))}</td><td>${r.action === 'link' ? 'Already linked, no change' : esc(r.action)}</td></tr>`).join('')}</tbody></table></div>`,
+      right: [cancel()], primary: done('Apply', 'Read-back applied', 'primary', 'readback')}; };
+
+  /* ---- Experiments ---- */
+  const pythonList = () => (proj.python ? [[proj.python, proj.python, `Python ${String(proj.python_version || '').split(' ')[0]} · alhazen ${proj.alhazen_version || 'not installed'}`]] : []);
+  D['r4-register'] = D.register = () => { const f = form('reg', [{title: '', cols: 1, fields: [
+      {path: 'folder', label: 'Experiment folder', type: 'path', required: true, options: K.projects.map((x) => [x.path, x.path, 'Already registered']).concat(fx.library.source && fx.library.source.copies ? [[fx.library.source.copies, fx.library.source.copies, 'Where library copies are kept']] : []), hint: 'The folder that holds run.py.',
+        check: (v) => (K.projects.some((x) => x.path === v) ? 'This folder is already registered.' : '')},
+      {path: 'python', label: 'Python interpreter (optional)', type: 'path', def: '', options: [['', 'Find it in the folder', 'The folder’s own environment, when it has one.'], ...pythonList()]}]}], {folder: '', python: ''});
+    return simple(f, {title: 'Register an experiment', what: `Adds an experiment folder to this dashboard; the folder itself is not changed.`, right: [cancel(), done('Check folder', '', '', 'check-folder')], primary: done('Register experiment', 'Experiment registered', 'primary', 'register')}); };
+  D.project = () => { const f = form('prj', [{title: '', cols: 1, fields: [{path: 'folder', label: 'Folder', type: 'static', mono: true, hint: 'Fixed: an experiment is its folder. Register the new place to move it.'}, {path: 'python', label: 'Python interpreter', type: 'path', options: pythonList(), hint: 'The interpreter that runs this experiment’s run.py.'}]}], {folder: proj.path, python: proj.python});
+    return simple(f, {title: 'Project settings', what: `Changes which Python runs ${esc(proj.title)}.`, reset: true, refWord: 'what is saved', right: [cancel(), say('Re-check environment', 'Environment re-checked', '', 'recheck')], primary: done('Save', 'Project settings saved', 'primary', 'project-save')}); };
+  const confirm = (title, what, body, yes, msg, keep, name) => ({title, what, small: true, body: `<p class="flush">${body}</p>`, right: [cancel(keep)], primary: done(yes, msg, 'primary', name)});
+  D.unregister = () => confirm(`Unregister ${proj.title}?`, 'Removes the experiment from this dashboard.', `The dashboard forgets this experiment and its ${K.sessions.length} session records. The folder <span class="mono">${esc(proj.path)}</span> and its data are not touched.`, 'Unregister', 'Experiment unregistered', 'Keep it', 'unregister');
+  D.archive = () => confirm(`Archive ${proj.title}?`, 'Hides the experiment from the lists.', 'Everything is kept: the folder, the data and the session records. “Show archived” under Settings, Experiments brings it back.', 'Archive', 'Experiment archived', 'Keep it', 'archive');
+  D.shutdown = () => confirm('Shut down the dashboard?', `Stops the dashboard on ${esc(K.machine)}.`, 'A running session is not stopped by this; stop it first. Start the dashboard again with <span class="mono">alhazen dashboard</span>.', 'Shut down', 'Dashboard shut down', 'Keep running', 'shutdown');
+  D['library-connect'] = () => { const f = form('lib', [{title: '', cols: 1, fields: [{path: 'url', label: 'Platform address', type: 'text', url: true, mono: true, required: true, free: true, pattern: '^https?://.+', rule: 'The address starts with http:// or https://.'}, {path: 'token', label: 'Machine token', type: 'text', secret: true, mono: true, free: true, placeholder: 'Paste the token from the platform…'}]}], {url: (fx.library.source && fx.library.source.origin) || '', token: ''});
+    return simple(f, {title: 'Connect a library', what: 'Changes which Experiment Platform this machine shares experiments, rig configs and servers with.', small: true, left: [done('Disconnect', 'Library disconnected', 'danger', 'library-disconnect')], right: [cancel()], primary: done('Connect', 'Library connected', 'primary', 'library-connect')}); };
+
+  /* ---- Rigs and servers ---- */
+  D['rig-add'] = () => { const T = (fx.rig_templates.templates || []).length ? fx.rig_templates.templates : [{id: '', name: 'new-rig', label: 'Empty rig config', summary: 'Nothing set', real_data: false}];
+    const f = form('add', [{title: '', cols: 1, fields: [
+      {path: 'from', label: 'Preset', type: 'enum', def: T[0].id, options: T.map((t) => [t.id, t.label, `${t.summary || t.name} · ${t.real_data ? 'real data' : 'rehearsal data only'}${t.kind === 'experiment' ? ' · this experiment’s own' : ''}`]), onChange: (v) => { v.name = T.find((t) => t.id === v.from).name; }},
+      {path: 'name', label: 'Name of the new rig config', type: 'text', mono: true, required: true, free: true, pattern: '^[a-z0-9][a-z0-9_-]*$', rule: 'Lower-case letters, digits, “-” and “_”, starting with a letter or digit.', check: (v) => (K.rigs.some((r) => r.name === v) ? `A rig config named “${v}” is already on this machine.` : '')},
+      {path: 'default', label: 'Use it by default for new runs', type: 'bool', def: false}]}], {from: T[0].id, name: T[0].name, default: false});
+    return simple(f, {title: 'Add a rig config from a preset', what: 'Copies a preset rig file onto this machine, where you can edit and measure it.', right: [cancel()], primary: done('Add rig config', 'Rig config added', 'primary', 'rig-add')}); };
+  /* One table of a session, whole (as far as the backend reads it), and one of its text records. */
+  D.table = (arg) => { const [id, kind] = String(arg).split('|'), s = K.session(id), t = s && B.table(s, kind), d = s && K.dataDetail(s), file = d && d.tables ? d.tables.find((x) => x.kind === kind) : null;
+    return {waits: true, title: `${kind} · ${s ? s.name : ''}`, what: 'The saved table of this session, as it is on disk.', wide: true,
+      body: !t ? '<p class="muted">Reading the table…</p>' : t.error ? `<div class="muted">${K.err(t.error)}</div>` : `<div class="tablewrap tall"><table class="tbl data"><caption class="sr">${esc(kind)} table</caption><thead><tr>${t.columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${t.rows.map((r) => `<tr>${t.columns.map((c, i) => { const v = Array.isArray(r) ? r[i] : r[c]; return `<td class="num">${esc(v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v))}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div><p class="small muted">${t.rows.length} of ${t.total} rows, ${t.columns.length} columns.${t.capped ? ` Only the first ${t.limit} rows were read; the file holds them all.` : ''}${(t.problems || []).map((x) => ' ' + esc(x.message || x)).join('')}</p>`,
+      left: file ? [`<a class="key" href="${esc(K.fileUrl(s, file.name, true))}" download>Download the file</a>`] : [], right: [cancel('Close')]}; };
+  D.text = (arg) => { const [id, name] = String(arg).split(/\|(.*)/), s = K.session(id), t = s && K.need(`/api/data/text?${K.runQuery(s)}&name=${encodeURIComponent(name)}`);
+    return {waits: true, title: name, what: `A record of ${s ? s.name : 'the session'}, as it is on disk.`, wide: true,
+      body: !t ? '<p class="muted">Reading the file…</p>' : t.error ? `<div class="muted">${K.err(t.error)}</div>` : `<pre class="console tall">${esc(t.text || '')}</pre>${t.truncated ? `<p class="small muted">Only the ${name === 'session.log' ? 'end' : 'start'} of the file is shown.</p>` : ''}`,
+      left: s ? [`<a class="key" href="${esc(K.fileUrl(s, name, true))}" download>Download the file</a>`] : [], right: [cancel('Close')]}; };
+  D['rig-rename'] = (name) => { const r = K.rig(name);
+    const f = form('ren', [{title: '', cols: 1, fields: [{path: 'name', label: 'New name', type: 'text', mono: true, required: true, free: true, pattern: '^[a-z0-9][a-z0-9_-]*$', rule: 'Lower-case letters, digits, “-” and “_”, starting with a letter or digit.', check: (v) => (v !== r.name && K.rigs.some((x) => x.name === v) ? `A rig config named “${v}” is already on this machine.` : '')}]}], {name: r.name});
+    return simple(f, {title: `Rename the rig config “${r.name}”`, what: 'Changes the name the rig config is listed and chosen by; its file and history move with it.', small: true, right: [cancel()], primary: done('Rename', 'Rig config renamed', 'primary', 'rig-rename', r.id)}); };
+  /* A rig config's saves and the earlier versions kept beside it (GET /api/machine-rigs/history); View reads one (…/version). */
+  D['rig-history'] = (name) => { const r = K.rig(name), h = K.need(`/api/machine-rigs/history?id=${encodeURIComponent(r.id)}`);
+    const title = `History of “${r.name}”`, what = 'Every save of this rig config on this machine and the earlier versions kept, newest first.';
+    if (!h) return {waits: true, title, what, body: '<p class="muted">Reading the history…</p>', right: [cancel('Close')]};
+    if (h.error) return {title, what, body: `<div class="banner bad" role="alert"><span class="lamp bad" aria-hidden="true"></span><div>${K.err(h.error)}</div></div>`, right: [cancel('Close')]};
+    const newest = (a, b) => String(b.at || '').localeCompare(String(a.at || '')), saves = (h.saves || []).slice().sort(newest), vers = (h.versions || []).slice().sort(newest);
+    return {title, what, wide: true, body: `<p class="small muted flush">Revision ${r.revision ?? '–'} · <span class="mono wrapany">${esc(r.file || '')}</span></p>
+      <div class="tablewrap"><table class="tbl"><caption class="sr">Saves</caption><thead><tr><th>Saved</th><th>From</th><th>What changed</th></tr></thead><tbody>${saves.map((x) => `<tr><td>${K.date(x.at)}, ${K.time(x.at)}</td><td>${esc(x.by || '–')}</td><td class="wrapany">${esc((x.changes || []).join(', ') || (x.created ? 'Created' : '–'))}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No save recorded yet.</td></tr>'}</tbody></table></div>
+      <h3>Earlier versions</h3>${vers.length ? `<div class="tablewrap"><table class="tbl"><caption class="sr">Earlier versions</caption><thead><tr><th>As it was on</th><th>Size</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${vers.map((v) => `<tr><td>${K.date(v.at)}, ${K.time(v.at)}</td><td class="num">${esc(String(v.size))} B</td><td><button type="button" data-act="open" data-name="rig-version" data-arg="${esc(r.name + '|' + v.file)}">View</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No earlier version is kept yet.</p>'}`, right: [cancel('Close')]}; };
+  D['rig-version'] = (arg) => { const [name, file] = String(arg).split(/\|(.*)/), r = K.rig(name), v = K.need(`/api/machine-rigs/version?id=${encodeURIComponent(r.id)}&file=${encodeURIComponent(file)}`);
+    const title = `“${r.name}” as it was`, what = 'An earlier version of this rig config, read only.', back = `<button type="button" data-act="open" data-name="rig-history" data-arg="${esc(r.name)}">Back to the history</button>`;
+    if (!v) return {waits: true, title, what, body: '<p class="muted">Reading the version…</p>', right: [back, cancel('Close')]};
+    return {title, what, wide: true, body: v.error ? `<div class="banner bad" role="alert"><span class="lamp bad" aria-hidden="true"></span><div>${K.err(v.error)}</div></div>` : `<pre class="console tall" tabindex="0">${esc(v.text)}</pre>`, right: [back, cancel('Close')]}; };
+  D['machine-name'] = () => { const m = fx.rig_configs.machine || {};
+    const f = form('mac', [{title: '', cols: 1, fields: [{path: 'name', label: 'Name of this machine', type: 'text', required: true, free: true, maxlength: 60, hint: `The computer calls itself ${esc(m.computer || 'this computer')}.`}]}], {name: m.label || ''});
+    return simple(f, {title: 'Name this machine', what: 'Changes the name rig configs and sessions carry for this machine.', small: true, right: [cancel()], primary: done('Save name', 'Machine named', 'primary', 'machine-name')}); };
+  const folderList = () => [...new Set((fx.servers.servers || []).map((s) => s.localPath).filter(Boolean))].map((p) => [p, p, 'Used by a saved server']);
+  D.server = (id) => { const serverFolders = folderList(), s = (fx.servers.servers || []).find((x) => x.id === id) || {}, isP = (...p) => (v) => p.includes(v.protocol), cred = fx.servers.credentials || {};
+    const f = form('srv', [{title: '', fields: [
+      {path: 'name', label: 'Name', type: 'text', required: true, free: true, wide: true, pattern: '^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$', rule: 'Up to 40 letters, digits, spaces, “.”, “_” or “-”, starting with a letter or digit.', hint: '<span data-upname></span>', placeholder: 'e.g. Lab archive…'},
+      {path: 'protocol', label: 'Protocol', type: 'enum', def: 'sftp', wide: true, options: O.protocols.options}]},
+    {title: 'Where', when: isP('sftp', 'rsync'), fields: [
+      {path: 'host', label: 'Host', type: 'text', mono: true, required: true, free: true, pattern: '^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$', rule: 'The host must be a host name, such as archive.example.org.', placeholder: 'e.g. archive.example.org…'},
+      {path: 'port', label: 'Port', type: 'int', def: 22, min: 1, max: 65535, rule: 'The port is a number from 1 to 65535.'},
+      {path: 'username', label: 'Login user', type: 'text', mono: true, required: true, free: true, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$', rule: 'The login user may hold only letters, digits, “.”, “_” and “-”.', placeholder: 'e.g. alice…'},
+      {path: 'basePath', label: 'Remote base path', type: 'text', mono: true, free: true, hint: 'Each experiment gets a folder of its own name here.', placeholder: '/path/to/remote/data…'}]},
+    {title: 'Where', id: 'where-local', when: isP('local'), fields: [{path: 'localPath', label: 'Folder on this machine', type: 'path', required: true, wide: true, options: serverFolders.length ? serverFolders : [['', 'Choose a folder…']]}]},
+    {title: 'Login', when: isP('sftp'), note: cred.available ? 'Saved encrypted on this machine.' : esc(cred.message), fields: [
+      {path: 'password', label: 'Password', type: 'text', secret: true, free: true, hint: 'Optional.'},
+      {path: 'passphrase', label: 'Key passphrase', type: 'text', secret: true, free: true, hint: 'Only if the key has one.'},
+      {path: 'privateKey', label: 'Private key', type: 'area', mono: true, free: true, wide: true, rows: 3, hint: 'Optional: paste the key file’s text.', placeholder: '-----BEGIN OPENSSH PRIVATE KEY-----'}]},
+    {title: 'Login', id: 'login-rsync', when: isP('rsync'), note: 'rsync rides an SSH connection you open in a terminal, with your own SSH keys; nothing is saved here.', fields: []}],
+    {name: s.name || '', protocol: s.protocol || 'sftp', host: s.host || '', port: s.port || 22, username: s.username || '', basePath: s.basePath || '', localPath: s.localPath || (serverFolders[0] || [''])[0], password: '', passphrase: '', privateKey: ''});
+    /* The line naming the Data page's key appears once there is a name to put in it. */
+    f.onSync = (root, fm) => { const n = root.querySelector('[data-upname]'); if (n) { const nm = (fm.values.name || '').trim(); n.textContent = nm ? `The Data page will offer “Upload to ${nm}”.` : ''; n.parentElement.hidden = !nm; } };
+    return simple(f, {title: id ? `Edit the server “${s.name}”` : 'Add an upload server', what: 'Changes where the Data page can upload sessions to.', left: [id ? say('Test connection', '', '', 'server-test', id) : '<button type="button" disabled title="Save the server first, then test it.">Test connection</button>'], right: [cancel()], primary: done(id ? 'Save server' : 'Add server', 'Server saved', 'primary', 'server-save', id)}); };
+
+  /* ---- Data ---- */
+  const TABLES = [['trials', 'Trials', 'One row per trial.'], ['events', 'Events', 'One row per event.'], ['frames', 'Frames', 'One row per frame.']];
+  /* A session that saved no trials table (stopped before its first trial) has nothing to pool. */
+  D.pool = () => { const withData = K.sessions.filter((s) => s.hasData && !s.noTable);
+    const f = form('pool', [{title: '', fields: [{path: 'kind', label: 'Table', type: 'enum', def: 'trials', seg: true, options: TABLES.map((t) => t.slice(0, 2))}, {path: 'sessions', label: 'Sessions', type: 'multi', def: withData.map((s) => s.id), none: 'No session', options: withData.map((s) => [s.id, `${s.name} · ${s.modeLabel} · ${s.trials} trials`]), check: (v) => ((v || []).length ? '' : 'Choose at least one session.')}]}], {kind: 'trials', sessions: withData.map((s) => s.id)},
+      {onSync: (root, fm) => { const n = root.querySelector('[data-pool]'); if (n && n.dataset.kind !== fm.values.kind) { n.dataset.kind = fm.values.kind; n.innerHTML = B.tablePreview(fm.values.kind, 8, withData[0]); K.refresh(); } }});
+    return {title: 'Load and pool tables', what: 'Joins one table of several sessions into one file; nothing is changed on disk.', wide: true, reset: true, body: `${U.fields(f)}<section class="d5-sec"><h3>Preview</h3><div data-pool></div></section>`, ready: (d) => U.bind(d, f), right: [cancel('Close')], primary: done('Download pooled CSV', 'Pooled table downloaded', 'primary', 'pool-download')}; };
+  /* Ask AI: the conversation lives while the page does; each question goes to POST /api/ai/chat with what is on screen. */
+  const chat = {messages: [], pending: false, error: ''};
+  const aiBody = () => `${chat.messages.map((m) => `<div class="well"><span class="label">${m.role === 'user' ? 'You' : 'AI'}</span><p class="flush wrapany">${esc(m.text).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<span class="mono">$1</span>').replace(/\n/g, '<br>')}</p>${m.note ? `<p class="fhint">${esc(m.note)}</p>` : ''}</div>`).join('')}${chat.pending ? '<p class="muted" role="status">Waiting for the answer…</p>' : ''}${chat.error ? `<p class="note bad" role="alert">${esc(chat.error)}</p>` : ''}`;
+  D.ai = () => { const ok = !!fx.ai.available;
+    return {title: 'Ask AI', what: 'Asks a question about this experiment or a session; nothing is changed.', body: `${ok ? '' : `<div class="banner"><span class="lamp off" aria-hidden="true"></span><div><b>Ask AI is not available.</b> ${esc(fx.ai.reason || '')}</div></div>`}<div class="stack tight" data-ai-log aria-live="polite">${aiBody()}</div><label class="f"><span>Question</span><textarea name="ai-q" rows="4"${ok ? '' : ' disabled'} placeholder="Ask about this experiment or a session…"></textarea></label>`,
+      left: ok && chat.messages.length ? ['<button type="button" data-act="ai-new">New conversation</button>'] : [], right: [cancel('Close')], primary: `<button type="button" class="primary" data-act="ai-ask"${ok ? '' : ' disabled'}>Ask</button>`}; };
+  K.acts['ai-new'] = () => { chat.messages = []; chat.error = ''; K.open('ai'); };
+  K.acts['ai-ask'] = async (el) => { const d = el.closest('dialog'), q = d.querySelector('[name=ai-q]'), text = q.value.trim(), log = () => { const n = document.querySelector('dialog[open] [data-ai-log]'); if (n) { n.innerHTML = aiBody(); n.lastElementChild && n.lastElementChild.scrollIntoView({block: 'nearest'}); } };
+    if (!text || chat.pending) { q.focus(); return; }
+    q.value = ''; chat.messages.push({role: 'user', text}); chat.pending = true; chat.error = ''; log(); el.disabled = true;
+    try { const ctx = {page: location.hash.slice(2).split('?')[0] || 'setup', surface: 'dashboard', experiment: proj.title}; if (window.S4 && window.S4.run.state === 'running') ctx.sessionRunning = true;
+      const r = await window.Boot.api('/api/ai/chat', {messages: chat.messages.map((m) => ({role: m.role, text: m.text})), context: ctx});
+      chat.messages.push({role: 'assistant', text: r.text || '', note: r.truncated ? 'The answer was cut short by the model’s output limit.' : r.refused ? 'The provider declined to answer this.' : ''}); }
+    catch (e) { chat.error = e.message || String(e); }
+    chat.pending = false; log(); if (el.isConnected) el.disabled = false; };
+
+  /* ---- Popovers: the estimate and the environment, anchored to their keys ---- */
+  const POPS = {'r4-estimate': ['estimate', 'Estimated duration', () => B.estimate()], 'r4-env': ['env', 'Environment and PsychoPy', () => B.checks()]};
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act=open]'); const p = b && POPS[b.dataset.name]; if (!p) return;
+    e.preventDefault(); e.stopPropagation();
+    const el = document.createElement('div'); el.dataset.temp = '1'; el.innerHTML = `<h3>${p[1]}</h3>${p[2]()}`;
+    b.setAttribute('aria-haspopup', 'dialog'); U.popover(b, el, p[0]);
+  }, true);
+  const oldRestore = U.restore;
+  U.restore = (got) => { oldRestore(got); const p = Object.values(POPS).find((x) => x[0] === got.menu); if (p) { const b = document.querySelector(`[data-name="${Object.keys(POPS).find((k) => POPS[k] === p)}"]`); if (b) b.click(); } };
+
+  /* ---- Lists: one toolbar (find, selects, Sort by, Filters) and a menu per row ---- */
+  const SORTS = [['started:desc', 'Newest first'], ['started:asc', 'Oldest first'], ['trials:desc', 'Most trials'], ['subject:asc', 'Subject']];
+  const toolbar = (id, o) => `<div class="tools5" data-filters="${id}" role="group" aria-label="${esc(o.label)}">
+    ${o.find ? `<label class="f find"><span>Find</span><input type="search" data-f="q" name="q-${id}" autocomplete="off" placeholder="${esc(o.find)}"></label>` : ''}
+    ${o.mode ? `<label class="f"><span>Mode</span><select data-f="mode" name="f-mode">${K.opts([['', 'All modes']].concat(K.modes.map((m) => [m.id, m.label])), '')}</select></label>` : ''}
+    ${o.subject ? `<label class="f"><span>Subject</span><select data-f="subject" name="f-subject">${K.opts([['', 'All subjects']].concat(K.subjects.map((s) => [s.code, `sub-${s.code} · ${s.initials}`])), '')}</select></label>` : ''}
+    ${o.sort ? `<select data-f="sort" name="f-sort-${id}" data-native hidden aria-hidden="true">${K.opts(SORTS, 'started:desc')}</select>${U.menuKey('sort', 'Sort by', SORTS.map(([v, t]) => `<button type="button" data-ctl="f-sort-${id}" data-val="${v}">${t}</button>`).join(''), {state: true})}` : ''}
+    ${o.checks ? `${o.checks.map(([k, t]) => `<input type="checkbox" data-f="${k}" name="f-${k}-${id}" hidden aria-hidden="true">`).join('')}${U.menuKey('filters', 'Show only', o.checks.map(([k, t]) => `<button type="button" data-ctl="f-${k}-${id}">${t}</button>`).join(''), {state: true, none: o.none || 'Everything'})}` : ''}
+    <span class="muted num count" data-count aria-live="polite"></span></div>`;
+  const sessRow = (s) => `<tr ${B.rowData(s)}><td><a class="rowlink" href="${S4.rec(s)}">${esc(s.name)}</a></td><td class="num">${K.date(s.started)} ${K.time(s.started)}</td><td>${esc(s.modeLabel)}</td><td class="num">${s.trials}</td><td>${S4.runTag(s)}</td><td>${K.uploadTag(s)}</td>
+    <td class="act5">${U.rowMenu('row-' + s.id, s.name, [['Open the session record', `href="${S4.rec(s)}"`]].concat(s.hasData ? [['Open its results', `href="#/results/${s.id}"`], ['Download trials (CSV)', `data-act="do" data-do="download-table" data-arg="${esc(s.id)}" data-kind="trials"`], s.upload ? ['Show the upload receipt', `href="${S4.rec(s)}"`] : (fx.servers.servers || []).length ? ['Upload this session', `data-act="do" data-do="upload" data-arg="${esc(s.id)}" data-msg="Upload started"`] : ['Add an upload server…', 'href="#/settings/servers"']] : [['Show the console', `href="${S4.rec(s)}"`]]))}</td></tr>`;
+  const sessTable = (id, list, empty) => `<div class="tablewrap"><table class="tbl" id="${id}"><caption class="sr">Sessions</caption><thead><tr><th>Session</th><th>Started</th><th>Mode</th><th class="num">Trials</th><th>Status</th><th>Upload</th><th><span class="sr">More actions</span></th></tr></thead><tbody>${list.map(sessRow).join('')}</tbody></table></div><p class="muted" id="${id}-empty" hidden>${empty}</p>`;
+  const P = S4.pages, panel = S4.panel, key = B.key;
+  P.history = () => panel('Sessions', toolbar('hist', {label: 'Filter and sort sessions', mode: true, subject: true, sort: true, checks: [['failed', 'Failed or refused'], ['notup', 'Not uploaded']], none: 'All sessions'}) + sessTable('hist', K.sessions, 'No session matches these filters.')) + ((proj.ladders || []).length ? '<div data-mount="training"></div>' : '');
+  P.data = () => { const roots = fx.data_roots, have = K.sessions.filter((s) => s.hasData), up = have.find((s) => !s.upload), lastUp = have.find((s) => s.upload), n = have.filter((s) => !s.upload).length;
+    return `${panel('Data folders and sessions', `<div class="stack"><div class="grid2">${(roots.roots || []).map((r) => `<div class="well"><b>${esc(r.name)}</b> <span class="tag">${esc(r.kind)}</span><div class="mono small">${esc(r.path)}</div><div class="small muted">${have.filter((x) => x.root === r.id).length} sessions with data</div></div>`).join('')}${(roots.missing || []).map((r) => `<div class="well"><b>${esc(r.name)}</b> <span class="tag">${esc(r.kind)}</span><div class="mono small">${esc(r.path)}</div><div class="small muted">Not created yet: no ${r.kind === 'real' ? 'Run experiment' : 'rehearsal'} session has been recorded.</div></div>`).join('')}</div>
+      ${toolbar('dataruns', {label: 'Find and filter sessions with data', find: 'Subject, mode, date…', sort: true, checks: [['notup', 'Not uploaded']], none: 'All sessions'})}${sessTable('dataruns', have, 'No session matches.')}
+      <div class="row">${key('Load and pool tables…', 'pool')}${n ? say('Upload all not uploaded', '', '', 'upload-all') : ''}</div>${n ? B.uploadJob() : ''}</div>`)}
+      ${up || lastUp ? `<div class="g12">${up ? `<div class="c6">${panel(`Upload to a server · ${esc(up.name)}`, B.sessionUpload(up))}</div>` : ''}${lastUp ? `<div class="c6">${panel(`Receipts · ${esc(lastUp.name)}`, B.sessionUpload(lastUp))}</div>` : ''}</div>` : ''}`; };
+  const assigned = K.assigned, shelved = (edit, rid) => ((edit === 'subject' ? K.subjects : K.experimenters).find((x) => x.id === rid) || {}).status === 'archived';
+  const peopleRow = (id, label, cells, edit, arg, rid) => `<tr>${cells}<td class="act5">${U.rowMenu(id, label, [['Edit…', `data-act="open" data-name="${edit}" data-arg="${esc(arg)}"`]].concat(edit === 'experimenter' ? [assigned(rid) ? ['Remove from this experiment', `data-act="do" data-do="unassign" data-arg="${esc(rid)}" data-msg="${esc(label)} removed from this experiment"`] : ['Assign to this experiment', `data-act="do" data-do="assign" data-arg="${esc(rid)}" data-msg="${esc(label)} assigned to this experiment"`]] : [], [[shelved(edit, rid) ? 'Restore' : 'Archive', `data-act="do" data-do="archive-${edit}" data-arg="${esc(rid)}" data-msg="${esc(label)} ${shelved(edit, rid) ? 'restored' : 'archived'}"`]]))}</td></tr>`;
+  P.general = () => `<div class="g12"><div class="c7 stack">${panel('About this experiment', B.descNotes())}
+      ${panel('Subjects', `<div class="stack"><div class="row">${key('Add a subject…', 'subject', '')}${U.menuKey('subjects-file', 'Subjects file', `<button type="button" data-act="open" data-name="import-csv">Import from a file…</button><button type="button" data-act="open" data-name="readback">Read back the edited file…</button><button type="button" data-act="do" data-do="people-export" data-msg="CSV copies written">Export the CSV copies</button>`)}</div>
+        <div class="tablewrap"><table class="tbl"><caption class="sr">Subjects</caption><thead><tr><th>Subject</th><th>Initials</th><th class="num">Age</th><th>Sex</th><th class="num">Sessions</th><th><span class="sr">More actions</span></th></tr></thead><tbody>${K.subjects.map((s) => peopleRow('sub-' + s.code, 'sub-' + s.code, `<td class="mono"><b>sub-${esc(s.code)}</b>${s.status === 'archived' ? ' <span class="tag">Archived</span>' : ''}</td><td>${esc(s.initials)}</td><td class="num">${s.age ?? '–'}</td><td>${esc(s.sex ? sexLabel(s.sex) : 'Not recorded')}</td><td class="num">${K.sessions.filter((x) => x.subject === s.code).length}</td>`, 'subject', s.code, s.id)).join('')}</tbody></table></div></div>`)}
+      ${panel('Experimenters', `<div class="stack"><div class="row">${key('Add an experimenter…', 'experimenter', '')}${U.menuKey('experimenters-file', 'Experimenters file', `<button type="button" data-act="open" data-name="import-csv" data-arg="experimenters">Import from a file…</button><button type="button" data-act="do" data-do="people-export" data-msg="CSV copies written">Export the CSV copies</button>`)}</div><div class="tablewrap"><table class="tbl"><caption class="sr">Experimenters</caption><thead><tr><th>Name</th><th>Initials</th><th class="num">Sessions</th><th><span class="sr">More actions</span></th></tr></thead><tbody>${K.experimenters.map((e, i) => peopleRow('exp-' + i, e.name, `<td><b>${esc(e.name)}</b>${e.status === 'archived' ? ' <span class="tag">Archived</span>' : assigned(e.id) ? '' : ' <span class="tag">Not on this experiment</span>'}</td><td>${esc(e.initials)}</td><td class="num">${K.sessions.filter((x) => x.experimenter === e.name).length}</td>`, 'experimenter', e.name, e.id)).join('')}</tbody></table></div></div>`)}</div>
+    <div class="c5 stack">${panel('Project settings', B.projectSettings().replace(/<div class="row">.*?<\/div><\/div>$/s, `<div class="row">${key('Project settings…', 'project')}${say('Re-check environment', 'Environment re-checked', '', 'recheck')}</div></div>`))}
+      ${panel('Archive', `<div class="stack tight"><p class="muted">Archiving hides the experiment from lists and keeps everything. Unregistering removes it from this dashboard; the folder and its data stay on disk.</p><div class="row">${key('Archive…', 'archive')}${key('Unregister…', 'unregister', '', 'danger')}</div></div>`)}</div></div>`;
+  P.settings.experiments[1] = () => `<div class="g12"><div class="c7 stack">${panel('Registered here', `<div class="stack"><div class="tools5" data-filters="exps" role="group" aria-label="Find experiments"><label class="f find"><span>Find</span><input type="search" data-f="q" name="q-exp" autocomplete="off" placeholder="Name or folder…"></label><label class="sw"><input type="checkbox" role="switch" data-f="archived" name="f-arch">Show archived</label>${key('Register an experiment…', 'r4-register')}</div>
+      <div class="stack tight" id="exps">${K.projects.map((x) => { const open = x.id === proj.id, arg = `data-arg="${esc(x.id)}"`; return `<div class="well row" data-row data-archived="${x.archived ? 'yes' : 'no'}"${x.archived ? ' hidden' : ''}><div class="grow240"><a class="rowlink exptitle" href="#/setup"${open ? '' : ` data-act="do" data-do="open-project" ${arg}`}>${esc(x.title)}</a><div class="mono small wrapany">${esc(x.path)}${x.version ? ` · v${esc(x.version)}` : ''}</div></div>${x.archived ? K.lamp('off', 'Archived') : x.available ? K.lamp('live', 'Environment ready') : K.lamp('bad', 'Environment not ready')}${U.rowMenu('exp-row-' + x.id, x.title, open ? [['Open', 'href="#/setup"'], ['Project settings…', 'data-act="open" data-name="project"'], ['Re-check environment', 'data-act="do" data-do="recheck" data-msg="Environment re-checked"'], '-', x.archived ? ['Restore', `data-act="do" data-do="restore" ${arg} data-msg="Experiment restored"`] : ['Archive…', 'data-act="open" data-name="archive"'], ['Unregister…', 'class="danger" data-act="open" data-name="unregister"']] : [['Open', `data-act="do" data-do="open-project" ${arg}`]].concat(x.archived ? [['Restore', `data-act="do" data-do="restore" ${arg} data-msg="Experiment restored"`]] : []))}</div>`; }).join('')}${!K.projects.length ? '<div class="empty"><h3>No experiment yet</h3><p class="muted">Register the folder that holds an experiment’s run.py.</p></div>' : ''}</div>
+      <p class="muted" id="exps-empty" hidden>No experiment matches.</p></div>`)}</div>
+    <div class="c5 stack">${panel('Library', (() => { const l = fx.library, a = fx.account, src = l.source || {}, items = l.items || [], mine = items.find((x) => x.project === proj.id || (x.disk && x.disk.path === proj.path)), who = a.summary && a.summary.account;
+      if (!l.configured) return `<div class="stack"><p class="flush">${K.lamp('off', 'Not connected')} to a library.</p><p class="muted flush">The library keeps copies of experiments in your platform account, so another machine can download them.</p><div class="row">${key('Connect…', 'library-connect')}</div></div>`;
+      return `<div class="stack"><p class="flush">${K.lamp(l.error ? 'warn' : 'live', l.error ? 'Not reached' : 'Connected')} to <b>${esc(src.label || 'the library')}</b> <span class="mono">${esc(src.origin || '')}</span></p>${l.error ? `<p class="note flush"><span class="lamp warn" aria-hidden="true"></span><span>${esc(l.error)}</span></p>` : ''}<dl class="kv"><dt>Copies folder</dt><dd class="mono">${esc(src.copies || '')}</dd><dt>Library copies</dt><dd>${items.length ? items.length : 'None yet: nothing has been shared with this account.'}</dd><dt>This experiment</dt><dd>${mine ? `In the library${mine.revision ? `, revision ${esc(mine.revision)}` : ''}` : 'Local only, not uploaded to the library'}</dd>${who ? `<dt>Account</dt><dd>${esc(who.name || '')}${who.role ? ', ' + esc(who.role) : ''}</dd>` : ''}</dl>
+      <div class="row">${say('Refresh', 'Library refreshed', '', 'library-refresh')}${proj.id ? say('Upload this experiment', 'Upload to the library started', '', 'library-upload') : ''}${U.menuKey('library', 'More', `${items.filter((x) => x.downloadable !== false).map((x) => `<button type="button" data-act="do" data-do="library-download" data-arg="${esc(x.id)}"${x.disk ? ' data-replace="1"' : ''} data-msg="${esc(x.title || x.id)} downloaded">Download ${esc(x.title || x.id)}${x.disk ? ' again' : ''}</button>`).join('') || '<button type="button" disabled>No library copies to download</button>'}<button type="button" data-act="open" data-name="library-connect">Connect or disconnect…</button>`, {align: 'end'})}</div></div>`; })())}</div></div>`;
+  P.settings.rigs[1] = () => panel('Rig configs', `<div class="stack"><div class="row">${key('Add from a preset…', 'rig-add')}${key('Name this machine…', 'machine-name')}${fx.rig_configs.sync && fx.rig_configs.sync.connected ? say('Sync with the account', 'Rig configs synced', '', 'rig-sync') : ''}</div>${!K.rigs.length ? '<div class="empty"><h3>No rig config yet</h3><p class="muted">A rig config describes this machine’s screen and devices. Add one from a preset.</p></div>' : ''}${K.rigs.map((r) => `<div class="well stack tight"><div class="row"><h3 class="pushr">${esc(r.name)}${r.default ? ' <span class="tag">Default</span>' : ''}</h3>${key('Edit…', 'rig-settings', r.name)}${key('Measure…', 'measure', r.name)}${U.rowMenu('rig-' + r.name, r.name, [[r.default ? 'Is the default' : 'Use by default', r.default ? 'disabled' : `data-act="do" data-do="rig-default" data-arg="${esc(r.id)}" data-msg="${esc(r.name)} is the default rig config"`], ['Edit as text…', `data-act="d5-open" data-name="rig-settings" data-arg="${esc(r.name)}" data-view="text"`], ['Rename…', `data-act="open" data-name="rig-rename" data-arg="${esc(r.name)}"`], ['History…', `data-act="open" data-name="rig-history" data-arg="${esc(r.name)}"`], ['Copy its folder path', `data-act="do" data-do="copy" data-arg="${esc(r.folder)}" data-msg="Path copied"`], '-', ['Remove…', `class="danger" data-act="do" data-do="rig-delete" data-arg="${esc(r.id)}" data-msg="${esc(r.name)} removed from this machine"`]])}</div><p class="num small muted flush">${esc(rigSummary(r))}</p>${r.problem ? `<div class="note flush"><span class="lamp warn" aria-hidden="true"></span>${K.rigProblemHtml(r.name)}</div>` : ''}${r.sync && r.sync.state === 'conflict' ? `<p class="note flush"><span class="lamp warn" aria-hidden="true"></span><span>This config differs from the copy in your account. <button type="button" data-act="do" data-do="rig-resolve" data-arg="${esc(r.id)}" data-keep="local" data-msg="Kept this machine’s copy">Keep this machine’s</button> <button type="button" data-act="do" data-do="rig-resolve" data-arg="${esc(r.id)}" data-keep="remote" data-msg="Took the account’s copy">Take the account’s</button></span></p>` : ''}<div class="stack tight">${K.lampList(r.name)}</div></div>`).join('')}</div>`);
+  P.settings.servers[1] = () => { const sv = fx.servers, list = sv.servers || [], sync = sv.sync || {};
+    return panel('Upload servers', `<div class="stack"><div class="row">${key('Add a server…', 'server', '')}${sync.connected ? say('Sync with the account', 'Servers synced', '', 'server-sync') : ''}</div>${!list.length ? '<div class="empty"><h3>No upload server yet</h3><p class="muted">A server is where sessions are copied to: a folder on this machine, or a machine reached over SFTP.</p></div>' : ''}${list.map((s) => `<div class="well row"><div class="grow220"><h3>${esc(s.name)}${sv.default === s.id ? ' <span class="tag">Default</span>' : ''}</h3><div class="small"><span class="tag">${esc(protoLabel(s.protocol))}</span> <span class="mono">${esc(s.localPath || s.host || '')}</span></div></div>${s.sync && s.sync.state === 'conflict' ? `${K.lamp('warn', 'Differs from the account’s copy')}<button type="button" data-act="do" data-do="server-resolve" data-arg="${esc(s.id)}" data-keep="local" data-msg="Kept this machine’s copy">Keep this machine’s</button><button type="button" data-act="do" data-do="server-resolve" data-arg="${esc(s.id)}" data-keep="remote" data-msg="Took the account’s copy">Take the account’s</button>` : sync.connected ? K.lamp('live', 'Synced with the library') : K.lamp('off', 'Kept on this machine')}${key('Edit…', 'server', s.id)}${U.rowMenu('srv-' + s.id, s.name, [['Test connection', `data-act="do" data-do="server-test" data-arg="${esc(s.id)}"`], [sv.default === s.id ? 'Is the default' : 'Use by default', sv.default === s.id ? 'disabled' : `data-act="do" data-do="server-default" data-arg="${esc(s.id)}" data-msg="Default server changed"`], '-', ['Remove…', `class="danger" data-act="do" data-do="server-delete" data-arg="${esc(s.id)}" data-msg="${esc(s.name)} removed"`]])}</div>`).join('')}<p class="small muted">${esc((sv.credentials || {}).message || '')}</p>${(sync.notices || []).map((n) => `<p class="small muted">${esc(n.message || n)}</p>`).join('')}</div>`); };
+  K.acts['d5-open'] = (el) => U.open(el.dataset.name, el.dataset.arg || '', el.dataset.view || '');
+
+  /* ---- The live monitor's panel tabs: the ones that do not fit go into a More menu ---- */
+  function fitTabs() {
+    document.querySelectorAll('.tabs[role=tablist]').forEach((bar) => {
+      let more = bar.querySelector('.more-tabs5'), menu = document.getElementById('menu-more-panels');
+      const tabs = [...bar.querySelectorAll('[role=tab]')]; tabs.forEach((t) => { t.hidden = false; });
+      if (more) more.hidden = true;
+      if (bar.scrollWidth <= bar.clientWidth + 1) return;
+      if (!more) { bar.insertAdjacentHTML('beforeend', `<button type="button" class="more-tabs5" data-menu="more-panels" data-align="end" aria-haspopup="menu" aria-expanded="false">More${U.CHEV}</button>`); more = bar.lastElementChild; bar.insertAdjacentHTML('afterend', '<div id="menu-more-panels" hidden aria-label="More panels"></div>'); menu = bar.nextElementSibling; }
+      more.hidden = false; const hiddenTabs = [];
+      for (let i = tabs.length - 1; i > 0 && bar.scrollWidth > bar.clientWidth + 1; i--) { if (tabs[i].getAttribute('aria-selected') === 'true') continue; tabs[i].hidden = true; hiddenTabs.unshift(tabs[i]); }
+      menu.innerHTML = hiddenTabs.map((t) => `<button type="button" data-act="d5-tab" data-arg="${t.id}">${esc(t.textContent)}</button>`).join('');
+    });
+  }
+  K.acts['d5-tab'] = (el) => { const t = document.getElementById(el.dataset.arg); if (t) { t.hidden = false; t.click(); fitTabs(); t.focus(); } };
+  const after = K.afterRender;
+  K.afterRender = (root) => { after(root); if (root === document) fitTabs(); };
+  let rt = 0; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(fitTabs, 80); });
+  const otab = K.acts['r4-otab']; K.acts['r4-otab'] = (el, e) => { otab(el, e); fitTabs(); };
+})();

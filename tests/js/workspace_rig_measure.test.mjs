@@ -9,7 +9,8 @@ import { describe, it, test } from 'node:test';
 import vm from 'node:vm';
 
 import { FakeDocument } from './fake_dom.mjs';
-import { loadWorkspace, plain, settle } from './load_workspace.mjs';
+
+const plain = (v) => JSON.parse(JSON.stringify(v));
 
 const ASSETS = new URL('../../src/alhazen/cli/assets/', import.meta.url);
 
@@ -133,166 +134,51 @@ describe('the pure part', () => {
   });
 });
 
-/* The Rigs page with one config, booth, whose measurements are `answer`. */
-async function rigsWithMeasurements(answer) {
-  const app = loadWorkspace({ search: '?view=rigs', measure: true });
-  app.server.state = { projects: [PROJECT], runs: [], active: null };
-  app.server.rigs = { booth: { name: 'booth', source: 'machine', extends: null, values: {} } };
-  app.server.machineRigs = {
-    machine: { id: 'mc_0123456789abcdef', label: 'bench' }, default: 'c-booth',
-    configs: [{ id: 'c-booth', name: 'booth', default: true, file: 'C:/state/machine-rig/rig-booth.yaml',
-      folder: 'C:/state/machine-rig', text: 'monitor: {}\n', sha256: 'sha-booth',
-      values: { monitor: { width_px: 1920 }, display: { backend: 'psychopy' }, devices: {} },
-      problem: null, revision: 3, saves: [], legacy: true,
-      measured: { at: '2026-10-30T10:00:00', count: 2, results: 2, failed: 0, measuring: false },
-      sync: { state: 'synced', platform_revision: 7 } }],
-    sync: { connected: false, state: 'not-connected' }, migrated: null, error: null,
-  };
-  app.server.rigMeasurements = { 'c-booth': answer };
-  await app.run('refresh()');
-  await settle();
-  await settle();
-  const panel = app.document.querySelectorAll('section').find((s) => s.getAttribute('id') === 'm-machine');
-  const row = panel.querySelectorAll('article').find((a) => a.dataset.config === 'c-booth');
-  return { app, row };
-}
+/* ---- a report, read ---- */
 
-const buttonIn = (where, text) => where.querySelectorAll('button').find((b) => b.textContent === text);
+const TIMING = {
+  key: 'monitor.refresh', title: 'Refresh rate & frame timing', state: 'failed', ok: false,
+  summary: '494.75 Hz measured against 165 configured, 4 of 120 frames late',
+  started: '2026-01-02T03:04:05+00:00', finished: '2026-01-02T03:04:07+00:00',
+  detail: {
+    n: 120, median: 0.002021243, max: 0.012023195, measured_hz: 494.74506507995847, nominal_hz: 165.0,
+    n_dropped: 4, dropped_fraction: 0.03333333333333333, intervals_s: [0.002625, 0.002754],
+    notes: ['Close other applications and re-run.'], duration_s: 1.553, something_new_px: 12,
+  },
+};
 
-describe('the Measure section on the Rigs page', () => {
-  it('says when the config was last measured and opens its measurements', async () => {
-    const { app, row } = await rigsWithMeasurements(view());
-    assert.match(row.textContent, /Measured/);
-    assert.match(row.textContent, /2 with a result/);
-    buttonIn(row, 'Measure').fire('click');
-    await settle();
-    await settle();
-    const section = row.querySelector('.rmx');
-    assert.ok(section, 'the Measure section is drawn under the config');
-    assert.match(section.textContent, /Measure booth/);
-    const latest = section.querySelector('.rmx-latest');
-    assert.match(latest.textContent, /Refresh rate.*120\.0 Hz, no late frames.*Passed/);
-    assert.match(latest.textContent, /Taken on revision 2; the config has changed since/);
-    assert.match(latest.textContent, /Later: cancelled, stopped at a prompt/);
-    assert.match(latest.textContent, /Juice per pulse.*Not measured/);
-    assert.match(section.textContent, /Run page of amodal-averaging/);
-    assert.match(section.textContent, /Reward calibration stored with the config \(revision 2\)/);
-    assert.ok(buttonIn(section, 'Apply gamma'), 'offered for the measured luminance');
-    assert.equal(app.fetches.filter((f) => f.url.includes('/api/machine-rigs/measurements?id=c-booth')).length, 1);
-  });
-
-  it('starts a measurement of the ticked jobs, with a subject when one is needed', async () => {
-    const { app, row } = await rigsWithMeasurements(view());
-    buttonIn(row, 'Measure').fire('click');
-    await settle();
-    await settle();
-    const section = row.querySelector('.rmx');
-    const start = buttonIn(section, 'Start');
-    assert.equal(start.disabled, true, 'nothing ticked yet');
-    const box = section.querySelectorAll('input').find((i) => i.value === 'tracker.calibration');
-    box.checked = true;
-    box.fire('change');
-    const subject = section.querySelector('.rmx-field').querySelector('input');
-    assert.ok(subject, 'a subject is asked for the tracker');
-    subject.value = 's07';
-    subject.fire('input');
-    let sent = null;
-    app.server.rigWrites = (path, body) => {
-      if (path !== '/api/machine-rigs/measure') return undefined;
-      sent = body;
-      return view({ run: { id: 'r1', status: 'running', measurements: ['tracker.calibration'],
-        measurement: { done: 0, total: 1, jobs: [{ key: 'tracker.calibration', title: 'Calibration', state: 'running' }] },
-        live: 'http://127.0.0.1:5000/?token=abc' }, measuring: 'c-booth' });
-    };
-    app.server.rigMeasurements['c-booth'] = view({ run: { id: 'r1', status: 'running',
-      measurements: ['tracker.calibration'], measurement: { done: 0, total: 1, jobs: [] } }, measuring: 'c-booth' });
-    buttonIn(section, 'Start').fire('click');
-    await settle();
-    await settle();
-    assert.deepEqual(plain(sent), { id: 'c-booth', measurements: ['tracker.calibration'], subject: 's07',
-      windowed: false, answers: 'rig', inputs: {} });
-    assert.match(section.textContent, /Measuring now/);
-    assert.ok(buttonIn(section, 'Stop'));
-    assert.ok(app.timers.length > 0, 'it polls while the run goes on');
-  });
-
-  it('declares parameters, then answers the run’s prompts on the page', async () => {
-    const { app, row } = await rigsWithMeasurements(view({ catalog: [...CATALOG.filter((e) => e.key !== 'reward.volume'),
-      { key: 'reward.volume', group: 'Reward', title: 'Juice per pulse', order: 70, requires: [],
-        needs: ['reward', 'operator', 'display'], subject: 'none',
-        inputs: ['trains (count)', 'volume_ml (mL)'], results: ['volume_ml'] }] }));
-    buttonIn(row, 'Measure').fire('click');
-    await settle();
-    await settle();
-    const section = row.querySelector('.rmx');
-    const box = section.querySelectorAll('input').find((i) => i.value === 'reward.volume');
-    box.checked = true;
-    box.fire('change');
-    const here = section.querySelectorAll('input').find((i) => i.type === 'radio' && i.value === 'dashboard');
-    here.checked = true;
-    here.fire('change');
-    const trains = section.querySelectorAll('input').find((i) => i.dataset.parameter);
-    assert.ok(trains, 'the trains are offered as a parameter');
-    assert.equal(section.querySelectorAll('input').filter((i) => i.dataset.parameter).length, 1,
-      'the beaker’s volume is not: it is read during the run');
-    trains.value = '3';
-    trains.fire('input');
-    const sent = [];
-    const waiting = view({ run: { id: 'r1', status: 'running', answers: 'dashboard', measurements: ['reward.volume'],
-      measurement: { answers: 'dashboard', current: 'reward.volume', done: 0, total: 1,
-        prompt: { id: 'p1', kind: 'confirm', text: 'ARM THE PUMP?' },
-        jobs: [{ key: 'reward.volume', title: 'Juice per pulse', state: 'waiting', waiting_for: 'ARM THE PUMP?' }] } },
-    measuring: 'c-booth' });
-    app.server.rigWrites = (path, body) => {
-      sent.push([path, plain(body)]);
-      return path === '/api/measure/answer' ? { id: 'p1', answer: true } : waiting;
-    };
-    app.server.rigMeasurements['c-booth'] = waiting;
-    buttonIn(section, 'Start').fire('click');
-    await settle();
-    await settle();
-    assert.deepEqual(sent[0], ['/api/machine-rigs/measure', { id: 'c-booth', measurements: ['reward.volume'],
-      subject: '', windowed: false, answers: 'dashboard', inputs: { 'reward.volume.trains': '3' } }]);
-    assert.match(section.textContent, /Answer needed/);
-    assert.match(section.textContent, /ARM THE PUMP\?/);
-    buttonIn(section, 'Yes').fire('click');
-    await settle();
-    assert.deepEqual(sent.find(([p]) => p === '/api/measure/answer'), ['/api/measure/answer', { run: 'r1', prompt: 'p1', answer: true }]);
-  });
-
-  it('refuses to start while a session holds the rig, saying why', async () => {
-    const { row } = await rigsWithMeasurements(view({ busy: 'A session is running. Finish or stop it before measuring a rig.' }));
-    buttonIn(row, 'Measure').fire('click');
-    await settle();
-    await settle();
-    const section = row.querySelector('.rmx');
-    const box = section.querySelectorAll('input').find((i) => i.value === 'monitor.refresh');
-    box.checked = true;
-    box.fire('change');
-    assert.equal(buttonIn(section, 'Start').disabled, true);
-    assert.match(section.textContent, /A session is running/);
-  });
+test('a report reads as a sentence, a state, a time and labelled numbers, never as JSON', () => {
+  const { RigMeasure: R } = load();
+  const r = plain(R.reportOf(TIMING));
+  assert.equal(r.sentence, '494.75 Hz measured, 165 Hz configured: 4 of 120 frames late');
+  assert.equal(r.state, 'failed');
+  assert.equal(r.when, '2026-01-02T03:04:07+00:00');
+  assert.deepEqual(r.notes, ['Close other applications and re-run.']);
+  const rows = Object.fromEntries(r.rows);
+  assert.equal(rows['Frames timed'], '120');
+  assert.equal(rows['Median frame interval'], '2.02 ms');
+  assert.equal(rows['Longest interval'], '12.02 ms');
+  assert.equal(rows['Measured refresh rate'], '494.75 Hz');
+  assert.equal(rows['Configured refresh rate'], '165 Hz');
+  assert.equal(rows['Late frames, share'], '3.3 %');
+  assert.equal(rows.Took, '1.6 s');
+  assert.equal(rows['Something new'], '12 px');
+  assert.equal(rows.Intervals, '2 readings, in the full report');
+  for (const [label, value] of r.rows) assert.ok(!/[{}_]|undefined|NaN/.test(label + value), `${label}: ${value}`);
 });
 
-describe('Measure rig on an experiment’s Run page', () => {
-  it('shows what each measurement last said on the chosen config, and the way to them on Rigs', async () => {
-    const app = loadWorkspace({ search: '?view=run', measure: true });
-    app.server.state = { projects: [{ ...PROJECT, measurements: CATALOG, measurements_error: null }], runs: [],
-      active: null };
-    app.server.rigs = { booth: { name: 'booth', source: 'machine', extends: null, values: {} } };
-    app.server.configs = { 'configs/task.yaml': { text: 'trials: 4\n', values: { trials: 4 } } };
-    app.server.rigMeasurements = { 'c-booth': view() };
-    await app.run('refresh()');
-    await settle();
-    app.byId('mode').value = 'measure';
-    app.byId('mode').fire('change');
-    for (let i = 0; i < 6; i += 1) await settle();
-    await app.run('renderMeasurements()');
-    for (let i = 0; i < 4; i += 1) await settle();
-    const list = app.byId('measurement-list');
-    assert.match(list.textContent, /Last on booth: Passed/);
-    assert.match(list.textContent, /Last on booth: Measured, .*\(config changed since\)/);
-    assert.equal(app.byId('measurements-kept').hidden, false);
-    assert.match(app.byId('measurements-kept-text').textContent, /Kept with booth.*Last measured/);
-  });
+test('a measurement that says its own result keeps its words; one with none says so', () => {
+  const { RigMeasure: R } = load();
+  assert.equal(R.sentence({ summary: 'gamma 2.21 fitted from 17 readings' }), 'Gamma 2.21 fitted from 17 readings');
+  assert.equal(R.sentence({ state: 'skipped' }), 'Not run.');
+  assert.equal(R.sentence({}), 'No result was recorded.');
+  assert.equal(plain(R.reportOf({})).rows.length, 0);
+});
+
+test('a report kept before jobs were recorded is read from its measurements', () => {
+  const { RigMeasure: R } = load();
+  const jobs = plain(R.jobsOf({ measurements: [{ name: 'display timing', ok: false, summary: 'late', n: 3 }] }));
+  assert.deepEqual(jobs, [{ title: 'display timing', state: 'failed', summary: 'late', detail: { n: 3 } }]);
+  assert.equal(R.jobsOf({ jobs: [TIMING] }).length, 1);
+  assert.equal(R.jobsOf(null).length, 0);
 });

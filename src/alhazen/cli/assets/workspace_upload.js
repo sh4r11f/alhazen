@@ -543,5 +543,41 @@
     return cell;
   }
 
-  window.ArchiveUpload = {mountBatch, login, stateCell, poll, _chosenServer: chosenServer};
+  /** One upload from a page that draws its own server select and Upload
+   *  key: the login an SFTP server asks for, the dry-run preview and its
+   *  confirm, all in `where`. `ctx.server` names the server, `ctx.protocol`
+   *  its kind. */
+  async function begin(ctx, where, groups) {
+    if (ctx.protocol !== 'sftp') {
+      previewThenConfirm(ctx, where, groups);
+      return;
+    }
+    const ready = el(ctx, 'div');
+    where.replaceChildren(ready);
+    let started = false;
+    const next = () => {
+      if (started) return;
+      started = true;
+      previewThenConfirm(ctx, where, groups);
+    };
+    if (await connection({...ctx, onConnected: next}, ready)) next();
+  }
+
+  /** The running (or last) upload's progress line in `container`, redrawn
+   *  with the job; `after()` runs when an upload ends. */
+  function watch(container, ctx, after) {
+    const view = {container, ctx};
+    view.draw = () => {
+      const progress = progressBlock(ctx, null);
+      container.replaceChildren(...(progress ? [progress] : []));
+    };
+    view.refresh = after;
+    views.add(view);
+    view.draw();
+    if (!timer) poll(ctx);
+    return view;
+  }
+
+  window.ArchiveUpload = {mountBatch, login, stateCell, poll, begin, watch,
+    _chosenServer: chosenServer};
 }());

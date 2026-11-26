@@ -184,6 +184,9 @@ class Management:
                 project_id if kind == "subjects" else None,
                 _text(body.get("digest"), "The preview"),
                 self.workspace.used_subjects(project_id),
+                # The text of a chosen file, when that is what was previewed.
+                None if body.get("content") is None else _text(body["content"], "The file"),
+                _text(body.get("name", ""), "The file's name"),
             )
         else:
             raise FileNotFoundError(f"No people action {action!r}")
@@ -196,6 +199,20 @@ class Management:
     def csv_plan(self, project_id: str, kind: str) -> dict[str, Any]:
         self.workspace.project(project_id)
         return self._people().plan_csv_import(kind, project_id if kind == "subjects" else None)
+
+    def csv_preview(self, body: dict[str, Any]) -> dict[str, Any]:
+        """POST /api/manage/csv-preview: the plan `csv_plan` gives, for the
+        text of a file the operator chose rather than the exported copy.
+        Nothing is written; applying it sends the same text with the digest."""
+        project_id = _text(body.get("project"), "The experiment")
+        kind = _text(body.get("kind"), "The list")
+        self.workspace.project(project_id)
+        return self._people().plan_csv_import(
+            kind,
+            project_id if kind == "subjects" else None,
+            _text(body.get("content"), "The file"),
+            _text(body.get("name", ""), "The file's name"),
+        )
 
     # -- rigs ------------------------------------------------------------------------
 
@@ -468,6 +485,8 @@ class Management:
         workspace = self.workspace
         if route.startswith("people/"):
             return self.people_action(route.removeprefix("people/"), body)
+        if route == "csv-preview":
+            return self.csv_preview(body)
         if route == "rig-check":
             return self.check_rig(
                 _text(body.get("project"), "The experiment"),

@@ -153,6 +153,9 @@ TSV_MISSING = frozenset({"", "n/a"})
 # survives the round trip).
 FORMULA_START = ("=", "+", "-", "@", "\t", "\r", "'")
 
+# The most text a chosen file may hold (POST /api/manage/csv-preview).
+MAX_IMPORT_CHARS = 1_000_000
+
 SUBJECT_COLUMNS = (
     "record_id",
     "experiment_id",
@@ -1156,20 +1159,39 @@ class PeopleRegistry:
             return self.csv_dir / _experiment_key(experiment_id) / "subjects.csv"
         raise PeopleError("Choose subjects (of an experiment) or experimenters")
 
-    def plan_csv_import(self, kind: str, experiment_id: str | None) -> dict[str, Any]:
-        """What reading back an edited CSV copy would change. Only the
-        registry's own copy is read (`csv_path`), never a path a request
-        names."""
-        path = self.csv_path(kind, experiment_id)
-        if not path.is_file():
-            raise PeopleError(f"{path} does not exist; nothing to import")
-        data = path.read_bytes()
+    def plan_csv_import(
+        self,
+        kind: str,
+        experiment_id: str | None,
+        content: str | None = None,
+        name: str = "",
+    ) -> dict[str, Any]:
+        """What reading back an edited CSV copy would change. Without
+        `content` only the registry's own copy is read (`csv_path`), never a
+        path a request names. With `content`, the text of a file the operator
+        chose is planned the same way (`name` is only shown back): either a
+        copy this registry exported, or a plain table whose rows are matched
+        to the records by subject ID (experimenters: by name)."""
+        if content is None:
+            path = self.csv_path(kind, experiment_id)
+            if not path.is_file():
+                raise PeopleError(f"{path} does not exist; nothing to import")
+            data = path.read_bytes()
+        else:
+            if kind not in {"subjects", "experimenters"}:
+                raise PeopleError(f"No list {kind!r} to import")
+            if len(content) > MAX_IMPORT_CHARS:
+                raise PeopleError(f"The file is over {MAX_IMPORT_CHARS} characters")
+            path = Path(Path(name.replace("\\", "/")).name or "the chosen file")
+            data = content.encode("utf-8")
         status = self.export_status()
         digest = hashlib.sha256(str(status.revision).encode() + b"\0" + data).hexdigest()
         try:
             text = data.decode("utf-8-sig")
         except UnicodeDecodeError as exc:
             raise PeopleError(f"{path} is not UTF-8 text: {exc}") from exc
+        if content is not None and "record_id" not in text.split("\n", 1)[0]:
+            return self._plan_plain_import(kind, experiment_id, text, path, digest)
         reader = csv.reader(io.StringIO(text, newline=""))
         header = next(reader, None)
         if not header:
@@ -1223,10 +1245,84 @@ class PeopleRegistry:
             "digest": digest,
         }
 
-    def apply_csv_import(
-        self, kind: str, experiment_id: str | None, digest: str, used: set[str]
+    def _plan_plain_import(
+        self, kind: str, experiment_id: str | None, text: str, path: Path, digest: str
     ) -> dict[str, Any]:
-        plan = self.plan_csv_import(kind, experiment_id)
+        """The plan for a plain table (CSV or TSV) that is not an exported
+        copy: a row whose subject ID (experimenters: name) is a record's
+        updates the columns the file has; any other row adds a record. A
+        column the file lacks is left as it is."""
+        first = text.split("\n", 1)[0]
+        tabs = first.count("\t") > first.count(",")
+        reader = csv.reader(io.StringIO(text, newline=""), delimiter="\t" if tabs else ",")
+        names = {"participant_id": "subject_id", "subject": "subject_id", "id": "subject_id"}
+        header = [h.strip() for h in next(reader, None) or []]
+        header = [names.get(h.lower(), h) if kind == "subjects" else h for h in header]
+        key = "subject_id" if kind == "subjects" else "name"
+        if key not in header:
+            wanted = "participant_id (or subject_id)" if kind == "subjects" else "name"
+            raise PeopleError(f"{path} has no {wanted} column")
+        if len(set(header)) != len(header):
+            raise PeopleError(f"{path} names a column twice")
+        own = SUBJECT_COLUMNS if kind == "subjects" else EXPERIMENTER_COLUMNS
+        records = self.subjects(experiment_id or "") if kind == "subjects" else self.experimenters()
+        current = {r["id"]: r for r in records}
+        by_key = {r["code" if kind == "subjects" else "name"]: r for r in records}
+        changes: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for cells in reader:
+            line = reader.line_num
+            if not any(c.strip() for c in cells):
+                continue
+            if len(cells) != len(header):
+                reason = f"{len(cells)} cells, the header has {len(header)}"
+                changes.append({"line": line, "action": "error", "reason": reason})
+                continue
+            values: dict[str, str | None] = {
+                k: (v.strip() or None) for k, v in zip(header, cells, strict=True)
+            }
+            ident = values.get(key) or ""
+            if kind == "subjects":
+                ident = ident.removeprefix("sub-")
+                values[key] = ident
+            record = by_key.get(ident)
+            columns = list(header)
+            if record is not None:
+                values["record_id"] = record["id"]
+                values["revision"] = str(record["revision"])
+                values.setdefault("status", record["status"])
+                for field in ("initials", "notes"):
+                    if field not in header:
+                        values[field] = record[field]
+                for extra_name, extra_value in record.get("extra") or []:
+                    if extra_name not in header:
+                        columns.append(extra_name)
+                        values[extra_name] = extra_value
+            changes.append(_csv_change(kind, line, values, columns, own, current, seen))
+        if not header or not changes:
+            raise PeopleError(f"{path} has no rows")
+        counts: dict[str, int] = {}
+        for change in changes:
+            counts[change["action"]] = counts.get(change["action"], 0) + 1
+        return {
+            "kind": kind,
+            "path": str(path),
+            "changes": changes,
+            "counts": counts,
+            "absent": sorted(set(current) - seen),
+            "digest": digest,
+        }
+
+    def apply_csv_import(
+        self,
+        kind: str,
+        experiment_id: str | None,
+        digest: str,
+        used: set[str],
+        content: str | None = None,
+        name: str = "",
+    ) -> dict[str, Any]:
+        plan = self.plan_csv_import(kind, experiment_id, content, name)
         if plan["digest"] != digest:
             raise Conflict("The CSV file or the registry changed since the preview; preview again")
         blocking = [c for c in plan["changes"] if c["action"] in {"error", "conflict"}]

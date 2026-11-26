@@ -77,10 +77,10 @@ class TestRule:
             normalize_sex(given)
 
     def test_the_page_offers_exactly_the_recorded_codes(self):
-        script = (Path(people_module.__file__).parent / "assets" / "workspace.js").read_text(
-            encoding="utf-8"
-        )
-        block = re.search(r"const SUBJECT_SEXES = \[(.*?)\];", script, re.S)
+        script = (
+            Path(people_module.__file__).parent / "assets" / "workspace_options.js"
+        ).read_text(encoding="utf-8")
+        block = re.search(r"O\.sexes = \{.*?options: \[(.*?)\]\s*\};", script, re.S)
         assert block is not None
         codes = re.findall(r"\['([a-z_]+)', '[^']+'\]", block.group(1))
         assert tuple(codes) == SUBJECT_SEXES

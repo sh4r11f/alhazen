@@ -3647,7 +3647,14 @@ class Workspace:
         page's rig fields take their choices (enums, defaults) from it, and
         from ``x-backend-ignores`` the settings to take out when a device's
         backend is changed (config.models.backend_ignored_fields)."""
-        return {**RigConfig.model_json_schema(), "x-backend-ignores": backend_ignored_fields()}
+        from alhazen.config.calibration_presets import CalibrationPreset
+
+        return {
+            **RigConfig.model_json_schema(),
+            "x-backend-ignores": backend_ignored_fields(),
+            # One calibration preset (configs/calibration.yaml), for its editor.
+            "x-calibration-preset": CalibrationPreset.model_json_schema(),
+        }
 
     def _resolve_rig(self, project: dict[str, Any], request: Launch, run_dir: Path) -> LaunchRig:
         """The rig this launch runs on; see LaunchRig. Every refusal comes

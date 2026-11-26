@@ -7,12 +7,12 @@
 .rmx-title { margin: 0; font-size: 15px; font-weight: 800; color: var(--ink); }
 .rmx-intro { margin: 4px 0 0; }
 .rmx-block { margin: 18px 0 14px; }
-.rmx-sub { margin: 0 0 8px; font: 700 11px var(--mono); letter-spacing: 1.2px; text-transform: uppercase;
+.rmx-sub { margin: 0 0 8px; font: 700 12px var(--mono); letter-spacing: 1.2px; text-transform: uppercase;
   color: var(--muted); }
 
 .rmx-table-wrap { overflow-x: auto; }
 .rmx-latest { width: 100%; border-collapse: collapse; font-size: 13px; }
-.rmx-latest th { text-align: left; font: 600 11px var(--mono); color: var(--muted); padding: 0 10px 6px 0;
+.rmx-latest th { text-align: left; font: 600 12px var(--mono); color: var(--muted); padding: 0 10px 6px 0;
   border-bottom: 1px solid var(--line); }
 .rmx-latest td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 .rmx-latest tr:last-child td { border-bottom: 0; }
@@ -25,7 +25,7 @@
 .rmx-affects { color: var(--muted); min-width: 120px; }
 .rmx-when-inline { display: none; font: 12px var(--mono); color: var(--muted); }
 
-.rmx-state { display: inline-flex; align-items: center; gap: 6px; font: 700 11px var(--mono);
+.rmx-state { display: inline-flex; align-items: center; gap: 6px; font: 700 12px var(--mono);
   letter-spacing: .6px; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
 .rmx-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .rmx-state.rmx-ok { color: var(--ok-ink); }
@@ -71,3 +71,30 @@ details[open] > .rmx-entry-head::before { transform: rotate(45deg); }
   .rmx-entry-jobs li { grid-template-columns: 1fr; }
   .rmx-entry-jobs .rmx-summary { grid-column: 1; }
 }
+/* The Measure rig dialog: one card per measurement. */
+.rmx { display: grid; gap: 16px; }
+.rmx .d5-sec { display: grid; gap: 10px; }
+.rmx-how { display: grid; gap: 10px; }
+.meas5 .mvalue { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; }
+.meas5 .mlive { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.meas5 .mlive .mx-progress-head, .meas5 .mlive .mx-bar { display: none; }
+.meas5 .rmx-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.rmx-host > .rmx { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }
+.meas5 > *, .rmx > * { min-width: 0; }
+.meas5 .rmx-report { display: grid; gap: 12px; min-width: 0; }
+.rmx-result { display: grid; gap: 6px; min-width: 0; }
+.rmx-result-title { margin: 0; font-size: 15px; font-weight: 600; }
+.rmx-sentence { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.rmx-facts { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.rmx-numbers { border-collapse: collapse; width: 100%; max-width: 560px; font-size: 14.5px; }
+.rmx-numbers th, .rmx-numbers td { padding: 4px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.rmx-numbers th { font-weight: 400; color: var(--ink-2); padding-right: 16px; }
+.rmx-numbers td { text-align: right; white-space: nowrap; }
+.rmx-full > summary { cursor: pointer; min-height: 36px; display: flex; align-items: center; font-weight: 500; color: var(--ink-2); }
+.meas5 .rmx-raw { max-height: 260px; margin: 0 0 8px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The answers select is as wide as its longest option, and no wider than the dialog. */
+.rmx-how .rmx-options .f.rmx-answers { flex: 0 0 auto; max-width: 100%; }
+.rmx-answers > select { width: auto; min-width: 100%; max-width: 100%; }
+.rmx-earlier > summary { font-weight: 500; }
+.rmx-how .rmx-options { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; }
+.rmx-how .rmx-options .f { flex: 0 1 260px; }
