@@ -44,6 +44,7 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +54,7 @@ from alhazen.cli.upload_receipts import latest as latest_upload
 from alhazen.cli.workspace import MEDIA_TYPES, Workspace, _shared_rigs, path_inside
 from alhazen.config.rigs import SHARED_PREFIX, file_rig_name, rig_mapping
 from alhazen.data import naming
+from alhazen.data.atomic import replace_atomically
 from alhazen.data.paths import RunFolder, find_runs
 from alhazen.errors import AlhazenError
 from alhazen.modes.rehearsal import rehearsal_root
@@ -89,6 +91,9 @@ TEXT_RECORDS = (
 # A figure's notes: the text file alhazen writes beside each figure it saves
 # (figures/<name>.txt, one line per panel), which Results shows under the
 # figure. Read like the records above, from inside the run folder only.
+# The operator's notes on a run: one file beside the run folder (DataView.notes).
+NOTES_SUFFIX = ".notes.md"
+MAX_NOTES_CHARS = 20_000
 FIGURE_NOTE = re.compile(r"figures/[A-Za-z0-9_.-]+\.txt")
 # The tables a run folder holds: `<base>_<kind>.csv` (data.paths.SessionPaths).
 TABLE_KINDS = ("trials", "events", "frames", "paradigm")
@@ -573,6 +578,46 @@ class DataView:
             "text": data.decode("utf-8", errors="replace"),
         }
 
+    # -- notes ---------------------------------------------------------------
+
+    def _notes_file(self, project_id: str, root_id: str, run_id: str) -> Path:
+        """Where a run's notes are kept: ``<run folder name>.notes.md`` beside
+        the run folder, in its session folder. Not inside the run folder,
+        which must hold exactly what its manifest lists; beside it the notes
+        can be written at any time, and an upload takes them with the data
+        folder's other shared files (a later edit goes up as a new version)."""
+        folder = _run_folder(self._root(project_id, root_id).path, run_id)
+        return folder.with_name(folder.name + NOTES_SUFFIX)
+
+    def notes(self, project_id: str, root_id: str, run_id: str) -> dict[str, Any]:
+        """The operator's notes on one run; empty text when none were saved."""
+        path = self._notes_file(project_id, root_id, run_id)
+        try:
+            text = path.read_text(encoding="utf-8")
+            saved: str | None = datetime.fromtimestamp(
+                path.stat().st_mtime, tz=timezone.utc
+            ).isoformat(timespec="seconds")
+        except FileNotFoundError:
+            text, saved = "", None
+        return {"run": run_id, "name": path.name, "text": text, "saved": saved}
+
+    def save_notes(self, body: dict[str, Any]) -> dict[str, Any]:
+        """``POST /api/data/notes``: replace one run's notes, atomically.
+        Saving empty notes removes the file."""
+        fields = [body.get(k) for k in ("project", "root", "run", "text")]
+        if not all(isinstance(v, str) for v in fields):
+            raise ValueError("Notes need an experiment, a data folder, a run and the text")
+        project_id, root_id, run_id, text = fields
+        if len(text) > MAX_NOTES_CHARS:
+            raise ValueError(f"Notes are at most {MAX_NOTES_CHARS} characters")
+        path = self._notes_file(project_id, root_id, run_id)
+        text = text.replace("\r\n", "\n").strip()
+        if text:
+            replace_atomically(path, text + "\n", newline="")
+        else:
+            path.unlink(missing_ok=True)
+        return self.notes(project_id, root_id, run_id)
+
     # -- tables ------------------------------------------------------------
 
     def table(self, project_id: str, root_id: str, run_ids: list[str], kind: str) -> dict[str, Any]:
@@ -717,6 +762,8 @@ class DataView:
             return self.run(arg("project"), arg("root"), arg("run"))
         if route == "text":
             return self.text(arg("project"), arg("root"), arg("run"), arg("name"))
+        if route == "notes":
+            return self.notes(arg("project"), arg("root"), arg("run"))
         if route == "table":
             # Several runs as one comma-separated parameter: run ids never
             # hold a comma (naming writes none), and a repeated parameter is

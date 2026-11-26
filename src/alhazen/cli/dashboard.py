@@ -647,6 +647,9 @@ class Handler(BaseHTTPRequestHandler):
                 # serve loop ends and _serve's finally releases everything.
                 self.server.request_shutdown()
                 self._json({"ok": True})
+            elif path == "/api/data/notes":
+                # The operator's notes on a saved session (workspace_data.py).
+                self._json(self.server.data.save_notes(body))
             elif path.startswith("/api/manage/"):
                 self._json(self.server.manage.post(path.removeprefix("/api/manage/"), body))
             elif path.startswith("/api/upload/"):
