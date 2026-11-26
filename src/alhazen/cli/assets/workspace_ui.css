@@ -123,6 +123,8 @@ dialog.dlg5.small { width: min(520px, calc(100vw - 24px)); }
 .sw5 { height: 38px; border-radius: 10px; border: 1px solid var(--field-border); }
 .path5 { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .path5 button { min-height: 38px; border: 1px solid var(--line-strong); }
+.path5-type { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.path5-type[hidden] { display: none; }
 .chips5 { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip5 { min-height: 28px; padding: 3px 12px; border: 1px solid var(--line-strong); background: transparent; box-shadow: none; font: 500 13.5px/1.2 var(--sans); color: var(--ink-2); }
 .chip5[aria-pressed=true] { background: var(--accent-soft); border-color: var(--run-line); color: var(--ink); font-weight: 600; }

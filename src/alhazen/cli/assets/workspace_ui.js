@@ -241,6 +241,12 @@
     const p = document.getElementById('pop-' + b.dataset.pop); if (p) U.popover(b, p, b.dataset.pop);
   });
   K.acts['u5-popclose'] = () => closePop();
+  /* A browser cannot hand a page a folder's full path, so Browse… opens a line to paste or type one; it joins the list, chosen. */
+  K.acts['u5-browse'] = (el) => { const box = el.parentElement.querySelector('.path5-type'); box.hidden = !box.hidden; el.setAttribute('aria-expanded', String(!box.hidden)); if (!box.hidden) box.querySelector('input').focus(); };
+  K.acts['u5-path'] = (el) => { const box = el.parentElement, wrap = box.parentElement, sel = wrap.querySelector('select'), v = box.querySelector('input').value.trim(); if (!v) return;
+    if (![...sel.options].some((o) => o.value === v)) { const o = document.createElement('option'); o.value = v; o.textContent = v; sel.append(o); }
+    sel.value = v; box.hidden = true; wrap.querySelector('[data-act=u5-browse]').setAttribute('aria-expanded', 'false');
+    sel.dispatchEvent(new Event('input', {bubbles: true})); sel.dispatchEvent(new Event('change', {bubbles: true})); sel.focus(); };
 
   /* ---- Dialog: title, what it changes, a body that scrolls, a footer ---- */
   let opener = null, current = null, pushed = false;
@@ -358,7 +364,7 @@
     if (d.type === 'duration') { const fr = v && v.frames != null;
       return `<span class="dur5"><input class="num" type="number" ${a} data-part="n" min="0" step="${fr ? 1 : 'any'}" autocomplete="off" value="${v ? (fr ? v.frames : v.ms) ?? '' : ''}" aria-label="${esc(d.label)}, amount"><span class="seg" role="radiogroup" aria-label="${esc(d.label)}, unit">${['ms', 'frames'].map((u) => `<label><input type="radio" name="${esc(d.path)}-u" data-fpath="${esc(d.path)}" data-part="u" value="${u}"${(fr ? 'frames' : 'ms') === u ? ' checked' : ''}>${u}</label>`).join('')}</span></span>`; }
     if (d.type === 'color') return `<span class="color5"><span class="sw5" data-swatch data-css="background:${esc(v || '#000000')}" aria-hidden="true"></span><input class="mono" ${a} autocomplete="off" spellcheck="false" maxlength="7" value="${esc(v ?? '')}"></span>`;
-    if (d.type === 'path') return `<span class="path5"><select ${a} class="mono">${d.options.map(([val, t, desc]) => `<option value="${esc(val)}"${v === val ? ' selected' : ''}${desc ? ` data-desc="${esc(desc)}"` : ''}>${esc(t || val)}</option>`).join('')}${d.options.some((o) => o[0] === v) || v == null ? '' : `<option value="${esc(v)}" selected>${esc(v)}</option>`}</select><button type="button" data-act="toast" data-msg="The folder chooser opens">Browse…</button></span>`;
+    if (d.type === 'path') return `<span class="path5"><select ${a} class="mono">${d.options.map(([val, t, desc]) => `<option value="${esc(val)}"${v === val ? ' selected' : ''}${desc ? ` data-desc="${esc(desc)}"` : ''}>${esc(t || val)}</option>`).join('')}${d.options.some((o) => o[0] === v) || v == null ? '' : `<option value="${esc(v)}" selected>${esc(v)}</option>`}</select><button type="button" data-act="u5-browse" aria-expanded="false">Browse…</button><span class="path5-type" hidden><input class="mono" type="text" autocomplete="off" spellcheck="false" aria-label="Full path" placeholder="Paste or type the full path…"><button type="button" data-act="u5-path">Use this path</button></span></span>`;
     if (d.type === 'list') return `<input class="mono" ${a} autocomplete="off" spellcheck="false" value="${esc((v || []).join(', '))}" placeholder="${esc(d.placeholder || 'Comma separated…')}">`;
     if (d.type === 'json') return `<input class="mono" ${a} autocomplete="off" spellcheck="false" value="${esc(v == null ? '' : JSON.stringify(v))}">`;
     if (d.type === 'area') return `<textarea ${a} autocomplete="off"${d.mono ? ' class="mono" spellcheck="false"' : ''} rows="${d.rows || 3}" placeholder="${esc(d.placeholder || '')}">${esc(v ?? '')}</textarea>`;
@@ -533,12 +539,19 @@
     U.setView(v); d.querySelector('.d5-body').scrollTop = 0;
   };
   document.addEventListener('change', (e) => { if (e.target.name === 'u5-fmt' && live) { const t = textOf(); if (!live.root.querySelector('[data-terr]').hidden) { e.target.checked = false; live.root.querySelector(`[name="u5-fmt"][value="${live.form.fmt}"]`).checked = true; K.toast('Fix the text first: it cannot be read yet'); return; } live.form.fmt = e.target.value; t.value = live.form.text(); } });
+  let asked = 0;
   document.addEventListener('input', (e) => {
     if (e.target.id !== 'u5-text' || !live) return;
     const err = live.root.querySelector('[data-terr]'); let parsed = null, msg = '';
     try { parsed = live.form.fmt === 'json' ? JSON.parse(e.target.value) : U.parseYaml(e.target.value); if (!isMap(parsed)) throw new Error('The text must be a mapping of settings.'); }
     catch (x) { msg = live.form.fmt === 'json' ? 'Not valid JSON: ' + x.message : x.message; }
-    err.hidden = !msg; err.textContent = msg; e.target.classList.toggle('bad', !!msg);
-    if (!msg) { live.form.values = live.form.fromText ? live.form.fromText(parsed) : parsed; U.sync(live.root, live.form); }
+    const show = (m) => { err.hidden = !m; err.textContent = m; e.target.classList.toggle('bad', !!m); };
+    const take = (v) => { live.form.values = live.form.fromText ? live.form.fromText(v) : v; U.sync(live.root, live.form); };
+    show(msg);
+    if (!msg) { take(parsed); return; }
+    /* YAML this page's reader does not know (anchors, block text, …) is read by the server's own (POST /api/parameters). */
+    if (live.form.fmt === 'json' || !window.Boot) return;
+    const text = e.target.value, was = live; clearTimeout(asked);
+    asked = setTimeout(() => window.Boot.api('/api/parameters', {text}).then((a) => { if (live !== was || e.target.value !== text) return; if (!isMap(a.values)) throw new Error('The text must be a mapping of settings.'); show(''); take(a.values); }).catch((x) => { if (live === was && e.target.value === text) show(x.message); }), 400);
   });
 })();
