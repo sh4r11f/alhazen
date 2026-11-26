@@ -65,7 +65,7 @@
     fill(K.experimenters, fx.subjects.experimenters || []);
     fill(K.rigs, fx.rig_configs.configs || []);
     for (const k of Object.keys(K.presets)) delete K.presets[k];
-    Object.assign(K.presets, (fx.session_rig.calibration_presets || {}).presets || {});
+    Object.assign(K.presets, (fx.session_rig.calibration_presets || {}).presets || {});    if (K.fitSetup) K.fitSetup();
   };
   K.build();
   K.session = (id) => K.sessions.find((s) => s.id === id) || K.sessions.find((s) => s.launch === id) || null;
@@ -123,6 +123,12 @@
   }; };
   K.setupDefaults = defaults;
   K.setup = Object.assign({}, defaults(), store.get('setup.' + proj.id, {}));
+  /* A saved choice of someone since archived or taken off the experiment goes back to the default, so the form never holds who it does not show. */
+  K.fitSetup = () => { const s = K.setup, d = defaults(); let moved = false;
+    if (s.subject && !K.activeSubjects().some((x) => x.code === s.subject)) { s.subject = d.subject; moved = true; }
+    if (s.experimenter && !K.activeExperimenters().some((x) => x.name === s.experimenter)) { s.experimenter = d.experimenter; moved = true; }
+    if (moved) store.set('setup.' + proj.id, s); };
+  K.fitSetup();
   K.setSetup = (k, v) => { K.setup[k] = v; store.set('setup.' + proj.id, K.setup); K.refresh(); };
   K.resetSetup = () => { K.setup = Object.assign({}, defaults()); store.set('setup.' + proj.id, K.setup); };
   K.summary = () => {
