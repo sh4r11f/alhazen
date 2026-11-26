@@ -128,7 +128,13 @@
   B.launchLog = (s) => { const d = K.need(`/api/runs/${s.launch}`); if (!d) return K.loading('Reading the log…'); if (d.error) return `<p class="muted">${esc(d.error)}</p>`;
     return `<pre class="display log h260 flush" tabindex="0">${esc((d.command || []).map((c, i) => (i ? c : c.split('/').pop())).join(' '))}\n\n${esc((d.log || '').trim().split('\n').slice(-12).join('\n'))}</pre>`; };
   /* The dashboard keeps no notes of a session: the experiment's own notes are on General. */
-  B.sessionNotes = () => '';
+  /* A session's notes are a file beside its run folder (GET/POST /api/data/notes). What is typed and not yet saved is kept through a redraw. */
+  const drafts = (K.noteDrafts = K.noteDrafts || {});
+  B.sessionNotes = (s) => { if (!s.hasData) return '<p class="muted">Notes are kept with a session’s data, and this one saved none.</p>';
+    const d = K.need(`/api/data/notes?${K.runQuery(s)}`); if (!d) return K.loading('Reading the notes…'); if (d.error) return `<p class="muted">${esc(d.error)}</p>`;
+    const text = s.id in drafts ? drafts[s.id] : d.text.replace(/\n$/, '');
+    return `<label class="f"><span>Notes</span><textarea name="notes-${s.id}" data-notes="${esc(s.id)}" maxlength="20000" placeholder="What happened in this session…">${esc(text)}</textarea></label><div class="row end"><span class="small muted">${d.saved ? `Saved ${K.date(d.saved)} ${K.time(d.saved)} in <span class="mono">${esc(d.name)}</span>` : 'Nothing saved yet'}</span>${act('Save notes', 'notes-save', s.id)}</div>`; };
+  document.addEventListener('input', (e) => { const t = e.target; if (t.dataset && t.dataset.notes) drafts[t.dataset.notes] = t.value; });
   const col = (t, n) => t.columns.indexOf(n);
   const trialStats = (t) => { const ok = col(t, 'success'), rt = col(t, 'rt_ms');
     const rts = rt < 0 ? [] : t.rows.map((r) => parseFloat(r[rt])).filter((x) => Number.isFinite(x)).sort((x, y) => x - y);

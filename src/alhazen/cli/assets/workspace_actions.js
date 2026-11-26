@@ -104,6 +104,8 @@
       const cell = (x) => { const t = x == null ? '' : typeof x === 'object' ? JSON.stringify(x) : String(x); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([[cols.map(cell).join(',')].concat(rows.map((r) => cols.map((k) => cell(r[k])).join(','))).join('\n') + '\n'], {type: 'text/csv'}));
       a.download = `${proj.slug || proj.name}_${v.kind}_pooled.csv`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); },
+    'notes-save': async (el) => { const s = K.sessions.find((x) => x.id === el.dataset.arg), box = document.querySelector(`[data-notes="${el.dataset.arg}"]`);
+      await api('/api/data/notes', {project: pid(), root: s.root, run: s.dataId, text: box.value}); delete K.noteDrafts[s.id]; K.drop('/api/data/notes'); K.toast('Notes saved'); if (K.rerender) K.rerender(); },
     'people-export': async () => { await api('/api/manage/people/export', {project: pid()}); await again('subjects'); },
     'import-apply': async () => { const path = `/api/manage/participants-plan?project=${encodeURIComponent(pid())}`, plan = K.need(path); await api('/api/manage/people/participants-apply', {project: pid(), digest: plan.digest}); K.drop('/api/manage/'); await again('subjects'); },
     readback: async () => { const plan = K.need(`/api/manage/participants-plan?project=${encodeURIComponent(pid())}`); await api('/api/manage/people/participants-apply', {project: pid(), digest: plan.digest}); K.drop('/api/manage/'); await again('subjects'); },
