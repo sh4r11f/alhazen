@@ -116,6 +116,10 @@
   };
   /* What a launch without PsychoPy prints, said before the click (alhazen.display.psychopy_backend.PSYCHOPY_INSTALL
      and PSYCHOPY_INSTALL_UV; a Python test holds them together). */
+  /* An experiment with no configs/calibration.yaml (or pinned to an alhazen from before presets) has none to choose. */
+  const NOPRESETS = 'This experiment has no calibration presets (configs/calibration.yaml).';
+  const NOPRESETS_MEANS = 'A run calibrates the eye tracker with the target its rig config names.';
+  S4.noPresets = () => (Object.keys(K.presets).length ? '' : NOPRESETS);
   const PSYCHOPY_INSTALL = 'pip install --upgrade "alhazen-vision"';
   const PSYCHOPY_INSTALL_UV = 'uv sync --locked --inexact';
   /* A launch that would open a PsychoPy window in an interpreter that has none: said, not refused (the run says it again). */
@@ -172,9 +176,11 @@
   const stage = (id, title, body, whenAttr) => `<section class="cstage" aria-labelledby="st-${id}"${whenAttr ? ` data-when="${whenAttr}"` : ''}><h3 class="stage-title" id="st-${id}">${title}</h3>${body}</section>`;
   const SEXES = [['', 'Not recorded'], 'female', 'male', 'other', ['prefer_not_to_say', 'prefer not to say']];
   S4.form = ({cols = 1, end = '', head = ''} = {}) => {
+    /* Every stage is drawn on its own, so a stage that fails leaves the others and the launch row. */
+    const part = window.Safe.part;
     const s = S(), last = refused() || K.last, presets = K.presets;
-    const mode = stage('mode', '<label for="f-mode">Mode</label>', `<select id="f-mode" data-bind="mode" name="mode">${K.opts(K.modes.map((m) => [m.id, m.label]), s.mode)}</select><p class="muted" data-mode-desc aria-live="polite"></p>`);
-    const who = stage('who', 'Subject &amp; session', `<div class="who-row">
+    const mode = part('Session setup, mode', () => stage('mode', '<label for="f-mode">Mode</label>', `<select id="f-mode" data-bind="mode" name="mode">${K.opts(K.modes.map((m) => [m.id, m.label]), s.mode)}</select><p class="muted" data-mode-desc aria-live="polite"></p><p class="note modenote" data-mode-caution hidden></p>`));
+    const who = part('Session setup, who', () => stage('who', 'Subject &amp; session', `<div class="who-row">
         ${f('Subject', `<select data-bind="subject" name="subject">${K.opts(K.activeSubjects().length ? K.activeSubjects().map((x) => [x.code, `sub-${x.code}${x.initials ? ' · ' + x.initials : ''}`]) : [['', 'No subject registered']], s.subject)}</select>`)}
         ${f('Session', `<input class="num" type="number" min="1" data-bind="sessionNo" name="sessionNo" autocomplete="off" value="${esc(s.sessionNo)}">`)}
         ${f('Experimenter', `<select data-bind="experimenter" name="experimenter">${K.opts([['', 'Not recorded']].concat(K.activeExperimenters().map((e) => [e.name, e.name])), s.experimenter)}</select>`)}</div>
@@ -183,8 +189,8 @@
         ${f('Subject ID', `<input data-bind="usubject" name="usubject" autocomplete="off" spellcheck="false" placeholder="e.g. s01…" value="${esc(s.usubject)}">`)}
         ${f('Initials', `<input data-bind="uinitials" name="uinitials" autocomplete="off" spellcheck="false" maxlength="5" placeholder="e.g. HD…" value="${esc(s.uinitials)}">`)}
         ${f('Age (years)', `<input data-bind="uage" name="uage" inputmode="decimal" autocomplete="off" maxlength="5" placeholder="optional…" value="${esc(s.uage)}">`)}
-        ${f('Sex', `<select data-bind="usex" name="usex">${K.opts(cfg.ui && window.O5 ? [['', 'Not recorded'], ...window.O5.sexes.options.map((o) => o.slice(0, 2))] : SEXES, s.usex)}</select>`)}</div></details>`, 'mode=run|test|simulate|training');
-    const options = stage('options', 'Run options', `<div class="frow" data-when="mode=run|test|simulate|demo|movie">
+        ${f('Sex', `<select data-bind="usex" name="usex">${K.opts(cfg.ui && window.O5 ? [['', 'Not recorded'], ...window.O5.sexes.options.map((o) => o.slice(0, 2))] : SEXES, s.usex)}</select>`)}</div></details>`, 'mode=run|test|simulate|training'));
+    const options = part('Session setup, options', () => stage('options', 'Run options', `<div class="frow" data-when="mode=run|test|simulate|demo|movie">
         ${f('Random seed', `<input class="num" type="number" min="0" step="1" inputmode="numeric" data-bind="seed" name="seed" autocomplete="off" data-seed value="${esc(s.seed)}">`)}
         <div data-when="mode=test|simulate">${f('Trials per condition', `<input class="num" type="number" min="1" data-bind="trials" name="trials" autocomplete="off" value="${esc(s.trials)}">`)}</div></div>
       <div class="checks" data-when="mode=run|test|simulate|demo|measure">${sw('headless', 'Headless simulation', 'mode=simulate')}${sw('mouseGaze', 'Mouse as gaze', 'mode=test')}${sw('windowed', 'Windowed display')}</div>
@@ -194,16 +200,18 @@
         ${f('Sheet columns', `<input class="num" type="number" min="1" name="columns" data-bind="columns" autocomplete="off" placeholder="Automatic…" value="${esc(s.columns || '')}">`)}</div>
         ${sw('sheet', 'Combine clips into a contact sheet')}
         ${f('Clip names (optional, comma separated)', `<input name="clips" data-bind="clips" autocomplete="off" spellcheck="false" placeholder="Leave empty to record every clip…" value="${esc(s.clips || '')}">`)}</div>
-      ${f('<span data-when="mode=run|test|simulate|demo|movie|measure">Extra run.py arguments (optional)</span><span data-when="mode=preview">Extra script arguments (optional)</span>', `<input class="mono" data-bind="extra" name="extra" autocomplete="off" spellcheck="false" placeholder="e.g. --curriculum configs/shaping.yaml…" value="${esc(s.extra)}">`)}`);
-    const rig = stage('rig', 'Rig', `<div class="pick three">${f('Rig config', `<select data-bind="rig" name="rig">${K.opts(K.rigs.length ? K.rigs.map((r) => [r.name, r.name + (r.default ? ' (default)' : '')]) : [['', 'No rig config on this machine']], s.rig)}</select>`)}${key('Settings', 'r4-rig', '', 'setkey')}${key('Measure rig', 'measure')}</div>
+      ${f('<span data-when="mode=run|test|simulate|demo|movie|measure">Extra run.py arguments (optional)</span><span data-when="mode=preview">Extra script arguments (optional)</span>', `<input class="mono" data-bind="extra" name="extra" autocomplete="off" spellcheck="false" placeholder="e.g. --curriculum configs/shaping.yaml…" value="${esc(s.extra)}">`)}`));
+    const rig = part('Session setup, rig', () => stage('rig', 'Rig', `<div class="pick three">${f('Rig config', `<select data-bind="rig" name="rig">${K.opts(K.rigs.length ? K.rigs.map((r) => [r.name, r.name + (r.default ? ' (default)' : '')]) : [['', 'No rig config on this machine']], s.rig)}</select>`)}${key('Settings', 'r4-rig', '', 'setkey')}${key('Measure rig', 'measure')}</div>
       <div class="display lamps" data-r4-lamps role="group" aria-label="What this rig config reports"></div>
       <div data-eye-species>${f('TRACKPixx3 species', `<select data-bind="species" name="species">${K.opts([['', 'Not set (keep the device setting)'], 'human', 'nhp'], s.species)}</select>`)}</div>
-      <div class="pick three" data-when="mode=run|test|simulate">${f('Calibration preset', `<select data-bind="preset" name="preset">${K.opts(Object.entries(presets).map(([k, v]) => [k, v.label]), s.preset)}</select>`)}${key('Settings', 'r4-cal', '', 'setkey')}<div class="calprev" data-preset-preview role="img" aria-label="Calibration target preview"></div></div>`);
-    const task = stage('task', '<label for="f-params">Task parameters</label>', `<div class="pick"><select id="f-params" data-bind="paramSet" name="paramSet">${K.opts((proj.parameter_sets || []).map((p) => p.label), s.paramSet)}</select>${key('Settings', 'r4-params', '', 'setkey')}</div><p class="taskline" data-r4="taskline"></p>`, 'mode=run|test|simulate|demo|movie');
+      ${Object.keys(presets).length
+        ? `<div class="pick three" data-when="mode=run|test|simulate">${f('Calibration preset', `<select data-bind="preset" name="preset">${K.opts(Object.entries(presets).map(([k, v]) => [k, v.label]), s.preset)}</select>`)}${key('Settings', 'r4-cal', '', 'setkey')}<div class="calprev" data-preset-preview role="img" aria-label="Calibration target preview"></div></div>`
+        : `<div class="pick nopresets" data-when="mode=run|test|simulate" data-no-presets><div class="f"><span class="label">Calibration preset</span><p class="taskline">${NOPRESETS} ${NOPRESETS_MEANS}</p></div><button type="button" class="setkey" disabled title="${NOPRESETS}">Settings</button></div>`}`));
+    const task = part('Session setup, task', () => stage('task', '<label for="f-params">Task parameters</label>', `<div class="pick"><select id="f-params" data-bind="paramSet" name="paramSet">${K.opts((proj.parameter_sets || []).map((p) => p.label), s.paramSet)}</select>${key('Settings', 'r4-params', '', 'setkey')}</div><p class="taskline" data-r4="taskline"></p>`, 'mode=run|test|simulate|demo|movie'));
     /* Training runs one stage of a ladder; the stage names its own task and parameters, so it takes Task parameters' place. */
     const lad = (proj.ladders || []).find((l) => l.label === s.ladder) || (proj.ladders || [])[0];
-    const training = lad ? stage('training', '<label for="f-ladder">Training stage</label>', `<div class="frow">${f('Ladder', `<select id="f-ladder" data-bind="ladder" name="ladder">${K.opts(proj.ladders.map((l) => [l.label, l.title || l.label]), lad.label)}</select>`)}${f('Stage', `<select data-bind="stage" name="stage">${K.opts((lad.stages || []).map((x) => [x.id, x.title || x.label || x.id]), s.stage || ((lad.stages || [])[0] || {}).id)}</select>`)}</div><div class="checks">${sw('rehearse', 'Rehearse with a simulated subject')}</div>${lad.description ? `<p class="taskline">${esc(lad.description)}</p>` : ''}`, 'mode=training') : '';
-    const measure = stage('measure', 'Measurements', `<p class="taskline">Run in a fixed order into one report.</p><div class="mlist">${(proj.measurements || []).map((m) => `<label class="check"><input type="checkbox" name="mx-${esc(m.key)}" data-measure="${esc(m.key)}"${(s.measurements || []).includes(m.key) ? ' checked' : ''}> <span>${esc(m.title)} <span class="muted">· ${esc(m.group)}</span></span></label>`).join('')}</div>`, 'mode=measure');
+    const training = part('Session setup, training', () => (lad ? stage('training', '<label for="f-ladder">Training stage</label>', `<div class="frow">${f('Ladder', `<select id="f-ladder" data-bind="ladder" name="ladder">${K.opts(proj.ladders.map((l) => [l.label, l.title || l.label]), lad.label)}</select>`)}${f('Stage', `<select data-bind="stage" name="stage">${K.opts((lad.stages || []).map((x) => [x.id, x.title || x.label || x.id]), s.stage || ((lad.stages || [])[0] || {}).id)}</select>`)}</div><div class="checks">${sw('rehearse', 'Rehearse with a simulated subject')}</div>${lad.description ? `<p class="taskline">${esc(lad.description)}</p>` : ''}`, 'mode=training') : ''));
+    const measure = part('Session setup, measure', () => stage('measure', 'Measurements', `<p class="taskline">Run in a fixed order into one report.</p><div class="mlist">${(proj.measurements || []).map((m) => `<label class="check"><input type="checkbox" name="mx-${esc(m.key)}" data-measure="${esc(m.key)}"${(s.measurements || []).includes(m.key) ? ' checked' : ''}> <span>${esc(m.title)} <span class="muted">· ${esc(m.group)}</span></span></label>`).join('')}</div>`, 'mode=measure'));
     return `<section class="panel cfg${cols === 2 ? ' two' : ''}" aria-labelledby="cfg-title"><div class="panel-head"><h2 id="cfg-title">Configure a run</h2><p class="lastline">${last ? `Same as the last ${last.failure ? 'launch' : 'run'}: ${esc(lastLine(last))} · ${whenShort(last.started)}` : 'No run yet: these are the experiment’s own defaults.'}</p>${head}</div>
       <form id="launch-form" class="cfg-cols"><div class="cfg-col">${mode}${who}${options}</div><div class="cfg-col">${rig}${task}${training}${measure}</div></form>${end}</section>`;
   };
@@ -216,7 +224,9 @@
     return `<span class="display statechip" data-r4-state><span class="lamp ${map[0]}" aria-hidden="true"></span>${map[1]}${t}</span>`;
   };
   function launchInner(layout) {
-    const st = run.state, active = st === 'running', blk = active ? '' : S4.blocker(), m = S().mode;
+    /* Start run is drawn whatever else fails: a reason, estimate or summary that cannot be worked out is left out, not fatal. */
+    const soft = window.Safe.soft;
+    const st = run.state, active = st === 'running', blk = active ? '' : soft('Launch row, reason', () => S4.blocker(), ''), m = S().mode;
     const go = active
       ? (run.confirm ? `<span class="confirm go" role="group" aria-label="Stop this run?"><b>Stop this run?</b><button type="button" class="big stopkey" data-act="r4-stop-yes">${IC.stop}Stop run</button><button type="button" class="big" data-act="r4-stop-no">Keep running</button></span>` : `<button type="button" class="big stopkey go" data-act="r4-stop"${run.stopping ? ' disabled' : ''}>${IC.stop}${run.stopping ? 'Stopping…' : 'Stop run'}</button>`)
       : `<button type="button" class="primary big go" data-act="r4-start"${blk || run.starting ? ' disabled aria-describedby="launch-note"' : ''}>${IC.play}${layout === 'head' && st !== 'ready' && st !== 'refused' ? 'Start run again' : 'Start run'}</button>`;
@@ -226,19 +236,20 @@
       const back = `<a class="key" href="${cfg.startSub ? S4.runHref({}, 'configure') : S4.runHref({wide: null})}">${st === 'done' || st === 'stopped' ? 'Change settings' : 'Configure a run'}</a>`;
       return st === 'done' || st === 'stopped' ? go + back : back;
     }
-    const sim = !active && ['run', 'test'].includes(m) ? `<button type="button" class="simfirst${layout === 'row' ? ' big' : ''}" data-act="r4-simfirst"${S4.gate('simulate') ? ' disabled aria-describedby="launch-note"' : ''} title="Run the whole session with a simulated subject first; its data stays out of the rig’s own">Simulate first</button>` : '';
-    const est = `<button type="button" class="est" data-act="open" data-name="r4-estimate" title="How the estimate is made"><span class="k">Estimate</span><span class="num">${esc(S4.estWord())}</span></button>`;
-    const sum = `<p class="sum" aria-live="polite">${window.Gate.word(active, !!blk)}: ${esc(S4.summary())}</p>`;
-    let note = '';
+    const sim = soft('Launch row, Simulate first', () => (!active && ['run', 'test'].includes(m) ? `<button type="button" class="simfirst${layout === 'row' ? ' big' : ''}" data-act="r4-simfirst"${S4.gate('simulate') ? ' disabled aria-describedby="launch-note"' : ''} title="Run the whole session with a simulated subject first; its data stays out of the rig’s own">Simulate first</button>` : ''), '');
+    const est = soft('Launch row, estimate', () => `<button type="button" class="est" data-act="open" data-name="r4-estimate" title="How the estimate is made"><span class="k">Estimate</span><span class="num">${esc(S4.estWord())}</span></button>`, '');
+    const sum = soft('Launch row, summary', () => `<p class="sum" aria-live="polite">${window.Gate.word(active, !!blk)}: ${esc(S4.summary())}</p>`, '');
+    const note = soft('Launch row, note', () => { let note = '';
     if (blk) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>Cannot start.</b> ${esc(blk)}${(S4.gate() || {}).fix ? ` <button type="button" class="key small" data-act="open" data-name="${S4.gate().fix}">Fix</button>` : ''}</span></p>`;
     else if (st === 'refused' && refused()) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>The last launch was refused:</b> ${esc(String(refused().failure.reason).split(' — ')[0].split(/\.\s/)[0].replace(/\.$/, ''))}. Fix it in stage ${stageOf('rig')}, Rig (Settings or Measure rig).</span></p>`;
     else if (run.error) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>Not started.</b> ${esc(K.errLine(run.error))}</span></p>`;
     else if (!active && K.rig(S().rig).problem) note = `<p class="note" id="launch-note"><span class="lamp warn" aria-hidden="true"></span><span>${esc(K.rigProblem(S().rig))}. <button type="button" data-act="open" data-name="r4-env">Details</button></span></p>`;
     else if (!active && S4.caution()) note = `<p class="note" id="launch-note"><span class="lamp warn" aria-hidden="true"></span><span>${esc(S4.caution())} <button type="button" data-act="open" data-name="r4-env">Details</button></span></p>`;
-    if (layout === 'row') return `${go}${sim}${est}<div class="txt">${active ? '' : sum}${note}</div>${S4.stateChip()}`;
+    return note; }, '');
+    if (layout === 'row') return `${go}${sim}${est}<div class="txt">${active ? '' : sum}${note}</div>${soft('Launch row, state', () => S4.stateChip(), '')}`;
     return `<div class="line1">${sum}${est}</div>${note}${go}${sim}`;
   }
-  function renderLaunch() { askEstimate(); document.querySelectorAll('[data-launch]').forEach((n) => { n.innerHTML = launchInner(n.dataset.launch); }); tick(); }
+  function renderLaunch() { window.Safe.soft('Launch row, estimate', askEstimate); document.querySelectorAll('[data-launch]').forEach((n) => { n.innerHTML = launchInner(n.dataset.launch); }); tick(); }
 
   /* ---- Run output ---- */
   const cmdOf = (s) => { const d = s.launch ? K.need(`/api/runs/${s.launch}`) : null; return d && d.command ? d : null; };
@@ -402,6 +413,8 @@
     run.confirm = false; overlay = false; applySide(); document.body.classList.remove('fit');
     const main = document.getElementById('main'), exp = [S4.href('/' + RP()), esc(proj.title)];
     let html;
+    /* A page that fails as a whole says so in its place; the sidebar, the breadcrumb and the other pages go on. */
+    const draw = () => {
     if (p0 === 'settings') { const [t, fn] = pages.settings[parts[1]] || pages.settings.experiments; crumb([t]); html = `<h1>${t}</h1>${t === 'Rigs' ? B.machineIntro() : ''}${fn()}`; }
     else if (p0 === HP() && parts[1]) { const s = K.session(parts[1]); crumb([exp, ['#/' + HP(), HN()], esc(s ? s.name : parts[1])]); html = phead() + (s ? pages.record(s) : `<div class="empty"><h3>No such session</h3><p class="muted">This experiment has no session “${esc(parts[1])}”.</p><a class="key" href="#/${HP()}">All in ${HN()}</a></div>`); }
     else if (p0 === 'monitor') { crumb([exp, cfg.menu ? ['#/live', 'Live session'] : ['#/run', 'Run'], 'Live monitor']); html = phead() + pages.monitor(); }
@@ -410,24 +423,37 @@
     else if (cfg.menu && p0 === 'sessions') { crumb([exp, 'Sessions']); html = phead() + pages.history(); }
     else if (cfg.menu && p0 === 'results') { const all = K.sessions.filter((x) => x.hasData), s = all.find((x) => x.id === parts[1]) || (run.state === 'done' && cur() && cur().hasData ? cur() : all[0]) || null; crumb(parts[1] && s ? [exp, ['#/results', 'Results'], esc(s.name)] : [exp, 'Results']); html = phead() + pages.results(s); }
     else { const id = ['general', 'data'].concat(cfg.menu ? [] : ['history']).includes(p0) ? p0 : 'general'; crumb([exp, NAV.find((n) => n[0] === id)[1]]); html = phead() + pages[id](); }
-    chrome(p0, parts);
+    };
+    try { draw(); } catch (x) { window.Safe.report(`Page ${path}`, x); html = window.Safe.html(`Page ${path}`, x); }
+    window.Safe.each('The page frame', [() => chrome(p0, parts)]);
     main.innerHTML = html;
     document.body.classList.toggle('has-launch', !!main.querySelector('.launch.row, .launch.end'));
-    document.title = `${document.getElementById('crumb').lastElementChild.textContent} · Alhazen dashboard`;
-    live();
+    window.Safe.each('The page frame', [() => { document.title = `${document.getElementById('crumb').lastElementChild.textContent} · Alhazen dashboard`; }, live]);
     if (open) setTimeout(() => cfg.ui.restore(open), 0);
     document.querySelectorAll('[data-act=livepause]').forEach((b) => { const paused = !Live.playing && !Live.done; b.hidden = Live.done; b.setAttribute('aria-pressed', String(paused)); b.textContent = paused ? 'Resume monitor' : 'Pause monitor'; });
   }
-  (K.onRefresh = K.onRefresh || []).push(() => {
-    const s = S(), et = (K.rig(s.rig).values.devices || {}).eyetracker;
-    document.querySelectorAll('[data-r4-lamps]').forEach((n) => { n.innerHTML = K.lamps(s.rig).map((l) => `<div class="lrow"><span class="lamp ${l.state}" aria-hidden="true"></span><span><b>${esc(l.name)}</b> · ${esc(l.word)}</span><span class="reading">${esc(l.name === 'Eye tracker' && et ? `${et.backend === 'viewpixx' ? 'TRACKPixx3 (viewpixx)' : et.backend} · ${et.calibration_type}${et.backend === 'viewpixx' ? ` · species ${s.species || 'not set'}` : ''}` : l.reading)}</span></div>`).join(''); });
-    document.querySelectorAll('[data-seed]').forEach((n) => { n.placeholder = ['run', 'test', 'simulate'].includes(s.mode) ? 'new each run…' : '0'; });
-    const ps = (proj.parameter_sets || []).find((p) => p.label === s.paramSet) || (proj.parameter_sets || [])[0];
-    document.querySelectorAll('[data-r4=taskline]').forEach((n) => { n.innerHTML = !ps ? 'This experiment declares no task parameters.' : K.tempParams ? `Runs with <span class="mono">${esc(ps.params)}</span>, changed for this run.` : ps.task ? `Runs the task <span class="mono">${esc(ps.task)}</span> with <span class="mono">${esc(ps.params)}</span>.` : `Runs with <span class="mono">${esc(ps.params)}</span>.`; });
-    const who = K.subjects.find((x) => x.code === s.subject);
-    document.querySelectorAll('[data-r4=facts]').forEach((n) => { n.hidden = !!s.usubject; n.textContent = !who ? 'No subject is registered: add one on General, or type one below.' : who.age ? `sub-${who.code}’s record: ${who.age} years, ${who.sex || 'sex not recorded'}.` : `sub-${s.subject}’s record has no age or sex.`; });
-    renderLaunch();
-  });
+  /* The launch row is its own step and comes first: nothing else on the page can keep Start run from being drawn. */
+  (K.onRefresh = K.onRefresh || []).unshift(function launchRow() { renderLaunch(); });
+  K.onRefresh.push(
+    function rigLamps() {
+      const s = S(), et = (K.rig(s.rig).values.devices || {}).eyetracker;
+      document.querySelectorAll('[data-r4-lamps]').forEach((n) => { n.innerHTML = K.lamps(s.rig).map((l) => `<div class="lrow"><span class="lamp ${l.state}" aria-hidden="true"></span><span><b>${esc(l.name)}</b> · ${esc(l.word)}</span><span class="reading">${esc(l.name === 'Eye tracker' && et ? `${et.backend === 'viewpixx' ? 'TRACKPixx3 (viewpixx)' : et.backend} · ${et.calibration_type}${et.backend === 'viewpixx' ? ` · species ${s.species || 'not set'}` : ''}` : l.reading)}</span></div>`).join(''); });
+    },
+    /* An interpreter with no PsychoPy: said beside Mode, with the mode the launcher can still run there. */
+    function modeCaution() { const c = S4.caution(), none = proj.id && 'psychopy_version' in proj && proj.psychopy_version === null;
+      document.querySelectorAll('[data-mode-caution]').forEach((n) => { n.hidden = !c; n.innerHTML = c ? `<span class="lamp warn" aria-hidden="true"></span><span>${esc(none ? `${K.mode(S().mode).label} opens a PsychoPy window, and this experiment’s interpreter has no PsychoPy. Simulate with Headless simulation and Record movies run without it.` : c)}${none ? ' <button type="button" class="key small" data-act="r4-headless">Use headless Simulate</button>' : ''}</span>` : ''; });
+    },
+    function seedHint() { const s = S();
+      document.querySelectorAll('[data-seed]').forEach((n) => { n.placeholder = ['run', 'test', 'simulate'].includes(s.mode) ? 'new each run…' : '0'; });
+    },
+    function taskLine() { const s = S();
+      const ps = (proj.parameter_sets || []).find((p) => p.label === s.paramSet) || (proj.parameter_sets || [])[0];
+      document.querySelectorAll('[data-r4=taskline]').forEach((n) => { n.innerHTML = !ps ? 'This experiment declares no task parameters.' : K.tempParams ? `Runs with <span class="mono">${esc(ps.params)}</span>, changed for this run.` : ps.task ? `Runs the task <span class="mono">${esc(ps.task)}</span> with <span class="mono">${esc(ps.params)}</span>.` : `Runs with <span class="mono">${esc(ps.params)}</span>.`; });
+    },
+    function subjectFacts() { const s = S();
+      const who = K.subjects.find((x) => x.code === s.subject);
+      document.querySelectorAll('[data-r4=facts]').forEach((n) => { n.hidden = !!s.usubject; n.textContent = !who ? 'No subject is registered: add one on General, or type one below.' : who.age ? `sub-${who.code}’s record: ${who.age} years, ${who.sex || 'sex not recorded'}.` : `sub-${s.subject}’s record has no age or sex.`; });
+    });
 
   async function start(m) {
     if (S4.blocker(m) || run.starting) return;
@@ -451,6 +477,7 @@
       document.querySelectorAll('[data-act="r4-theme"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.arg === themeChoice)));
     },
     'r4-start': () => start(S().mode),
+    'r4-headless': () => { K.setup.headless = true; K.setSetup('mode', 'simulate'); if (K.rerender) K.rerender(); },
     'r4-simfirst': () => { K.toast('Simulate first: the same choices with a simulated subject'); start('simulate'); },
     'r4-stop': () => { run.confirm = true; renderLaunch(); const b = document.querySelector('[data-act="r4-stop-no"]'); if (b) b.focus(); },
     'r4-stop-no': () => { run.confirm = false; renderLaunch(); const b = document.querySelector('[data-act="r4-stop"]'); if (b) b.focus(); },
@@ -468,6 +495,12 @@
   document.addEventListener('click', (e) => { const a = e.target.closest('a.skip'); if (!a) return; e.preventDefault(); const m = document.getElementById('main'); m.setAttribute('tabindex', '-1'); m.focus(); m.scrollIntoView(); });
   Object.assign(S4, {pages, panel, rec, runTag});
   S4.mount = (c) => {
+    /* Every block, page and output part is a guarded part of its page (workspace_safe.js). */
+    const Safe = window.Safe;
+    Safe.wrap(B, 'Block '); Safe.wrap(pages, 'Page ');
+    for (const k of Object.keys(pages.settings || {})) { const fn = pages.settings[k][1]; pages.settings[k][1] = () => Safe.part(`Settings ${k}`, fn); }
+    for (const k of ['form', 'output', 'recent', 'launch']) { const fn = S4[k]; S4[k] = (...a) => Safe.part(`Session ${k}`, fn, ...a); }
+    for (const k of ['run', 'live']) { const fn = c[k]; if (fn) c[k] = (...a) => Safe.part(`Page ${k}`, fn.bind(c), ...a); }
     cfg = c; shell(); applySide();
     setInterval(tick, 250);
     setInterval(() => { if (!document.hidden) refreshRuns(false); }, 2000);

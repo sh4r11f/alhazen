@@ -154,7 +154,9 @@
       session: 'ses ' + s.sessionNo, line: '',
     };
   };
-  K.refresh = () => {
+  /* Bring what the page shows up to date. Each step runs on its own (workspace_safe.js): one that
+   * fails is reported and the others, the launch row among them, are still done. */
+  const refreshOwn = () => {
     document.querySelectorAll('table.tbl:not(.data)').forEach((t) => {
       const heads = [...t.querySelectorAll('thead th')].map((h) => h.textContent.trim());
       t.querySelectorAll('tbody tr').forEach((r) => [...r.children].forEach((c, i) => { if (i && heads[i] && c.textContent.trim()) c.dataset.l = heads[i]; }));
@@ -164,7 +166,12 @@
     document.querySelectorAll('[data-sum]').forEach((n) => { n.textContent = sm[n.dataset.sum] ?? ''; });
     document.querySelectorAll('[data-when]').forEach((n) => { const [k, v] = n.dataset.when.split('='); n.hidden = !v.split('|').includes(String(K.setup[k])); });
     document.querySelectorAll('[data-rig-lamps]').forEach((n) => { n.innerHTML = K.lampList(K.setup.rig); });
-    (K.onRefresh || []).forEach((f) => f());
+  };
+  K.refresh = () => {
+    const failed = window.Safe.each('The page', [refreshOwn].concat(K.onRefresh || []));
+    const main = document.getElementById('main'), old = main && main.querySelector(':scope > [data-broke="refresh"]');
+    if (old) old.remove();
+    if (failed && main) { const last = window.Safe.failures[window.Safe.failures.length - 1]; main.insertAdjacentHTML('afterbegin', window.Safe.html('refresh', new Error(last.message))); }
   };
 
   /* Run state: a "running" session in these prototypes replays the recording. */

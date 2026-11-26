@@ -62,34 +62,35 @@
   const pq = () => `project=${enc(Boot.project)}`;
   /* Each part of FX: where it is read, and what stands in when it cannot be. */
   const SOURCES = {
-    experiments: [() => '/api/state', {projects: [], runs: [], active: null}],
-    system: [() => `/api/system${Boot.project ? '?' + pq() : ''}`, {alhazen: {}, machine: {}, disk: null}],
-    ai: [() => '/api/ai', {available: false, reason: ''}],
-    account: [() => '/api/account', {configured: false, state: '', message: '', links: {}}],
-    library: [() => '/api/library', {configured: false, items: [], uploads: [], source: null}],
-    servers: [() => '/api/upload/servers', {servers: [], default: null, credentials: {}, sync: {}, login: {}}],
-    rig_configs: [() => '/api/machine-rigs', {machine: {}, default: null, configs: [], sync: {}}],
-    rig_templates: [() => '/api/machine-rigs/templates', {templates: [], suggested: null}],
-    rig_schema: [() => '/api/machine-rig/schema', {properties: {}, $defs: {}}],
-    subjects: [() => `/api/manage/people?${pq()}`, {subjects: [], experimenters: [], assigned: {}, files: {}}, true],
-    sessions: [() => `/api/manage/history?${pq()}`, {launches: [], sessions: [], roots: [], missing: [], problems: []}, true],
-    data_roots: [() => `/api/data/roots?${pq()}`, {roots: [], missing: [], problems: []}, true],
-    session_rig: [() => `/api/session-rig?${pq()}`, {configs: [], values: {}, events: [], calibration_presets: {presets: {}}, live_streams: {}}, true],
-    task_schema: [() => `/api/schema?${pq()}`, {properties: {}, $defs: {}}, true],
-    training: [() => `/api/training?${pq()}`, {ladders: []}, true],
+    experiments: [() => '/api/state'],
+    system: [() => `/api/system${Boot.project ? '?' + pq() : ''}`],
+    ai: [() => '/api/ai'],
+    account: [() => '/api/account'],
+    library: [() => '/api/library'],
+    servers: [() => '/api/upload/servers'],
+    rig_configs: [() => '/api/machine-rigs'],
+    rig_templates: [() => '/api/machine-rigs/templates'],
+    rig_schema: [() => '/api/machine-rig/schema'],
+    subjects: [() => `/api/manage/people?${pq()}`, true],
+    sessions: [() => `/api/manage/history?${pq()}`, true],
+    data_roots: [() => `/api/data/roots?${pq()}`, true],
+    session_rig: [() => `/api/session-rig?${pq()}`, true],
+    task_schema: [() => `/api/schema?${pq()}`, true],
+    training: [() => `/api/training?${pq()}`, true],
   };
   Boot.sources = SOURCES;
   async function one(key) {
-    const [path, empty, needsProject] = SOURCES[key];
-    if (needsProject && !Boot.project) { put(key, structuredClone(empty)); return; }
-    try { put(key, await Boot.api(path())); delete Boot.problems[key]; }
-    catch (e) { Boot.problems[key] = e.message; put(key, Object.assign(structuredClone(empty), {error: e.message})); }
+    /* What stands in when a part cannot be read, and what a null inside an answer becomes: workspace_safe.js. */
+    const [path, needsProject] = SOURCES[key], Safe = window.Safe;
+    if (needsProject && !Boot.project) { put(key, Safe.empty(key)); return; }
+    try { put(key, Safe.source(key, await Boot.api(path()))); delete Boot.problems[key]; }
+    catch (e) { Boot.problems[key] = e.message; put(key, Object.assign(Safe.empty(key), {error: e.message})); }
   }
   Boot.load = (...keys) => { keys = keys.flat(); return Promise.all((keys.length ? keys : Object.keys(SOURCES)).map(one)); };
   Boot.open = (id) => { localStorage.setItem(PROJECT_KEY, id); location.hash = '#/setup'; location.reload(); };
 
   /* measure and rig_measure are the rig's measurement section, shown in the Measure rig dialog. */
-  const SCRIPTS = ['problem', 'gate', 'measure', 'rig_measure', 'upload', 'juice', 'training', 'kit', 'feed', 'blocks', 'shell', 'actions', 'ui', 'options', 'dialogs', 'page'];
+  const SCRIPTS = ['problem', 'gate', 'forms', 'measure', 'rig_measure', 'upload', 'juice', 'training', 'kit', 'feed', 'blocks', 'shell', 'actions', 'ui', 'options', 'dialogs', 'page'];
   const script = (name) => new Promise((done, fail) => {
     const s = document.createElement('script');
     s.src = `workspace_${name}.js`; s.onload = done; s.onerror = () => fail(new Error(`workspace_${name}.js did not load`));
@@ -98,6 +99,7 @@
   async function start() {
     const note = document.getElementById('boot');
     try {
+      await script('safe');
       await one('experiments');
       if (Boot.problems.experiments) throw new Error(Boot.problems.experiments);
       const open = FX.experiments.projects.filter((p) => !p.archived), kept = localStorage.getItem(PROJECT_KEY);

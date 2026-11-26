@@ -225,3 +225,14 @@ body.r4 { font-size: 15.5px; }
 .norun { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 14px; }
 .norun b { margin-right: auto; }
 @media (max-width: 900px) { .r4.side-folded .tree .pages hr { border-top: 0; border-left: 1px solid var(--line-strong); width: 0; height: 24px; margin: 7px 2px; } }
+/* A stage's own caution (no PsychoPy in the interpreter), and a rig with no calibration presets to choose. */
+.r4 .modenote { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0 0; font-size: 14.5px; color: var(--ink-2); }
+.r4 .modenote[hidden] { display: none; }
+.r4 .modenote .lamp { margin-top: 7px; flex: none; }
+.r4 .modenote .key { margin-left: 6px; }
+.r4 .pick.nopresets { align-items: start; }
+.r4 .pick.nopresets .taskline { margin: 4px 0 0; }
+/* A part of the page that could not be drawn (workspace_safe.js). */
+.broke5 { margin: 0 0 12px; min-width: 0; }
+.broke5 > div { min-width: 0; flex: 1 1 0; overflow-wrap: anywhere; }
+.broke5 .fold { margin-top: 6px; }

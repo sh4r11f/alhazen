@@ -270,11 +270,15 @@
   };
   U.open = (name, arg = '', view = '', fromUrl = false) => {
     const make = U.dialogs[name]; if (!make) return;
-    const spec = make(arg, view); if (!spec) return;
+    /* A dialog that cannot be drawn says so in its own place; the page behind it is untouched. */
+    let spec; try { spec = make(arg, view); } catch (x) { window.Safe.report(`Dialog ${name}`, x); spec = {title: 'This dialog could not be drawn', what: '', body: window.Safe.html(`Dialog ${name}`, x), right: ['<button type="button" data-act="close">Close</button>']}; }
+    if (!spec) return;
     closePop(false);
     const d = dlgEl();
     if (!d.open) { const a = document.activeElement; opener = a && a.closest('.menu5') && pop ? pop.anchor : a; }
     current = {name, arg, spec};
+    /* The element is drawn again: the form of the dialog before is not this one's. */
+    window.Forms.drop(d);
     d.className = 'dlg5' + (spec.wide ? ' wide' : '') + (spec.small ? ' small' : '');
     d.innerHTML = `<header class="d5-head"><div class="d5-titles"><h2 id="u5d-title">${esc(spec.title)}</h2><p id="u5d-what" class="d5-what">${spec.what || ''}</p></div><button type="button" class="icon flat" data-act="close" aria-label="Close" title="Close">×</button></header>
       ${spec.top ? `<div class="d5-top">${spec.top}</div>` : ''}<div class="d5-body" tabindex="-1">${spec.body}</div>
@@ -283,7 +287,8 @@
     /* Opening adds a history entry, so Back closes the dialog; changes inside it replace that entry. */
     if (fresh) pushed = !fromUrl;
     setUrl({dlg: name, dlgArg: arg || null, dlgView: view || null}, fresh && !fromUrl);
-    K.refresh(); U.enhance(d); if (spec.ready) spec.ready(d);
+    /* The dialog gets its own form whatever the page's redraw does: each step is on its own. */
+    K.refresh(); window.Safe.each(`Dialog ${name}`, [() => U.enhance(d), () => { if (spec.ready) spec.ready(d); }]);
     const first = d.querySelector('.d5-body [autofocus]') || d.querySelector('.d5-body :is(input:not([type=hidden]):not([disabled]), textarea, .lb5-btn:not([disabled]), button:not([disabled]))') || d.querySelector('.d5-foot button');
     if (first) first.focus({preventScroll: true});
     d.querySelector('.d5-body').scrollTop = 0;
@@ -346,7 +351,9 @@
   };
   const visible = (d, vals) => !d.when || d.when(vals);
   /* The reference a field is compared with: the source's default, else the saved value. */
-  const refOf = (d, saved) => (d.def !== undefined ? d.def : getPath(saved, d.path));
+  /* What a field is compared with: its default, or in a config editor what is saved (the default where the file leaves it out). */
+  const savedOf = (d, form) => (form.ref === 'saved' ? getPath(form.saved, d.path) : undefined);
+  const refOf = (d, form) => { const s = savedOf(d, form); return s !== undefined ? s : d.def !== undefined ? d.def : getPath(form.saved, d.path); };
   /* A JSON field with nothing in it (no value, or an empty mapping or list) is an empty box, not "{}". */
   const jsonText = (v) => (v == null || (typeof v === 'object' && !Object.keys(v).length) ? '' : JSON.stringify(v));
   function control(d, v, id) {
@@ -391,10 +398,10 @@
   U.fields = (form) => form.sections.map((s) => { const body = s.fields.map((d) => U.field(d, form.values, form.saved, form.id)).join('');
     return `<section class="d5-sec" data-sec="${esc(s.id || s.title)}"${s.when && !s.when(form.values) ? ' hidden' : ''}>${s.title ? `<h3>${esc(s.title)}</h3>` : ''}${s.note ? `<p class="muted d5-note">${s.note}</p>` : ''}<div class="fgrid5${s.cols === 1 ? ' one' : ''}">${body}</div></section>`; }).join('');
   const defsOf = (form) => form.sections.flatMap((s) => s.fields);
-  const readControl = (d, box) => {
+  const readControl = (d, box, form) => {
     const el = box.querySelector('[data-fpath]:not([data-part=u]):not(button)'); if (!el) return undefined;
     if (d.type === 'bool') return el.checked;
-    if (d.type === 'present') return (box.querySelector('input:checked') || {}).value === '1' ? getPath(live.form.values, d.path) || JSON.parse(JSON.stringify(d.make)) : null;
+    if (d.type === 'present') return (box.querySelector('input:checked') || {}).value === '1' ? getPath(form.values, d.path) || JSON.parse(JSON.stringify(d.make)) : null;
     if (d.type === 'enum') { const val = d.seg ? (box.querySelector('input:checked') || {}).value ?? '' : el.value; if (val === '' && d.nullable) return null; const o = d.options.find((x) => String(x[0]) === val); return o ? o[0] : val; }
     if (d.type === 'multi') return [...el.selectedOptions].map((o) => o.value);
     if (d.type === 'number' || d.type === 'int') return el.value.trim() === '' ? null : Number(el.value);
@@ -424,7 +431,7 @@
     for (const d of defsOf(form)) {
       const box = root.querySelector(`[data-fld="${CSS.escape(d.path)}"]`); if (!box) continue;
       const vis = visible(d, form.values) && !box.closest('section[hidden]'); box.hidden = !visible(d, form.values);
-      const v = valOf(d, form.values), ref = refOf(d, form.saved), err = vis ? (d.check ? d.check(v, form.values) : '') || U.check(d, v) : '';
+      const v = valOf(d, form.values), ref = refOf(d, form), err = vis ? (d.check ? d.check(v, form.values) : '') || U.check(d, v) : '';
       /* An empty required field says so only after it was left, or after the primary key was pressed. */
       const empty = v == null || v === '' || (Array.isArray(v) && !v.length), quiet = !!err && empty && !!(d.required || d.soft) && !form.tried && !(form.touched && form.touched.has(d.path));
       if (err) errors++; if (err && !quiet) shown++;
@@ -432,7 +439,7 @@
       const input = box.querySelector('input, textarea'); if (input) { if (err && !quiet) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid'); }
       const r = box.querySelector('[data-fref]');
       if (r) { const diff = d.type === 'present' ? !!v !== !!ref : !same(v, ref); if (diff && vis) changed++;
-        r.textContent = `${d.def !== undefined ? 'Default' : 'Saved'}: ${show(ref, d)}`;
+        r.textContent = `${d.def !== undefined && savedOf(d, form) === undefined ? 'Default' : 'Saved'}: ${show(ref, d)}`;
         box.querySelector('[data-fchg]').hidden = !diff; box.querySelector('[data-act="u5-reset"]').hidden = !diff; box.classList.toggle('changed', diff); }
       const sw = box.querySelector('[data-swatch]'); if (sw) sw.style.background = /^#[0-9a-f]{6}$/i.test(v || '') ? v : 'transparent';
       $$('.chip5', box).forEach((c) => c.setAttribute('aria-pressed', String(same(JSON.parse(c.dataset.val), v))));
@@ -444,12 +451,13 @@
     const st = d.querySelector('[data-fstate]'); if (st) st.textContent = shown ? `${shown} ${shown === 1 ? 'field needs' : 'fields need'} fixing` : changed ? `${changed} changed from ${form.refWord || 'the defaults'}` : `Nothing changed from ${form.refWord || 'the defaults'}`;
     if (form.onSync) form.onSync(root, form);
   };
-  let live = null; /* the form of the open dialog or popover */
-  U.bind = (root, form) => { live = {root, form}; U.sync(root, form); };
-  const fieldOf = (el) => { if (!live) return null; const box = el.closest('[data-fld]'); if (!box || !live.root.contains(box)) return null; const d = defsOf(live.form).find((x) => x.path === box.dataset.fld); return d ? {d, box} : null; };
+  /* A form belongs to the dialog or pop-out it was drawn in, and is found from the element that was used (workspace_forms.js). */
+  U.bind = (root, form) => { window.Forms.bind(root, form); U.sync(root, form); };
+  U.formOf = (el) => window.Forms.of(el, (n) => (pop && pop.el === n ? pop.anchor : null));
+  const fieldOf = (el, live = U.formOf(el)) => { if (!live) return null; const box = el.closest('[data-fld]'); if (!box || !live.root.contains(box)) return null; const d = defsOf(live.form).find((x) => x.path === box.dataset.fld); return d ? {d, box, live} : null; };
   const onEdit = (e) => {
     const hit = e.target.dataset && e.target.dataset.fpath != null && fieldOf(e.target); if (!hit) return;
-    const v = readControl(hit.d, hit.box); if (v === undefined) return;
+    const live = hit.live, v = readControl(hit.d, hit.box, live.form); if (v === undefined) return;
     if (hit.d.type === 'duration' && e.target.dataset.part === 'u') hit.box.querySelector('[data-part=n]').step = v.frames != null ? 1 : 'any';
     setPath(live.form.values, hit.d.path, v);
     if (hit.d.device && v == null) setPath(live.form.values, hit.d.device, undefined);
@@ -457,16 +465,37 @@
     U.sync(live.root, live.form);
   };
   document.addEventListener('input', onEdit); document.addEventListener('change', onEdit);
-  document.addEventListener('focusout', (e) => { const hit = e.target.closest && fieldOf(e.target); if (!hit || !(hit.d.required || hit.d.soft)) return; (live.form.touched = live.form.touched || new Set()).add(hit.d.path); U.sync(live.root, live.form); });
+  document.addEventListener('focusout', (e) => { const hit = e.target.closest && fieldOf(e.target); if (!hit || !(hit.d.required || hit.d.soft)) return; const live = hit.live; (live.form.touched = live.form.touched || new Set()).add(hit.d.path); U.sync(live.root, live.form); });
   /* The primary key was pressed with fields still wrong: show every error and go to the first. */
-  U.tryForm = () => { if (!live) return false; live.form.tried = true; U.sync(live.root, live.form); const te = live.root.querySelector('[data-terr]'); return !!live.form.errors || !!(te && !te.hidden); };
-  const resetOne = (d) => { const ref = refOf(d, live.form.saved); const up = d.path.split('.').slice(0, -1).join('.'); if (up && getPath(live.form.values, up) === null) return; setPath(live.form.values, d.path, ref === undefined ? undefined : JSON.parse(JSON.stringify(ref ?? null))); const box = live.root.querySelector(`[data-fld="${CSS.escape(d.path)}"]`); if (box) writeControl(d, box, valOf(d, live.form.values)); };
+  U.tryForm = (el) => { const live = U.formOf(el); if (!live) return false; live.form.tried = true; U.sync(live.root, live.form); const te = live.root.querySelector('[data-terr]'); return !!live.form.errors || !!(te && !te.hidden); };
+  const resetOne = (live, d) => { const ref = refOf(d, live.form); const up = d.path.split('.').slice(0, -1).join('.'); if (up && getPath(live.form.values, up) === null) return; setPath(live.form.values, d.path, ref === undefined ? undefined : JSON.parse(JSON.stringify(ref ?? null))); const box = live.root.querySelector(`[data-fld="${CSS.escape(d.path)}"]`); if (box) writeControl(d, box, valOf(d, live.form.values)); };
   Object.assign(K.acts, {
-    'u5-reset': (el) => { const hit = fieldOf(el); if (!hit) return; resetOne(hit.d); if (hit.d.onChange) hit.d.onChange(live.form.values, live.form); U.sync(live.root, live.form); const c = hit.box.querySelector('input, textarea, .lb5-btn'); if (c) c.focus(); },
-    'u5-resetall': () => { if (!live) return; defsOf(live.form).filter((d) => !d.free && d.type !== 'static' && d.type !== 'file').forEach(resetOne); if (live.form.afterReset) live.form.afterReset(live.form); live.form.tried = false; live.form.touched = new Set(); U.sync(live.root, live.form); const tx = live.root.querySelector('#u5-text'); if (tx && live.form.text) { tx.value = live.form.text(); tx.classList.remove('bad'); const te = live.root.querySelector('[data-terr]'); te.hidden = true; te.textContent = ''; } K.toast(`Every field is back to ${live.form.refWord || 'its default'}`); },
-    'u5-chip': (el) => { const hit = fieldOf(el); if (!hit) return; const v = JSON.parse(el.dataset.val); setPath(live.form.values, hit.d.path, v); writeControl(hit.d, hit.box, v); U.sync(live.root, live.form); },
+    'u5-reset': (el) => { const hit = fieldOf(el); if (!hit) return; const live = hit.live; resetOne(live, hit.d); if (hit.d.onChange) hit.d.onChange(live.form.values, live.form); U.sync(live.root, live.form); const c = hit.box.querySelector('input, textarea, .lb5-btn'); if (c) c.focus(); },
+    'u5-resetall': (el) => { const live = U.formOf(el); if (!live) return; defsOf(live.form).filter((d) => !d.free && d.type !== 'static' && d.type !== 'file').forEach((d) => resetOne(live, d)); if (live.form.afterReset) live.form.afterReset(live.form); live.form.tried = false; live.form.touched = new Set(); U.sync(live.root, live.form); const tx = live.root.querySelector('#u5-text'); if (tx && live.form.text) { tx.value = live.form.text(); tx.classList.remove('bad'); const te = live.root.querySelector('[data-terr]'); te.hidden = true; te.textContent = ''; } K.toast(`Every field is back to ${live.form.refWord || 'its default'}`); },
+    'u5-chip': (el) => { const hit = fieldOf(el); if (!hit) return; const live = hit.live, v = JSON.parse(el.dataset.val); setPath(live.form.values, hit.d.path, v); writeControl(hit.d, hit.box, v); U.sync(live.root, live.form); },
   });
-  U.live = () => live;
+  /* A dialog says what went wrong in one place: a full-width alert at the top of its body, never among the fields. */
+  const labels = (form) => { const m = new Map(); for (const s of form.sections) for (const d of s.fields) if (d.path) m.set(d.path, s.title ? `${s.title} > ${d.label}` : d.label); return m; };
+  U.say = (el, msg, bad = true) => {
+    const live = U.formOf(el), d = el && el.closest ? (live && live.root.tagName === 'DIALOG' ? live.root : el.closest('dialog')) : null, body = d && d.querySelector('.d5-body');
+    if (!body) return false;
+    if (el.closest('.popover5')) closePop(false);
+    let n = body.querySelector(':scope > .derr'); if (!n) { n = document.createElement('div'); n.setAttribute('role', 'alert'); body.prepend(n); }
+    n.className = `derr banner${bad ? ' bad' : ''}`;
+    const known = live ? labels(live.form) : new Map(), at = (p) => (known.has(p) ? p : [...known.keys()].find((k) => k.startsWith(p + '.')) || '');
+    const name = (p) => known.get(p) || (at(p) ? `${known.get(at(p)).split(' > ')[0]} (${p})` : '');
+    const inner = window.Problem.read(msg) ? window.Problem.html(msg, {label: name, say: (x) => (name(x.path) ? '' : `Unknown setting: ${x.path}`),
+      key: (p) => (at(p) ? `<button type="button" class="key small" data-act="u5-goto" data-path="${esc(at(p))}" aria-label="Edit ${esc(known.get(at(p)))}">Edit</button>` : '')}) : `<span class="wrapany">${esc(msg)}</span>`;
+    n.innerHTML = `<span class="lamp ${bad ? 'bad' : 'live'}" aria-hidden="true"></span><div class="derr-in">${inner}</div>`;
+    body.scrollTop = 0; if (n.scrollIntoView) n.scrollIntoView({block: 'nearest'});
+    return true;
+  };
+  K.acts['u5-goto'] = (el) => { const live = U.formOf(el); if (!live) return; const d = live.root, fv = d.querySelector('[data-view="fields"]');
+    if (fv && fv.hidden) { const tab = d.querySelector('[data-act="u5-view"][data-arg="fields"]'); if (tab) K.acts['u5-view'](tab); if (fv.hidden) return; }
+    const box = d.querySelector(`[data-fld="${CSS.escape(el.dataset.path)}"]`); if (!box) return;
+    for (let x = box.closest('details:not([open])'); x; x = x.parentElement.closest('details:not([open])')) x.open = true;
+    const c = [...box.querySelectorAll('input:not([type=hidden]), select, textarea, button')].find((x) => !x.closest('.chg5') && x.offsetWidth);
+    box.scrollIntoView({block: 'center'}); if (c) c.focus({preventScroll: true}); };
   U.rewrite = (form, root) => { for (const d of defsOf(form)) { const b = root.querySelector(`[data-fld="${CSS.escape(d.path)}"]`); if (b) writeControl(d, b, valOf(d, form.values)); } U.sync(root, form); };
 
   /* ---- YAML, the small subset a config uses: maps, lists, scalars ---- */
@@ -524,7 +553,7 @@
   U.editor = (form, view, fmt = 'yaml') => {
     const shape = () => (form.toText ? form.toText(U.prune(form)) : U.prune(form));
     const text = () => (form.fmt === 'json' ? JSON.stringify(shape(), null, 2) : U.yaml(shape()));
-    form.fmt = fmt; form.text = text;
+    form.fmt = fmt; form.text = text; form.ref = 'saved'; form.refWord = form.refWord || 'the saved config';
     return {
       top: `<div class="d5-views"><div class="ftabs" role="tablist" aria-label="Edit as">${[['fields', 'Fields'], ['text', 'Text']].map(([v, t]) => `<button type="button" role="tab" aria-selected="${v === view}" data-act="u5-view" data-arg="${v}">${t}</button>`).join('')}</div><span class="fstate" data-fstate aria-live="polite"></span></div>`,
       body: `<div data-view="fields"${view === 'fields' ? '' : ' hidden'}>${U.fields(form)}</div>
@@ -533,19 +562,19 @@
       ready: (d) => { U.bind(d, form); d.querySelector('#u5-text').value = text(); },
     };
   };
-  const textOf = () => live && live.root.querySelector('#u5-text');
+  const textOf = (live) => live && live.root.querySelector('#u5-text');
   K.acts['u5-view'] = (el) => {
-    if (!live) return; const d = live.root, v = el.dataset.arg, t = textOf();
+    const live = U.formOf(el); if (!live) return; const d = live.root, v = el.dataset.arg, t = textOf(live);
     if (v === 'fields' && t && !d.querySelector('[data-terr]').hidden) { K.toast('Fix the text first: it cannot be read yet'); return; }
     $$('[data-act="u5-view"]', d).forEach((b) => b.setAttribute('aria-selected', String(b === el)));
     $$('[data-view]', d).forEach((p) => { p.hidden = p.dataset.view !== v; });
     if (v === 'text') t.value = live.form.text(); else U.rewrite(live.form, d);
     U.setView(v); d.querySelector('.d5-body').scrollTop = 0;
   };
-  document.addEventListener('change', (e) => { if (e.target.name === 'u5-fmt' && live) { const t = textOf(); if (!live.root.querySelector('[data-terr]').hidden) { e.target.checked = false; live.root.querySelector(`[name="u5-fmt"][value="${live.form.fmt}"]`).checked = true; K.toast('Fix the text first: it cannot be read yet'); return; } live.form.fmt = e.target.value; t.value = live.form.text(); } });
+  document.addEventListener('change', (e) => { const live = e.target.name === 'u5-fmt' && U.formOf(e.target); if (live) { const t = textOf(live); if (!live.root.querySelector('[data-terr]').hidden) { e.target.checked = false; live.root.querySelector(`[name="u5-fmt"][value="${live.form.fmt}"]`).checked = true; K.toast('Fix the text first: it cannot be read yet'); return; } live.form.fmt = e.target.value; t.value = live.form.text(); } });
   let asked = 0;
   document.addEventListener('input', (e) => {
-    if (e.target.id !== 'u5-text' || !live) return;
+    const live = e.target.id === 'u5-text' && U.formOf(e.target); if (!live) return;
     const err = live.root.querySelector('[data-terr]'); let parsed = null, msg = '';
     try { parsed = live.form.fmt === 'json' ? JSON.parse(e.target.value) : U.parseYaml(e.target.value); if (!isMap(parsed)) throw new Error('The text must be a mapping of settings.'); }
     catch (x) { msg = live.form.fmt === 'json' ? 'Not valid JSON: ' + x.message : x.message; }
@@ -555,7 +584,7 @@
     if (!msg) { take(parsed); return; }
     /* YAML this page's reader does not know (anchors, block text, …) is read by the server's own (POST /api/parameters). */
     if (live.form.fmt === 'json' || !window.Boot) return;
-    const text = e.target.value, was = live; clearTimeout(asked);
-    asked = setTimeout(() => window.Boot.api('/api/parameters', {text}).then((a) => { if (live !== was || e.target.value !== text) return; if (!isMap(a.values)) throw new Error('The text must be a mapping of settings.'); show(''); take(a.values); }).catch((x) => { if (live === was && e.target.value === text) show(x.message); }), 400);
+    const text = e.target.value, here = () => { const now = U.formOf(e.target); return !!now && now.form === live.form; }; clearTimeout(asked);
+    asked = setTimeout(() => window.Boot.api('/api/parameters', {text}).then((a) => { if (!here() || e.target.value !== text) return; if (!isMap(a.values)) throw new Error('The text must be a mapping of settings.'); show(''); take(a.values); }).catch((x) => { if (here() && e.target.value === text) show(x.message); }), 400);
   });
 })();

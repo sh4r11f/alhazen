@@ -189,7 +189,8 @@ td.act5::before { content: none !important; }
 .treenote { padding: 4px 12px; font-size: 13px; }
 .spacer { flex: 1 1 auto; }
 .est-big { font-size: 18px; }
-.derr { margin: 0 0 8px; }
+.derr { margin: 0; min-width: 0; grid-column: 1 / -1; }
+.derr-in { min-width: 0; flex: 1 1 0; overflow-wrap: anywhere; }
 
 /* Names the rig's measurement section (workspace_measure.css, workspace_rig_measure.css) reads. */
 :root { --run-ink: var(--focus); --selected-bg: var(--key); --selected-ink: var(--ink); }

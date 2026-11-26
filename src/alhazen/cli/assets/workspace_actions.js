@@ -15,12 +15,8 @@
   /* Read parts of FX again, rebuild the model, redraw. */
   const again = async (...keys) => { if (keys.length) await Boot.load(keys); K.build(); if (K.rerender) K.rerender(); };
   A.again = again;
-  const fail = (el, msg) => {
-    const d = el && el.closest && el.closest('dialog, .pop5');
-    if (!d) { K.toast(K.errLine(msg)); return; }
-    let n = d.querySelector('.derr'); if (!n) { n = document.createElement('p'); n.className = 'derr note bad'; n.setAttribute('role', 'alert'); const at = d.querySelector('.d5-foot') || [...d.querySelectorAll('.row.end')].pop(); if (at) at.before(n); else d.append(n); }
-    if (window.Problem.read(msg)) n.innerHTML = K.err(msg); else n.textContent = msg;
-  };
+  /* What an action answers: in a dialog, the one alert at the top of its body (U.say); elsewhere a toast. */
+  const fail = (el, msg, bad = true) => { if (!(window.U5 && window.U5.say(el, msg, bad))) K.toast(K.errLine(msg)); };
   const subj = (code) => K.subjects.find((x) => x.code === code);
   const expr = (name) => K.experimenters.find((x) => x.name === name);
   const selection = (list) => { const by = {}; for (const s of list) (by[s.root] = by[s.root] || []).push(s.dataId || s.id); return Object.entries(by).map(([root, runs]) => ({root, runs})); };
@@ -155,11 +151,13 @@
     const fn = DO[name];
     if (!fn) { if (c.shut) c.shut(); K.toast(c.msg || el.dataset.msg || ''); return; }
     const was = el.disabled; el.disabled = true; el.setAttribute('aria-busy', 'true');
-    try { await fn(el, c); if (c.shut && !c.keep) c.shut(); const m = c.msg || el.dataset.msg; if (m) (c.keep ? fail(el, m) : K.toast(m)); }
+    try { await fn(el, c); if (c.shut && !c.keep) c.shut(); const m = c.msg || el.dataset.msg; if (m) (c.keep ? fail(el, m, false) : K.toast(m)); }
     catch (e) { if (e.message) fail(el, e.message); }
     finally { if (el.isConnected) { el.disabled = was; el.removeAttribute('aria-busy'); } }
   };
-  K.acts.do = (el) => A.run(el.dataset.do, el, {});
+  /* A key inside a dialog acts on that dialog's own form. */
+  A.ctx = (el, more = {}) => { const l = window.U5 && window.U5.formOf(el); return Object.assign({values: l ? l.form.values : null, form: l ? l.form : null}, more); };
+  K.acts.do = (el) => A.run(el.dataset.do, el, A.ctx(el));
   /* Import from a file starts at the file chooser each time it is opened from a menu. */
   document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('[data-act="open"][data-name="import-csv"]')) K.csvImport = {}; }, true);
 })();

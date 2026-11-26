@@ -30,7 +30,7 @@
   B.fTrials = () => `<div class="stack tight">${f('Trials per condition', `<input class="num" type="number" min="1" data-bind="trials" name="trials" value="${esc(S().trials)}">`, 'The task file says 100; rehearsal modes reduce it.')}
     ${f('Task parameters', `<select data-bind="paramSet" name="paramSet">${K.opts(proj.parameter_sets.map((p) => [p.label, `${p.label} · ${p.params}`]), S().paramSet)}</select>`)}<div class="row">${key('Edit task parameters', 'params')}</div></div>`;
   B.fCalibration = () => {
-    const ps = fx.session_rig.calibration_presets.presets;
+    const ps = K.presets;
     return `<div class="stack tight">${f('Calibration preset', `<select data-bind="preset" name="preset">${K.opts(Object.entries(ps).map(([k, v]) => [k, v.label]), S().preset)}</select>`)}
     <div class="row"><div class="display" data-css="width:120px;height:68px;display:grid;place-items:center;background:#8a8a8a" data-preset-preview role="img" aria-label="Calibration target preview"></div><div class="stack tight">${key('Calibration settings', 'calibration')}</div></div>
     ${check('autoCal', 'Automated calibration')}${check('rewardCal', 'Reward during calibration')}</div>`;
@@ -56,14 +56,20 @@
     <div class="row">${act('Re-check environment', 'recheck')}</div></div>`; };
   B.simulateFirst = () => `<div class="banner"><span class="lamp off" aria-hidden="true"></span><div><b>Safe first run.</b> Simulate runs the whole session with a simulated subject and keeps its data out of the rig’s own. <a href="#" data-act="simfirst">Simulate first</a></div></div>`;
   K.acts.simfirst = () => { K.setSetup('mode', 'simulate'); document.querySelectorAll('[data-bind=mode]').forEach((n) => { if (n.type === 'radio') n.checked = n.value === 'simulate'; else n.value = 'simulate'; }); K.toast('Mode set to Simulate'); };
-  (K.onRefresh = K.onRefresh || []).push(() => {
-    document.querySelectorAll('[data-mode-desc]').forEach((n) => { n.textContent = K.mode(S().mode).desc; });
-    const et = (K.rig(S().rig).values.devices || {}).eyetracker;
-    document.querySelectorAll('[data-eye-line]').forEach((n) => { n.textContent = et ? `${et.backend === 'viewpixx' ? 'TRACKPixx3 (viewpixx)' : et.backend} · ${et.calibration_type}${et.eye ? ' · ' + et.eye + ' eye' : ''}` : `None in “${S().rig}”. Simulate brings a simulated tracker; Test session can use the mouse as gaze.`; });
-    document.querySelectorAll('[data-eye-species]').forEach((n) => { n.hidden = !(et && et.backend === 'viewpixx'); });
-    const p = fx.session_rig.calibration_presets.presets[S().preset];
-    document.querySelectorAll('[data-preset-preview]').forEach((n) => { n.innerHTML = p.target.appearance === 'standard' ? `<span data-css="display:block;width:${p.target.dot_size_px / 1.5}px;height:${p.target.dot_size_px / 1.5}px;border-radius:50%;background:${p.target.dot_color}"></span>` : '<span data-css="color:#111;font-size:13px">random pictures</span>'; });
-  });
+  /* Each line of the form is brought up to date on its own, so one that fails leaves the others (K.refresh). */
+  (K.onRefresh = K.onRefresh || []).push(
+    function modeLine() {
+      document.querySelectorAll('[data-mode-desc]').forEach((n) => { n.textContent = K.mode(S().mode).desc; });
+    },
+    function eyeLines() {
+      const et = (K.rig(S().rig).values.devices || {}).eyetracker;
+      document.querySelectorAll('[data-eye-line]').forEach((n) => { n.textContent = et ? `${et.backend === 'viewpixx' ? 'TRACKPixx3 (viewpixx)' : et.backend} · ${et.calibration_type}${et.eye ? ' · ' + et.eye + ' eye' : ''}` : `None in “${S().rig}”. Simulate brings a simulated tracker; Test session can use the mouse as gaze.`; });
+      document.querySelectorAll('[data-eye-species]').forEach((n) => { n.hidden = !(et && et.backend === 'viewpixx'); });
+    },
+    function presetPreview() {
+      const p = K.presets[S().preset];
+      document.querySelectorAll('[data-preset-preview]').forEach((n) => { n.innerHTML = !p ? '' : p.target.appearance === 'standard' ? `<span data-css="display:block;width:${p.target.dot_size_px / 1.5}px;height:${p.target.dot_size_px / 1.5}px;border-radius:50%;background:${p.target.dot_color}"></span>` : '<span data-css="color:#111;font-size:13px">random pictures</span>'; });
+    });
 
   /* Setup dialogs */
   const rigForm = (r, withName) => { const v = r.values, m = v.monitor, et = (v.devices || {}).eyetracker;

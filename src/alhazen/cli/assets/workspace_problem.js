@@ -8,7 +8,7 @@
  *
  *   Problem.read(text)                 -> {count, items: [{path, words}], raw} | null
  *   Problem.line(text, subject)        -> one sentence, whatever the text is
- *   Problem.html(text, {subject, label, key}) -> the summary, the list and the disclosure
+ *   Problem.html(text, {subject, label, key, say}) -> the summary, the list and the disclosure
  */
 'use strict';
 
@@ -57,7 +57,7 @@ const Problem = (() => {
     const p = read(text);
     if (!p) return `<span class="wrapany">${esc(String(text == null ? '' : text))}</span>`;
     const id = `prob5-${++serial}`;
-    const item = (x) => { const name = o.label && o.label(x.path); return `<li><span>${name ? esc(name) : `<span class="mono">${esc(x.path)}</span>`}: ${esc(x.words)}</span>${o.key ? o.key(x.path) || '' : ''}</li>`; };
+    const item = (x) => { const own = o.say && o.say(x); if (own) return `<li><span>${esc(own)}</span></li>`; const name = o.label && o.label(x.path); return `<li><span>${name ? esc(name) : `<span class="mono">${esc(x.path)}</span>`}: ${esc(x.words)}</span>${o.key ? o.key(x.path) || '' : ''}</li>`; };
     return `<div class="prob5"><p class="flush"><b>${esc(line(text, o.subject))}</b></p><ul class="probs5">${p.items.map(item).join('')}</ul>`
       + `<details class="fold"><summary>Show the full error</summary><pre class="display log prob5-raw" id="${id}" tabindex="0">${esc(p.raw)}</pre><div class="row"><button type="button" class="key small" data-act="copy-from" data-from="${id}">Copy</button></div></details></div>`;
   }

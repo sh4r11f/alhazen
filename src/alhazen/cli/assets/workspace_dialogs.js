@@ -12,14 +12,15 @@
   const done = (label, msg, cls = '', name = '', arg = '') => `<button type="button" class="${cls}" data-act="d5-done" data-msg="${esc(msg)}"${doAttr(name, arg)}>${label}</button>`;
   const cancel = (label = 'Cancel') => `<button type="button" data-act="close">${label}</button>`;
   K.acts['d5-done'] = (el) => {
-    const l = U.live(), d = el.closest('dialog, .popover5'), dl = document.querySelector('dialog[open]');
+    /* The form is the one of the dialog this key is in (U.formOf), never the one that was bound last. */
+    const l = U.formOf(el), d = el.closest('dialog, .popover5');
     /* Nothing is saved or used while a field or the text is wrong, from the footer or from Save as. */
-    if (l && dl && dl.contains(l.root) && U.tryForm()) { const te = l.root.querySelector('[data-terr]');
+    if (l && U.tryForm(el)) { const te = l.root.querySelector('[data-terr]');
       if (te && !te.hidden) { K.toast('Fix the text first: it cannot be read yet'); l.root.querySelector('#u5-text').focus(); return; }
       const bad = l.root.querySelector('.fld5.bad:not([hidden]) :is(input, textarea, .lb5-btn)'); K.toast(`${l.form.errors} ${l.form.errors === 1 ? 'field needs' : 'fields need'} fixing first`); U.closePop(); if (bad) bad.focus(); return; }
     const shut = () => { if (d && d.tagName === 'DIALOG') K.close(); else U.closePop(); };
     /* A key that names an action does it with the form's values; the dialog stays open if it is refused. */
-    if (el.dataset.do && window.A) { window.A.run(el.dataset.do, el, {values: l && dl && dl.contains(l.root) ? l.form.values : null, form: l && dl && dl.contains(l.root) ? l.form : null, msg: el.dataset.msg, shut}); return; }
+    if (el.dataset.do && window.A) { window.A.run(el.dataset.do, el, window.A.ctx(el, {msg: el.dataset.msg, shut})); return; }
     shut();
     K.toast(el.dataset.msg);
   };
