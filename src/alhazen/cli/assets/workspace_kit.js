@@ -92,18 +92,31 @@
   K.rig = (name) => K.rigs.find((r) => r.name === name) || K.rigs.find((r) => r.default) || K.rigs[0] || NORIG;
 
   /* The rig's lamps: each a state, a word and the reading it comes from. */
+  /* A validation error as the page shows it (workspace_problem.js). For a rig config each
+   * line names the field as its editor does and has a key that opens the editor on it. */
+  const rigFields = () => { const m = new Map(); for (const sec of window.O5 && window.O5.rig ? window.O5.rig() : []) for (const d of sec.fields || []) if (d.path) m.set(d.path, `${sec.title} > ${d.label}`); return m; };
+  K.rigProblem = (name) => { const r = K.rig(name); return r.problem ? window.Problem.line(r.problem, `Rig config ${r.name}`) : ''; };
+  K.rigProblemHtml = (name) => { const r = K.rig(name), known = rigFields(), at = (p) => (known.has(p) ? p : [...known.keys()].find((k) => k.startsWith(p + '.')) || '');
+    return window.Problem.html(r.problem, {subject: `Rig config ${r.name}`, label: (p) => known.get(p) || '',
+      key: (p) => (r.values && at(p) ? `<button type="button" class="key small" data-act="rig-field" data-rig="${K.esc(r.name)}" data-path="${K.esc(at(p))}" aria-label="Edit ${K.esc(known.get(at(p)))} in the rig config">Edit</button>` : '')}); };
+  K.err = (text) => window.Problem.html(text);
+  K.errLine = (text) => window.Problem.line(text);
   K.lamps = (name) => {
-    const v = K.rig(name).values, m = v.monitor || {}, dv = v.devices || {};
+    const r = K.rig(name), v = r.values || {}, m = v.monitor || {}, dv = v.devices || {};
     const lamp = (n, state, word, reading) => ({name: n, state, word, reading});
     const disk = fx.system.disk, free = disk ? ` · ${Math.round(disk.free / 1e9)} of ${Math.round(disk.total / 1e9)} GB free` : '';
-    /* A rig config that does not load has no readings: its lamps say so. */
-    if (K.rig(name).problem) return [lamp('Rig config', 'bad', 'Does not load', K.rig(name).problem.split('\n')[0])];
+    /* A setting the file does not hold reads "not set", never an empty value. */
+    const has = (...xs) => xs.every((x) => x != null && x !== '');
+    const parts = [has(m.width_px, m.height_px) ? `${m.width_px} × ${m.height_px} px` : 'size in pixels not set', has(m.refresh_rate_hz) ? `${m.refresh_rate_hz} Hz` : 'refresh rate not set', has(m.width_cm, m.distance_cm) ? `${m.width_cm} cm at ${m.distance_cm} cm` : 'width and distance not set'];
+    const whole = has(m.width_px, m.height_px, m.refresh_rate_hz, m.width_cm, m.distance_cm), none = !Object.keys(m).length;
+    const name5 = (x) => (x == null || x === '' ? 'not set' : x);
     return [
-      lamp('Display', 'live', 'Ready', `${m.width_px} × ${m.height_px} px · ${m.refresh_rate_hz} Hz · ${m.width_cm} cm at ${m.distance_cm} cm`),
-      dv.eyetracker ? lamp('Eye tracker', 'live', 'Configured', [dv.eyetracker.backend, dv.eyetracker.calibration_type].filter(Boolean).join(' · ')) : lamp('Eye tracker', 'off', 'None', 'No eye tracker in this rig config; Simulate brings its own'),
-      dv.reward ? lamp('Reward', 'live', 'Configured', `${dv.reward.backend} · ${dv.reward.channel}`) : lamp('Reward', 'off', 'None', 'No dispenser; deliveries are logged, not pumped'),
-      dv.sync ? lamp('Event lines', 'live', 'Configured', `${dv.sync.backend} · ${dv.sync.pulse_ms} ms pulses`) : lamp('Event lines', 'off', 'None', 'No event goes out on a line'),
-      lamp('Data folder', v.real_data ? 'live' : 'warn', v.real_data ? 'Real data' : 'Rehearsal only', `${v.data_root}/${free}`),
+      ...(r.problem ? [lamp('Rig config', 'bad', 'Does not load', K.rigProblem(name))] : []),
+      lamp('Display', whole && !r.problem ? 'live' : whole ? 'off' : 'bad', whole ? (r.problem ? 'As written' : 'Ready') : 'Not set', none ? 'Not set' : parts.join(' · ').replace(/^./, (c) => c.toUpperCase())),
+      dv.eyetracker ? lamp('Eye tracker', 'live', 'Configured', [dv.eyetracker.backend, dv.eyetracker.calibration_type].filter(Boolean).join(' · ') || 'Not set') : lamp('Eye tracker', 'off', 'None', 'No eye tracker in this rig config; Simulate brings its own'),
+      dv.reward ? lamp('Reward', 'live', 'Configured', `${name5(dv.reward.backend)} · ${name5(dv.reward.channel)}`) : lamp('Reward', 'off', 'None', 'No dispenser; deliveries are logged, not pumped'),
+      dv.sync ? lamp('Event lines', 'live', 'Configured', `${name5(dv.sync.backend)} · ${has(dv.sync.pulse_ms) ? `${dv.sync.pulse_ms} ms pulses` : 'pulse length not set'}`) : lamp('Event lines', 'off', 'None', 'No event goes out on a line'),
+      has(v.data_root) ? lamp('Data folder', v.real_data ? 'live' : 'warn', v.real_data ? 'Real data' : 'Rehearsal only', `${v.data_root}/${free}`) : lamp('Data folder', 'bad', 'Not set', 'Not set'),
     ];
   };
 
@@ -227,6 +240,8 @@
     close: () => K.close(),
     open: (el) => K.open(el.dataset.name, el.dataset.arg),
     toast: (el) => K.toast(el.dataset.msg),
+    'copy-from': async (el) => { const n = document.getElementById(el.dataset.from); if (!n) return; await navigator.clipboard.writeText(n.textContent); K.toast('Copied'); },
+    'rig-field': (el) => { K.open('r4-rig', el.dataset.rig); const box = (document.querySelector('dialog[open]') || document).querySelector(`[data-fld="${CSS.escape(el.dataset.path)}"]`); if (!box) return; for (let d = box.closest('details:not([open])'); d; d = d.parentElement.closest('details:not([open])')) d.open = true; const c = [...box.querySelectorAll('input:not([type=hidden]), select, textarea, button')].find((x) => !x.closest('.chg5') && x.offsetWidth); /* after the dialog has taken focus for itself */ setTimeout(() => { box.scrollIntoView({block: 'center'}); if (c) c.focus(); }, 60); },
     toggle: (el) => { const t = document.getElementById(el.dataset.target); if (t) { t.hidden = !t.hidden; el.setAttribute('aria-expanded', String(!t.hidden)); } },
   };
   /* The page's policy forbids style attributes in markup, so the few computed styles

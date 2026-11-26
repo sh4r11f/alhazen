@@ -72,6 +72,7 @@ PAGE_ASSETS = {
     # measurements (Measure rig), an upload's login, preview and progress, the
     # juice a session delivered and the training ladders' history.
     "/workspace_measure.js": ("workspace_measure.js", "text/javascript; charset=utf-8"),
+    "/workspace_problem.js": ("workspace_problem.js", "text/javascript; charset=utf-8"),
     "/workspace_measure.css": ("workspace_measure.css", "text/css; charset=utf-8"),
     "/workspace_rig_measure.js": ("workspace_rig_measure.js", "text/javascript; charset=utf-8"),
     "/workspace_rig_measure.css": ("workspace_rig_measure.css", "text/css; charset=utf-8"),

@@ -157,7 +157,7 @@
     if (!proj.id || !proj.available || (!isScript(S().mode) && !K.rigs.length)) { est.key = ''; est.answer = null; est.error = ''; return; }
     const d = S4.draft(), k = JSON.stringify(d); if (k === est.key) return;
     est.key = k; est.pending = true; clearTimeout(est.timer);
-    est.timer = setTimeout(() => { window.Boot.api('/api/estimate', d).then((a) => { if (est.key !== k) return; est.answer = a; est.error = ''; }, (e) => { if (est.key !== k) return; est.answer = null; est.error = e.message; }).then(() => { if (est.key !== k) return; est.pending = false; renderLaunch(); }); }, 400);
+    est.timer = setTimeout(() => { window.Boot.api('/api/estimate', d).then((a) => { if (est.key !== k) return; est.answer = a; est.error = ''; }, (e) => { if (est.key !== k) return; est.answer = null; est.error = K.errLine(e.message); }).then(() => { if (est.key !== k) return; est.pending = false; renderLaunch(); }); }, 400);
   }
   S4.estWord = () => (est.pending && !est.answer ? 'estimating…' : est.answer ? (est.answer.duration && est.answer.duration.text) || String(est.answer.headline || 'not estimated').split(' — ').pop() : 'not estimated');
   const stageOf = (name) => { const hidden = !usesWho(); return {rig: hidden ? 3 : 4}[name]; };
@@ -228,8 +228,8 @@
     let note = '';
     if (blk) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>Cannot start.</b> ${esc(blk)}</span></p>`;
     else if (st === 'refused' && refused()) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>The last launch was refused:</b> ${esc(String(refused().failure.reason).split(' — ')[0].split(/\.\s/)[0].replace(/\.$/, ''))}. Fix it in stage ${stageOf('rig')}, Rig (Settings or Measure rig).</span></p>`;
-    else if (run.error) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>Not started.</b> ${esc(run.error)}</span></p>`;
-    else if (!active && K.rig(S().rig).problem) note = `<p class="note" id="launch-note"><span class="lamp warn" aria-hidden="true"></span><span>${esc(K.rig(S().rig).problem.split('\n')[0])} <button type="button" data-act="open" data-name="r4-env">Details</button></span></p>`;
+    else if (run.error) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>Not started.</b> ${esc(K.errLine(run.error))}</span></p>`;
+    else if (!active && K.rig(S().rig).problem) note = `<p class="note" id="launch-note"><span class="lamp warn" aria-hidden="true"></span><span>${esc(K.rigProblem(S().rig))}. <button type="button" data-act="open" data-name="r4-env">Details</button></span></p>`;
     else if (!active && S4.caution()) note = `<p class="note" id="launch-note"><span class="lamp warn" aria-hidden="true"></span><span>${esc(S4.caution())} <button type="button" data-act="open" data-name="r4-env">Details</button></span></p>`;
     if (layout === 'row') return `${go}${sim}${est}<div class="txt">${active ? '' : sum}${note}</div>${S4.stateChip()}`;
     return `<div class="line1">${sum}${est}</div>${note}${go}${sim}`;
@@ -451,7 +451,7 @@
     'r4-stop': () => { run.confirm = true; renderLaunch(); const b = document.querySelector('[data-act="r4-stop-no"]'); if (b) b.focus(); },
     'r4-stop-no': () => { run.confirm = false; renderLaunch(); const b = document.querySelector('[data-act="r4-stop"]'); if (b) b.focus(); },
     'r4-stop-yes': async () => { run.confirm = false; run.stopping = true; run.stopAsked = true; renderLaunch();
-      try { await window.Boot.api('/api/stop', {id: run.id}); } catch (e) { run.stopping = false; K.toast(e.message); }
+      try { await window.Boot.api('/api/stop', {id: run.id}); } catch (e) { run.stopping = false; K.toast(K.errLine(e.message)); }
       refreshRuns(true); },
     'r4-otab': (el) => { const box = el.parentNode; box.querySelectorAll('[role=tab]').forEach((t) => t.setAttribute('aria-selected', String(t === el))); box.parentNode.querySelectorAll(':scope > [role=tabpanel]').forEach((p) => { p.hidden = p.id !== 'op-' + el.dataset.arg; }); quiet(S4.runHref({out: el.dataset.arg})); },
     'r4-dtab': (el) => { const d = el.closest('.dbody'); d.querySelectorAll('[role=tab]').forEach((t) => t.setAttribute('aria-selected', String(t === el))); d.querySelectorAll('[data-dpanel]').forEach((p) => { p.hidden = p.dataset.dpanel !== el.dataset.arg; }); },

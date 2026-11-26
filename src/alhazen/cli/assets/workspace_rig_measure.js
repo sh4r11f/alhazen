@@ -161,13 +161,127 @@ const RigMeasure = (() => {
   function messageBox(doc, kind, text) {
     const box = el(doc, 'div', `m-message m-${kind}`);
     box.setAttribute('role', kind === 'error' ? 'alert' : 'status');
-    box.append(el(doc, 'span', '', text));
+    /* A validation error is said in a sentence here; the Rigs page lists what is wrong. */
+    const P = typeof Problem !== 'undefined' ? Problem : null;
+    box.append(el(doc, 'span', '', P && P.read(text) ? P.line(text) : text));
     return box;
   }
 
   function stateTag(doc, state, text) {
     const [w, tone] = word(state);
     return el(doc, 'span', `rmx-state rmx-${tone}`, text || w);
+  }
+
+  /* ---- A report, as a person reads it ---- */
+
+  /* The numbers a measurement reports, by the names the operator knows them by. */
+  const NUMBERS = {
+    n: ['Frames timed', 0, ''], measured_hz: ['Measured refresh rate', 2, 'Hz'], nominal_hz: ['Configured refresh rate', 2, 'Hz'],
+    expected_interval_s: ['Expected frame interval', 2, 'ms'], median: ['Median frame interval', 2, 'ms'],
+    iqr: ['Spread of the interval (IQR)', 2, 'ms'], min: ['Shortest interval', 2, 'ms'], max: ['Longest interval', 2, 'ms'],
+    n_dropped: ['Late frames', 0, ''], dropped_fraction: ['Late frames, share', 1, '%'], duration_s: ['Took', 1, 's'],
+    gamma: ['Gamma', 2, ''],
+  };
+  const SECONDS_AS_MS = new Set(['expected_interval_s', 'median', 'iqr', 'min', 'max']);
+  const tidy = (x, places) => { const t = Number(x).toFixed(places); return places ? t.replace(/\.?0+$/, '') || '0' : t; };
+
+  function numberRow(key, value) {
+    const known = NUMBERS[key];
+    if (typeof value === 'boolean') return [labelOf(key), value ? 'Yes' : 'No'];
+    if (typeof value === 'string') return value ? [labelOf(key), value] : null;
+    if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+    if (known) {
+      const [label, places, unit] = known;
+      const shown = SECONDS_AS_MS.has(key) ? value * 1000 : unit === '%' ? value * 100 : value;
+      return [label, `${tidy(shown, places)}${unit ? ` ${unit}` : ''}`];
+    }
+    const unit = (/_(hz|s|ms|px|cm|deg|ml|ul)$/.exec(key) || [])[1];
+    return [labelOf(key), `${tidy(value, Number.isInteger(value) ? 0 : 3)}${unit ? ` ${unit}` : ''}`];
+  }
+
+  function labelOf(key) {
+    if (NUMBERS[key]) return NUMBERS[key][0];
+    const t = String(key).replace(/_(hz|s|ms|px|cm|deg|ml|ul)$/, '').replace(/^n_/, 'number of ').replace(/_/g, ' ');
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
+
+  /* "494.75 Hz measured against 165 configured, 4 of 120 frames late" reads as the
+   * sentence the card carries: "494.75 Hz measured, 165 Hz configured: 4 of 120 frames late". */
+  function sentence(job) {
+    const d = (job && job.detail) || {};
+    if (typeof d.measured_hz === 'number' && typeof d.nominal_hz === 'number' && typeof d.n === 'number') {
+      return `${tidy(d.measured_hz, 2)} Hz measured, ${tidy(d.nominal_hz, 2)} Hz configured: `
+        + `${d.n_dropped || 0} of ${d.n} frames late`;
+    }
+    const said = String((job && job.summary) || '').trim();
+    if (said) return said.charAt(0).toUpperCase() + said.slice(1);
+    return job && job.state === 'skipped' ? 'Not run.' : 'No result was recorded.';
+  }
+
+  /* What one measurement's report shows: {sentence, state, when, took, rows: [[label, value]], notes}. */
+  function reportOf(job) {
+    const d = (job && job.detail) || {};
+    const rows = [], notes = [];
+    for (const [key, value] of Object.entries(d)) {
+      if (key === 'notes') { for (const n of [].concat(value || [])) if (typeof n === 'string') notes.push(n); continue; }
+      if (Array.isArray(value)) { if (value.length) rows.push([labelOf(key).replace(/ s$/, ''), `${value.length} readings, in the full report`]); continue; }
+      if (value && typeof value === 'object') { rows.push([labelOf(key), 'In the full report']); continue; }
+      const row = numberRow(key, value);
+      if (row) rows.push(row);
+    }
+    return {sentence: sentence(job), state: job && job.state, when: (job && (job.finished || job.started)) || '', rows, notes};
+  }
+
+  /* The jobs of a report; a report written before jobs were kept has its measurements only. */
+  function jobsOf(report) {
+    if (report && Array.isArray(report.jobs) && report.jobs.length) return report.jobs;
+    return ((report && report.measurements) || []).map((m) => {
+      const {name, ok, summary, ...detail} = m || {};
+      return {title: name, state: ok === false ? 'failed' : 'passed', summary, detail};
+    });
+  }
+
+  function reportBox(doc, jobs, raw, date) {
+    const box = el(doc, 'div', 'rmx-report');
+    if (!jobs.length) box.append(el(doc, 'p', 'fhint', 'This report holds no measurement.'));
+    for (const job of jobs) {
+      const r = reportOf(job);
+      const part = el(doc, 'div', 'rmx-result');
+      if (jobs.length > 1) part.append(el(doc, 'h5', 'rmx-result-title', job.title || job.key || 'Measurement'));
+      part.append(el(doc, 'p', 'rmx-sentence', r.sentence));
+      const facts = el(doc, 'p', 'rmx-facts');
+      facts.append(stateTag(doc, r.state));
+      if (r.when) facts.append(el(doc, 'span', 'fhint', `Measured ${date(r.when)}`));
+      part.append(facts);
+      if (r.rows.length) {
+        const table = el(doc, 'table', 'rmx-numbers');
+        const body = el(doc, 'tbody');
+        for (const [label, value] of r.rows) {
+          const tr = el(doc, 'tr');
+          const th = el(doc, 'th', '', label);
+          th.setAttribute('scope', 'row');
+          tr.append(th, el(doc, 'td', 'num', value));
+          body.append(tr);
+        }
+        table.append(body);
+        part.append(table);
+      }
+      for (const n of r.notes) part.append(el(doc, 'p', 'fhint', n));
+      box.append(part);
+    }
+    const fold = el(doc, 'details', 'rmx-full');
+    fold.append(el(doc, 'summary', '', 'Show the full report'));
+    const text = JSON.stringify(raw, null, 2);
+    const pre = el(doc, 'pre', 'm-pre rmx-raw', text);
+    pre.setAttribute('tabindex', '0');
+    const copy = button(doc, 'Copy', 'quiet', async () => {
+      try { await globalThis.navigator.clipboard.writeText(text); copy.textContent = 'Copied'; } catch (e) { copy.textContent = 'Select the text to copy'; }
+    });
+    const row = el(doc, 'div', 'rmx-actions');
+    row.append(copy);
+    fold.append(pre, row);
+    box.append(fold);
+    return box;
   }
 
   function render(container, {config, api, date = (s) => String(s || '').slice(0, 16).replace('T', ' '),
@@ -289,7 +403,7 @@ const RigMeasure = (() => {
     function headBlock() {
       const box = el(doc, 'div', 'rmx-block rmx-how');
       const row = el(doc, 'div', 'rmx-options');
-      const where = el(doc, 'label', 'f');
+      const where = el(doc, 'label', 'f rmx-answers');
       where.append(el(doc, 'span', '', 'Answer the prompts'));
       const pick = el(doc, 'select');
       for (const [value, text] of [['rig', 'At the rig'], ['dashboard', 'Here, in the card being measured']]) {
@@ -487,7 +601,7 @@ const RigMeasure = (() => {
                   + `&entry=${encodeURIComponent(entry.id)}`);
                 const jobs = (answer.report && answer.report.jobs) || [];
                 const own = Array.isArray(jobs) ? jobs.find((x) => x && x.key === r.key) : null;
-                where.replaceChildren(el(doc, 'pre', 'm-pre rmx-report', JSON.stringify(own || answer.report, null, 2)));
+                where.replaceChildren(reportBox(doc, own ? [own] : jobsOf(answer.report), own || answer.report, date));
               } catch (e) {
                 where.replaceChildren(messageBox(doc, 'error', e.message));
               }
@@ -568,7 +682,7 @@ const RigMeasure = (() => {
           try {
             const answer = await api(`/api/machine-rigs/measurements/report?id=${encodeURIComponent(config.id)}`
               + `&entry=${encodeURIComponent(entry.id)}`);
-            where.replaceChildren(el(doc, 'pre', 'm-pre rmx-report', JSON.stringify(answer.report, null, 2)));
+            where.replaceChildren(reportBox(doc, jobsOf(answer.report), answer.report, date));
           } catch (e) {
             where.replaceChildren(messageBox(doc, 'error', e.message));
           }
@@ -588,7 +702,7 @@ const RigMeasure = (() => {
   }
 
   return {
-    WORDS, word, rows, counts, sourceText, appliedText, changedSince, lastFor, canApplyGamma, render,
+    WORDS, word, rows, counts, reportOf, jobsOf, sentence, sourceText, appliedText, changedSince, lastFor, canApplyGamma, render,
   };
 })();
 

@@ -81,7 +81,20 @@ details[open] > .rmx-entry-head::before { transform: rotate(45deg); }
 .meas5 .rmx-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .rmx-host > .rmx { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }
 .meas5 > *, .rmx > * { min-width: 0; }
-.meas5 .rmx-report { max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.meas5 .rmx-report { display: grid; gap: 12px; min-width: 0; }
+.rmx-result { display: grid; gap: 6px; min-width: 0; }
+.rmx-result-title { margin: 0; font-size: 15px; font-weight: 600; }
+.rmx-sentence { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.rmx-facts { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.rmx-numbers { border-collapse: collapse; width: 100%; max-width: 460px; font-size: 14.5px; }
+.rmx-numbers th, .rmx-numbers td { padding: 4px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.rmx-numbers th { font-weight: 400; color: var(--ink-2); padding-right: 16px; }
+.rmx-numbers td { text-align: right; white-space: nowrap; }
+.rmx-full > summary { cursor: pointer; min-height: 36px; display: flex; align-items: center; font-weight: 500; color: var(--ink-2); }
+.meas5 .rmx-raw { max-height: 260px; margin: 0 0 8px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The answers select is as wide as its longest option, and no wider than the dialog. */
+.rmx-how .rmx-options .f.rmx-answers { flex: 0 0 auto; max-width: 100%; }
+.rmx-answers > select { width: auto; min-width: 100%; max-width: 100%; }
 .rmx-earlier > summary { font-weight: 500; }
 .rmx-how .rmx-options { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; }
 .rmx-how .rmx-options .f { flex: 0 1 260px; }

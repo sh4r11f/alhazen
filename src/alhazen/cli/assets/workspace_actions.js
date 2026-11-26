@@ -17,9 +17,9 @@
   A.again = again;
   const fail = (el, msg) => {
     const d = el && el.closest && el.closest('dialog, .pop5');
-    if (!d) { K.toast(msg); return; }
+    if (!d) { K.toast(K.errLine(msg)); return; }
     let n = d.querySelector('.derr'); if (!n) { n = document.createElement('p'); n.className = 'derr note bad'; n.setAttribute('role', 'alert'); const at = d.querySelector('.d5-foot') || [...d.querySelectorAll('.row.end')].pop(); if (at) at.before(n); else d.append(n); }
-    n.textContent = msg;
+    if (window.Problem.read(msg)) n.innerHTML = K.err(msg); else n.textContent = msg;
   };
   const subj = (code) => K.subjects.find((x) => x.code === code);
   const expr = (name) => K.experimenters.find((x) => x.name === name);

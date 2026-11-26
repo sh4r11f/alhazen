@@ -206,3 +206,10 @@ td.act5::before { content: none !important; }
 }
 /* A stage that grew by a wrapped Changed line gives back some of its trailing space, so Start run stays in view. */
 .r4 .cstage:has(.f > .chg5:not([hidden])) { padding-bottom: 8px; }
+
+/* A validation error as a person reads it: the count, each setting with its fault and a key to its field, the text behind a disclosure. */
+.prob5 { display: grid; gap: 6px; min-width: 0; flex: 1 1 100%; color: var(--ink); }
+.probs5 { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.probs5 > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; overflow-wrap: anywhere; }
+.prob5-raw { max-height: 220px; margin: 0 0 8px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.display .prob5, .lamps .prob5 { color: inherit; }

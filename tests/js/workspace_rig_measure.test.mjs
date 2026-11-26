@@ -133,3 +133,52 @@ describe('the pure part', () => {
     assert.equal(lastLine.textContent, 'Last on booth: Passed');
   });
 });
+
+/* ---- a report, read ---- */
+
+const TIMING = {
+  key: 'monitor.refresh', title: 'Refresh rate & frame timing', state: 'failed', ok: false,
+  summary: '494.75 Hz measured against 165 configured, 4 of 120 frames late',
+  started: '2026-01-02T03:04:05+00:00', finished: '2026-01-02T03:04:07+00:00',
+  detail: {
+    n: 120, median: 0.002021243, max: 0.012023195, measured_hz: 494.74506507995847, nominal_hz: 165.0,
+    n_dropped: 4, dropped_fraction: 0.03333333333333333, intervals_s: [0.002625, 0.002754],
+    notes: ['Close other applications and re-run.'], duration_s: 1.553, something_new_px: 12,
+  },
+};
+
+test('a report reads as a sentence, a state, a time and labelled numbers, never as JSON', () => {
+  const { RigMeasure: R } = load();
+  const r = plain(R.reportOf(TIMING));
+  assert.equal(r.sentence, '494.75 Hz measured, 165 Hz configured: 4 of 120 frames late');
+  assert.equal(r.state, 'failed');
+  assert.equal(r.when, '2026-01-02T03:04:07+00:00');
+  assert.deepEqual(r.notes, ['Close other applications and re-run.']);
+  const rows = Object.fromEntries(r.rows);
+  assert.equal(rows['Frames timed'], '120');
+  assert.equal(rows['Median frame interval'], '2.02 ms');
+  assert.equal(rows['Longest interval'], '12.02 ms');
+  assert.equal(rows['Measured refresh rate'], '494.75 Hz');
+  assert.equal(rows['Configured refresh rate'], '165 Hz');
+  assert.equal(rows['Late frames, share'], '3.3 %');
+  assert.equal(rows.Took, '1.6 s');
+  assert.equal(rows['Something new'], '12 px');
+  assert.equal(rows.Intervals, '2 readings, in the full report');
+  for (const [label, value] of r.rows) assert.ok(!/[{}_]|undefined|NaN/.test(label + value), `${label}: ${value}`);
+});
+
+test('a measurement that says its own result keeps its words; one with none says so', () => {
+  const { RigMeasure: R } = load();
+  assert.equal(R.sentence({ summary: 'gamma 2.21 fitted from 17 readings' }), 'Gamma 2.21 fitted from 17 readings');
+  assert.equal(R.sentence({ state: 'skipped' }), 'Not run.');
+  assert.equal(R.sentence({}), 'No result was recorded.');
+  assert.equal(plain(R.reportOf({})).rows.length, 0);
+});
+
+test('a report kept before jobs were recorded is read from its measurements', () => {
+  const { RigMeasure: R } = load();
+  const jobs = plain(R.jobsOf({ measurements: [{ name: 'display timing', ok: false, summary: 'late', n: 3 }] }));
+  assert.deepEqual(jobs, [{ title: 'display timing', state: 'failed', summary: 'late', detail: { n: 3 } }]);
+  assert.equal(R.jobsOf({ jobs: [TIMING] }).length, 1);
+  assert.equal(R.jobsOf(null).length, 0);
+});
