@@ -701,3 +701,27 @@ def test_a_carried_setting_the_rigs_backend_refuses_is_named():
     assert backend_ignoring({"devices": {"eyetracker": {"backend": "eyelink"}}}, edf) is None
     assert backend_ignoring({"devices": {}}, edf) is None
     assert backend_ignoring({}, ("devices", "sync", "event_lines")) is None
+
+
+def test_each_config_is_checked_against_the_screens_drawing_size(workspace, monkeypatch):
+    """A Retina Mac under its logical size: said before the run, in the run's sentence."""
+    config = set_up(workspace)
+    monitor = config["values"]["monitor"]
+    half = (monitor["width_px"] * 2, monitor["height_px"] * 2)
+    monkeypatch.setattr(workspace_module, "drawing_sizes", lambda: [half])
+    shown = workspace.machine_status()["configs"][0]["display"]
+    assert shown["surface"] == list(half)
+    if monitor.get("fullscreen") is False:
+        # A windowed config is not refused; the same config fullscreen is.
+        assert shown["problem"] is None
+        shown = workspace_module.display_check({**monitor, "fullscreen": True}, [half])
+    assert shown["problem"].startswith(
+        f"The fullscreen drawing surface is {half[0]}x{half[1]} pixels but the rig config "
+        f"says the monitor is {monitor['width_px']}x{monitor['height_px']}."
+    )
+    monkeypatch.setattr(
+        workspace_module, "drawing_sizes", lambda: [(monitor["width_px"], monitor["height_px"])]
+    )
+    assert workspace.machine_status()["configs"][0]["display"]["problem"] is None
+    monkeypatch.setattr(workspace_module, "drawing_sizes", lambda: [])
+    assert workspace.machine_status()["configs"][0]["display"] is None

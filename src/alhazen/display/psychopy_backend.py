@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from alhazen.config.models import MonitorConfig
+from alhazen.display.drawing_size import mismatch_sentence
 from alhazen.display.monitors import resolve as resolve_monitor
 from alhazen.display.palette import TERMINAL_FILL, TERMINAL_GREEN, TERMINAL_TEXT
 from alhazen.display.text import reflow as reflow_text
@@ -513,10 +514,7 @@ class PsychoPyDisplay:
 
         if buffer_size != configured:
             raise DisplayError(
-                f"the fullscreen drawing surface is {buffer_size[0]}x{buffer_size[1]} pixels "
-                f"but the rig config says the monitor is {configured[0]}x{configured[1]}. "
-                f"Every stimulus size is computed from that number, so running would make "
-                f"each one wrong by {buffer_size[0] / configured[0]:.3g}x.\n"
+                f"{mismatch_sentence(buffer_size, configured)}\n"
                 f"  - On a Retina/HiDPI screen, width_px and height_px must be the panel's "
                 f"NATIVE pixel count, not its logical resolution — here, "
                 f"{buffer_size[0]} and {buffer_size[1]} — with width_cm the physical width "

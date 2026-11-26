@@ -17,7 +17,8 @@
     /* Nothing is saved or used while a field or the text is wrong, from the footer or from Save as. */
     if (l && U.tryForm(el)) { const te = l.root.querySelector('[data-terr]');
       if (te && !te.hidden) { K.toast('Fix the text first: it cannot be read yet'); l.root.querySelector('#u5-text').focus(); return; }
-      const bad = l.root.querySelector('.fld5.bad:not([hidden]) :is(input, textarea, .lb5-btn)'); K.toast(`${l.form.errors} ${l.form.errors === 1 ? 'field needs' : 'fields need'} fixing first`); U.closePop(); if (bad) bad.focus(); return; }
+      const bad = l.root.querySelector('.fld5.bad:not([hidden]) :is(input, textarea, .lb5-btn)'); /* Said by the dialog's own header line ("2 fields need fixing"), not by a toast over the footer's keys. */
+      U.closePop(); if (bad) bad.focus(); return; }
     const shut = () => { if (d && d.tagName === 'DIALOG') K.close(); else U.closePop(); };
     /* A key that names an action does it with the form's values; the dialog stays open if it is refused. */
     if (el.dataset.do && window.A) { window.A.run(el.dataset.do, el, window.A.ctx(el, {msg: el.dataset.msg, shut})); return; }
@@ -103,7 +104,15 @@
   D['rig-settings'] = D['r4-rig'] = (name, view) => { const r = K.rig(name || S().rig);
     if (!r.id) return nothing('Rig config', 'This machine has no rig config yet. Add one in Settings, Rigs.');
     const f = form('rig', O.rig(), clone(r.values));
-    return editorSpec(f, view, {title: `Rig config “${r.name}”`, what: `Changes how alhazen drives this rig. Saved on this machine (${esc(K.machine)}) as <span class="mono">${esc(r.file.split('/').pop())}</span>.`, check: true, kind: 'rig config', copyName: r.name + '-copy', nameRule: 'Letters, digits, “-” and “_”. The copy is listed under Settings, Rigs.', updated: `Rig config “${r.name}” updated`, writes: true, arg: 'rig:' + r.name}); };
+    const spec = editorSpec(f, view, {title: `Rig config “${r.name}”`, what: `Changes how alhazen drives this rig. Saved on this machine (${esc(K.machine)}) as <span class="mono">${esc(r.file.split('/').pop())}</span>.`, check: true, kind: 'rig config', copyName: r.name + '-copy', nameRule: 'Letters, digits, “-” and “_”. The copy is listed under Settings, Rigs.', updated: `Rig config “${r.name}” updated`, writes: true, arg: 'rig:' + r.name});
+    /* The screen's own drawing size, where the system tells it: the sentence a fullscreen run would refuse with, and the numbers one press away. */
+    const dp = r.display && r.display.problem ? r.display : null;
+    if (dp) spec.body = `<div class="banner warn" data-size-fix><span class="lamp warn" aria-hidden="true"></span><div>${esc(dp.problem)} On a Retina or HiDPI screen, Width and Height are the panel’s native pixels. <button type="button" class="key small" data-act="rig-use-size" data-w="${dp.surface[0]}" data-h="${dp.surface[1]}">Use ${dp.surface[0]} x ${dp.surface[1]}</button></div></div>${spec.body}`;
+    return spec; };
+  K.acts['rig-use-size'] = (el) => { const l = U.formOf(el); if (!l) return;
+    U.setPath(l.form.values, 'monitor.width_px', Number(el.dataset.w)); U.setPath(l.form.values, 'monitor.height_px', Number(el.dataset.h));
+    U.rewrite(l.form, l.root); const t = l.root.querySelector('#u5-text'); if (t && l.form.text) t.value = l.form.text();
+    const b = el.closest('[data-size-fix]'); if (b) { b.className = 'banner ok'; b.setAttribute('role', 'status'); b.innerHTML = `<span class="lamp live" aria-hidden="true"></span><div>Width and Height now read ${Number(el.dataset.w)} x ${Number(el.dataset.h)}, the screen’s drawing size. Press Update config to save them.</div>`; } };
   D.calibration = D['r4-cal'] = (key, view) => { key = presets[key] ? key : presets[S().preset] ? S().preset : Object.keys(presets)[0]; const p = presets[key];
     if (!p) return nothing('Calibration preset', `${S4.noPresets() || 'This experiment has no calibration presets (configs/calibration.yaml).'} A run calibrates the eye tracker with the target its rig config names.`);
     const f = form('cal', O.bySchema([{title: 'Preset', fields: [{path: 'label', label: 'Name shown in the list', type: 'text', required: true, maxlength: 100, free: true, src: 'config/calibration_presets.py:20'}, {path: 'key', label: 'Key in the file', type: 'static', mono: true}]}, {title: 'Target', note: 'What the subject looks at during calibration. Where the targets go and how gaze is fitted do not change.', fields: O.targetFields('target.')}, {title: 'Preview', cols: 1, fields: [{path: 'preview', label: 'Preview', type: 'static'}]}], Object.assign({$defs: fx.rig_schema.$defs}, fx.rig_schema['x-calibration-preset'])), {label: p.label, key, target: targetOf(key)},

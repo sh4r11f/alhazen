@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Callable
 from datetime import datetime
@@ -860,7 +861,52 @@ def add_mode_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
+# Who a stop came from, when the launcher knows: the dashboard sets this for
+# the runs it starts, since its Stop run reaches the process as the same
+# interrupt a Ctrl+C at the keyboard does.
+STOPPED_BY_ENV = "ALHAZEN_STOPPED_BY"
+# What a process exits with when it ends on an interrupt (128 + SIGINT).
+STOPPED_EXIT = 130
+
+
 def _run_session(
+    args: argparse.Namespace,
+    task_class: Any = None,
+    params_hook: Callable[[Any, argparse.Namespace], Any] | None = None,
+) -> int:
+    """Dispatch one of the six modes; a stop ends it with one line.
+
+    A stop (the dashboard's Stop run, Ctrl+C) reaches every mode as
+    KeyboardInterrupt. The session's own teardown has run by the time it
+    arrives here, so all that is left is to say so: a traceback through
+    PsychoPy's flip read as a crash, and was not one.
+    """
+    try:
+        return _dispatch_session(args, task_class=task_class, params_hook=params_hook)
+    except KeyboardInterrupt:
+        return _say_stopped()
+
+
+def _say_stopped() -> int:
+    """The one line a stopped launch ends its console with, and its exit code."""
+    who = os.environ.get(STOPPED_BY_ENV) or "the keyboard"
+    print(f"Stopped from {who}", file=sys.stderr, flush=True)
+    return STOPPED_EXIT
+
+
+def _stoppable(handler: Callable[..., int]) -> Callable[..., int]:
+    """A command that ends on a stop with that one line, not a traceback."""
+
+    def run(*args: Any, **kwargs: Any) -> int:
+        try:
+            return handler(*args, **kwargs)
+        except KeyboardInterrupt:
+            return _say_stopped()
+
+    return run
+
+
+def _dispatch_session(
     args: argparse.Namespace,
     task_class: Any = None,
     params_hook: Callable[[Any, argparse.Namespace], Any] | None = None,
@@ -2180,14 +2226,14 @@ _COMMANDS: dict[str, Handler] = {
     "rigs": _rigs,
     "rig": lambda args, parser: _machine_rig(args),
     "machine": lambda args, parser: _machine(args),
-    "preview": _preview,
+    "preview": _stoppable(_preview),
     "new": _new,
     "run": lambda args, parser: _run_session(_with_explicit_flags(args)),
     "calibrate": _calibrate,
     "monitor": _monitor,
     "report": _report,
     "figures": _figures,
-    "check-rig": _check_rig,
+    "check-rig": _stoppable(_check_rig),
     "sim-sorter": lambda args, parser: _sim_sorter(args),
 }
 

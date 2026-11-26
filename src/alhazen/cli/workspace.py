@@ -55,6 +55,7 @@ from alhazen.cli.rig_measurements import (
     hear_the_interrupt,
     report_of,
 )
+from alhazen.cli.viewer_report import viewer_report
 from alhazen.cli.workspace_schema import EVENTS_KEY, TASK_EVENTS_KEY, TASK_NAME_KEY
 from alhazen.config.calibration_images import NAME_PATTERN
 from alhazen.config.calibration_presets import (
@@ -91,6 +92,7 @@ from alhazen.config.rigs import (
 )
 from alhazen.data.atomic import replace_atomically
 from alhazen.data.participants import check_participant
+from alhazen.display.drawing_size import display_check, drawing_sizes
 from alhazen.errors import AlhazenError, ConfigError
 from alhazen.modes import Mode, flag_refusal, real_data_refusal
 from alhazen.modes.rehearsal import rehearsal_root
@@ -3106,6 +3108,7 @@ class Workspace:
         data = None
         if not status.get("error"):
             data = self.machine.index()
+        sizes = drawing_sizes()
         for config in status["configs"]:
             config["reward_calibration"] = (
                 _reward_calibration_summary(Path(config["file"])) if config.get("text") else None
@@ -3113,6 +3116,10 @@ class Workspace:
             entry = (data or {}).get("configs", {}).get(config["id"], {})
             config["sync"] = rig_sync_view(config, entry.get("sync") or {}, self.rig_sync)
             config["measured"] = self._measured(config)
+            # The config's monitor against the screen itself, where the system
+            # tells its drawing size: what a fullscreen run would refuse for,
+            # said before the launch (alhazen.display.drawing_size).
+            config["display"] = display_check((config.get("values") or {}).get("monitor"), sizes)
         status["sync"] = (
             self.rig_sync.state()
             if self.rig_sync is not None
@@ -4239,6 +4246,9 @@ class Workspace:
             self._save_run(run)
             env = _child_env(project)
             env["PYTHONUNBUFFERED"] = "1"
+            # So that a stop ends the console with who asked for it
+            # (alhazen.cli.main.STOPPED_BY_ENV).
+            env["ALHAZEN_STOPPED_BY"] = "the dashboard"
             try:
                 with (run_dir / "console.log").open("wb") as log:
                     self.process = subprocess.Popen(
@@ -4448,6 +4458,9 @@ class Workspace:
             # (alhazen.cli.launch_failure); None for any other run.
             "failure": launch_failure(tail, run),
             "artifacts": artifacts,
+            # What a launch without trials (demo, movies, a script) says it is
+            # doing, read from its console; None for one that runs trials.
+            "viewer": viewer_report(run.get("mode"), tail),
             "monitor": urls[-1] if urls else None,
             "measurement": measurement_status(directory),
         }

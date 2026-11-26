@@ -2,13 +2,16 @@
  *
  * The backend refuses a launch whose rig config does not load (Workspace._command validates
  * it for every mode that uses a rig, Simulate included) and one its flags rule out
- * (POST /api/estimate answers status "refused"). The row must agree: the key is disabled,
+ * (POST /api/estimate answers status "refused"), and a fullscreen run on a screen whose drawing
+ * size is not the rig config's (the config's `display`, from /api/machine-rigs). The row must agree: the key is disabled,
  * the reason is beside it, and the chip does not read Ready. */
 const Gate = (() => {
   /* What the backend would refuse this launch for: {reason, fix}, or null. `fix` names
    * the pop-out that lists what to change. `estimate` is the answer for this very launch. */
-  function refusal({usesRig, rigLine, estimate} = {}) {
+  function refusal({usesRig, rigLine, estimate, displayLine, fullscreen} = {}) {
     if (usesRig && rigLine) return {reason: `${String(rigLine).replace(/\.$/, '')}.`, fix: 'r4-env'};
+    /* A fullscreen window on a screen whose drawing size is not the rig config's: the run's own refusal, word for word. */
+    if (usesRig && fullscreen && displayLine) return {reason: String(displayLine), fix: 'r4-rig'};
     if (estimate && estimate.status === 'refused' && estimate.reason) return {reason: String(estimate.reason), fix: ''};
     return null;
   }

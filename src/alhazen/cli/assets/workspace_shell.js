@@ -94,7 +94,12 @@
   };
   /* Why Start cannot go, in plain words, naming the stage to fix. */
   /* What the backend would refuse this launch for (workspace_gate.js). The estimate speaks for the form's own mode only. */
-  S4.gate = (m = S().mode) => window.Gate.refusal({usesRig: !isScript(m) && K.rigs.length > 0, rigLine: K.rigProblem(S().rig),
+  /* Whether a launch of this mode opens a fullscreen PsychoPy window on the rig's display. */
+  S4.fullscreen = (m = S().mode) => { const s = S(), v = K.rig(s.rig).values || {}, backend = (v.display || {}).backend;
+    const as = m === 'training' ? (s.rehearse ? 'simulate' : 'run') : m;
+    const opens = ['demo', 'measure'].includes(as) || (['test', 'run', 'simulate'].includes(as) && !(as === 'simulate' && s.headless) && (backend || 'psychopy') === 'psychopy');
+    return opens && !s.windowed && (v.monitor || {}).fullscreen !== false; };
+  S4.gate = (m = S().mode) => window.Gate.refusal({usesRig: !isScript(m) && K.rigs.length > 0, rigLine: K.rigProblem(S().rig), displayLine: K.displayProblem(S().rig), fullscreen: S4.fullscreen(m),
     estimate: m === S().mode && S4.est && !S4.est.pending && S4.est.key === JSON.stringify(S4.draft()) ? S4.est.answer : null});
   S4.blocker = (m = S().mode) => {
     const s = S(), other = fx.experiments.active && !K.sessions.some((x) => x.launch === fx.experiments.active);
@@ -259,7 +264,7 @@
   /* The monitor's own tab: this page's Live monitor alone. */
   const monitorHref = () => S4.href('/monitor', {});
   const LIVE_PANELS = ['trial', 'session', 'behaviour', 'gaze', 'conditions', 'reward', 'rig', 'tracker', 'camera', 'phases'];
-  const liveView = (running) => `<div class="liverow"><div class="stack tight">${B.stage()}${B.liveProgress()}</div>${B.watch()}</div>${running ? `<div class="row">${B.pauseKey()}</div>` : ''}${B.livePanels(LIVE_PANELS)}${B.liveNote()}`;
+  const liveView = (running, s) => s && !B.trialMode(s.mode) ? B.viewer(s) : `<div class="liverow"><div class="stack tight">${B.stage()}${B.liveProgress()}</div>${B.watch()}</div>${running ? `<div class="row">${B.pauseKey()}</div>` : ''}${B.livePanels(LIVE_PANELS)}${B.liveNote()}`;
   /* What the output shows: the replayed session while a run is active or over,
    * the refused launch, else the last run's record. */
   const uploadNow = (s) => B.sessionUpload(s);
@@ -271,25 +276,28 @@
     const head = (line, more = '') => `<div class="out-head">${lead}<h2>Run output</h2>${chip ? S4.stateChip() : ''}<span class="spacer"></span>${extra}${replay ? `<a class="key" href="${monitorHref()}" data-act="r4-monitor" target="_blank" rel="noopener">Open in new tab</a>` : ''}</div>${line ? `<p class="runline">${line}${more ? ' · ' + more : ''}</p>` : ''}`;
     if (empty) return `${head('')}<div class="empty"><h3>No run yet</h3><p class="muted">The run shows here once it starts.</p><a class="key" href="${S4.runHref({empty: null}, cfg.startSub ? 'configure' : '')}">Configure a run</a></div>`;
     const line = `${st === 'ready' ? 'Last run: ' : ''}${esc(lastLine(s))} · ${when(s.started)}`;
-    const trialn = st === 'running' ? '<span class="trialn num">trial <span data-live="trial">–</span> of <span data-live="of"></span></span>' : '';
+    const trials = B.trialMode(s.mode);
+    const trialn = st === 'running' && trials ? '<span class="trialn num">trial <span data-live="trial">–</span> of <span data-live="of"></span></span>' : '';
     let top = '', tabs, panels = {};
     if (st === 'running') top = B.liveWarn();
-    if (st === 'stopped') top = `<div class="banner warn"><span class="lamp warn" aria-hidden="true"></span><div><b>Stopped by the operator</b> in trial <span class="num" data-live="trial"></span> of <span class="num" data-live="of"></span>, after ${mmss(s.seconds)}. The finished trials are kept.</div></div>`;
+    if (st === 'stopped') top = `<div class="banner warn"><span class="lamp warn" aria-hidden="true"></span><div><b>Stopped by the operator</b>${trials ? ' in trial <span class="num" data-live="trial"></span> of <span class="num" data-live="of"></span>' : ''}, after ${mmss(s.seconds)}.${trials ? ' The finished trials are kept.' : ''}</div></div>`;
     if (s.failure && (!replay || st === 'done')) top = `<div class="banner bad"><span class="lamp bad" aria-hidden="true"></span><div><b>${esc(s.failure.heading || 'The session failed')}.</b> ${esc(String(s.failure.reason || '').replace(/^./, (c) => c.toUpperCase()))}${st === 'refused' ? ` Fix it in stage ${stageOf('rig')}, Rig.` : ''}</div></div>`;
     if (replay) {
-      panels.live = liveView(st === 'running');
+      panels.live = liveView(st === 'running', s);
       panels.console = `<div class="display log h420" data-live="console" tabindex="0" role="log" aria-label="Console"></div>${cmdFold(s)}`;
       panels.media = `<div data-live="media">${B.sessionMedia(s)}</div>`;
     } else {
-      panels.live = s.hasData ? `<p class="muted">The live monitor of this run was saved with its figures.</p><div class="row">${B.act('Open saved live monitor', 'open-page', s.id)}</div>` : '<p class="muted">No live monitor: the launch ended before the first trial.</p>';
+      panels.live = !trials ? B.viewer(s) : s.hasData ? `<p class="muted">The live monitor of this run was saved with its figures.</p><div class="row">${B.act('Open saved live monitor', 'open-page', s.id)}</div>` : '<p class="muted">No live monitor: the launch ended before the first trial.</p>';
       { const d = s.launch ? K.need(`/api/runs/${s.launch}`) : null; panels.console = `<pre class="display log flush h420" tabindex="0">${d ? esc(String(d.log || d.error || '').trim().split('\n').slice(-200).join('\n')) : 'Reading the console…'}</pre>${cmdFold(s)}`; }
       panels.media = B.sessionMedia(s);
     }
-    if (st === 'done' || (st === 'ready' && s.hasData)) {
+    /* A launch without trials has no results: what it did, its console and its media. */
+    if (!trials) tabs = ['live', 'console', 'media'];
+    else if (st === 'done' || (st === 'ready' && s.hasData)) {
       panels.results = resultsBlock(s, st === 'done' ? uploadNow(s) : B.sessionUpload(s));
       tabs = ['results', 'live', 'console', 'media'];
     } else tabs = replay ? ['live', 'console', 'media'] : ['console', 'media', 'live'];
-    const names = {results: 'Results', live: st === 'running' ? 'Live monitor' : replay || s.hasData ? 'Saved live monitor' : 'Live monitor', console: 'Console', media: 'Media'};
+    const names = {results: 'Results', live: !trials ? K.mode(s.mode).label : st === 'running' ? 'Live monitor' : replay || s.hasData ? 'Saved live monitor' : 'Live monitor', console: 'Console', media: 'Media'};
     const open = tabs.includes(ctx.q.get('out')) ? ctx.q.get('out') : tabs.includes(first) ? first : tabs[0];
     return `${head(line, trialn)}${top}<div class="ftabs" role="tablist" aria-label="Run output" data-otabs>${tabs.map((t) => `<button type="button" role="tab" id="ot-${t}" aria-controls="op-${t}" aria-selected="${t === open}" data-act="r4-otab" data-arg="${t}">${names[t]}</button>`).join('')}</div>
       ${tabs.map((t) => `<div role="tabpanel" id="op-${t}" aria-labelledby="ot-${t}" class="stack"${t === open ? '' : ' hidden'}>${panels[t]}</div>`).join('')}`;
@@ -305,7 +313,9 @@
     /* The Session menu's Results: one session's results, with a select for the others. */
     results: (s) => { const all = K.sessions.filter((x) => x.hasData);
       return panel('Results', `${!all.length ? '' : f('Session', `<select name="results-session" data-r4-goto>${all.map((x) => `<option value="#/results/${x.id}"${x === s ? ' selected' : ''}>${esc(x.name)} · ${esc(x.modeLabel)} · ${when(x.started)}</option>`).join('')}</select>`)}${s ? resultsBlock(s, B.sessionUpload(s)) : '<div class="empty"><h3>No results yet</h3><p class="muted">A session’s dials and figures show here once one has recorded data.</p><a class="key" href="#/setup">Go to Session setup</a></div>'}`, 'out results'); },
-    monitor: () => panel('Live monitor', `${B.liveWarn()}<div class="out"><div class="liverow"><div class="stack tight">${B.stage()}${B.liveProgress()}</div>${B.watch()}</div></div>${B.liveNote()}`, 'stack', B.pauseKey()) + B.liveAllPanels(),
+    monitor: () => { const s = cur() || K.last;
+      if (s && !B.trialMode(s.mode)) return panel(K.mode(s.mode).label, `<div class="out">${B.viewer(s)}</div>`, 'stack');
+      return panel('Live monitor', `${B.liveWarn()}<div class="out"><div class="liverow"><div class="stack tight">${B.stage()}${B.liveProgress()}</div>${B.watch()}</div></div>${B.liveNote()}`, 'stack', B.pauseKey()) + B.liveAllPanels(); },
     settings: {
       experiments: ['Experiments', () => ''],
       rigs: ['Rigs', () => ''],
@@ -400,8 +410,10 @@
   function onDone() { refreshRuns(true); }
   function live() {
     const s = cur(), total = () => (est.answer && est.answer.counts && est.answer.counts.trials) || 0;
-    if (run.state === 'running' && s) { Live.start(document.body, {run: s.launch, started: s.started, total: total(), restart: run.fresh, onDone}); run.fresh = false; }
+    if (run.state === 'running' && s) { Live.start(document.body, {run: s.launch, started: s.started, total: total(), restart: run.fresh, onDone, media: (d) => B.sessionMedia(s, d)}); run.fresh = false; }
     else if ((run.state === 'done' || run.state === 'stopped') && s) Live.final(document.body, {run: s.launch});
+    /* The last run's record, of a launch without trials: its report is read once, into the same place. */
+    else if (s || K.last) { const x = s || K.last; if (!B.trialMode(x.mode) && x.launch) Live.final(document.body, {run: x.launch}); else Live.stop(); }
     else Live.stop();
   }
   function tick() {

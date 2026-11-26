@@ -239,3 +239,22 @@ body.r4 { font-size: 15.5px; }
 /* Two experiments with one title: the folder under the title in the tree, beside it in the breadcrumb and the list. */
 .r4 .tree a.exp .expsub { display: block; font-size: 12.5px; font-weight: 400; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .r4 .crumbsub { font-size: 13px; font-weight: 400; color: var(--muted); }
+
+/* A launch without trials: what it is doing, in the trial view's place. */
+.r4 .viewer { display: grid; gap: 14px; padding: 4px 0 14px; }
+.r4 .viewer .vrow { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); border-bottom: 1px solid var(--display-line); }
+.r4 .viewer .vrow .readout + .readout { border-left: 1px solid var(--display-line); }
+.r4 .viewer .readout .v { overflow-wrap: anywhere; }
+.r4 .viewer .readout .of { font-size: 15px; color: var(--display-muted); }
+.r4 .viewer .vkeys { padding: 0 14px; }
+.r4 .viewer h4 { margin: 0 0 6px; font: 500 13px/1.3 var(--sans); color: var(--display-muted); }
+.r4 .viewer dl { margin: 0; display: grid; gap: 2px; font: 400 13px/1.5 var(--mono); color: var(--display-ink); }
+.r4 .viewer dl > div { display: grid; grid-template-columns: minmax(9ch, 18ch) minmax(0, 1fr); gap: 12px; }
+.r4 .viewer dt, .r4 .viewer dd { margin: 0; overflow-wrap: anywhere; }
+.r4 .viewer dt { color: var(--display-muted); }
+.r4 .viewer ul { margin: 0; padding: 0; list-style: none; font: 400 13px/1.5 var(--mono); color: var(--display-ink); overflow-wrap: anywhere; }
+.r4 .viewer .cap { margin: 0; padding: 0 14px; font: 400 13px/1.4 var(--sans); color: var(--display-muted); }
+@media (max-width: 760px) {
+  .r4 .viewer .vrow { grid-template-columns: minmax(0, 1fr); }
+  .r4 .viewer .vrow .readout + .readout { border-left: 0; border-top: 1px solid var(--display-line); }
+}

@@ -92,6 +92,10 @@
   B.watch = (cls = 'display') => { const cell = (k, v) => `<div class="readout"><span class="v" data-live="${v}">–</span><span class="k">${k}</span></div>`;
     return `<div class="${cls} watch"><div class="readout"><span class="v"><span data-live="trial">–</span><span class="of" data-live-of> of <span data-live="of"></span></span></span><span class="k">Trial</span></div>${cell('Correct', 'correct')}${cell('Fixation breaks, aborts', 'breaks')}${cell('Reward', 'reward')}${cell('Frame drops', 'drops')}</div>`; };
   B.liveWarn = () => '<div data-live="warn" aria-live="polite"></div>';
+  /* A launch without trials (Demo, Record movies, an experiment's own script): what it is doing, in the trial view's place.
+   * Filled by the feed from the launch's own report (viewer, in /api/runs/<id>). */
+  B.trialMode = (m) => ['run', 'test', 'simulate', 'training'].includes(m);
+  B.viewer = (s) => `<div class="display viewer" data-live="viewer" data-mode="${esc(s && s.mode || '')}"><p class="cap">Reading what this launch is doing…</p></div>`;
   B.liveProgress = () => '<div class="progress" role="img" aria-label="Session progress"><i data-live="bar"></i></div>';
   const panelDefs = {
     trial: ['Trial', () => `<dl class="kv"><dt>Condition</dt><dd data-live="condition"></dd><dt>Result</dt><dd data-live="result"></dd><dt>Gaze now</dt><dd class="num" data-live="gaze"></dd><dt>Session clock</dt><dd class="num" data-live="elapsed"></dd></dl>`],
@@ -164,7 +168,7 @@
     const imgs = [...byName.values()], first = imgs.slice(0, 2), rest = imgs.slice(2);
     return `${first.map(fig).join('')}${rest.length ? `<details class="fold"><summary>The other saved figures (${rest.length})</summary><div class="stack tight">${rest.map(fig).join('')}</div></details>` : ''}`; };
   /* What a launch itself saved (Demo's screenshots, Record movies' clips), and the saved monitor page. */
-  B.sessionMedia = (s) => { const d = s.launch ? K.need(`/api/runs/${s.launch}`) : null, arts = (d && d.artifacts) || [];
+  B.sessionMedia = (s, now) => { const d = now || (s.launch ? K.need(`/api/runs/${s.launch}`) : null), arts = (d && d.artifacts) || [];
     const url = (a) => `/media/${s.launch}/${String(a.path || a.name || a).split('/').map(encodeURIComponent).join('/')}?token=${encodeURIComponent(window.Boot.token())}`;
     const one = (a) => { const n = String(a.path || a.name || a); return /\.(png|jpe?g|gif|webp)$/i.test(n) ? `<figure class="figure"><img src="${esc(url(a))}" alt="${esc(n)}" loading="lazy"><figcaption><b>${esc(n)}</b></figcaption></figure>` : /\.(mp4|webm|mov)$/i.test(n) ? `<figure class="figure"><video src="${esc(url(a))}" controls preload="metadata"></video><figcaption><b>${esc(n)}</b></figcaption></figure>` : `<p><a class="mono" href="${esc(url(a))}" target="_blank" rel="noopener">${esc(n)}</a></p>`; };
     return `${s.launch && d === undefined ? K.loading('Reading the media…') : arts.length ? arts.map(one).join('') : `<p class="muted">${s.hasData ? 'No screenshots or movies: this mode saved none.' : 'No media.'}</p>`}${s.hasData && s.page ? `<div class="row">${act('Open saved live monitor', 'open-page', s.id)}</div>` : ''}`; };

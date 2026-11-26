@@ -59,8 +59,46 @@
     return {stopping: 'Stopping', completed: 'Completed', failed: 'Failed', stopped: 'Stopped'}[st] || (L.done ? 'Completed' : 'Starting');
   };
 
+  /* A launch without trials: the display a demo is showing, its keys, what it has saved; a movie run's clips. */
+  const base = (p) => String(p).split(/[\\/]/).pop();
+  const VIEWER = {demo: ['Demo', 'On the rig’s display now'], movie: ['Record movies', 'Recording clips, with no display'], script: ['Script', 'Running the experiment’s own script']};
+  L.viewerHtml = (v, detail, done) => {
+    const [name, doing] = VIEWER[v.kind] || VIEWER.script, st = detail.status;
+    const ended = done ? ({cancelled: 'Stopped from the dashboard', stopped: 'Stopped from the dashboard', killed: 'Killed after it did not stop', failed: 'Failed', completed: 'Ended'}[st] || 'Ended') : '';
+    const arts = (detail.artifacts || []).map((a) => String(a.path || a.name || a));
+    const shots = arts.filter((n) => /\.(png|jpe?g)$/i.test(n)), clips = arts.filter((n) => /\.(mp4|webm|mov|gif)$/i.test(n));
+    const cell = (k, val) => `<div class="readout"><span class="v">${val}</span><span class="k">${k}</span></div>`;
+    const sh = v.showing;
+    const head = v.kind === 'demo'
+      ? cell(done ? 'Last display shown' : 'Display now showing', sh ? `${esc(sh.name)}${sh.count ? ` <span class="of">${sh.index} of ${sh.count}</span>` : ''}` : '<span class="of">Not reported by this alhazen</span>')
+      : cell(name, `<span class="of">${done ? ended : doing}</span>`);
+    const saved = v.kind === 'movie'
+      ? cell('Clips saved', `${clips.length || v.clips.length}`)
+      : v.kind === 'demo' ? cell('Screenshots saved', `${shots.length || v.written.length}`) : cell('Files saved', `${arts.length}`);
+    const keys = v.keys.length ? `<div class="vkeys"><h4>Keys, on the rig’s keyboard</h4><dl>${v.keys.map((k) => `<div><dt>${esc(k.key)}</dt><dd>${esc(k.does)}</dd></div>`).join('')}</dl></div>` : '';
+    const files = (v.kind === 'movie' ? (clips.length ? clips : v.clips.map((c) => c.path)) : shots.length ? shots : v.written).map(base);
+    const list = files.length ? `<div class="vkeys"><h4>${v.kind === 'movie' ? 'Clips' : 'Screenshots'}, in Media</h4><ul>${files.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></div>` : '';
+    const note = v.kind === 'demo' ? (done ? `${ended}. A demo runs no trials and saves no data.` : 'A demo runs no trials and saves no data. Press S on the rig’s keyboard to save a screenshot; Stop run ends it.')
+      : v.kind === 'movie' ? (done ? `${ended}. The clips are in Media.` : 'No trials run. The clips appear in Media as they are written.')
+      : (done ? `${ended}. What it printed is in Console.` : 'This script runs no alhazen trials. What it prints is in Console.');
+    return `<div class="vrow">${head}${saved}${cell(done ? 'Ran for' : 'Running for', `<span data-live="vtime">${Math.floor(L.t / 60)}:${String(Math.floor(L.t % 60)).padStart(2, '0')}</span>`)}</div>${keys}${list}<p class="cap">${note}</p>`;
+  };
+  let drawnViewer = null, drawnMedia = null;
+  function drawViewer() {
+    const d = L.detail, v = d && d.viewer;
+    if (!v) return;
+    const key = JSON.stringify([v, (d.artifacts || []).length, d.status, L.done]);
+    each('viewer', (n) => { if (drawnViewer !== key || !n.dataset.drawn) { n.dataset.drawn = '1'; n.innerHTML = L.viewerHtml(v, d, L.done); } });
+    drawnViewer = key;
+    set('vtime', `${Math.floor(L.t / 60)}:${String(Math.floor(L.t % 60)).padStart(2, '0')}`);
+    /* Screenshots and clips show in Media as they are written, not only after the run. */
+    const m = (d.artifacts || []).length;
+    if (L.media && !L.done && m !== drawnMedia) { drawnMedia = m; html('media', L.media(d)); }
+  }
+
   function draw() {
     if (!L.root) return;
+    drawViewer();
     const tr = L.view, rep = L.report && L.report.available ? L.report : null, done = rep ? rep.trials || 0 : 0;
     const g = trail[trail.length - 1];
     each('stage', (st) => {
@@ -150,11 +188,11 @@
     if (!L.done) L.t = Math.max(0, (Date.now() - started) / 1000);
     if (L.playing || L.done) draw(); else { set('elapsed', L.t.toFixed(1) + ' s'); set('state', statusWord()); }
   }
-  const reset = () => { seq = {trial: 0, gaze: 0, state: 0}; trail = []; drawnKey = '\0'; drawnReport = undefined; drawnLog = null; };
+  const reset = () => { drawnMedia = null; seq = {trial: 0, gaze: 0, state: 0}; trail = []; drawnKey = '\0'; drawnReport = undefined; drawnLog = null; };
   L.start = (root, opts = {}) => {
     const same = opts.run === L.run && !L.done && timer;
-    L.root = root; L.onDone = opts.onDone; if (opts.total != null) L.total = opts.total;
-    drawnKey = '\0'; drawnReport = undefined; drawnLog = null;
+    L.root = root; L.onDone = opts.onDone; L.media = opts.media || null; if (opts.total != null) L.total = opts.total;
+    drawnViewer = null; drawnKey = '\0'; drawnReport = undefined; drawnLog = null;
     if (same) { draw(); return; }
     gen++; clearInterval(timer); reset(); busy = false;
     Object.assign(L, {run: opts.run, detail: null, report: null, view: null, phase: null, problem: '', done: false, playing: true, t: 0});
@@ -166,7 +204,7 @@
   /* A finished launch: its kept report and its console, read once. */
   L.final = async (root, opts = {}) => {
     const same = opts.run === L.run && L.done;
-    L.root = root; drawnKey = '\0'; drawnReport = undefined; drawnLog = null;
+    L.root = root; drawnViewer = null; drawnKey = '\0'; drawnReport = undefined; drawnLog = null;
     if (same) { draw(); return; }
     gen++; clearInterval(timer); timer = 0; reset(); const mine = gen;
     Object.assign(L, {run: opts.run, detail: null, report: null, view: null, phase: null, problem: '', done: true, playing: false, t: 0});

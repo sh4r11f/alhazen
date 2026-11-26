@@ -61,7 +61,7 @@ export async function loadWorkspace({answer, hash = '#/setup', project = ''} = {
     innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1, scrollX: 0, scrollY: 0,
     console: {log() {}, info() {}, debug() {}, warn() {}, error: (...a) => { consoleErrors.push(a.map((x) => (x && x.stack) || String(x)).join(' ')); }},
     setTimeout: (fn, ms = 0) => { const id = ++timerId; timers.set(id, {fn, ms}); return id; }, clearTimeout: (id) => { timers.delete(id); },
-    setInterval: () => ++timerId, clearInterval() {}, requestAnimationFrame: (fn) => { const id = ++timerId; timers.set(id, {fn, ms: 0}); return id; }, cancelAnimationFrame: (id) => { timers.delete(id); },
+    performance: {now: () => Date.now()}, setInterval: () => ++timerId, clearInterval() {}, requestAnimationFrame: (fn) => { const id = ++timerId; timers.set(id, {fn, ms: 0}); return id; }, cancelAnimationFrame: (id) => { timers.delete(id); },
     queueMicrotask, structuredClone, URL, URLSearchParams, Blob, TextEncoder, TextDecoder, btoa, atob, AbortController, Promise, JSON, Math, Date, Intl,
     matchMedia: (q) => ({matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}}),
     MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },

@@ -68,3 +68,16 @@ test('the session number moves on when the run that held it ends', () => {
   assert.equal(G.nextSession('1', undefined), '1', 'a run with no session number changes nothing');
   assert.equal(G.nextSession('', 1), '');
 });
+
+const SIZE = 'The fullscreen drawing surface is 4112x2658 pixels but the rig config says the monitor is 2056x1329. Every stimulus size is computed from that number, so running would make each one wrong by 2x.';
+
+test('a fullscreen launch on a screen that is not the configured size is refused in the run\'s own sentence, with the rig editor as the fix', () => {
+  const r = G.refusal({usesRig: true, rigLine: '', displayLine: SIZE, fullscreen: true});
+  assert.equal(r.reason, SIZE);
+  assert.equal(r.fix, 'r4-rig');
+});
+
+test('a launch that opens no fullscreen window is not held by the screen\'s size', () => {
+  assert.equal(G.refusal({usesRig: true, rigLine: '', displayLine: SIZE, fullscreen: false}), null);
+  assert.equal(G.refusal({usesRig: false, displayLine: SIZE, fullscreen: true}), null);
+});

@@ -113,6 +113,7 @@
       key: (p) => (r.values && at(p) ? `<button type="button" class="key small" data-act="rig-field" data-rig="${K.esc(r.name)}" data-path="${K.esc(at(p))}" aria-label="Edit ${K.esc(known.get(at(p)))} in the rig config">Edit</button>` : '')}); };
   K.err = (text) => window.Problem.html(text);
   K.errLine = (text) => window.Problem.line(text);
+  K.displayProblem = (name) => { const r = K.rig(name); return (r.display && r.display.problem) || ''; };
   K.lamps = (name) => {
     const r = K.rig(name), v = r.values || {}, m = v.monitor || {}, dv = v.devices || {};
     const lamp = (n, state, word, reading) => ({name: n, state, word, reading});
@@ -124,7 +125,9 @@
     const name5 = (x) => (x == null || x === '' ? 'not set' : x);
     return [
       ...(r.problem ? [lamp('Rig config', 'bad', 'Does not load', K.rigProblem(name))] : []),
-      lamp('Display', whole && !r.problem ? 'live' : whole ? 'off' : 'bad', whole ? (r.problem ? 'As written' : 'Ready') : 'Not set', none ? 'Not set' : parts.join(' · ').replace(/^./, (c) => c.toUpperCase())),
+      /* Where the system tells the screen's drawing size and it is not the config's: the run's own refusal, before the run. */
+      K.displayProblem(name) && whole && !r.problem ? lamp('Display', 'warn', 'Wrong size', K.displayProblem(name))
+        : lamp('Display', whole && !r.problem ? 'live' : whole ? 'off' : 'bad', whole ? (r.problem ? 'As written' : 'Ready') : 'Not set', none ? 'Not set' : parts.join(' · ').replace(/^./, (c) => c.toUpperCase())),
       dv.eyetracker ? lamp('Eye tracker', 'live', 'Configured', [dv.eyetracker.backend, dv.eyetracker.calibration_type].filter(Boolean).join(' · ') || 'Not set') : lamp('Eye tracker', 'off', 'None', 'No eye tracker in this rig config; Simulate brings its own'),
       dv.reward ? lamp('Reward', 'live', 'Configured', `${name5(dv.reward.backend)} · ${name5(dv.reward.channel)}`) : lamp('Reward', 'off', 'None', 'No dispenser; deliveries are logged, not pumped'),
       dv.sync ? lamp('Event lines', 'live', 'Configured', `${name5(dv.sync.backend)} · ${has(dv.sync.pulse_ms) ? `${dv.sync.pulse_ms} ms pulses` : 'pulse length not set'}`) : lamp('Event lines', 'off', 'None', 'No event goes out on a line'),
