@@ -12,6 +12,7 @@ import logging
 import multiprocessing as mp
 import queue
 import secrets
+import signal
 import socketserver
 import threading
 import time
@@ -882,6 +883,11 @@ def _serve(
     streams: Any = None,
     trial_state_updates: Any = None,
 ) -> None:
+    # A stop (Ctrl-C, or the dashboard's Stop) interrupts the whole process
+    # group. The session ends this server through `stop`; an interrupt here
+    # would only print a traceback over the session's own last line.
+    with suppress(ValueError, OSError):
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
     state = _State()
     camera = _CameraState()
     acks = _AckState()
