@@ -113,6 +113,20 @@
       key: (p) => (r.values && at(p) ? `<button type="button" class="key small" data-act="rig-field" data-rig="${K.esc(r.name)}" data-path="${K.esc(at(p))}" aria-label="Edit ${K.esc(known.get(at(p)))} in the rig config">Edit</button>` : '')}); };
   K.err = (text) => window.Problem.html(text);
   K.errLine = (text) => window.Problem.line(text);
+  /* A run's console as lines (GET /api/runs/<id>: log, stop). After a stop asked for here, the interrupt's traceback is
+   * folded under Details and the console ends with the one line that says so; every line of the log is still there. */
+  K.consoleHtml = (d, last = 0) => {
+    const lines = String((d && d.log) || '').replace(/\s+$/, '').split('\n'), stop = (d && d.stop) || {}, items = [];
+    const folds = (stop.folds || []).filter((f) => f[0] >= 0 && f[1] >= f[0] && f[1] < lines.length);
+    for (let i = 0; i < lines.length; i++) {
+      const f = folds.find((x) => x[0] === i);
+      if (!f) { items.push(`<div>${esc(lines[i])}</div>`); continue; }
+      const n = f[1] - f[0] + 1;
+      items.push(`<details class="stopfold"><summary>Details <span class="muted">the interrupt’s traceback, ${n} line${n === 1 ? '' : 's'}</span></summary>${lines.slice(f[0], f[1] + 1).map((l) => `<div>${esc(l)}</div>`).join('')}</details>`);
+      i = f[1];
+    }
+    if (stop.line) items.push(`<div data-stop-line>${esc(stop.line)}</div>`);
+    return (last ? items.slice(-last) : items).join(''); };
   /* The saved config's problem; with `forRun`, as the values used for this run only change it. */
   K.displayProblem = (name, forRun = false) => { const r = K.rig(name), d = r.display || {};
     const m = forRun && K.tempRig && K.tempRig.name === r.name ? (K.tempRig.values || {}).monitor || {} : null;

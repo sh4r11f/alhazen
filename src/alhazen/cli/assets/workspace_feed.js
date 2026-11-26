@@ -137,11 +137,10 @@
       if (rep && rep.last_trial && rep.last_trial.events && rep.last_trial.events.length) { html('phases', phases(rep.last_trial)); set('phase-title', `Trial ${rep.last_trial.index}`); L.root.querySelectorAll('[data-grow]').forEach((n) => { n.style.flex = `${n.dataset.grow} 0 0`; }); }
       else html('phases', '<p class="small muted">No trial has finished yet.</p>');
     }
-    const log = L.detail ? L.detail.log || '' : '';
+    const log = L.detail ? (L.detail.log || '') + '\0' + JSON.stringify(L.detail.stop || null) : '';
     if (log !== drawnLog) {
       drawnLog = log;
-      const lines = log.split('\n');
-      each('console', (c) => { const stick = c.scrollTop + c.clientHeight >= c.scrollHeight - 8; c.innerHTML = lines.slice(c.dataset.tail ? -Number(c.dataset.tail) : 0).map((l) => `<div>${esc(l)}</div>`).join(''); if (stick) c.scrollTop = c.scrollHeight; });
+      each('console', (c) => { const stick = c.scrollTop + c.clientHeight >= c.scrollHeight - 8; c.innerHTML = window.K.consoleHtml(L.detail, c.dataset.tail ? Number(c.dataset.tail) : 0); if (stick) c.scrollTop = c.scrollHeight; });
     }
     const f = L.detail && L.detail.failure;
     const warn = f ? `<div class="banner bad"><span class="lamp bad" aria-hidden="true"></span><div><b>${esc(f.heading || 'The session failed')}.</b>${f.reason ? ' ' + esc(f.reason) : ''}</div></div>`

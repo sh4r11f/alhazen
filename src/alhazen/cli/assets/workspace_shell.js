@@ -288,7 +288,7 @@
       panels.media = `<div data-live="media">${B.sessionMedia(s)}</div>`;
     } else {
       panels.live = !trials ? B.viewer(s) : s.hasData ? `<p class="muted">The live monitor of this run was saved with its figures.</p><div class="row">${B.act('Open saved live monitor', 'open-page', s.id)}</div>` : '<p class="muted">No live monitor: the launch ended before the first trial.</p>';
-      { const d = s.launch ? K.need(`/api/runs/${s.launch}`) : null; panels.console = `<pre class="display log flush h420" tabindex="0">${d ? esc(String(d.log || d.error || '').trim().split('\n').slice(-200).join('\n')) : 'Reading the console…'}</pre>${cmdFold(s)}`; }
+      { const d = s.launch ? K.need(`/api/runs/${s.launch}`) : null; panels.console = `<div class="display log flush h420" tabindex="0" role="log" aria-label="Console">${d ? K.consoleHtml(d.error ? {log: d.error} : d, 200) : 'Reading the console…'}</div>${cmdFold(s)}`; }
       panels.media = B.sessionMedia(s);
     }
     /* A launch without trials has no results: what it did, its console and its media. */

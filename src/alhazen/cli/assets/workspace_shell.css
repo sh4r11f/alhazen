@@ -258,3 +258,10 @@ body.r4 { font-size: 15.5px; }
   .r4 .viewer .vrow { grid-template-columns: minmax(0, 1fr); }
   .r4 .viewer .vrow .readout + .readout { border-left: 0; border-top: 1px solid var(--display-line); }
 }
+
+/* A stop asked for here: the interrupt's traceback, folded in the console under the line that says so. */
+.display.log > div { white-space: pre-wrap; min-height: 1.6em; }
+.display.log details.stopfold > summary { cursor: pointer; color: var(--paper, inherit); opacity: .8; }
+.display.log details.stopfold > summary .muted { color: inherit; opacity: .7; }
+.display.log details.stopfold[open] > summary { margin-bottom: 2px; }
+.display.log details.stopfold > div { white-space: pre-wrap; opacity: .7; padding-left: 14px; }

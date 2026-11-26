@@ -55,6 +55,7 @@ from alhazen.cli.rig_measurements import (
     hear_the_interrupt,
     report_of,
 )
+from alhazen.cli.stop_fold import stop_report
 from alhazen.cli.viewer_report import viewer_report
 from alhazen.cli.workspace_schema import EVENTS_KEY, TASK_EVENTS_KEY, TASK_NAME_KEY
 from alhazen.config.calibration_images import NAME_PATTERN
@@ -4461,6 +4462,9 @@ class Workspace:
             # What a launch without trials (demo, movies, a script) says it is
             # doing, read from its console; None for one that runs trials.
             "viewer": viewer_report(run.get("mode"), tail),
+            # After a stop asked for here: the interrupt's tracebacks, for the
+            # page to fold under one line (alhazen.cli.stop_fold); else None.
+            "stop": stop_report(run, tail),
             "monitor": urls[-1] if urls else None,
             "measurement": measurement_status(directory),
         }
