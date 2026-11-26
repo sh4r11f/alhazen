@@ -58,6 +58,11 @@
       else if (kind === 'cal') { K.tempTarget = (await cal('use', v)).target; }
       else { K.tempParams = (await task('use', name, v)).values; K.tempParamsOf = name; }
       if (K.rerender) K.rerender(); },
+    /* The rig config as edited, checked as it would be on Save; nothing is written. */
+    'cfg-check': async (el, c) => { const name = el.dataset.arg.split(/:(.*)/)[1], r = K.rig(name);
+      const out = await api('/api/machine-rigs/check', {id: r.id, text: JSON.stringify(c.values)});
+      const ch = (out.changes || []).map((x) => x.path || String(x));
+      c.keep = true; c.msg = ch.length ? `This config is valid. Saving it would change ${ch.length} setting${ch.length === 1 ? '' : 's'}: ${ch.join(', ')}.` : 'This config is valid, and the same as the saved one.'; },
     'cfg-update': async (el, c) => { const [kind, name] = el.dataset.arg.split(/:(.*)/);
       if (kind === 'cal') { await cal('update', c.values, {selected: name}); K.tempTarget = null; await again('session_rig'); return; }
       if (kind === 'par') { await task('update', name, c.values); K.tempParams = null; K.drop('/api/config'); await again('experiments'); return; }

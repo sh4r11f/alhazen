@@ -1502,16 +1502,16 @@ class TestAMissingPsychoPyIsNamedWithItsInterpreter:
             assert pb.psychopy_supports_this_python() is expected, (platform, info)
 
     def test_the_page_offers_the_same_install_command(self):
-        """workspace.js warns before a launch with the same command the error
+        """workspace_shell.js warns before a launch with the same command the error
         prints after one; the two must not drift apart."""
         from pathlib import Path
 
         import alhazen.cli
         from alhazen.display.psychopy_backend import PSYCHOPY_INSTALL
 
-        script = (Path(alhazen.cli.__file__).parent / "assets" / "workspace.js").read_text(
-            encoding="utf-8"
-        )
+        script = (
+            Path(alhazen.cli.__file__).parent / "assets" / "workspace_shell.js"
+        ).read_text(encoding="utf-8")
         from alhazen.display.psychopy_backend import PSYCHOPY_INSTALL_UV
 
         assert PSYCHOPY_INSTALL == 'pip install --upgrade "alhazen-vision"'

@@ -11,7 +11,7 @@
   const has = (vals, path) => path.split('.').reduce((x, k) => (x == null ? undefined : x[k]), vals);
 
   /* ---- Lists ---- */
-  O.sexes = {src: M + '1754, labels cli/assets/workspace.js:62', options: [['female', 'Female'], ['male', 'Male'], ['other', 'Other'], ['prefer_not_to_say', 'Prefer not to say']]};
+  O.sexes = {src: M + '1754, labels here', options: [['female', 'Female'], ['male', 'Male'], ['other', 'Other'], ['prefer_not_to_say', 'Prefer not to say']]};
   O.rules = {
     initials: {src: M + '1730', pattern: '^[A-Za-z]{1,5}$', rule: 'Initials must be 1 to 5 letters, such as HD.'},
     age: {src: M + '1759', min: 0, max: 120, step: 0.1, rule: 'Age must be a number of years from 0 to 120, with at most one decimal.'},
@@ -24,7 +24,7 @@
     ['local', 'A folder here', 'A mounted share or a backup disk on this machine.']]};
   O.movieScale = {src: 'cli/assets/workspace.html:641', options: [['0.25', '¼ resolution'], ['0.5', '½ resolution'], ['1', 'Full resolution']]};
   O.events = {src: 'fixture session_rig.json (events)', options: fx.session_rig.events.map((e) => [e, e])};
-  O.images = {src: 'fixture experiments.json (calibration_targets.images)', options: proj.calibration_targets.images.map((n) => [n, n.replace('_', ' ')])};
+  O.images = {src: 'the experiment (calibration_targets.images)', options: ((proj.calibration_targets || {}).images || []).map((n) => [n, n.replace('_', ' ')])};
   O.folders = {src: 'fixtures data_roots.json, experiments.json', options: [['data', 'data', 'Inside the experiment folder'], ...fx.data_roots.roots.concat(fx.data_roots.missing).map((r) => [r.path, r.path, `${r.name} · ${r.kind}`])]};
 
   /* ---- What the backend's schema says wins ----

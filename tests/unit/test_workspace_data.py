@@ -607,15 +607,14 @@ class TestRoutes:
     def test_the_views_assets_are_served_with_their_types(self, routes):
         call, *_ = routes
         for path, kind in [
-            ("/workspace_data.js", "text/javascript"),
-            ("/workspace_data.css", "text/css"),
+            ("/workspace_blocks.js", "text/javascript"),
+            ("/workspace_shell.css", "text/css"),
         ]:
             status, headers, _ = call(path)
             assert status == 200 and headers["Content-Type"].startswith(kind)
         page = call("/")[2].decode()
-        for asset in ("/workspace_data.js", "/workspace_data.css"):
-            assert asset in page
-        assert '<div id="data-view" hidden></div>' in page
+        # The Data page is drawn by the page's blocks from these routes.
+        assert "/api/data/table" in call("/workspace_blocks.js")[2].decode()
         # The quick plots were taken out after 2.1.1: their script is
         # neither served nor asked for by the page.
         assert call("/workspace_plot.js")[0] == 404

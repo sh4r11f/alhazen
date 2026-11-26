@@ -96,9 +96,23 @@
     }
     if (['test', 'simulate'].includes(m) && (!(Number(s.trials) >= 1) || (cfg.ui && !Number.isInteger(Number(s.trials))))) return `Trials per condition must be ${cfg.ui ? 'a whole number, ' : ''}1 or more. Fix it in stage 3, Run options.`;
     if (m === 'measure' && !(s.measurements || []).length) return 'Tick at least one measurement to run.';
+    if (m === 'training' && !s.rehearse && !K.rig(s.rig).values.real_data) return `Training drives a real subject, and rig config “${s.rig}” keeps rehearsal data only. Tick Rehearse to try the stage on this machine, or choose another in stage 4, Rig.`;
     if (m === 'run' && !K.rig(s.rig).values.real_data) return `Rig config “${s.rig}” keeps rehearsal data only, so it cannot collect a real session. Choose another in stage 4, Rig.`;
     return '';
   };
+  /* What a launch without PsychoPy prints, said before the click (alhazen.display.psychopy_backend.PSYCHOPY_INSTALL
+     and PSYCHOPY_INSTALL_UV; a Python test holds them together). */
+  const PSYCHOPY_INSTALL = 'pip install --upgrade "alhazen-vision"';
+  const PSYCHOPY_INSTALL_UV = 'uv sync --locked --inexact';
+  /* A launch that would open a PsychoPy window in an interpreter that has none: said, not refused (the run says it again). */
+  S4.caution = (m = S().mode) => { const s = S(), backend = ((K.rig(s.rig).values || {}).display || {}).backend;
+    let as = m === 'training' ? (s.rehearse ? 'simulate' : 'run') : m;
+    const needs = ['demo', 'measure'].includes(as) || (['test', 'run', 'simulate'].includes(as) && !(as === 'simulate' && s.headless) && backend === 'psychopy');
+    if (!needs || !proj.id) return '';
+    const opens = `${K.mode(m).label} opens a PsychoPy window`;
+    if (!('psychopy_version' in proj)) return `${opens}. Whether this experiment’s interpreter (${proj.python}) has PsychoPy is unknown: it was registered before the dashboard checked. Save Project settings in General to check.`;
+    if (proj.psychopy_version !== null) return '';
+    return `${opens}, and this experiment’s interpreter (${proj.python}${proj.alhazen_version ? ` with alhazen ${proj.alhazen_version}` : ''}) has no PsychoPy, so the run will stop with an error. Update that environment (${PSYCHOPY_INSTALL_UV} in a project that pins alhazen 3.8.15 or later, or ${PSYCHOPY_INSTALL}), or choose another interpreter in General, Project settings.`; };
   /* What a launch of the form would run: POST /api/estimate is asked about it, and Start sends it with who. */
   /* Only Run, Test (with a tracker) and Training calibrate the eye tracker. */
   S4.calibrates = (m = S().mode) => ['run', 'test', 'training'].includes(m) && !(m === 'test' && S().mouseGaze) && !(m === 'training' && S().rehearse);
@@ -205,6 +219,7 @@
     else if (st === 'refused' && refused()) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>The last launch was refused:</b> ${esc(String(refused().failure.reason).split(' — ')[0].split(/\.\s/)[0].replace(/\.$/, ''))}. Fix it in stage ${stageOf('rig')}, Rig (Settings or Measure rig).</span></p>`;
     else if (run.error) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>Not started.</b> ${esc(run.error)}</span></p>`;
     else if (!active && K.rig(S().rig).problem) note = `<p class="note" id="launch-note"><span class="lamp warn" aria-hidden="true"></span><span>${esc(K.rig(S().rig).problem)} <button type="button" data-act="open" data-name="r4-env">Details</button></span></p>`;
+    else if (!active && S4.caution()) note = `<p class="note" id="launch-note"><span class="lamp warn" aria-hidden="true"></span><span>${esc(S4.caution())}</span></p>`;
     if (layout === 'row') return `${go}${sim}${est}<div class="txt">${active ? '' : sum}${note}</div>${S4.stateChip()}`;
     return `<div class="line1">${sum}${est}</div>${note}${go}${sim}`;
   }

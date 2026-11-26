@@ -155,6 +155,8 @@ td.act5 { width: 44px; text-align: right; padding-top: 4px; padding-bottom: 4px;
 .calprev5 { display: grid; place-items: center; height: 120px; border-radius: 12px; background: #8a8a8a; box-shadow: var(--sh-display); }
 .calprev5 .dot { display: block; border-radius: 50%; box-shadow: inset 0 0 0 calc(50% - 2px) transparent; }
 .calprev5 .pic { color: #111; font-size: 14px; }
+.calprev5 .pics { display: flex; gap: 8px; align-items: center; }
+.calprev5 .pics img { height: 72px; width: 72px; object-fit: contain; }
 .tabs .more-tabs5 { flex: none; margin-left: auto; gap: 6px; }
 .tabs [role=tab][hidden] { display: none; }
 td.act5::before { content: none !important; }
