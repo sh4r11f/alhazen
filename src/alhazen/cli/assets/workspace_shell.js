@@ -82,6 +82,16 @@
     if (usesWho()) parts.push(`${subjectText()}, session ${S().sessionNo}`);
     return parts.join(' · ');
   };
+  /* The same line for the run on the page, from its own record, not from the form. */
+  S4.ranSummary = () => {
+    const x = cur();
+    if (!x) return S4.summary();
+    const parts = [x.modeLabel];
+    if (x.paramSet) parts.push(x.paramSet);
+    if (x.rig) parts.push(x.rig);
+    if (x.subject) parts.push(`sub-${x.subject}, session ${x.ses}`);
+    return parts.join(' · ');
+  };
   /* Why Start cannot go, in plain words, naming the stage to fix. */
   S4.blocker = (m = S().mode) => {
     const s = S(), other = fx.experiments.active && !K.sessions.some((x) => x.launch === fx.experiments.active);
