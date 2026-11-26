@@ -62,6 +62,17 @@
     'archive-experimenter': async (el) => { const e = K.experimenters.find((x) => x.id === el.dataset.arg); await api('/api/manage/people/experimenter-status', {project: pid(), id: e.id, revision: e.revision, status: e.status === 'archived' ? 'active' : 'archived'}); await again('subjects'); },
     assign: async (el) => { await api('/api/manage/people/assign', {project: pid(), experimenter: el.dataset.arg}); await again('subjects'); },
     unassign: async (el) => { await api('/api/manage/people/unassign', {project: pid(), experimenter: el.dataset.arg}); await again('subjects'); },
+    'csv-apply': async (el) => { const kind = el.dataset.arg, path = `/api/manage/csv-plan?project=${encodeURIComponent(pid())}&kind=${kind}`, plan = K.need(path); await api('/api/manage/people/csv-apply', {project: pid(), kind, digest: plan.digest}); K.drop('/api/manage/'); await again('subjects'); },
+    /* One table of the chosen sessions, joined: the rows the backend reads, written as CSV here. */
+    'pool-download': async (el, c) => { const v = c.values, list = K.sessions.filter((s) => s.hasData && (v.sessions || []).includes(s.id)); if (!list.length) throw new Error('Choose at least one session.');
+      const cols = [], rows = [];
+      for (const g of selection(list.map((s) => ({root: s.root, id: s.dataId})))) { const t = await api(`/api/data/table?project=${encodeURIComponent(pid())}&root=${encodeURIComponent(g.root)}&runs=${encodeURIComponent(g.runs.join(','))}&kind=${encodeURIComponent(v.kind)}`);
+        for (const k of t.columns) if (!cols.includes(k)) cols.push(k);
+        for (const r of t.rows) rows.push(Array.isArray(r) ? Object.fromEntries(t.columns.map((k, i) => [k, r[i]])) : r); }
+      if (!rows.length) throw new Error(`The chosen sessions hold no ${v.kind} rows.`);
+      const cell = (x) => { const t = x == null ? '' : typeof x === 'object' ? JSON.stringify(x) : String(x); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([[cols.map(cell).join(',')].concat(rows.map((r) => cols.map((k) => cell(r[k])).join(','))).join('\n') + '\n'], {type: 'text/csv'}));
+      a.download = `${proj.slug || proj.name}_${v.kind}_pooled.csv`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); },
     'people-export': async () => { await api('/api/manage/people/export', {project: pid()}); await again('subjects'); },
     'import-apply': async () => { const path = `/api/manage/participants-plan?project=${encodeURIComponent(pid())}`, plan = K.need(path); await api('/api/manage/people/participants-apply', {project: pid(), digest: plan.digest}); K.drop('/api/manage/'); await again('subjects'); },
     readback: async (el) => { const kind = el.dataset.arg || 'subjects', plan = K.need(`/api/manage/csv-plan?project=${encodeURIComponent(pid())}&kind=${kind}`); await api('/api/manage/people/csv-apply', {project: pid(), kind, digest: plan.digest}); K.drop('/api/manage/'); await again('subjects'); },

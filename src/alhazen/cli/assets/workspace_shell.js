@@ -106,7 +106,7 @@
     const s = S(), script = isScript(m), ps = (proj.parameter_sets || []).find((x) => x.label === s.paramSet), rig = K.rig(s.rig);
     const d = {project: proj.id, mode: m, task: script ? null : (ps && ps.task) || proj.default_task || null, parameter_set: !script && usesParams(m) && ps ? ps.label : null,
       trials: Number(s.trials), headless: m === 'simulate' && !!s.headless, mouse: m === 'test' && !!s.mouseGaze, extra_args: s.extra || ''};
-    if (m === 'training' && s.ladder) Object.assign(d, {task: null, parameter_set: null, ladder: s.ladder, stage: s.stage || null, rehearse: !!s.rehearse, headless: !!s.rehearse && !!s.headless});
+    if (m === 'training' && s.ladder) Object.assign(d, {task: null, parameter_set: null, ladder: s.ladder, stage: s.stage || (((proj.ladders || []).find((l) => l.label === s.ladder) || {}).stages || [{}])[0].id || null, rehearse: !!s.rehearse, headless: !!s.rehearse && !!s.headless});
     if (m === 'measure') d.measurements = (proj.measurements || []).map((x) => x.key).filter((k) => (s.measurements || []).includes(k));
     if (S4.calibrates(m) && s.preset && K.presets[s.preset] && !K.tempTarget) d.calibration_preset = s.preset;
     if (rig.id) { d.rig_config = rig.id; const v = K.tempRig && K.tempRig.name === rig.name ? JSON.parse(JSON.stringify(K.tempRig.values)) : null;
@@ -171,9 +171,12 @@
       <div data-eye-species>${f('TRACKPixx3 species', `<select data-bind="species" name="species">${K.opts([['', 'Not set (keep the device setting)'], 'human', 'nhp'], s.species)}</select>`)}</div>
       <div class="pick three" data-when="mode=run|test|simulate">${f('Calibration preset', `<select data-bind="preset" name="preset">${K.opts(Object.entries(presets).map(([k, v]) => [k, v.label]), s.preset)}</select>`)}${key('Settings', 'r4-cal', '', 'setkey')}<div class="calprev" data-preset-preview role="img" aria-label="Calibration target preview"></div></div>`);
     const task = stage('task', '<label for="f-params">Task parameters</label>', `<div class="pick"><select id="f-params" data-bind="paramSet" name="paramSet">${K.opts((proj.parameter_sets || []).map((p) => p.label), s.paramSet)}</select>${key('Settings', 'r4-params', '', 'setkey')}</div><p class="taskline" data-r4="taskline"></p>`, 'mode=run|test|simulate|demo|movie');
+    /* Training runs one stage of a ladder; the stage names its own task and parameters, so it takes Task parameters' place. */
+    const lad = (proj.ladders || []).find((l) => l.label === s.ladder) || (proj.ladders || [])[0];
+    const training = lad ? stage('training', '<label for="f-ladder">Training stage</label>', `<div class="frow">${f('Ladder', `<select id="f-ladder" data-bind="ladder" name="ladder">${K.opts(proj.ladders.map((l) => [l.label, l.title || l.label]), lad.label)}</select>`)}${f('Stage', `<select data-bind="stage" name="stage">${K.opts((lad.stages || []).map((x) => [x.id, x.title || x.label || x.id]), s.stage || ((lad.stages || [])[0] || {}).id)}</select>`)}</div><div class="checks">${sw('rehearse', 'Rehearse with a simulated subject')}</div>${lad.description ? `<p class="taskline">${esc(lad.description)}</p>` : ''}`, 'mode=training') : '';
     const measure = stage('measure', 'Measurements', `<p class="taskline">Run in a fixed order into one report.</p><div class="mlist">${(proj.measurements || []).map((m) => `<label class="check"><input type="checkbox" name="mx-${esc(m.key)}" data-measure="${esc(m.key)}"${(s.measurements || []).includes(m.key) ? ' checked' : ''}> <span>${esc(m.title)} <span class="muted">· ${esc(m.group)}</span></span></label>`).join('')}</div>`, 'mode=measure');
     return `<section class="panel cfg${cols === 2 ? ' two' : ''}" aria-labelledby="cfg-title"><div class="panel-head"><h2 id="cfg-title">Configure a run</h2><p class="lastline">${last ? `Same as the last ${last.failure ? 'launch' : 'run'}: ${esc(lastLine(last))} · ${whenShort(last.started)}` : 'No run yet: these are the experiment’s own defaults.'}</p>${head}</div>
-      <form id="launch-form" class="cfg-cols"><div class="cfg-col">${mode}${who}${options}</div><div class="cfg-col">${rig}${task}${measure}</div></form>${end}</section>`;
+      <form id="launch-form" class="cfg-cols"><div class="cfg-col">${mode}${who}${options}</div><div class="cfg-col">${rig}${task}${training}${measure}</div></form>${end}</section>`;
   };
 
   /* ---- The launch row: estimate, summary, reason, Simulate first, Start/Stop ---- */

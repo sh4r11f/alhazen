@@ -115,7 +115,7 @@
     gazeTraces: (fx.session_rig.live_streams || {}).gaze_traces !== false, camera: (fx.session_rig.live_streams || {}).camera !== false,
     extra: '', species: '', usubject: K.last && K.last.subject && !K.subjects.some((x) => x.code === K.last.subject) ? String(K.last.subject) : '', uinitials: '', uage: '', usex: '',
     /* Not in the prototype's form: Record movies' own options, Training's ladder and stage. */
-    scale: '0.5', sheet: false, columns: '', clips: '', ladder: ((proj.ladders || [])[0] || {}).id || '', stage: '', rehearse: false, measurements: (proj.measurements || []).slice(0, 2).map((m) => m.key),
+    scale: '0.5', sheet: false, columns: '', clips: '', ladder: ((proj.ladders || [])[0] || {}).label || '', stage: '', rehearse: false, measurements: (proj.measurements || []).slice(0, 2).map((m) => m.key),
   };
   K.setup = Object.assign({}, defaults, store.get('setup.' + proj.id, {}));
   K.setSetup = (k, v) => { K.setup[k] = v; store.set('setup.' + proj.id, K.setup); K.refresh(); };
