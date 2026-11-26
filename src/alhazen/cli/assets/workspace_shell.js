@@ -93,12 +93,16 @@
     return parts.join(' · ');
   };
   /* Why Start cannot go, in plain words, naming the stage to fix. */
+  /* What the backend would refuse this launch for (workspace_gate.js). The estimate speaks for the form's own mode only. */
+  S4.gate = (m = S().mode) => window.Gate.refusal({usesRig: !isScript(m) && K.rigs.length > 0, rigLine: K.rigProblem(S().rig),
+    estimate: m === S().mode && S4.est && !S4.est.pending && S4.est.key === JSON.stringify(S4.draft()) ? S4.est.answer : null});
   S4.blocker = (m = S().mode) => {
     const s = S(), other = fx.experiments.active && !K.sessions.some((x) => x.launch === fx.experiments.active);
     if (!proj.id) return 'No experiment is registered yet. Register one with the + beside Experiments.';
     if (!proj.available) return `${proj.title}’s environment is not ready${proj.error ? ': ' + proj.error : ''}. See General, Project settings.`;
     if (other) return 'Another experiment is running a session. Stop it first, or wait until it ends.';
     if (!isScript(m) && !K.rigs.length) return 'This machine has no rig config yet. Add one in Settings, Rigs.';
+    const gate = S4.gate(m); if (gate) return gate.reason;
     if (usesWho(m)) {
       if (!s.usubject && !s.subject && ['run', 'test'].includes(m)) return `${K.mode(m).label} needs a subject. Choose or type one in stage 2, Subject & session.`;
       if (!(Number(s.sessionNo) >= 1) || (cfg.ui && !Number.isInteger(Number(s.sessionNo)))) return `Session must be ${cfg.ui ? 'a whole number, ' : ''}1 or more. Fix it in stage 2, Subject & session.`;
@@ -207,7 +211,7 @@
   /* ---- The launch row: estimate, summary, reason, Simulate first, Start/Stop ---- */
   S4.launch = (layout) => `<div class="launch ${layout}" data-launch="${layout}"></div>`;
   S4.stateChip = () => {
-    const st = run.state, map = {ready: ['off', 'Ready'], running: ['live', 'Running'], done: ['live', 'Completed'], refused: ['bad', 'Refused'], stopped: ['warn', 'Stopped']}[st === 'done' && cur() && cur().failure ? 'failed' : st] || ['bad', 'Failed'];
+    const st = run.state, map = {ready: window.Gate.chip(!!S4.blocker()), running: ['live', 'Running'], done: ['live', 'Completed'], refused: ['bad', 'Refused'], stopped: ['warn', 'Stopped']}[st === 'done' && cur() && cur().failure ? 'failed' : st] || ['bad', 'Failed'];
     const t = st === 'running' ? '<span class="num" data-r4-clock>00:00</span>' : st === 'done' || st === 'stopped' ? `<span class="num">${mmss((cur() || {seconds: 0}).seconds)}</span>` : '';
     return `<span class="display statechip" data-r4-state><span class="lamp ${map[0]}" aria-hidden="true"></span>${map[1]}${t}</span>`;
   };
@@ -222,11 +226,11 @@
       const back = `<a class="key" href="${cfg.startSub ? S4.runHref({}, 'configure') : S4.runHref({wide: null})}">${st === 'done' || st === 'stopped' ? 'Change settings' : 'Configure a run'}</a>`;
       return st === 'done' || st === 'stopped' ? go + back : back;
     }
-    const sim = !active && ['run', 'test'].includes(m) ? `<button type="button" class="simfirst${layout === 'row' ? ' big' : ''}" data-act="r4-simfirst" title="Run the whole session with a simulated subject first; its data stays out of the rig’s own">Simulate first</button>` : '';
+    const sim = !active && ['run', 'test'].includes(m) ? `<button type="button" class="simfirst${layout === 'row' ? ' big' : ''}" data-act="r4-simfirst"${S4.gate('simulate') ? ' disabled aria-describedby="launch-note"' : ''} title="Run the whole session with a simulated subject first; its data stays out of the rig’s own">Simulate first</button>` : '';
     const est = `<button type="button" class="est" data-act="open" data-name="r4-estimate" title="How the estimate is made"><span class="k">Estimate</span><span class="num">${esc(S4.estWord())}</span></button>`;
-    const sum = `<p class="sum" aria-live="polite">${active ? 'Running' : 'Will start'}: ${esc(S4.summary())}</p>`;
+    const sum = `<p class="sum" aria-live="polite">${window.Gate.word(active, !!blk)}: ${esc(S4.summary())}</p>`;
     let note = '';
-    if (blk) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>Cannot start.</b> ${esc(blk)}</span></p>`;
+    if (blk) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>Cannot start.</b> ${esc(blk)}${(S4.gate() || {}).fix ? ` <button type="button" class="key small" data-act="open" data-name="${S4.gate().fix}">Fix</button>` : ''}</span></p>`;
     else if (st === 'refused' && refused()) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>The last launch was refused:</b> ${esc(String(refused().failure.reason).split(' — ')[0].split(/\.\s/)[0].replace(/\.$/, ''))}. Fix it in stage ${stageOf('rig')}, Rig (Settings or Measure rig).</span></p>`;
     else if (run.error) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>Not started.</b> ${esc(K.errLine(run.error))}</span></p>`;
     else if (!active && K.rig(S().rig).problem) note = `<p class="note" id="launch-note"><span class="lamp warn" aria-hidden="true"></span><span>${esc(K.rigProblem(S().rig))}. <button type="button" data-act="open" data-name="r4-env">Details</button></span></p>`;
