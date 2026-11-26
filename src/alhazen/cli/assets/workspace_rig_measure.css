@@ -86,7 +86,7 @@ details[open] > .rmx-entry-head::before { transform: rotate(45deg); }
 .rmx-result-title { margin: 0; font-size: 15px; font-weight: 600; }
 .rmx-sentence { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .rmx-facts { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-.rmx-numbers { border-collapse: collapse; width: 100%; max-width: 460px; font-size: 14.5px; }
+.rmx-numbers { border-collapse: collapse; width: 100%; max-width: 560px; font-size: 14.5px; }
 .rmx-numbers th, .rmx-numbers td { padding: 4px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .rmx-numbers th { font-weight: 400; color: var(--ink-2); padding-right: 16px; }
 .rmx-numbers td { text-align: right; white-space: nowrap; }

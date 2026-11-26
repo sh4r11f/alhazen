@@ -347,6 +347,8 @@
   const visible = (d, vals) => !d.when || d.when(vals);
   /* The reference a field is compared with: the source's default, else the saved value. */
   const refOf = (d, saved) => (d.def !== undefined ? d.def : getPath(saved, d.path));
+  /* A JSON field with nothing in it (no value, or an empty mapping or list) is an empty box, not "{}". */
+  const jsonText = (v) => (v == null || (typeof v === 'object' && !Object.keys(v).length) ? '' : JSON.stringify(v));
   function control(d, v, id) {
     const a = `id="${id}" name="${esc(d.path)}" data-fpath="${esc(d.path)}"`;
     if (d.type === 'present') { const ch = d.choices || ['Not used', 'Used']; return `<div class="seg" role="radiogroup" aria-labelledby="${id}-l">${ch.map((t, i) => `<label><input type="radio" name="${esc(d.path)}" data-fpath="${esc(d.path)}" value="${i}"${!!v === !!i ? ' checked' : ''}>${esc(t)}</label>`).join('')}</div>`; }
@@ -366,7 +368,7 @@
     if (d.type === 'color') return `<span class="color5"><span class="sw5" data-swatch data-css="background:${esc(v || '#000000')}" aria-hidden="true"></span><input class="mono" ${a} autocomplete="off" spellcheck="false" maxlength="7" value="${esc(v ?? '')}"></span>`;
     if (d.type === 'path') return `<span class="path5"><select ${a} class="mono">${d.options.map(([val, t, desc]) => `<option value="${esc(val)}"${v === val ? ' selected' : ''}${desc ? ` data-desc="${esc(desc)}"` : ''}>${esc(t || val)}</option>`).join('')}${d.options.some((o) => o[0] === v) || v == null ? '' : `<option value="${esc(v)}" selected>${esc(v)}</option>`}</select><button type="button" data-act="u5-browse" aria-expanded="false">Browse…</button><span class="path5-type" hidden><input class="mono" type="text" autocomplete="off" spellcheck="false" aria-label="Full path" placeholder="Paste or type the full path…"><button type="button" data-act="u5-path">Use this path</button></span></span>`;
     if (d.type === 'list') return `<input class="mono" ${a} autocomplete="off" spellcheck="false" value="${esc((v || []).join(', '))}" placeholder="${esc(d.placeholder || 'Comma separated…')}">`;
-    if (d.type === 'json') return `<input class="mono" ${a} autocomplete="off" spellcheck="false" value="${esc(v == null ? '' : JSON.stringify(v))}">`;
+    if (d.type === 'json') return `<input class="mono" ${a} autocomplete="off" spellcheck="false" value="${esc(jsonText(v))}" placeholder="None">`;
     if (d.type === 'area') return `<textarea ${a} autocomplete="off"${d.mono ? ' class="mono" spellcheck="false"' : ''} rows="${d.rows || 3}" placeholder="${esc(d.placeholder || '')}">${esc(v ?? '')}</textarea>`;
     if (d.type === 'file') return `<input type="file" ${a}${d.accept ? ` accept="${esc(d.accept)}"` : ''}>`;
     if (d.type === 'static') return `<p class="static5${d.mono ? ' mono' : ''}" id="${id}">${esc(v ?? '')}</p>`;
@@ -398,7 +400,7 @@
     if (d.type === 'number' || d.type === 'int') return el.value.trim() === '' ? null : Number(el.value);
     if (d.type === 'duration') { const n = el.value.trim() === '' ? null : Number(el.value), u = (box.querySelector('[data-part=u]:checked') || {}).value || 'ms'; return u === 'frames' ? {ms: null, frames: n} : {ms: n, frames: null}; }
     if (d.type === 'list') { const parts = el.value.split(',').map((x) => x.trim()).filter(Boolean); return d.numbers ? parts.map(Number) : parts; }
-    if (d.type === 'json') { if (el.value.trim() === '') return null; try { return JSON.parse(el.value); } catch { return el.value; } }
+    if (d.type === 'json') { if (el.value.trim() === '') return d.def && typeof d.def === 'object' ? (Array.isArray(d.def) ? [] : {}) : null; try { return JSON.parse(el.value); } catch { return el.value; } }
     if (d.type === 'static' || d.type === 'file') return undefined;
     return el.value === '' && d.nullable ? null : el.value;
   };
@@ -410,7 +412,7 @@
     else if (d.type === 'multi') [...el.options].forEach((o) => { o.selected = (v || []).includes(o.value); });
     else if (d.type === 'duration') { const fr = v && v.frames != null; el.value = v ? (fr ? v.frames : v.ms) ?? '' : ''; $$('[data-part=u]', box).forEach((r) => { r.checked = r.value === (fr ? 'frames' : 'ms'); }); }
     else if (d.type === 'list') el.value = (v || []).join(', ');
-    else if (d.type === 'json') el.value = v == null ? '' : JSON.stringify(v);
+    else if (d.type === 'json') el.value = jsonText(v);
     else if (d.type === 'path') { if (![...el.options].some((o) => o.value === v) && v != null) el.add(new Option(v, v)); el.value = v ?? ''; }
     else el.value = v ?? '';
     if (el.tagName === 'SELECT') syncButton(el);
