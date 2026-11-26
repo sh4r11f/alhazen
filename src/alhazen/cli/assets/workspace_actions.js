@@ -79,6 +79,7 @@
     /* ---- The dashboard itself ---- */
     shutdown: async () => { await api('/api/shutdown', {}); document.getElementById('app').innerHTML = '<p class="boot" role="status">The dashboard has shut down. You can close this tab.</p>'; },
     'open-page': async (el) => { const s = K.session(el.dataset.arg), a = await api(`/api/data/page?${K.runQuery(s)}&name=${encodeURIComponent(el.dataset.name || 'live_monitor.html')}`); if (a && a.url) window.open(a.url, '_blank', 'noopener'); else throw new Error('This session saved no such page.'); },
+    'download-table': async (el) => { const s = K.session(el.dataset.arg), d = await api(`/api/data/run?${K.runQuery(s)}`), t = (d.tables || []).find((x) => x.kind === (el.dataset.kind || 'trials')); if (!t) throw new Error(`This session saved no ${el.dataset.kind || 'trials'} table.`); const a = document.createElement('a'); a.href = K.fileUrl(s, t.name, true); a.download = ''; document.body.append(a); a.click(); a.remove(); },
     copy: async (el) => { await navigator.clipboard.writeText(el.dataset.arg || ''); },
   };
   A.DO = DO;

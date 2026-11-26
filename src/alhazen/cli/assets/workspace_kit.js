@@ -108,12 +108,12 @@
   /* ---- Setup state (defaults from the last session) ---- */
   const presets = () => Object.keys((fx.session_rig.calibration_presets || {}).presets || {});
   const defaults = {
-    experiment: proj.id, rig: K.rig().name, subject: (K.last && K.last.subject) || (K.subjects[0] || {}).code || '_new',
+    experiment: proj.id, rig: K.rig().name, subject: (K.last && K.subjects.some((x) => x.code === K.last.subject) ? K.last.subject : (K.subjects[0] || {}).code) || '',
     experimenter: (K.last && K.last.experimenter) || (K.experimenters[0] || {}).name || '', mode: 'simulate',
     paramSet: proj.default_parameter_set || ((proj.parameter_sets || [])[0] || {}).label || '', trials: '2', seed: '', preset: presets()[0] || '', autoCal: false, rewardCal: false,
     sessionNo: String(K.last && Number(K.last.ses) ? Number(K.last.ses) + 1 : 1), headless: true, mouseGaze: false, windowed: false,
     gazeTraces: (fx.session_rig.live_streams || {}).gaze_traces !== false, camera: (fx.session_rig.live_streams || {}).camera !== false,
-    extra: '', species: '', usubject: '', uinitials: '', uage: '', usex: '',
+    extra: '', species: '', usubject: K.last && K.last.subject && !K.subjects.some((x) => x.code === K.last.subject) ? String(K.last.subject) : '', uinitials: '', uage: '', usex: '',
     /* Not in the prototype's form: Record movies' own options, Training's ladder and stage. */
     scale: '0.5', sheet: false, columns: '', clips: '', ladder: ((proj.ladders || [])[0] || {}).id || '', stage: '', rehearse: false, measurements: (proj.measurements || []).slice(0, 2).map((m) => m.key),
   };
@@ -216,6 +216,10 @@
     toast: (el) => K.toast(el.dataset.msg),
     toggle: (el) => { const t = document.getElementById(el.dataset.target); if (t) { t.hidden = !t.hidden; el.setAttribute('aria-expanded', String(!t.hidden)); } },
   };
+  /* The page's policy forbids style attributes in markup, so the few computed styles
+   * (a preset's dot, a colour swatch) are written as data-css and applied here. */
+  const css = (n) => { if (n.nodeType !== 1) return; if (n.dataset.css != null) n.style.cssText = n.dataset.css; n.querySelectorAll('[data-css]').forEach((x) => { x.style.cssText = x.dataset.css; }); };
+  new MutationObserver((ms) => { for (const m of ms) { if (m.type === 'attributes') css(m.target); else m.addedNodes.forEach(css); } }).observe(document.documentElement, {childList: true, subtree: true, attributes: true, attributeFilter: ['data-css']});
   K.toast = (msg) => {
     let t = document.getElementById('ktoast');
     if (!t) { t = document.createElement('div'); t.id = 'ktoast'; t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite'); t.style.cssText = 'position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:200;max-width:calc(100vw - 24px);padding:10px 16px;border-radius:12px;background:var(--display);color:var(--display-ink);box-shadow:var(--sh-pop);font-size:14.5px'; (document.querySelector('dialog[open]') || document.body).append(t); }
