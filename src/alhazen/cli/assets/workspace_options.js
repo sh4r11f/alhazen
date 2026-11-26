@@ -27,6 +27,25 @@
   O.images = {src: 'fixture experiments.json (calibration_targets.images)', options: proj.calibration_targets.images.map((n) => [n, n.replace('_', ' ')])};
   O.folders = {src: 'fixtures data_roots.json, experiments.json', options: [['data', 'data', 'Inside the experiment folder'], ...fx.data_roots.roots.concat(fx.data_roots.missing).map((r) => [r.path, r.path, `${r.name} · ${r.kind}`])]};
 
+  /* ---- What the backend's schema says wins ----
+   * A field's default, its range and the values of its list come from the model's JSON schema
+   * (GET /api/machine-rig/schema, GET /api/schema); this file gives a value its label and its one
+   * line. A value the schema has and this file does not is listed under its own name; one this
+   * file has and the schema does not is not offered. A range the models check in a validator is
+   * not in their JSON schema: those stay here, each with the line of the model it repeats. */
+  const deref = (n, root) => { for (let i = 0; n && i < 8; i++) { if (n.$ref) { const d = (root.$defs || {})[n.$ref.split('/').pop()]; n = Object.assign({}, d, n, {$ref: undefined}); } else if (n.anyOf || n.oneOf) { const alt = (n.anyOf || n.oneOf).filter((x) => x.type !== 'null'); if (alt.length !== 1) break; n = Object.assign({}, n, {anyOf: undefined, oneOf: undefined}, alt[0], n.default !== undefined ? {default: n.default} : {}); } else if (n.allOf && n.allOf.length === 1) n = Object.assign({}, n, {allOf: undefined}, n.allOf[0]); else break; } return n; };
+  O.node = (root, path) => { let n = deref(root, root); for (const k of path.split('.')) { n = n && n.properties ? deref(n.properties[k], root) : null; if (!n) return null; } return n; };
+  O.bySchema = (sections, root) => { if (!root || !root.properties || !Object.keys(root.properties).length) return sections;
+    for (const sec of sections) for (const fld of sec.fields) { const n = fld.path && O.node(root, fld.path); if (!n) continue;
+      if (n.default !== undefined && n.default !== null && typeof n.default !== 'object' && fld.def !== undefined) fld.def = n.default;
+      if (typeof n.minimum === 'number') fld.min = n.minimum; if (typeof n.maximum === 'number') fld.max = n.maximum;
+      if (typeof n.exclusiveMinimum === 'number') fld.xmin = n.exclusiveMinimum; if (typeof n.exclusiveMaximum === 'number') fld.xmax = n.exclusiveMaximum;
+      if (typeof n.maxLength === 'number') fld.maxlength = n.maxLength; if (n.pattern && fld.pattern) fld.pattern = n.pattern;
+      const vals = n.enum || (n.const !== undefined ? [n.const] : null);
+      if (vals && Array.isArray(fld.options)) { const known = new Map(fld.options.map((o) => [String(o[0]), o])), keepNone = fld.options.filter((o) => o[0] === '' || o[0] === null); fld.options = keepNone.concat(vals.filter((v) => v !== null).map((v) => known.get(String(v)) || [v, String(v).replace(/_/g, ' ')])); }
+      fld.src = 'schema'; }
+    return sections; };
+
   /* ---- Rig config: every key of RigConfig, in sections ---- */
   const et = 'devices.eyetracker.', rw = 'devices.reward.', sy = 'devices.sync.', rc = 'devices.recording.', sp = 'devices.spikes.';
   const backend = (p) => (v) => has(v, p + 'backend');
@@ -48,7 +67,8 @@
   const POLICY = [['log', 'Log', 'The per-trial drop line goes to the debug log only.'], ['warn', 'Warn', 'One warning line per trial that dropped frames.'], ['mark_trial', 'Mark the trial', 'Also counts the drops on the trial record, so an analysis can exclude or weight.'], ['recycle_trial', 'Recycle the trial', 'Also ends the trial as DROPPED_FRAMES when too large a fraction dropped; the condition is served again.'], ['abort_run', 'Abort the run', 'Also stops the run once too many frames drop in one trial.']];
   const CAL = [['H3', 'H3', 'EyeLink only'], ['HV3', 'HV3', 'EyeLink only'], ['HV5', 'HV5', '5 targets'], ['HV9', 'HV9', '9 targets'], ['HV13', 'HV13', '13 targets']];
   const policy = (...p) => (v) => p.includes(has(v, 'display.frame_qa.policy') ?? 'warn');
-  O.rig = () => [
+  O.rig = () => O.bySchema(rigSections(), fx.rig_schema);
+  const rigSections = () => [
     {title: 'Display', fields: [
       f('monitor.width_px', 'Width', 'int', 123, {xmin: 0, unit: 'px', required: true}),
       f('monitor.height_px', 'Height', 'int', 124, {xmin: 0, unit: 'px', required: true}),
