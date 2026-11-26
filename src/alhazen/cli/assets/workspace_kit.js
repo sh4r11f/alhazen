@@ -83,7 +83,7 @@
   K.need = (path) => {
     if (known.has(path)) return known.get(path);
     known.set(path, undefined);
-    Boot.api(path).then((v) => v, (e) => ({error: e.message})).then((v) => { if (!known.has(path)) return; known.set(path, v); if (path.startsWith('/api/runs/') && v && v.status === 'failed') K.build(); if (K.rerender) K.rerender(); });
+    Boot.api(path).then((v) => v, (e) => ({error: e.message})).then((v) => { if (!known.has(path)) return; known.set(path, v); if (path.startsWith('/api/runs/') && v && v.status === 'failed') K.build(); if (K.rerender) K.rerender(); if (K.arrived) K.arrived(); });
     return undefined;
   };
   K.drop = (prefix = '') => { for (const k of [...known.keys()]) if (k.startsWith(prefix)) known.delete(k); };

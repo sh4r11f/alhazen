@@ -293,6 +293,9 @@
   }, true);
   U.close = () => { const d = document.getElementById('u5dialog'); if (d && d.open) { closePop(false); d.close(); } };
   U.setView = (view) => setUrl({dlgView: view});
+  K.arrived = () => U.arrived();
+  /* A dialog that shows something read on demand is drawn again when it arrives. */
+  U.arrived = () => { const d = document.getElementById('u5dialog'); if (d && d.open && current && current.spec.waits) { const top = d.querySelector('.d5-body').scrollTop; U.open(current.name, current.arg); d.querySelector('.d5-body').scrollTop = top; } };
   U.current = () => current;
   const oldClose = K.close;
   K.close = () => { U.close(); oldClose(); };
