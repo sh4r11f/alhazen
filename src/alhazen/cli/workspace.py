@@ -52,6 +52,7 @@ from alhazen.cli.rig_measurements import (
     check_inputs,
     companion_state,
     config_stamp,
+    hear_the_interrupt,
     report_of,
 )
 from alhazen.cli.workspace_schema import EVENTS_KEY, TASK_EVENTS_KEY, TASK_NAME_KEY
@@ -113,19 +114,6 @@ ACTIVE = {"running", "stopping"}
 # loses that data, so the grace is generous; a run that has still not exited
 # is then killed, and its record says so (`_force_kill`).
 STOP_GRACE_S = 30
-
-
-def _hear_the_interrupt() -> None:
-    """Run in the child before run.py starts: SIGINT is handled, not ignored.
-
-    Stop run interrupts the session with SIGINT, and a process inherits an
-    ignored SIGINT from a launcher that was itself started in the background
-    (``alhazen dashboard &``, nohup, a service): Python then never raises
-    KeyboardInterrupt, the session runs to its last trial, and Stop looks
-    ignored until the grace runs out. The child's own handling starts from the
-    default whatever the launcher inherited.
-    """
-    signal.signal(signal.SIGINT, signal.SIG_DFL)
 
 
 # How long a project's interpreter gets to answer a one-off question (import
@@ -4245,7 +4233,7 @@ class Workspace:
                         creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
                         if os.name == "nt"
                         else 0,
-                        preexec_fn=_hear_the_interrupt if os.name != "nt" else None,
+                        preexec_fn=hear_the_interrupt if os.name != "nt" else None,
                     )
             except OSError as exc:
                 run.update(status="failed", finished=now(), error=str(exc))
