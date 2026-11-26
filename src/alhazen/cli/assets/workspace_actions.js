@@ -23,10 +23,23 @@
   };
   const subj = (code) => K.subjects.find((x) => x.code === code);
   const expr = (name) => K.experimenters.find((x) => x.name === name);
-  const selection = (list) => { const by = {}; for (const s of list) (by[s.root] = by[s.root] || []).push(s.id); return Object.entries(by).map(([root, runs]) => ({root, runs})); };
+  const selection = (list) => { const by = {}; for (const s of list) (by[s.root] = by[s.root] || []).push(s.dataId || s.id); return Object.entries(by).map(([root, runs]) => ({root, runs})); };
   A.selection = selection;
 
   const cal = (action, v, more) => api('/api/calibration-settings', Object.assign({project: pid(), action, target: v.target, sha256: (fx.session_rig.calibration_presets || {}).sha256}, more));
+
+  const node = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const upCtx = (server) => ({api, node, project: pid(), server: server ? server.id : null, serverName: server ? server.name : '', protocol: server ? server.protocol : '',
+    link: (cls, text) => { const a = node('a', cls, text); a.href = '#/settings/servers'; return a; }});
+  const upDone = async () => { K.drop('/api/upload/'); await again('sessions'); };
+  const upBegin = (el, list) => { let box = el.parentElement; while (box && !box.querySelector('[data-up-box]')) box = box.parentElement; box = box || document; const host = box.querySelector('[data-up-box]'), pick = box.querySelector('[data-up-server]');
+    const all = fx.servers.servers || [], server = all.find((x) => x.id === (pick ? pick.value : fx.servers.default)) || all[0];
+    if (!host || !server) throw new Error('Add an upload server in Settings, Servers first.');
+    if (!list.length) throw new Error('No session to upload.');
+    window.ArchiveUpload.begin(upCtx(server), host, selection(list)); };
+  /* Wherever an Upload block is drawn, the upload in progress shows in it, and the page reads the receipts again when it ends. */
+  const upWatch = () => document.querySelectorAll('[data-up-progress]:not([data-on])').forEach((n) => { n.dataset.on = '1'; window.ArchiveUpload.watch(n, upCtx(null), upDone); });
+  new MutationObserver(upWatch).observe(document.getElementById('app'), {childList: true, subtree: true}); upWatch();
 
   const DO = {
     /* ---- Config editors: a rig config is saved on this machine; a preset and a parameter file are changed for one run ---- */
@@ -92,8 +105,9 @@
     'server-sync': async () => { await api('/api/upload/servers/sync', {}); await again('servers'); },
     'server-resolve': async (el) => { await api('/api/upload/servers/resolve', {id: el.dataset.arg, keep: el.dataset.keep}); await again('servers'); },
     /* ---- Uploads ---- */
-    upload: async (el) => { const s = K.session(el.dataset.arg), box = el.closest('.stack, section') || document, pick = box.querySelector('[name="upload-server"]'); await api('/api/upload/start', {project: pid(), selection: selection([s]), include_incomplete: false, server: (pick && pick.value) || fx.servers.default}); K.drop('/api/upload/'); await again(); },
-    'upload-all': async () => { const list = K.sessions.filter((s) => s.hasData && !s.upload); await api('/api/upload/start', {project: pid(), selection: selection(list), include_incomplete: false, server: fx.servers.default}); K.drop('/api/upload/'); await again(); },
+    /* An upload asks first: the login an SFTP server needs, then a dry run of what would be copied, then the confirm (workspace_upload.js). */
+    upload: async (el) => { upBegin(el, [K.session(el.dataset.arg)]); },
+    'upload-all': async (el) => { upBegin(el, K.sessions.filter((s) => s.hasData && !s.upload)); },
     'upload-cancel': async () => { await api('/api/upload/cancel', {}); K.drop('/api/upload/'); await again(); },
     /* ---- Library and account ---- */
     'library-refresh': async () => { await api('/api/library/refresh', {}); await again('library'); },

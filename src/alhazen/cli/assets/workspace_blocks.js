@@ -167,7 +167,7 @@
   const servers = () => fx.servers.servers || [];
   B.serverPick = (name = 'up-server') => f('Server', `<select name="${name}" data-up-server>${K.opts(servers().map((x) => [x.id, `${x.name} · ${x.protocol === 'local' ? 'folder' : x.protocol}`]), fx.servers.default || (servers()[0] || {}).id)}</select>`);
   /* The upload in progress (GET /api/upload/job), wherever an Upload block is drawn. */
-  B.uploadJob = () => `<div data-upload-job aria-live="polite"></div>`;
+  B.uploadJob = () => `<div class="up-host" data-upload-job aria-live="polite"><div data-up-progress></div><div data-up-box></div></div>`;
   B.sessionUpload = (s) => { if (!s.hasData) return '<p class="muted">Nothing to upload.</p>';
     if (!servers().length) return `<div class="stack tight"><p>${K.lamp(s.upload ? 'live' : 'warn', s.upload ? 'Uploaded' : 'Not uploaded')}</p><p class="muted">No upload server yet. <a href="#/settings/servers">Add one in Settings, Servers.</a></p></div>`;
     if (!s.upload) return `<div class="stack tight"><p>${K.lamp('warn', 'Not uploaded')}</p>${B.serverPick()}<div class="row">${act('Upload this session', 'upload', s.id, B.orangeUpload ? 'primary' : '')}</div>${B.uploadJob()}</div>`;
