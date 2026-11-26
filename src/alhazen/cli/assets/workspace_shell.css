@@ -82,7 +82,7 @@ body.r4 { font-size: 15.5px; }
 .r4 .cfg.two .cfg-col:last-child .cstage:nth-last-child(1 of :not([hidden]))::after { display: none; }
 .r4 .cstage-title { font-size: 16px; line-height: 24px; }
 .r4 .cstage .f { font-size: 14.5px; }
-.r4 .cstage .f > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.r4 .cstage .f > span:first-child { overflow-wrap: anywhere; }
 .r4 .frow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; align-items: end; }
 .r4 .who-row { display: grid; grid-template-columns: minmax(0, 1fr) 92px; gap: 10px 12px; align-items: end; }
 .r4 .who-row > :nth-child(3) { grid-column: 1 / -1; }

@@ -138,9 +138,16 @@ dialog.dlg5.small { width: min(520px, calc(100vw - 24px)); }
 .has-chg5 { position: relative; }
 .chg5 { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 .chg5[hidden] { display: none; }
-label.f > .chg5 { position: absolute; top: 0; right: 0; }
+/* Session setup: Changed and Reset follow the label on its row and wrap under it when the column is narrow; never over it. */
+.f.has-chg5, .cstage.has-chg5 { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
+.f.has-chg5 { row-gap: 5px; }
+.cstage.has-chg5 { row-gap: 10px; align-content: flex-start; }
+.f.has-chg5 > *, .cstage.has-chg5 > * { flex: 0 0 100%; min-width: 0; }
+.f.has-chg5 > span:first-child, .cstage.has-chg5 > .stage-title { flex: 0 1 auto; white-space: normal; overflow: visible; }
+.f.has-chg5 > .chg5, .cstage.has-chg5 > .chg5 { flex: 0 1 auto; order: 0; flex-wrap: wrap; row-gap: 2px; max-width: 100%; }
+.f.has-chg5 > .chg5[hidden], .cstage.has-chg5 > [hidden] { display: none; }
+.lab5 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
 .sw > .chg5 { margin-left: 2px; }
-.cstage > .chg5 { position: absolute; top: 2px; right: 0; }
 .r4 .cfg .f > .ferr { font-weight: 500; }
 .r4 .cfg .lastline .link5 { margin-left: 4px; }
 .tools5 { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; }
@@ -185,3 +192,12 @@ td.act5::before { content: none !important; }
 
 /* Names the rig's measurement section (workspace_measure.css, workspace_rig_measure.css) reads. */
 :root { --run-ink: var(--focus); --selected-bg: var(--key); --selected-ink: var(--ink); }
+.lab5 > .fkey { order: 2; flex: 0 0 100%; margin-top: 0; }
+.r4 .has-chg5 > .chg5 .link5 { min-height: 22px; padding: 0 6px; }
+.chg5 { white-space: nowrap; gap: 4px; }
+.f.has-chg5, .cstage.has-chg5 { column-gap: 8px; }
+/* The Session column is too narrow for Changed and Reset side by side; it widens only while it shows them. */
+.r4 .who-row:has(> .f:nth-child(2) > .chg5:not([hidden])) { grid-template-columns: minmax(0, 1fr) 132px; }
+@media (min-width: 1100px) { .r4 .who-row:has(> .f:nth-child(2) > .chg5:not([hidden])) { grid-template-columns: minmax(0, 1.5fr) 132px minmax(0, 1.3fr); } }
+/* A stage that grew by a wrapped Changed line gives back some of its trailing space, so Start run stays in view. */
+.r4 .cstage:has(.f > .chg5:not([hidden])) { padding-bottom: 8px; }

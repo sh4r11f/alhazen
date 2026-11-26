@@ -379,9 +379,11 @@
     const hasRef = !d.free && d.type !== 'static' && d.type !== 'file';
     const req = d.required ? ' <span class="freq">Required</span>' : '', key = d.key ? `<span class="fkey mono">${esc(d.key)}</span>` : '';
     const label = d.type === 'bool' ? '' : d.type === 'enum' && d.seg || d.type === 'duration' || d.type === 'present' ? `<span class="flabel" id="${id}-l">${esc(d.label)}${req}</span>${key}` : `<label class="flabel" for="${d.type === 'enum' || d.type === 'multi' || d.type === 'path' ? id + '-lb' : id}" id="${id}-l">${esc(d.label)}${req}</label>${key}`;
-    return `<div class="fld5${d.wide ? ' wide' : ''}" data-fld="${esc(d.path)}"${visible(d, vals) ? '' : ' hidden'}>${label}${control(d, v, id)}${d.type === 'bool' ? key : ''}
+    /* Changed and Reset sit on the label's row, after the label, and wrap under it when the column is narrow. */
+    const chg = `<span class="fchg" data-fchg hidden>Changed</span><button type="button" class="link5" data-act="u5-reset" data-fpath="${esc(d.path)}" hidden>Reset</button>`, onLabel = hasRef && d.type !== 'bool';
+    return `<div class="fld5${d.wide ? ' wide' : ''}" data-fld="${esc(d.path)}"${visible(d, vals) ? '' : ' hidden'}>${label ? `<div class="lab5">${label}${onLabel ? `<span class="chg5">${chg}</span>` : ''}</div>` : ''}${control(d, v, id)}${d.type === 'bool' ? key : ''}
       ${chips ? `<div class="chips5" role="group" aria-label="${esc(d.label)} presets">${chips}</div>` : ''}${d.hint ? `<p class="fhint">${d.hint}</p>` : ''}
-      ${hasRef ? `<p class="fmeta"><span data-fref></span><span class="fchg" data-fchg hidden>Changed</span><button type="button" class="link5" data-act="u5-reset" data-fpath="${esc(d.path)}" hidden>Reset</button></p>` : ''}<p class="ferr" data-ferr role="alert" hidden></p></div>`;
+      ${hasRef ? `<p class="fmeta"><span data-fref></span>${onLabel ? '' : chg}</p>` : ''}<p class="ferr" data-ferr role="alert" hidden></p></div>`;
   };
   /* A form: sections of fields over one values object. Returns html; U.bind wires it. */
   U.fields = (form) => form.sections.map((s) => { const body = s.fields.map((d) => U.field(d, form.values, form.saved, form.id)).join('');
