@@ -96,6 +96,8 @@
     const v = K.rig(name).values, m = v.monitor || {}, dv = v.devices || {};
     const lamp = (n, state, word, reading) => ({name: n, state, word, reading});
     const disk = fx.system.disk, free = disk ? ` · ${Math.round(disk.free / 1e9)} of ${Math.round(disk.total / 1e9)} GB free` : '';
+    /* A rig config that does not load has no readings: its lamps say so. */
+    if (K.rig(name).problem) return [lamp('Rig config', 'bad', 'Does not load', K.rig(name).problem.split('\n')[0])];
     return [
       lamp('Display', 'live', 'Ready', `${m.width_px} × ${m.height_px} px · ${m.refresh_rate_hz} Hz · ${m.width_cm} cm at ${m.distance_cm} cm`),
       dv.eyetracker ? lamp('Eye tracker', 'live', 'Configured', [dv.eyetracker.backend, dv.eyetracker.calibration_type].filter(Boolean).join(' · ')) : lamp('Eye tracker', 'off', 'None', 'No eye tracker in this rig config; Simulate brings its own'),

@@ -198,6 +198,10 @@ td.act5::before { content: none !important; }
 .f.has-chg5, .cstage.has-chg5 { column-gap: 8px; }
 /* The Session column is too narrow for Changed and Reset side by side; it widens only while it shows them. */
 .r4 .who-row:has(> .f:nth-child(2) > .chg5:not([hidden])) { grid-template-columns: minmax(0, 1fr) 132px; }
-@media (min-width: 1100px) { .r4 .who-row:has(> .f:nth-child(2) > .chg5:not([hidden])) { grid-template-columns: minmax(0, 1.5fr) 132px minmax(0, 1.3fr); } }
+/* On a wide page a changed Trials per condition takes the room its label row needs from Random seed, so it does not wrap and Start run stays in view. */
+@media (min-width: 1100px) {
+  .r4 .who-row:has(> .f:nth-child(2) > .chg5:not([hidden])) { grid-template-columns: minmax(0, 1.5fr) 132px minmax(0, 1.3fr); }
+  .r4 .cstage > .frow:has(> div > .f > .chg5:not([hidden])):not(:has(> .f > .chg5:not([hidden]))) { grid-template-columns: minmax(0, 1fr) 272px; }
+}
 /* A stage that grew by a wrapped Changed line gives back some of its trailing space, so Start run stays in view. */
 .r4 .cstage:has(.f > .chg5:not([hidden])) { padding-bottom: 8px; }
