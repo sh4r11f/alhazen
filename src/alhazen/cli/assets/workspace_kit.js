@@ -12,72 +12,119 @@
   };
   K.store = store;
 
-  /* ---- Data model ---- */
-  const proj = (K.proj = fx.experiments.projects[0]);
-  K.machine = fx.system.machine;
+  /* ---- Data model: built from FX, and built again (in place) by K.build()
+   * whenever Boot.load() has read part of it anew ---- */
+  const Boot = window.Boot;
+  const NOPROJ = {id: '', name: '', title: 'No experiment', slug: '', path: '', measurements: [], parameter_sets: [], default_parameter_set: null, scripts: [], tasks: [], ladders: [], rigs: [], capabilities: [], calibration_targets: {images: [], defaults: {}}, meta: {}, available: false};
+  const proj = (K.proj = fx.experiments.projects.find((p) => p.id === Boot.project) || NOPROJ);
+  K.projects = fx.experiments.projects;
+  K.machine = (fx.rig_configs.machine && fx.rig_configs.machine.label) || fx.system.machine || 'this computer';
+  /* The experiment's short name: the breadcrumb chip and the launch summary. */
+  K.short = proj.title;
   K.modes = [
     {id: 'run', label: 'Run experiment', desc: 'Collect a real session using the selected rig and its data directory.', real: true},
     {id: 'test', label: 'Test session', desc: 'Rehearse with a person, using fewer trials and rehearsal data.'},
     {id: 'simulate', label: 'Simulate', desc: 'Run the complete session with a simulated participant.'},
     {id: 'demo', label: 'Demo', desc: 'View the stimulus on the rig’s display. Screenshots you save appear here.'},
-    {id: 'preview', label: 'Preview images', desc: 'The project’s own preview script: stimulus images without a session.'},
     {id: 'movie', label: 'Record movies', desc: 'Render stimulus clips without opening a display.'},
   ];
+  /* The experiment's own scripts (its preview script and any other) are modes too. */
+  for (const sc of proj.scripts || []) K.modes.push({id: sc.id, label: sc.label || sc.id, desc: sc.description || 'The project’s own script, without a session.', script: true});
+  if ((proj.ladders || []).length && proj.trains) K.modes.push({id: 'training', label: 'Training', desc: 'Run one stage of a training ladder; the stage names its task and parameters.'});
   K.mode = (id) => K.modes.find((m) => m.id === id) || {id, label: id, desc: ''};
-  const dataRows = Object.fromEntries(fx.sessions.sessions.map((s) => [s.launch, s]));
-  const details = {};
-  for (const k of ['launch_sim_completed', 'launch_sim_failed', 'launch_test_failed', 'launch_sim_sub008']) details[fx[k].id] = fx[k];
-  K.sessions = fx.sessions.launches.map((l) => {
-    const d = dataRows[l.id] || null, det = details[l.id] || {};
-    const a = new Date(l.started), b = new Date(l.finished);
-    return {
-      id: l.id.slice(0, 8), launch: l.id, subject: l.subject, initials: l.initials, ses: l.session, mode: l.mode,
-      modeLabel: K.mode(l.mode).label, status: l.status, started: l.started, finished: l.finished,
-      seconds: Math.round((b - a) / 1000), trials: d ? d.trials : 0, upload: d ? d.upload : null, hasData: !!d,
-      rig: l.rig, experimenter: l.experimenter ? l.experimenter.name : '', seed: l.seed, paramSet: l.parameter_set,
-      failure: det.failure || null, log: det.log || '', command: det.command || [], dataId: d ? d.id : null,
-      rootKind: d ? d.root_kind : null, rootPath: d ? d.root_path : null, age: l.identity?.subject?.age, sex: l.identity?.subject?.sex,
-      name: `sub-${l.subject} · ses ${l.session}`,
+  K.details = {}; /* launch id -> GET /api/runs/<id>, read when a record opens */
+  K.sessions = []; K.subjects = []; K.experimenters = []; K.rigs = [];
+  const fill = (arr, items) => { arr.length = 0; arr.push(...items); return arr; };
+  /* The calibration presets of the open experiment: one object, filled again by build(). */
+  K.presets = {};
+  K.build = () => {
+    const dataRows = Object.fromEntries((fx.sessions.sessions || []).filter((s) => s.launch).map((s) => [s.launch, s]));
+    const row = (l, d) => {
+      const det = K.details[l.id] || {};
+      const a = new Date(l.started), b = l.finished ? new Date(l.finished) : new Date();
+      return {
+        id: l.id.slice(0, 8), launch: l.id, subject: l.subject || '', initials: l.initials || '', ses: l.session, mode: l.mode,
+        modeLabel: K.mode(l.mode).label, status: l.status, started: l.started, finished: l.finished,
+        seconds: Math.max(0, Math.round((b - a) / 1000)), trials: d ? d.trials : 0, upload: d ? d.upload : null, hasData: !!d,
+        rig: l.rig_name || l.rig || '', experimenter: l.experimenter ? l.experimenter.name || String(l.experimenter) : (d && d.experimenter && d.experimenter.name) || '', seed: l.seed, paramSet: l.parameter_set,
+        failure: det.failure || l.failure || null, log: det.log || '', command: det.command || l.command || [], dataId: d ? d.id : null,
+        root: d ? d.root : null, page: d ? d.page : null, rootKind: d ? d.root_kind : null, rootPath: d ? d.root_path : null, age: l.identity?.subject?.age, sex: l.identity?.subject?.sex,
+        name: l.subject ? `sub-${l.subject} · ses ${l.session}` : K.mode(l.mode).label, data: d || null, raw: l,
+      };
     };
-  }).sort((x, y) => (x.started < y.started ? 1 : -1));
-  K.session = (id) => K.sessions.find((s) => s.id === id) || K.sessions.find((s) => s.status === 'completed');
-  K.last = K.sessions[0];
-  K.recorded = K.sessions.find((s) => s.dataId === fx.live_recording.run); /* the session the Live replay comes from */
-  K.dataDetail = (s) => (!s.hasData ? null : s.subject === '007' ? fx.session_sub007 : s.subject === '008' ? fx.session_sub008 : null);
-  K.subjects = fx.subjects.subjects.slice().sort((a, b) => a.code.localeCompare(b.code));
-  K.experimenters = fx.subjects.experimenters;
-  K.rigs = fx.rig_configs.configs;
-  K.rig = (name) => K.rigs.find((r) => r.name === name) || K.rigs[0];
+    const rows = (fx.sessions.launches || []).map((l) => row(l, dataRows[l.id] || null));
+    /* Sessions on disk that no launch here started (run from a terminal, or copied in). */
+    for (const d of (fx.sessions.sessions || []).filter((x) => !x.launch || !rows.some((r) => r.launch === x.launch))) {
+      rows.push(Object.assign(row({id: 'data-' + d.id, subject: d.subject, initials: d.initials, session: d.session, mode: d.mode, status: 'completed', started: d.date || d.started || '', finished: d.date || d.started || '', rig: d.rig}, d), {id: 'd' + btoa(unescape(encodeURIComponent(d.id))).replace(/[^a-zA-Z0-9]/g, '').slice(-10), launch: null}));
+    }
+    fill(K.sessions, rows.sort((x, y) => (x.started < y.started ? 1 : -1)));
+    K.last = K.sessions[0] || null;
+    const live = fx.experiments.active && K.sessions.find((x) => x.launch === fx.experiments.active);
+    K.recorded = live || K.sessions.find((x) => x.hasData) || null;
+    fill(K.subjects, (fx.subjects.subjects || []).slice().sort((a, b) => String(a.code).localeCompare(String(b.code))));
+    fill(K.experimenters, fx.subjects.experimenters || []);
+    fill(K.rigs, fx.rig_configs.configs || []);
+    for (const k of Object.keys(K.presets)) delete K.presets[k];
+    Object.assign(K.presets, (fx.session_rig.calibration_presets || {}).presets || {});
+  };
+  K.build();
+  K.session = (id) => K.sessions.find((s) => s.id === id) || K.sessions.find((s) => s.launch === id) || null;
+  /* A session folder's own record (GET /api/data/run), kept once read. */
+  K.runQuery = (s) => `project=${encodeURIComponent(proj.id)}&root=${encodeURIComponent(s.root)}&run=${encodeURIComponent(s.dataId)}`;
+  K.dataDetail = (s) => (s && s.hasData ? K.need(`/api/data/run?${K.runQuery(s)}`) || null : null);
+  /* A file of a session folder, for an <img> or a download link: these two
+   * routes take the token in the address, as the page cannot set a header. */
+  K.fileUrl = (s, name, download) => `/data/${download ? 'download' : 'file'}?${K.runQuery(s)}&name=${encodeURIComponent(name)}&token=${encodeURIComponent(Boot.token())}`;
+
+  /* ---- Reads on demand: K.need(path) answers at once with what is known
+   * (undefined while it is being read) and draws the page again when the
+   * answer arrives; K.drop(prefix) forgets answers a change made stale. ---- */
+  const known = new Map();
+  K.need = (path) => {
+    if (known.has(path)) return known.get(path);
+    known.set(path, undefined);
+    Boot.api(path).then((v) => v, (e) => ({error: e.message})).then((v) => { if (!known.has(path)) return; known.set(path, v); if (K.rerender) K.rerender(); });
+    return undefined;
+  };
+  K.drop = (prefix = '') => { for (const k of [...known.keys()]) if (k.startsWith(prefix)) known.delete(k); };
+  K.loading = (what = 'Reading…') => `<p class="muted" role="status">${esc(what)}</p>`;
+  const NORIG = {id: '', name: '', values: {monitor: {}, devices: {}, real_data: false, data_root: ''}, text: '', saves: []};
+  K.rig = (name) => K.rigs.find((r) => r.name === name) || K.rigs.find((r) => r.default) || K.rigs[0] || NORIG;
 
   /* The rig's lamps: each a state, a word and the reading it comes from. */
   K.lamps = (name) => {
-    const v = K.rig(name).values, m = v.monitor, dv = v.devices || {};
+    const v = K.rig(name).values, m = v.monitor || {}, dv = v.devices || {};
     const lamp = (n, state, word, reading) => ({name: n, state, word, reading});
-    const gb = Math.round(fx.system.disk.free / 1e9), tot = Math.round(fx.system.disk.total / 1e9);
+    const disk = fx.system.disk, free = disk ? ` · ${Math.round(disk.free / 1e9)} of ${Math.round(disk.total / 1e9)} GB free` : '';
     return [
       lamp('Display', 'live', 'Ready', `${m.width_px} × ${m.height_px} px · ${m.refresh_rate_hz} Hz · ${m.width_cm} cm at ${m.distance_cm} cm`),
       dv.eyetracker ? lamp('Eye tracker', 'live', 'Configured', `${dv.eyetracker.backend} · ${dv.eyetracker.calibration_type}`) : lamp('Eye tracker', 'off', 'None', 'No eye tracker in this rig config; Simulate brings its own'),
       dv.reward ? lamp('Reward', 'live', 'Configured', `${dv.reward.backend} · ${dv.reward.channel}`) : lamp('Reward', 'off', 'None', 'No dispenser; deliveries are logged, not pumped'),
       dv.sync ? lamp('Event lines', 'live', 'Configured', `${dv.sync.backend} · ${dv.sync.pulse_ms} ms pulses`) : lamp('Event lines', 'off', 'None', 'No event goes out on a line'),
-      lamp('Data folder', v.real_data ? 'live' : 'warn', v.real_data ? 'Real data' : 'Rehearsal only', `${v.data_root}/ · ${gb} of ${tot} GB free`),
+      lamp('Data folder', v.real_data ? 'live' : 'warn', v.real_data ? 'Real data' : 'Rehearsal only', `${v.data_root}/${free}`),
     ];
   };
 
   /* ---- Setup state (defaults from the last session) ---- */
+  const presets = () => Object.keys((fx.session_rig.calibration_presets || {}).presets || {});
   const defaults = {
-    experiment: proj.id, rig: 'laptop', subject: K.last.subject, experimenter: K.last.experimenter, mode: 'simulate',
-    paramSet: proj.default_parameter_set, trials: '2', seed: '', preset: 'standard-dot', autoCal: false, rewardCal: false,
-    sessionNo: String(K.last.ses + 1), headless: true, mouseGaze: false, windowed: false, gazeTraces: true, camera: true,
+    experiment: proj.id, rig: K.rig().name, subject: (K.last && K.last.subject) || (K.subjects[0] || {}).code || '_new',
+    experimenter: (K.last && K.last.experimenter) || (K.experimenters[0] || {}).name || '', mode: 'simulate',
+    paramSet: proj.default_parameter_set || ((proj.parameter_sets || [])[0] || {}).label || '', trials: '2', seed: '', preset: presets()[0] || '', autoCal: false, rewardCal: false,
+    sessionNo: String(K.last && Number(K.last.ses) ? Number(K.last.ses) + 1 : 1), headless: true, mouseGaze: false, windowed: false,
+    gazeTraces: (fx.session_rig.live_streams || {}).gaze_traces !== false, camera: (fx.session_rig.live_streams || {}).camera !== false,
     extra: '', species: '', usubject: '', uinitials: '', uage: '', usex: '',
+    /* Not in the prototype's form: Record movies' own options, Training's ladder and stage. */
+    scale: '0.5', sheet: false, columns: '', clips: '', ladder: ((proj.ladders || [])[0] || {}).id || '', stage: '', rehearse: false, measurements: (proj.measurements || []).slice(0, 2).map((m) => m.key),
   };
-  K.setup = Object.assign({}, defaults, store.get('setup', {}));
-  K.setSetup = (k, v) => { K.setup[k] = v; store.set('setup', K.setup); K.refresh(); };
-  K.resetSetup = () => { K.setup = Object.assign({}, defaults); store.set('setup', K.setup); };
+  K.setup = Object.assign({}, defaults, store.get('setup.' + proj.id, {}));
+  K.setSetup = (k, v) => { K.setup[k] = v; store.set('setup.' + proj.id, K.setup); K.refresh(); };
+  K.resetSetup = () => { K.setup = Object.assign({}, defaults); store.set('setup.' + proj.id, K.setup); };
   K.summary = () => {
     const s = K.setup, sub = K.subjects.find((x) => x.code === s.subject);
     return {
       subject: s.subject === '_new' ? (s.usubject ? 'sub-' + s.usubject : 'Unregistered subject') : 'sub-' + s.subject + (sub ? ' · ' + sub.initials : ''),
-      experiment: proj.title, short: 'MIB RDK', mode: K.mode(s.mode).label, rig: s.rig, experimenter: s.experimenter,
+      experiment: proj.title, short: K.short, mode: K.mode(s.mode).label, rig: s.rig, experimenter: s.experimenter,
       session: 'ses ' + s.sessionNo, line: '',
     };
   };
@@ -100,8 +147,11 @@
 
   /* ---- Formatting ---- */
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  K.time = (iso) => iso.slice(11, 16) + ' UTC';
-  K.date = (iso) => `${+iso.slice(8, 10)} ${MON[+iso.slice(5, 7) - 1]} ${iso.slice(0, 4)}`;
+  /* Times are shown in this machine's own zone, as the launcher's logs are. */
+  const at = (iso) => { const d = new Date(iso); return isNaN(d) ? null : d; };
+  const two = (n) => String(n).padStart(2, '0');
+  K.time = (iso) => { const d = at(iso); return d ? `${two(d.getHours())}:${two(d.getMinutes())}` : ''; };
+  K.date = (iso) => { const d = at(iso); return d ? `${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}` : ''; };
   K.dur = (s) => (s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`);
   K.size = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : n >= 1e3 ? (n / 1e3).toFixed(1) + ' kB' : n + ' B');
 
@@ -119,7 +169,7 @@
     return `<figure class="dial"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${esc(label)}: ${esc(value)}">${arc(a0, a0 + sweep, 'dial-track')}${f > 0 ? arc(a0, a0 + sweep * f, 'dial-fill') : ''}<circle class="dial-dot" cx="${dx.toFixed(1)}" cy="${dy.toFixed(1)}" r="4"/><text class="dial-value" x="${c}" y="${c + 6}" text-anchor="middle">${esc(value)}</text></svg><figcaption>${esc(label)}</figcaption></figure>`;
   };
   K.scope = (level, name) => {
-    const lv = ['Machine', 'Experiment', 'Session'], names = {Machine: K.machine, Experiment: 'MIB RDK', Session: name || ''};
+    const lv = ['Machine', 'Experiment', 'Session'], names = {Machine: K.machine, Experiment: K.short, Session: name || ''};
     const i = lv.indexOf(level);
     return `<ol class="scope" aria-label="Scope">${lv.slice(0, i + 1).map((l, j) => `<li ${j === i ? 'aria-current="true"' : ''}><span class="lvl">${l}</span>${names[l] ? ` <span>${esc(names[l])}</span>` : ''}</li>`).join('')}</ol>`;
   };
@@ -170,7 +220,7 @@
     let t = document.getElementById('ktoast');
     if (!t) { t = document.createElement('div'); t.id = 'ktoast'; t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite'); t.style.cssText = 'position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:200;max-width:calc(100vw - 24px);padding:10px 16px;border-radius:12px;background:var(--display);color:var(--display-ink);box-shadow:var(--sh-pop);font-size:14.5px'; (document.querySelector('dialog[open]') || document.body).append(t); }
     else (document.querySelector('dialog[open]') || document.body).append(t);
-    t.textContent = msg + ' (prototype: nothing is changed)'; t.hidden = false;
+    t.textContent = msg; t.hidden = false;
     clearTimeout(K._tt); K._tt = setTimeout(() => { t.hidden = true; }, 3200);
   };
   document.addEventListener('click', (e) => {

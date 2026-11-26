@@ -98,6 +98,49 @@ def read_monitor_state(url: str, timeout: float = MONITOR_TIMEOUT_S) -> dict[str
         return json.loads(answer.read().decode("utf-8"))
 
 
+def _monitor_get(url: str, channel: str, after: int) -> tuple[Any, dict[str, str]] | None:
+    """One of the monitor's numbered channels, without waiting: what came
+    after ``after``, or None when nothing did (its 204)."""
+    parts = urlsplit(url)
+    if parts.hostname != "127.0.0.1" or parts.scheme != "http":
+        raise ValueError("The live monitor is read only on this computer's loopback")
+    token = parse_qs(parts.query).get("token", [""])[0]
+    query = f"token={token}&after={int(after)}&wait_ms=0"
+    with urllib.request.urlopen(  # noqa: S310 - loopback http only, checked above
+        f"http://127.0.0.1:{parts.port}/api/{channel}?{query}", timeout=MONITOR_TIMEOUT_S
+    ) as answer:
+        if answer.status == 204:
+            return None
+        return json.loads(answer.read().decode("utf-8")), dict(answer.headers.items())
+
+
+def read_monitor_feed(url: str, trial: int = 0, gaze: int = 0, state: int = 0) -> dict[str, Any]:
+    """What the Live session page draws between two reports: the running
+    trial's picture, its gaze samples and its phase, each only when newer
+    than the number the page already holds, and the stream switches.
+
+    The page cannot ask the monitor itself (another origin, and its token is
+    not the page's), so the dashboard asks for it. Raises OSError when the
+    monitor is gone.
+    """
+    feed: dict[str, Any] = {"trial": None, "gaze": None, "trial_state": None, "streams": None}
+    view = _monitor_get(url, "trial", trial)
+    if view is not None:
+        payload, headers = view
+        seq = next((v for k, v in headers.items() if k.lower() == "x-trial-seq"), None)
+        feed["trial"] = {"seq": int(seq) if seq and seq.isdigit() else trial + 1, "view": payload}
+    samples = _monitor_get(url, "gaze", gaze)
+    if samples is not None:
+        feed["gaze"] = samples[0]
+    phase = _monitor_get(url, "trial_state", state)
+    if phase is not None:
+        feed["trial_state"] = phase[0]
+    streams = _monitor_get(url, "streams", 0)
+    if streams is not None:
+        feed["streams"] = streams[0]
+    return feed
+
+
 def _panel(state: dict[str, Any], kind: str) -> dict[str, Any] | None:
     for panel in state.get("panels") or []:
         if isinstance(panel, dict) and panel.get("kind") == kind:
@@ -274,3 +317,15 @@ class LiveReports:
         if isinstance(kept, dict):
             return {**kept, "available": True, "stale": True, "problem": problem}
         return {"available": False, "stale": False, "problem": problem}
+
+    def feed(self, run_id: str, trial: int = 0, gaze: int = 0, state: int = 0) -> dict[str, Any]:
+        """The running trial of one run (GET /api/runs/<id>/monitor): see
+        read_monitor_feed. ``available`` is False once the monitor is gone."""
+        detail = self.workspace.detail(run_id)
+        url = detail.get("monitor") if detail.get("status") in ("running", "stopping") else None
+        if not url:
+            return {"available": False, "problem": None}
+        try:
+            return {"available": True, **read_monitor_feed(url, trial, gaze, state)}
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            return {"available": False, "problem": str(exc)}

@@ -21,10 +21,12 @@
   'use strict';
   const fx = window.FX, K = window.K, B = window.B, Live = window.Live, esc = K.esc, proj = K.proj;
   const S4 = (window.S4 = {});
-  const SHORT = 'MIB RDK';
   const f = B.f, say = B.say, key = B.key;
   if (proj.measurements.length && !K.modes.some((m) => m.id === 'measure')) K.modes.push({id: 'measure', label: 'Measure rig', desc: 'Check the physical display, response keys and eye tracker.'});
-  const REFUSED = K.sessions.find((s) => s.mode === 'test' && s.failure);
+  /* The run this page shows: the one in progress, else the one started from it. */
+  const cur = () => K.sessions.find((x) => x.launch === run.id) || null;
+  const refused = () => { const s = cur(); return s && s.failure && s.failure.kind === 'refused' ? s : null; };
+  const shown = () => cur() || K.recorded || K.last;
   const panel = (t, b, cls = '', head = '') => `<section class="panel ${cls}">${head ? `<div class="panel-head"><h2>${t}</h2>${head}</div>` : `<h2>${t}</h2>`}${b}</section>`;
   const sub = (t, b) => `<div class="sub">${t ? `<h3>${t}</h3>` : ''}${b}</div>`;
   const svg = (d) => `<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${d}</svg>`;
@@ -44,7 +46,7 @@
 
   /* ---- Routes: every state is in the hash; the theme is in the query string ---- */
   let cfg = {}, ctx = {parts: ['run'], q: new URLSearchParams(), p0: 'run', state: 'ready'};
-  const run = (S4.run = {state: 'ready', key: '', href: '', at: 0, fresh: false, confirm: false});
+  const run = (S4.run = {state: 'ready', id: '', key: '', href: '', at: 0, fresh: false, confirm: false, starting: false, stopping: false});
   const STATES = ['running', 'done', 'refused', 'stopped'];
   /* Route names: the old menu's Run and History, or the Session menu's pages. */
   const RP = () => (cfg.menu ? 'setup' : 'run'), HP = () => (cfg.menu ? 'sessions' : 'history'), HN = () => (cfg.menu ? 'Sessions' : 'History');
@@ -69,40 +71,82 @@
 
   /* ---- What the form would start ---- */
   const S = () => K.setup;
-  const usesWho = () => ['run', 'test', 'simulate', 'training'].includes(S().mode);
-  const usesParams = () => ['run', 'test', 'simulate', 'demo', 'movie'].includes(S().mode);
-  const subjectText = () => (S().usubject ? 'sub-' + S().usubject : 'sub-' + S().subject);
+  const usesWho = (m = S().mode) => ['run', 'test', 'simulate', 'training'].includes(m);
+  const usesParams = (m = S().mode) => ['run', 'test', 'simulate', 'demo', 'movie'].includes(m);
+  const isScript = (m) => (proj.scripts || []).some((x) => x.id === m);
+  const subjectText = () => (S().usubject ? 'sub-' + S().usubject : S().subject ? 'sub-' + S().subject : 'no subject');
   S4.summary = () => {
     const parts = [K.mode(S().mode).label];
-    if (usesParams()) parts.push(S().paramSet);
-    parts.push(S().rig);
+    if (usesParams() && S().paramSet) parts.push(S().paramSet);
+    if (S().rig) parts.push(S().rig);
     if (usesWho()) parts.push(`${subjectText()}, session ${S().sessionNo}`);
     return parts.join(' · ');
   };
   /* Why Start cannot go, in plain words, naming the stage to fix. */
   S4.blocker = (m = S().mode) => {
-    const s = S();
-    if (usesWho()) {
+    const s = S(), other = fx.experiments.active && !K.sessions.some((x) => x.launch === fx.experiments.active);
+    if (!proj.id) return 'No experiment is registered yet. Register one with the + beside Experiments.';
+    if (!proj.available) return `${proj.title}’s environment is not ready${proj.error ? ': ' + proj.error : ''}. See General, Project settings.`;
+    if (other) return 'Another experiment is running a session. Stop it first, or wait until it ends.';
+    if (!isScript(m) && !K.rigs.length) return 'This machine has no rig config yet. Add one in Settings, Rigs.';
+    if (usesWho(m)) {
+      if (!s.usubject && !s.subject && ['run', 'test'].includes(m)) return `${K.mode(m).label} needs a subject. Choose or type one in stage 2, Subject & session.`;
       if (!(Number(s.sessionNo) >= 1) || (cfg.ui && !Number.isInteger(Number(s.sessionNo)))) return `Session must be ${cfg.ui ? 'a whole number, ' : ''}1 or more. Fix it in stage 2, Subject & session.`;
       if (s.usubject && ['run', 'test'].includes(m) && !s.uinitials) return `${K.mode(m).label} needs the initials of sub-${s.usubject}. Type them in stage 2, Subject & session.`;
     }
     if (['test', 'simulate'].includes(m) && (!(Number(s.trials) >= 1) || (cfg.ui && !Number.isInteger(Number(s.trials))))) return `Trials per condition must be ${cfg.ui ? 'a whole number, ' : ''}1 or more. Fix it in stage 3, Run options.`;
+    if (m === 'measure' && !(s.measurements || []).length) return 'Tick at least one measurement to run.';
     if (m === 'run' && !K.rig(s.rig).values.real_data) return `Rig config “${s.rig}” keeps rehearsal data only, so it cannot collect a real session. Choose another in stage 4, Rig.`;
     return '';
   };
+  /* What a launch of the form would run: POST /api/estimate is asked about it, and Start sends it with who. */
+  S4.draft = (m = S().mode) => {
+    const s = S(), script = isScript(m), ps = (proj.parameter_sets || []).find((x) => x.label === s.paramSet), rig = K.rig(s.rig);
+    const d = {project: proj.id, mode: m, task: script ? null : (ps && ps.task) || proj.default_task || null, parameter_set: !script && usesParams(m) && ps ? ps.label : null,
+      trials: Number(s.trials), headless: m === 'simulate' && !!s.headless, mouse: m === 'test' && !!s.mouseGaze, extra_args: s.extra || ''};
+    if (m === 'training' && s.ladder) Object.assign(d, {task: null, parameter_set: null, ladder: s.ladder, stage: s.stage || null, rehearse: !!s.rehearse, headless: !!s.rehearse && !!s.headless});
+    if (m === 'measure') d.measurements = (proj.measurements || []).map((x) => x.key).filter((k) => (s.measurements || []).includes(k));
+    if (['run', 'test', 'simulate', 'training'].includes(m) && s.preset && K.presets[s.preset] && !K.tempTarget) d.calibration_preset = s.preset;
+    if (rig.id) { d.rig_config = rig.id; const v = K.tempRig && K.tempRig.name === rig.name ? JSON.parse(JSON.stringify(K.tempRig.values)) : null;
+      if (m !== 'measure' && (v || K.tempTarget)) { d.rig_values = v || JSON.parse(JSON.stringify(rig.values)); if (K.tempTarget && d.rig_values.devices && d.rig_values.devices.eyetracker) d.rig_values.devices.eyetracker.calibration_target = K.tempTarget; } }
+    if (usesParams(m) && K.tempParams) d.parameters = K.tempParams;
+    return d;
+  };
+  S4.request = (m = S().mode) => {
+    const s = S(), d = S4.draft(m), script = isScript(m), rec = !s.usubject && usesWho(m) ? K.subjects.find((x) => x.code === s.subject) : null, who = K.experimenters.find((x) => x.name === s.experimenter);
+    Object.assign(d, {subject: usesWho(m) && !rec ? s.usubject || '' : '', initials: usesWho(m) && !rec ? s.uinitials || '' : '', session: Number(s.sessionNo) || 1,
+      seed: m === 'measure' || script || s.seed === '' || s.seed == null ? null : Number(s.seed), windowed: m !== 'movie' && !script && !!s.windowed,
+      scale: Number(s.scale || 0.5), sheet: !!s.sheet, columns: s.columns ? Number(s.columns) : null, clips: String(s.clips || '').split(',').map((x) => x.trim()).filter(Boolean)});
+    if (rec) d.subject_record = rec.id;
+    if (usesWho(m) && who && rec) d.experimenter = who.id;
+    if (usesWho(m) && !rec && s.uage) d.age = s.uage;
+    if (usesWho(m) && !rec && s.usubject && s.usex) d.sex = s.usex;
+    if (['run', 'test', 'simulate', 'measure', 'training'].includes(m) && proj.live_streams) d.live_streams = {gaze_traces: !!s.gazeTraces, camera: !!s.camera};
+    return d;
+  };
+  /* The duration estimate: asked again when what would run changes, never computed here. */
+  const est = (S4.est = {key: '', answer: null, error: '', pending: false, timer: 0});
+  function askEstimate() {
+    if (!proj.id || !proj.available || (!isScript(S().mode) && !K.rigs.length)) { est.key = ''; est.answer = null; est.error = ''; return; }
+    const d = S4.draft(), k = JSON.stringify(d); if (k === est.key) return;
+    est.key = k; est.pending = true; clearTimeout(est.timer);
+    est.timer = setTimeout(() => { window.Boot.api('/api/estimate', d).then((a) => { if (est.key !== k) return; est.answer = a; est.error = ''; }, (e) => { if (est.key !== k) return; est.answer = null; est.error = e.message; }).then(() => { if (est.key !== k) return; est.pending = false; renderLaunch(); }); }, 400);
+  }
+  S4.estWord = () => (est.pending && !est.answer ? 'estimating…' : est.answer ? (est.answer.duration && est.answer.duration.text) || String(est.answer.headline || 'not estimated').split(' — ').pop() : 'not estimated');
   const stageOf = (name) => { const hidden = !usesWho(); return {rig: hidden ? 3 : 4}[name]; };
 
+  const lastLine = (x) => [x.modeLabel, x.subject ? `sub-${x.subject}` : '', x.ses ? `ses ${x.ses}` : ''].filter(Boolean).join(' · ');
   /* ---- The form ---- */
   const sw = (bind, label, whenAttr) => `<label class="sw"${whenAttr ? ` data-when="${whenAttr}"` : ''}><input type="checkbox" role="switch" data-bind="${bind}" name="${bind}"${S()[bind] ? ' checked' : ''}>${label}</label>`;
   const stage = (id, title, body, whenAttr) => `<section class="cstage" aria-labelledby="st-${id}"${whenAttr ? ` data-when="${whenAttr}"` : ''}><h3 class="stage-title" id="st-${id}">${title}</h3>${body}</section>`;
   const SEXES = [['', 'Not recorded'], 'female', 'male', 'other', ['prefer_not_to_say', 'prefer not to say']];
   S4.form = ({cols = 1, end = '', head = ''} = {}) => {
-    const s = S(), last = ctx.state === 'refused' ? REFUSED : K.last, presets = fx.session_rig.calibration_presets.presets;
+    const s = S(), last = refused() || K.last, presets = K.presets;
     const mode = stage('mode', '<label for="f-mode">Mode</label>', `<select id="f-mode" data-bind="mode" name="mode">${K.opts(K.modes.map((m) => [m.id, m.label]), s.mode)}</select><p class="muted" data-mode-desc aria-live="polite"></p>`);
     const who = stage('who', 'Subject &amp; session', `<div class="who-row">
-        ${f('Subject', `<select data-bind="subject" name="subject">${K.opts(K.subjects.map((x) => [x.code, `sub-${x.code} · ${x.initials}`]), s.subject)}</select>`)}
+        ${f('Subject', `<select data-bind="subject" name="subject">${K.opts(K.subjects.length ? K.subjects.map((x) => [x.code, `sub-${x.code}${x.initials ? ' · ' + x.initials : ''}`]) : [['', 'No subject registered']], s.subject)}</select>`)}
         ${f('Session', `<input class="num" type="number" min="1" data-bind="sessionNo" name="sessionNo" autocomplete="off" value="${esc(s.sessionNo)}">`)}
-        ${f('Experimenter', `<select data-bind="experimenter" name="experimenter">${K.opts(K.experimenters.map((e) => e.name), s.experimenter)}</select>`)}</div>
+        ${f('Experimenter', `<select data-bind="experimenter" name="experimenter">${K.opts([['', 'Not recorded']].concat(K.experimenters.map((e) => [e.name, e.name])), s.experimenter)}</select>`)}</div>
       <p class="taskline" data-r4="facts"></p>
       <details class="fold typed"${s.usubject ? ' open' : ''}><summary>Type an unregistered subject instead</summary><div class="frow">
         ${f('Subject ID', `<input data-bind="usubject" name="usubject" autocomplete="off" spellcheck="false" placeholder="e.g. s01…" value="${esc(s.usubject)}">`)}
@@ -115,18 +159,18 @@
       <div class="checks" data-when="mode=run|test|simulate|demo|measure">${sw('headless', 'Headless simulation', 'mode=simulate')}${sw('mouseGaze', 'Mouse as gaze', 'mode=test')}${sw('windowed', 'Windowed display')}</div>
       <div class="checks" role="group" aria-labelledby="lm-label" data-when="mode=run|test|simulate|measure"><span class="label" id="lm-label">Live monitor</span>${sw('gazeTraces', 'Gaze traces')}${sw('camera', 'Eye camera')}</div>
       <div class="stack tight" data-when="mode=movie"><div class="frow">
-        ${f('Movie scale', `<select name="scale">${K.opts([['0.25', '¼ resolution'], ['0.5', '½ resolution'], ['1', 'Full resolution']], '0.5')}</select>`)}
-        ${f('Sheet columns', '<input class="num" type="number" min="1" name="columns" autocomplete="off" placeholder="Automatic…">')}</div>
-        <label class="sw"><input type="checkbox" role="switch" name="sheet">Combine clips into a contact sheet</label>
-        ${f('Clip names (optional, comma separated)', '<input name="clips" autocomplete="off" spellcheck="false" placeholder="Leave empty to record every clip…">')}</div>
+        ${f('Movie scale', `<select name="scale" data-bind="scale">${K.opts([['0.25', '¼ resolution'], ['0.5', '½ resolution'], ['1', 'Full resolution']], String(s.scale || '0.5'))}</select>`)}
+        ${f('Sheet columns', `<input class="num" type="number" min="1" name="columns" data-bind="columns" autocomplete="off" placeholder="Automatic…" value="${esc(s.columns || '')}">`)}</div>
+        ${sw('sheet', 'Combine clips into a contact sheet')}
+        ${f('Clip names (optional, comma separated)', `<input name="clips" data-bind="clips" autocomplete="off" spellcheck="false" placeholder="Leave empty to record every clip…" value="${esc(s.clips || '')}">`)}</div>
       ${f('<span data-when="mode=run|test|simulate|demo|movie|measure">Extra run.py arguments (optional)</span><span data-when="mode=preview">Extra script arguments (optional)</span>', `<input class="mono" data-bind="extra" name="extra" autocomplete="off" spellcheck="false" placeholder="e.g. --curriculum configs/shaping.yaml…" value="${esc(s.extra)}">`)}`);
-    const rig = stage('rig', 'Rig', `<div class="pick three">${f('Rig config', `<select data-bind="rig" name="rig">${K.opts(K.rigs.map((r) => [r.name, r.name + (r.default ? ' (default)' : '')]), s.rig)}</select>`)}${key('Settings', 'r4-rig', '', 'setkey')}${key('Measure rig', 'measure')}</div>
+    const rig = stage('rig', 'Rig', `<div class="pick three">${f('Rig config', `<select data-bind="rig" name="rig">${K.opts(K.rigs.length ? K.rigs.map((r) => [r.name, r.name + (r.default ? ' (default)' : '')]) : [['', 'No rig config on this machine']], s.rig)}</select>`)}${key('Settings', 'r4-rig', '', 'setkey')}${key('Measure rig', 'measure')}</div>
       <div class="display lamps" data-r4-lamps role="group" aria-label="What this rig config reports"></div>
       <div data-eye-species>${f('TRACKPixx3 species', `<select data-bind="species" name="species">${K.opts([['', 'Not set (keep the device setting)'], 'human', 'nhp'], s.species)}</select>`)}</div>
       <div class="pick three" data-when="mode=run|test|simulate">${f('Calibration preset', `<select data-bind="preset" name="preset">${K.opts(Object.entries(presets).map(([k, v]) => [k, v.label]), s.preset)}</select>`)}${key('Settings', 'r4-cal', '', 'setkey')}<div class="calprev" data-preset-preview role="img" aria-label="Calibration target preview"></div></div>`);
-    const task = stage('task', '<label for="f-params">Task parameters</label>', `<div class="pick"><select id="f-params" data-bind="paramSet" name="paramSet">${K.opts(proj.parameter_sets.map((p) => p.label), s.paramSet)}</select>${key('Settings', 'r4-params', '', 'setkey')}</div><p class="taskline" data-r4="taskline"></p>`, 'mode=run|test|simulate|demo|movie');
-    const measure = stage('measure', 'Measurements', `<p class="taskline">Run in a fixed order into one report.</p><div class="mlist">${proj.measurements.map((m, i) => `<label class="check"><input type="checkbox" name="mx-${esc(m.key)}"${i < 2 ? ' checked' : ''}> <span>${esc(m.title)} <span class="muted">· ${esc(m.group)}</span></span></label>`).join('')}</div>`, 'mode=measure');
-    return `<section class="panel cfg${cols === 2 ? ' two' : ''}" aria-labelledby="cfg-title"><div class="panel-head"><h2 id="cfg-title">Configure a run</h2><p class="lastline">Same as the last ${last.failure ? 'launch' : 'run'}: ${esc(last.modeLabel)} · sub-${esc(last.subject)} · ses ${last.ses} · ${whenShort(last.started)}</p>${head}</div>
+    const task = stage('task', '<label for="f-params">Task parameters</label>', `<div class="pick"><select id="f-params" data-bind="paramSet" name="paramSet">${K.opts((proj.parameter_sets || []).map((p) => p.label), s.paramSet)}</select>${key('Settings', 'r4-params', '', 'setkey')}</div><p class="taskline" data-r4="taskline"></p>`, 'mode=run|test|simulate|demo|movie');
+    const measure = stage('measure', 'Measurements', `<p class="taskline">Run in a fixed order into one report.</p><div class="mlist">${(proj.measurements || []).map((m) => `<label class="check"><input type="checkbox" name="mx-${esc(m.key)}" data-measure="${esc(m.key)}"${(s.measurements || []).includes(m.key) ? ' checked' : ''}> <span>${esc(m.title)} <span class="muted">· ${esc(m.group)}</span></span></label>`).join('')}</div>`, 'mode=measure');
+    return `<section class="panel cfg${cols === 2 ? ' two' : ''}" aria-labelledby="cfg-title"><div class="panel-head"><h2 id="cfg-title">Configure a run</h2><p class="lastline">${last ? `Same as the last ${last.failure ? 'launch' : 'run'}: ${esc(lastLine(last))} · ${whenShort(last.started)}` : 'No run yet: these are the experiment’s own defaults.'}</p>${head}</div>
       <form id="launch-form" class="cfg-cols"><div class="cfg-col">${mode}${who}${options}</div><div class="cfg-col">${rig}${task}${measure}</div></form>${end}</section>`;
   };
 
@@ -134,60 +178,63 @@
   S4.launch = (layout) => `<div class="launch ${layout}" data-launch="${layout}"></div>`;
   S4.stateChip = () => {
     const st = run.state, map = {ready: ['off', 'Ready'], running: ['live', 'Running'], done: ['live', 'Completed'], refused: ['bad', 'Refused'], stopped: ['warn', 'Stopped']}[st];
-    const t = st === 'running' ? '<span class="num" data-r4-clock>00:00</span>' : st === 'done' ? `<span class="num">${mmss(K.recorded.seconds)}</span>` : st === 'stopped' ? `<span class="num">${mmss(run.at)}</span>` : '';
+    const t = st === 'running' ? '<span class="num" data-r4-clock>00:00</span>' : st === 'done' || st === 'stopped' ? `<span class="num">${mmss((cur() || {seconds: 0}).seconds)}</span>` : '';
     return `<span class="display statechip" data-r4-state><span class="lamp ${map[0]}" aria-hidden="true"></span>${map[1]}${t}</span>`;
   };
   function launchInner(layout) {
     const st = run.state, active = st === 'running', blk = active ? '' : S4.blocker(), m = S().mode;
     const go = active
-      ? (run.confirm ? `<span class="confirm go" role="group" aria-label="Stop this run?"><b>Stop this run?</b><button type="button" class="big stopkey" data-act="r4-stop-yes">${IC.stop}Stop run</button><button type="button" class="big" data-act="r4-stop-no">Keep running</button></span>` : `<button type="button" class="big stopkey go" data-act="r4-stop">${IC.stop}Stop run</button>`)
-      : `<button type="button" class="primary big go" data-act="r4-start"${blk ? ' disabled aria-describedby="launch-note"' : ''}>${IC.play}${layout === 'head' && st !== 'ready' && st !== 'refused' ? 'Start run again' : 'Start run'}</button>`;
+      ? (run.confirm ? `<span class="confirm go" role="group" aria-label="Stop this run?"><b>Stop this run?</b><button type="button" class="big stopkey" data-act="r4-stop-yes">${IC.stop}Stop run</button><button type="button" class="big" data-act="r4-stop-no">Keep running</button></span>` : `<button type="button" class="big stopkey go" data-act="r4-stop"${run.stopping ? ' disabled' : ''}>${IC.stop}${run.stopping ? 'Stopping…' : 'Stop run'}</button>`)
+      : `<button type="button" class="primary big go" data-act="r4-start"${blk || run.starting ? ' disabled aria-describedby="launch-note"' : ''}>${IC.play}${layout === 'head' && st !== 'ready' && st !== 'refused' ? 'Start run again' : 'Start run'}</button>`;
     if (layout === 'head') {
       if (active) return go;
-      if (cfg.menu) return `<a class="key" href="${S4.href('/setup', {state: STATES.includes(st) ? st : null, at: st === 'stopped' ? run.at.toFixed(1) : null})}">Go to Session setup</a>`;
+      if (cfg.menu) return `<a class="key" href="${S4.href('/setup', {})}">Go to Session setup</a>`;
       const back = `<a class="key" href="${cfg.startSub ? S4.runHref({}, 'configure') : S4.runHref({wide: null})}">${st === 'done' || st === 'stopped' ? 'Change settings' : 'Configure a run'}</a>`;
       return st === 'done' || st === 'stopped' ? go + back : back;
     }
     const sim = !active && ['run', 'test'].includes(m) ? `<button type="button" class="simfirst${layout === 'row' ? ' big' : ''}" data-act="r4-simfirst" title="Run the whole session with a simulated subject first; its data stays out of the rig’s own">Simulate first</button>` : '';
-    const est = `<button type="button" class="est" data-act="open" data-name="r4-estimate" title="How the estimate is made"><span class="k">Estimate</span><span class="num">${m === 'simulate' ? esc(fx.estimate.headline) : 'not estimated'}</span></button>`;
+    const est = `<button type="button" class="est" data-act="open" data-name="r4-estimate" title="How the estimate is made"><span class="k">Estimate</span><span class="num">${esc(S4.estWord())}</span></button>`;
     const sum = `<p class="sum" aria-live="polite">${active ? 'Running' : 'Will start'}: ${esc(S4.summary())}</p>`;
     let note = '';
     if (blk) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>Cannot start.</b> ${esc(blk)}</span></p>`;
-    else if (st === 'refused') note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>The last launch was refused:</b> ${esc(REFUSED.failure.reason.split(' — ')[0])}. Fix it in stage ${stageOf('rig')}, Rig (Settings or Measure rig).</span></p>`;
-    else if (!active && S().rig === 'laptop' && !['movie', 'preview'].includes(m)) note = `<p class="note" id="launch-note"><span class="lamp warn" aria-hidden="true"></span><span>PsychoPy has no monitor profile “rig-laptop”: luminance is not calibrated. <button type="button" data-act="open" data-name="r4-env">Details</button></span></p>`;
+    else if (st === 'refused' && refused()) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>The last launch was refused:</b> ${esc(String(refused().failure.reason).split(' — ')[0])}. Fix it in stage ${stageOf('rig')}, Rig (Settings or Measure rig).</span></p>`;
+    else if (run.error) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>Not started.</b> ${esc(run.error)}</span></p>`;
+    else if (!active && K.rig(S().rig).problem) note = `<p class="note" id="launch-note"><span class="lamp warn" aria-hidden="true"></span><span>${esc(K.rig(S().rig).problem)} <button type="button" data-act="open" data-name="r4-env">Details</button></span></p>`;
     if (layout === 'row') return `${go}${sim}${est}<div class="txt">${active ? '' : sum}${note}</div>${S4.stateChip()}`;
     return `<div class="line1">${sum}${est}</div>${note}${go}${sim}`;
   }
-  function renderLaunch() { document.querySelectorAll('[data-launch]').forEach((n) => { n.innerHTML = launchInner(n.dataset.launch); }); tick(); }
+  function renderLaunch() { askEstimate(); document.querySelectorAll('[data-launch]').forEach((n) => { n.innerHTML = launchInner(n.dataset.launch); }); tick(); }
 
   /* ---- Run output ---- */
-  const cmdFold = (s) => `<details class="fold"><summary>Command &amp; working directory</summary><pre class="display log" style="margin:0" tabindex="0">${esc('run.py ' + s.command.slice(1).join(' '))}\n${esc(proj.path)}</pre></details>`;
-  /* The monitor's own tab opens where the run is: same time, paused or not, or its end. */
-  const monitorHref = () => (run.state === 'done' ? S4.href('/monitor', {state: 'done'}) : S4.href('/monitor', {at: Live.t.toFixed(1), paused: !Live.playing}));
+  const cmdOf = (s) => { const d = s.launch ? K.need(`/api/runs/${s.launch}`) : null; return d && d.command ? d : null; };
+  const cmdFold = (s) => { const d = cmdOf(s); return `<details class="fold"><summary>Command &amp; working directory</summary><pre class="display log flush" tabindex="0">${d ? esc(['run.py'].concat(d.command.slice(1)).join(' ')) : 'Reading…'}\n${esc(proj.path)}</pre></details>`; };
+  /* The monitor's own tab: this page's Live monitor alone. */
+  const monitorHref = () => S4.href('/monitor', {});
   const LIVE_PANELS = ['trial', 'session', 'behaviour', 'gaze', 'conditions', 'reward', 'rig', 'tracker', 'camera', 'phases'];
   const liveView = (running) => `<div class="liverow"><div class="stack tight">${B.stage()}${B.liveProgress()}</div>${B.watch()}</div>${running ? `<div class="row">${B.pauseKey()}</div>` : ''}${B.livePanels(LIVE_PANELS)}${B.liveNote()}`;
   /* What the output shows: the replayed session while a run is active or over,
    * the refused launch, else the last run's record. */
-  const uploadNow = (s) => `<div class="stack tight">${f('Server', `<select name="up-server">${K.opts(fx.servers.servers.map((x) => [x.id, `${x.name} · ${x.protocol === 'local' ? 'folder' : x.protocol}`]), '')}</select>`)}<div class="row">${say('Upload now', 'Upload started')}${say('Later', 'Kept for later; the run stays marked Not uploaded')}</div><p class="small muted">${K.illus()} The recorded session was uploaded afterwards; its receipt is in <a href="${rec(s)}">its record</a>.</p></div>`;
-  const resultsBlock = (s, upload) => `<div class="resgrid"><div class="stack">${sub('Dials', B.sessionDials(s))}${sub('Saved figures', B.sessionFigures(s))}</div><div class="stack">${sub('', B.sessionNotes(s))}${sub('Upload', upload)}<div class="row"><a class="key" href="${rec(s)}">Open this run’s record</a></div></div></div>`;
+  const uploadNow = (s) => B.sessionUpload(s);
+  const resultsBlock = (s, upload) => `<div class="resgrid"><div class="stack">${sub('Dials', B.sessionDials(s))}${sub('Saved figures', B.sessionFigures(s))}</div><div class="stack">${sub('Upload', upload)}<div class="row"><a class="key" href="${rec(s)}">Open this run’s record</a></div></div></div>`;
   S4.output = ({lead = '', extra = '', chip = true, empty = false, first = '', last = K.last} = {}) => {
     const st = run.state, replay = ['running', 'done', 'stopped'].includes(st);
-    const s = replay ? K.recorded : st === 'refused' ? REFUSED : last;
+    const s = replay || st === 'refused' ? cur() || last : last;
+    if (!s) empty = true;
     const head = (line, more = '') => `<div class="out-head">${lead}<h2>Run output</h2>${chip ? S4.stateChip() : ''}<span class="spacer"></span>${extra}${replay ? `<a class="key" href="${monitorHref()}" data-act="r4-monitor" target="_blank" rel="noopener">Open in new tab</a>` : ''}</div>${line ? `<p class="runline">${line}${more ? ' · ' + more : ''}</p>` : ''}`;
     if (empty) return `${head('')}<div class="empty"><h3>No run yet</h3><p class="muted">The run shows here once it starts.</p><a class="key" href="${S4.runHref({empty: null}, cfg.startSub ? 'configure' : '')}">Configure a run</a></div>`;
-    const line = `${st === 'ready' ? 'Last run: ' : ''}${esc(s.modeLabel)} · sub-${esc(s.subject)} · ses ${s.ses} · ${when(s.started)}${replay ? ' ' + K.illus('Replay') : ''}`;
+    const line = `${st === 'ready' ? 'Last run: ' : ''}${esc(lastLine(s))} · ${when(s.started)}`;
     const trialn = st === 'running' ? '<span class="trialn num">trial <span data-live="trial">–</span> of <span data-live="of"></span></span>' : '';
     let top = '', tabs, panels = {};
     if (st === 'running') top = B.liveWarn();
-    if (st === 'stopped') top = `<div class="banner warn"><span class="lamp warn" aria-hidden="true"></span><div><b>Stopped by the operator</b> in trial <span class="num" data-live="trial"></span> of <span class="num" data-live="of"></span>, after ${mmss(run.at)}. The finished trials are kept. ${K.illus()}</div></div>`;
-    if (s.failure && !replay) top = `<div class="banner bad"><span class="lamp bad" aria-hidden="true"></span><div><b>${esc(s.failure.heading)} before the first trial.</b> ${esc(s.failure.reason[0].toUpperCase() + s.failure.reason.slice(1))}.${st === 'refused' ? ` Fix it in stage ${stageOf('rig')}, Rig.` : ''}</div></div>`;
+    if (st === 'stopped') top = `<div class="banner warn"><span class="lamp warn" aria-hidden="true"></span><div><b>Stopped by the operator</b> in trial <span class="num" data-live="trial"></span> of <span class="num" data-live="of"></span>, after ${mmss(s.seconds)}. The finished trials are kept.</div></div>`;
+    if (s.failure && !replay) top = `<div class="banner bad"><span class="lamp bad" aria-hidden="true"></span><div><b>${esc(s.failure.heading || 'The session failed')}.</b> ${esc(String(s.failure.reason || '').replace(/^./, (c) => c.toUpperCase()))}${st === 'refused' ? ` Fix it in stage ${stageOf('rig')}, Rig.` : ''}</div></div>`;
     if (replay) {
       panels.live = liveView(st === 'running');
-      panels.console = `<div class="display log" style="max-height:420px" data-live="console" tabindex="0" role="log" aria-label="Console"></div>${cmdFold(s)}`;
-      panels.media = `<p class="muted">${st === 'done' ? 'No screenshots or movies: this mode saved none.' : 'No screenshots or movies yet: Simulate saves none.'}</p>`;
+      panels.console = `<div class="display log h420" data-live="console" tabindex="0" role="log" aria-label="Console"></div>${cmdFold(s)}`;
+      panels.media = `<div data-live="media">${B.sessionMedia(s)}</div>`;
     } else {
-      panels.live = s.hasData ? `<p class="muted">The live monitor of this run was saved with its figures.</p><div class="row">${say('Open saved live monitor', 'figures/live_monitor.html opens in a new tab')}</div>` : '<p class="muted">No live monitor: the launch ended before the first trial.</p>';
-      panels.console = `<pre class="display log" style="margin:0;max-height:420px" tabindex="0">${esc(s.log.trim().split('\n').slice(-14).join('\n'))}</pre>${cmdFold(s)}`;
+      panels.live = s.hasData ? `<p class="muted">The live monitor of this run was saved with its figures.</p><div class="row">${B.act('Open saved live monitor', 'open-page', s.id)}</div>` : '<p class="muted">No live monitor: the launch ended before the first trial.</p>';
+      { const d = s.launch ? K.need(`/api/runs/${s.launch}`) : null; panels.console = `<pre class="display log flush h420" tabindex="0">${d ? esc(String(d.log || d.error || '').trim().split('\n').slice(-200).join('\n')) : 'Reading the console…'}</pre>${cmdFold(s)}`; }
       panels.media = B.sessionMedia(s);
     }
     if (st === 'done' || (st === 'ready' && s.hasData)) {
@@ -199,44 +246,22 @@
     return `${head(line, trialn)}${top}<div class="ftabs" role="tablist" aria-label="Run output" data-otabs>${tabs.map((t) => `<button type="button" role="tab" id="ot-${t}" aria-controls="op-${t}" aria-selected="${t === cur}" data-act="r4-otab" data-arg="${t}">${names[t]}</button>`).join('')}</div>
       ${tabs.map((t) => `<div role="tabpanel" id="op-${t}" aria-labelledby="ot-${t}" class="stack"${t === cur ? '' : ' hidden'}>${panels[t]}</div>`).join('')}`;
   };
-  S4.recent = () => `<section class="recent" aria-labelledby="recent-title"><div class="row"><h3 id="recent-title" style="margin-right:auto">Recent runs</h3><a class="key" href="#/${HP()}">All in ${HN()}</a></div>
+  S4.recent = () => `<section class="recent" aria-labelledby="recent-title"><div class="row"><h3 id="recent-title" class="pushr">Recent runs</h3><a class="key" href="#/${HP()}">All in ${HN()}</a></div>
     <div class="mini">${K.sessions.slice(0, 3).map((s) => `<a href="${rec(s)}"><b>${esc(s.name)}</b><span class="muted">${esc(s.modeLabel)} · ${when(s.started)}${s.hasData ? ` · ${s.trials} trials` : ''}</span>${runTag(s)}</a>`).join('')}</div></section>`;
-
-  /* ---- Dialogs: the three Settings keys, and the ones the kit lacks ---- */
-  const settingsDialog = (kitName, arg, text) => {
-    const spec = K.dialogs[kitName](arg), t = document.createElement('template');
-    t.innerHTML = spec.body;
-    const rows = t.content.querySelectorAll('.row.end'); if (rows.length) rows[rows.length - 1].remove();
-    t.content.querySelectorAll('details.fold').forEach((d) => { if (d.querySelector('summary').textContent.trim() === 'YAML') d.remove(); });
-    return {title: spec.title, body: `<div class="ftabs" role="tablist" aria-label="Edit as"><button type="button" role="tab" aria-selected="true" data-act="r4-dtab" data-arg="fields">Fields</button><button type="button" role="tab" aria-selected="false" data-act="r4-dtab" data-arg="text">Text (YAML or JSON)</button></div>
-      <div data-dpanel="fields" class="stack">${t.innerHTML}</div><div data-dpanel="text" hidden><label class="f"><span class="sr">Config as text</span><textarea class="code" name="config-text" spellcheck="false" autocomplete="off">${esc(text)}</textarea></label></div>
-      <div class="row end">${say('Save as new', 'Saved as a new config')}${say('Update config', 'Config updated')}<button type="button" class="primary" data-act="r4-use">Use for this run</button></div>`};
-  };
-  K.dialogs['r4-rig'] = () => settingsDialog('rig-settings', S().rig, K.rig(S().rig).text);
-  K.dialogs['r4-cal'] = () => settingsDialog('calibration', '', JSON.stringify(fx.session_rig.calibration_presets.presets[S().preset], null, 2));
-  K.dialogs['r4-params'] = () => settingsDialog('params', '', Object.entries(fx.task_schema.properties).map(([k, v]) => `${k}: ${JSON.stringify(v.default ?? null)}`).join('\n'));
-  K.dialogs['r4-estimate'] = () => ({title: 'Estimated duration', body: B.estimate()});
-  K.dialogs['r4-env'] = () => ({title: 'Environment and PsychoPy', body: B.checks()});
-  K.dialogs['r4-register'] = () => ({title: 'Register an experiment', body: B.register()});
 
   /* ---- Pages (the old dashboard's, from the shared blocks) ---- */
   const pages = {
-    general: () => `<div class="g12"><div class="c7 stack">${panel('About this experiment', B.descNotes())}${panel('Subjects', B.subjects())}${panel('Experimenters', B.experimentersBlock())}</div>
-      <div class="c5 stack">${panel('Project settings', B.projectSettings())}${panel('Archive', B.archive())}</div></div>`,
-    data: () => { const up = K.sessions.find((s) => s.hasData && !s.upload);
-      return `${panel('Data folders and runs', B.dataFolders(rec))}<div class="g12"><div class="c6">${panel(`Upload to a server · ${esc(up.name)}`, B.sessionUpload(up))}</div><div class="c6">${panel(`Receipts · ${esc(K.recorded.name)}`, B.sessionUpload(K.recorded))}</div></div>`; },
-    history: () => panel(HN(), B.sessionFilters('hist').replace('Filter sessions', 'Filter runs').replace('<span>Sort</span>', '<span>Sort by</span>') + `<div class="tablewrap"><table class="tbl" id="hist"><caption class="sr">Runs</caption><thead><tr><th>Run</th><th>Started</th><th>Mode</th><th class="num">Trials</th><th>Status</th><th>Upload</th></tr></thead><tbody>${K.sessions.map((s) => `<tr ${B.rowData(s)}><td><a class="rowlink" href="${rec(s)}">${esc(s.name)}</a></td><td class="num">${K.date(s.started)} ${K.time(s.started)}</td><td>${esc(s.modeLabel)}</td><td class="num">${s.trials}</td><td>${runTag(s)}</td><td>${K.uploadTag(s)}</td></tr>`).join('')}</tbody></table></div><p class="muted" id="hist-empty" hidden>No run matches these filters.</p>`),
-    record: (s) => `<div class="row"><a class="key" href="#/${HP()}">All in ${HN()}</a></div>${B.sessionHead(s).replace('<h1>', '<h2 style="font-size:22px">').replace('</h1>', '</h2>')}${B.sessionFailure(s)}
+    record: (s) => `<div class="row"><a class="key" href="#/${HP()}">All in ${HN()}</a></div>${B.sessionHead(s).replace('<h1>', '<h2 class="rectitle">').replace('</h1>', '</h2>')}${B.sessionFailure(s)}
       <div class="g12"><div class="c7 stack">${panel('Dials', B.sessionDials(s))}${panel('Saved figures', B.sessionFigures(s))}${panel('Media and the saved live monitor', B.sessionMedia(s))}</div>
-      <div class="c5 stack">${panel('The setup it ran with', B.sessionSetup(s))}${panel('Notes', B.sessionNotes(s))}${panel('Data files', B.sessionFiles(s) + B.sessionTables(s))}${panel('Upload', B.sessionUpload(s))}</div></div>`,
+      <div class="c5 stack">${panel('The setup it ran with', B.sessionSetup(s))}${panel('Data files', B.sessionFiles(s) + B.sessionTables(s))}${panel('Upload', B.sessionUpload(s))}</div></div>`,
     /* The Session menu's Results: one session's results, with a select for the others. */
     results: (s) => { const all = K.sessions.filter((x) => x.hasData);
-      return panel('Results', `${f('Session', `<select name="results-session" data-r4-goto>${all.map((x) => `<option value="#/results/${x.id}"${x === s ? ' selected' : ''}>${esc(x.name)} · ${esc(x.modeLabel)} · ${when(x.started)}</option>`).join('')}</select>`)}${resultsBlock(s, run.state === 'done' && s === K.recorded && !ctx.parts[1] ? uploadNow(s) : B.sessionUpload(s))}`, 'out results'); },
+      return panel('Results', `${!all.length ? '' : f('Session', `<select name="results-session" data-r4-goto>${all.map((x) => `<option value="#/results/${x.id}"${x === s ? ' selected' : ''}>${esc(x.name)} · ${esc(x.modeLabel)} · ${when(x.started)}</option>`).join('')}</select>`)}${s ? resultsBlock(s, B.sessionUpload(s)) : '<div class="empty"><h3>No results yet</h3><p class="muted">A session’s dials and figures show here once one has recorded data.</p><a class="key" href="#/setup">Go to Session setup</a></div>'}`, 'out results'); },
     monitor: () => panel('Live monitor', `${B.liveWarn()}<div class="out"><div class="liverow"><div class="stack tight">${B.stage()}${B.liveProgress()}</div>${B.watch()}</div></div>${B.liveNote()}`, 'stack', B.pauseKey()) + B.liveAllPanels(),
     settings: {
-      experiments: ['Experiments', () => `<div class="g12"><div class="c7 stack">${panel('Registered here', B.experiments('#/' + RP()))}${panel('Library', B.library())}</div><div class="c5">${panel('Register an experiment', B.register())}</div></div>`],
-      rigs: ['Rigs', () => panel('Rig configs', B.rigs())],
-      servers: ['Servers', () => panel('Upload servers', B.servers())],
+      experiments: ['Experiments', () => ''],
+      rigs: ['Rigs', () => ''],
+      servers: ['Servers', () => ''],
       account: ['Account', () => panel('Account', B.account())],
     },
   };
@@ -271,7 +296,7 @@
       <div class="side-bottom">${cfg.ui ? `<button type="button" class="key setbtn" data-menu="settings" aria-haspopup="menu" aria-expanded="false" title="Settings">${IC.gear}<span class="lbl">Settings</span></button><div id="menu-settings" hidden aria-label="Settings"></div>` : `<details class="menu" id="setmenu"><summary class="key" title="Settings">${IC.gear}<span class="lbl">Settings</span></summary><div class="pop" id="setpop"></div></details>`}
         <p class="conn" title="Connected to localhost"><span class="lamp live" aria-hidden="true"></span><span class="lbl" aria-hidden="true">Connected to localhost</span><span class="sr">Connected to localhost</span></p></div></aside>
       <div class="mainc"><header class="top"><nav class="crumb" aria-label="Breadcrumb" id="crumb"></nav>
-        <a class="illus" href="../index.html" title="Back to the prototype gallery">Idea ${cfg.n}<span class="wideonly">&nbsp;· ${esc(cfg.name)}</span></a>${key('Ask AI', 'ai')}${key('Shut down', 'shutdown')}</header>
+        <span class="spacer"></span>${key('Ask AI', 'ai')}${key('Shut down', 'shutdown')}</header>
         <main id="main"></main></div>`;
   }
   function chrome(p0, parts) {
@@ -280,48 +305,50 @@
     const links = cfg.menu
       ? MENU.map((m) => (m ? `<a href="#/${m[0]}" title="${m[1]}"${here(m[0] === 'live' && p0 === 'monitor' ? 'monitor' : m[0])}>${IC[m[2]]}<span class="lbl">${m[1]}</span>${m[0] === 'live' && run.state === 'running' ? live : ''}</a>` : '<hr>')).join('')
       : NAV.map(([id, t]) => `<a href="#/${id}" title="${t}"${here(id === 'run' && p0 === 'monitor' ? 'monitor' : id)}>${IC[id]}<span class="lbl">${t}</span></a>`).join('');
-    document.getElementById('tree').innerHTML = `<a class="exp" href="#/${RP()}" title="${esc(proj.title)}">${IC.exp}<span class="lbl">${esc(proj.title)}</span></a><div class="pages">${links}</div>`;
+    const shownProjects = K.projects.filter((x) => !x.archived || x.id === proj.id);
+    document.getElementById('tree').innerHTML = shownProjects.length ? shownProjects.map((x) => (x.id === proj.id ? `<a class="exp" href="#/${RP()}" title="${esc(x.title)}" aria-expanded="true">${IC.exp}<span class="lbl">${esc(x.title)}</span></a><div class="pages">${links}</div>` : `<a class="exp" href="#/${RP()}" data-act="do" data-do="open-project" data-arg="${esc(x.id)}" title="${esc(x.title)}">${IC.exp}<span class="lbl">${esc(x.title)}</span></a>`)).join('') : '<p class="muted treenote">No experiment yet. Register one with the + above.</p>';
     document.getElementById(cfg.ui ? 'menu-settings' : 'setpop').innerHTML = `${Object.entries(pages.settings).map(([id, [t]]) => `<a href="#/settings/${id}"${p0 === 'settings' && parts[1] === id ? ' aria-current="page"' : ''}>${t}</a>`).join('')}<span class="label">Theme</span>
       <div class="themeseg" role="group" aria-label="Colour theme">${[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([v, t]) => `<button type="button" data-act="r4-theme" data-arg="${v}" aria-pressed="${themeChoice === v}">${t}</button>`).join('')}</div>`;
     const chip = document.getElementById('runchip');
     chip.hidden = run.state !== 'running';
     chip.href = cfg.menu ? '#/live' + runQ() : run.href || '#/run';
-    chip.innerHTML = `<span class="lamp live" aria-hidden="true"></span><span class="lbl" aria-hidden="true">Running · ${SHORT}</span><span class="sr">Running, ${SHORT}</span><span class="num" data-r4-clock>00:00</span>`;
+    chip.innerHTML = `<span class="lamp live" aria-hidden="true"></span><span class="lbl" aria-hidden="true">Running · ${esc(proj.title)}</span><span class="sr">Running, ${esc(proj.title)}</span><span class="num" data-r4-clock>00:00</span>`;
   }
   const crumb = (items) => { document.getElementById('crumb').innerHTML = ['Workspace'].concat(items).map((it, i, a) => (i === a.length - 1 ? `<span aria-current="page">${Array.isArray(it) ? it[1] : it}</span>` : Array.isArray(it) ? `<a href="${it[0]}">${it[1]}</a>` : `<span>${it}</span>`)).join('<span class="sl">/</span>'); };
   const phead = () => `<div class="phead"><h1>${esc(proj.title)}</h1><p class="pslug mono">${esc(proj.slug)} · ${esc(proj.path)}</p></div>`;
 
+  /* Where the run stands, from the dashboard's own state: never from the address. */
+  function derive() {
+    const act = fx.experiments.active, mine = act && K.sessions.find((x) => x.launch === act);
+    if (mine) { if (run.id !== act) { run.id = act; run.fresh = true; } run.state = 'running'; return; }
+    const s = cur(); run.stopping = false;
+    if (!s) run.state = 'ready';
+    else if (['running', 'stopping'].includes(s.status)) run.state = 'running';
+    else if (s.failure && s.failure.kind === 'refused') run.state = 'refused';
+    else if (s.status === 'stopped' || run.stopAsked) run.state = 'stopped';
+    else if (s.status === 'completed') run.state = 'done';
+    else run.state = 'ready';
+  }
   function syncRun(q) {
-    const st = q.get('state');
     if (K.modes.some((m) => m.id === q.get('mode'))) K.setup.mode = q.get('mode');
     /* A link may name the rig; it is taken once, so the picker and Reset still decide afterwards. */
-    if (cfg.ui && q.has('rig')) { if (K.rigs.some((r) => r.name === q.get('rig'))) K.setup.rig = q.get('rig'); q.delete('rig'); try { history.replaceState(null, '', location.hash.replace(/([?&])rig=[^&]*&?/, '$1').replace(/[?&]$/, '')); } catch { /* file:// in some browsers */ } }
-    if (!STATES.includes(st)) {
-      if (run.state !== 'ready' && run.href) { location.replace(cfg.menu ? '#' + ctx.path + runQ() : run.href); return false; }
-      run.state = 'ready'; return true;
-    }
-    const k = [st, q.get('at') || '', q.get('paused') || ''].join('|');
-    /* Back to the entry of a run that has since ended shows its results, not a new replay. */
-    if (st === 'running' && run.state === 'done' && run.ended === k) { location.replace(S4.href(ctx.path, Object.assign(Object.fromEntries(q), {state: 'done', at: null, paused: null}))); return false; }
-    if (run.state !== st || run.key !== k) {
-      run.fresh = true; run.at = Math.max(0, Math.min(Live.duration - 0.05, Number(q.get('at')) || 0)); run.paused = q.get('paused') === '1';
-      if (st === 'refused' && run.state !== 'refused' && !q.get('mode')) Object.assign(K.setup, {mode: REFUSED.mode, subject: REFUSED.subject, sessionNo: String(REFUSED.ses), experimenter: REFUSED.experimenter, rig: REFUSED.rig, paramSet: REFUSED.paramSet});
-    }
-    run.state = st; run.key = k; run.href = hashNow(); return true;
+    if (cfg.ui && q.has('rig')) { if (K.rigs.some((r) => r.name === q.get('rig'))) K.setup.rig = q.get('rig'); q.delete('rig'); try { history.replaceState(null, '', location.hash.replace(/([?&])rig=[^&]*&?/, '$1').replace(/[?&]$/, '')); } catch { /* ignore */ } }
+    run.href = hashNow(); return true;
   }
-  function onDone() {
-    run.ended = run.key; run.state = 'done'; run.key = 'done||'; run.confirm = false;
-    const p = parse();
-    if (onRun(p.parts[0])) replaceHash(S4.runHref({state: 'done', at: null, paused: null, settings: null, out: null}));
-    else { run.href = S4.href('/' + RP() + (cfg.startSub ? '/' + cfg.startSub : ''), {state: 'done'}); rerender(); }
+  /* The dashboard's state, read again: on its own every two seconds, and after a start or a stop. */
+  let seen = '';
+  async function refreshRuns(force) {
+    try { await window.Boot.load(['experiments']); } catch { return; }
+    const act = fx.experiments.active || '', mark = act + '|' + (fx.experiments.runs || []).map((r) => r.id + r.status).join(',');
+    if (!force && mark === seen) return; seen = mark;
+    await window.Boot.load(['sessions']); K.drop('/api/runs/'); K.drop('/api/data/'); K.build(); rerender();
   }
+  S4.refreshRuns = refreshRuns;
+  function onDone() { refreshRuns(true); }
   function live() {
-    if (ctx.p0 === 'monitor' && run.state !== 'running') { if (ctx.q.get('state') === 'done') Live.final(document.body); else Live.start(document.body, {restart: true, at: Number(ctx.q.get('at')) || 0, paused: ctx.q.get('paused') === '1', onDone: () => document.querySelectorAll('[data-act=livepause]').forEach((b) => { b.hidden = true; })}); return; }
-    if (run.state === 'running') {
-      Live.start(document.body, {restart: run.fresh, at: run.fresh ? run.at : Live.t, paused: run.fresh ? run.paused : !Live.playing, onDone});
-      run.fresh = false;
-    } else if (run.state === 'done') Live.final(document.body);
-    else if (run.state === 'stopped') Live.start(document.body, {restart: true, at: run.at, paused: true});
+    const s = cur(), total = () => (est.answer && est.answer.counts && est.answer.counts.trials) || 0;
+    if (run.state === 'running' && s) { Live.start(document.body, {run: s.launch, started: s.started, total: total(), restart: run.fresh, onDone}); run.fresh = false; }
+    else if ((run.state === 'done' || run.state === 'stopped') && s) Live.final(document.body, {run: s.launch});
     else Live.stop();
   }
   function tick() {
@@ -335,23 +362,23 @@
     /* The Session menu has no Run or History: their old addresses go to the new pages. */
     if (cfg.menu && (p0 === 'run' || p0 === 'history')) { location.replace('#/' + [p0 === 'run' ? 'setup' : 'sessions'].concat(parts.slice(1)).join('/') + (q.toString() ? '?' + q : '')); return; }
     ctx = {path, parts, q, p0, state: run.state};
-    if (onRun(p0) && !syncRun(q)) return;
+    derive(); if (onRun(p0) && !syncRun(q)) return;
     ctx.state = run.state; ctx.active = run.state === 'running'; ctx.sub = parts[1] || '';
     run.confirm = false; overlay = false; applySide(); document.body.classList.remove('fit');
     const main = document.getElementById('main'), exp = [S4.href('/' + RP()), esc(proj.title)];
     let html;
     if (p0 === 'settings') { const [t, fn] = pages.settings[parts[1]] || pages.settings.experiments; crumb([t]); html = `<h1>${t}</h1>${t === 'Rigs' ? B.machineIntro() : ''}${fn()}`; }
-    else if (p0 === HP() && parts[1]) { const s = K.session(parts[1]); crumb([exp, ['#/' + HP(), HN()], esc(s.name)]); html = phead() + pages.record(s); }
+    else if (p0 === HP() && parts[1]) { const s = K.session(parts[1]); crumb([exp, ['#/' + HP(), HN()], esc(s ? s.name : parts[1])]); html = phead() + (s ? pages.record(s) : `<div class="empty"><h3>No such session</h3><p class="muted">This experiment has no session “${esc(parts[1])}”.</p><a class="key" href="#/${HP()}">All in ${HN()}</a></div>`); }
     else if (p0 === 'monitor') { crumb([exp, cfg.menu ? ['#/live', 'Live session'] : ['#/run', 'Run'], 'Live monitor']); html = phead() + pages.monitor(); }
     else if (p0 === RP()) { crumb([exp, cfg.menu ? 'Session setup' : 'Run']); html = phead() + cfg.run(ctx); }
     else if (cfg.menu && p0 === 'live') { crumb([exp, 'Live session']); html = phead() + cfg.live(ctx); }
     else if (cfg.menu && p0 === 'sessions') { crumb([exp, 'Sessions']); html = phead() + pages.history(); }
-    else if (cfg.menu && p0 === 'results') { const all = K.sessions.filter((x) => x.hasData), s = all.find((x) => x.id === parts[1]) || (run.state === 'done' ? K.recorded : all[0]); crumb(parts[1] ? [exp, ['#/results', 'Results'], esc(s.name)] : [exp, 'Results']); html = phead() + pages.results(s); }
+    else if (cfg.menu && p0 === 'results') { const all = K.sessions.filter((x) => x.hasData), s = all.find((x) => x.id === parts[1]) || (run.state === 'done' && cur() && cur().hasData ? cur() : all[0]) || null; crumb(parts[1] && s ? [exp, ['#/results', 'Results'], esc(s.name)] : [exp, 'Results']); html = phead() + pages.results(s); }
     else { const id = ['general', 'data'].concat(cfg.menu ? [] : ['history']).includes(p0) ? p0 : 'general'; crumb([exp, NAV.find((n) => n[0] === id)[1]]); html = phead() + pages[id](); }
     chrome(p0, parts);
     main.innerHTML = html;
     document.body.classList.toggle('has-launch', !!main.querySelector('.launch.row, .launch.end'));
-    document.title = `${document.getElementById('crumb').lastElementChild.textContent} · ${cfg.name} · alhazen dashboard`;
+    document.title = `${document.getElementById('crumb').lastElementChild.textContent} · Alhazen dashboard`;
     live();
     if (open) setTimeout(() => cfg.ui.restore(open), 0);
     document.querySelectorAll('[data-act=livepause]').forEach((b) => { const paused = !Live.playing && !Live.done; b.hidden = Live.done; b.setAttribute('aria-pressed', String(paused)); b.textContent = paused ? 'Resume monitor' : 'Pause monitor'; });
@@ -360,13 +387,23 @@
     const s = S(), et = (K.rig(s.rig).values.devices || {}).eyetracker;
     document.querySelectorAll('[data-r4-lamps]').forEach((n) => { n.innerHTML = K.lamps(s.rig).map((l) => `<div class="lrow"><span class="lamp ${l.state}" aria-hidden="true"></span><span><b>${esc(l.name)}</b> · ${esc(l.word)}</span><span class="reading">${esc(l.name === 'Eye tracker' && et ? `${et.backend === 'viewpixx' ? 'TRACKPixx3 (viewpixx)' : et.backend} · ${et.calibration_type}${et.backend === 'viewpixx' ? ` · species ${s.species || 'not set'}` : ''}` : l.reading)}</span></div>`).join(''); });
     document.querySelectorAll('[data-seed]').forEach((n) => { n.placeholder = ['run', 'test', 'simulate'].includes(s.mode) ? 'new each run…' : '0'; });
-    const ps = proj.parameter_sets.find((p) => p.label === s.paramSet) || proj.parameter_sets[0];
-    document.querySelectorAll('[data-r4=taskline]').forEach((n) => { n.innerHTML = `Runs the task <span class="mono">${esc(ps.task)}</span> with <span class="mono">${esc(ps.params)}</span>.`; });
+    const ps = (proj.parameter_sets || []).find((p) => p.label === s.paramSet) || (proj.parameter_sets || [])[0];
+    document.querySelectorAll('[data-r4=taskline]').forEach((n) => { n.innerHTML = !ps ? 'This experiment declares no task parameters.' : K.tempParams ? `Runs with <span class="mono">${esc(ps.params)}</span>, changed for this run.` : ps.task ? `Runs the task <span class="mono">${esc(ps.task)}</span> with <span class="mono">${esc(ps.params)}</span>.` : `Runs with <span class="mono">${esc(ps.params)}</span>.`; });
     const who = K.subjects.find((x) => x.code === s.subject);
-    document.querySelectorAll('[data-r4=facts]').forEach((n) => { n.hidden = !!s.usubject; n.textContent = who && who.age ? `sub-${who.code}’s record: ${who.age} years, ${who.sex}.` : `sub-${s.subject}’s record has no age or sex.`; });
+    document.querySelectorAll('[data-r4=facts]').forEach((n) => { n.hidden = !!s.usubject; n.textContent = !who ? 'No subject is registered: add one on General, or type one below.' : who.age ? `sub-${who.code}’s record: ${who.age} years, ${who.sex || 'sex not recorded'}.` : `sub-${s.subject}’s record has no age or sex.`; });
     renderLaunch();
   });
 
+  async function start(m) {
+    if (S4.blocker(m) || run.starting) return;
+    run.starting = true; run.error = ''; run.stopAsked = false; renderLaunch();
+    try { const r = await window.Boot.api('/api/runs', S4.request(m)); run.id = r.id; run.fresh = true; K.tempRig = K.tempTarget = K.tempParams = null; }
+    catch (e) { run.error = e.message; }
+    run.starting = false;
+    await refreshRuns(true);
+    if (!run.error && onRun(ctx.p0)) replaceHash(S4.runHref({settings: null, out: null, empty: null, wide: cfg.wide ? cfg.wide() : null}, cfg.startSub));
+  }
+  document.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.measure) K.acts['r4-measure'](e.target); });
   /* ---- Actions ---- */
   Object.assign(K.acts, {
     'r4-side': () => { if (narrow.matches) overlay = !overlay; else { userFolded = !userFolded; try { localStorage.setItem('adc.r4.side', userFolded ? 'folded' : 'open'); } catch { /* ignore */ } } applySide(); },
@@ -378,15 +415,17 @@
       try { const u = new URL(location.href); if (themeChoice === 'system') u.searchParams.delete('theme'); else u.searchParams.set('theme', themeChoice); history.replaceState(null, '', u); } catch { /* file:// in some browsers */ }
       document.querySelectorAll('[data-act="r4-theme"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.arg === themeChoice)));
     },
-    'r4-start': () => { if (S4.blocker()) return; run.state = 'ready'; replaceHash(S4.runHref({state: 'running', at: null, paused: null, settings: null, out: null, empty: null, wide: cfg.wide ? cfg.wide() : null}, cfg.startSub)); },
-    'r4-simfirst': () => { if (S4.blocker('simulate')) return; run.state = 'ready'; K.toast('Simulate first: the same choices with a simulated subject'); replaceHash(S4.runHref({state: 'running', at: null, paused: null, settings: null, out: null, empty: null, wide: cfg.wide ? cfg.wide() : null}, cfg.startSub)); },
+    'r4-start': () => start(S().mode),
+    'r4-simfirst': () => { K.toast('Simulate first: the same choices with a simulated subject'); start('simulate'); },
     'r4-stop': () => { run.confirm = true; renderLaunch(); const b = document.querySelector('[data-act="r4-stop-no"]'); if (b) b.focus(); },
     'r4-stop-no': () => { run.confirm = false; renderLaunch(); const b = document.querySelector('[data-act="r4-stop"]'); if (b) b.focus(); },
-    'r4-stop-yes': () => { Live.stop(); run.confirm = false; replaceHash(S4.runHref({state: 'stopped', at: Live.t.toFixed(1), paused: null, out: null, settings: null})); },
+    'r4-stop-yes': async () => { run.confirm = false; run.stopping = true; run.stopAsked = true; renderLaunch();
+      try { await window.Boot.api('/api/stop', {id: run.id}); } catch (e) { run.stopping = false; K.toast(e.message); }
+      refreshRuns(true); },
     'r4-otab': (el) => { const box = el.parentNode; box.querySelectorAll('[role=tab]').forEach((t) => t.setAttribute('aria-selected', String(t === el))); box.parentNode.querySelectorAll(':scope > [role=tabpanel]').forEach((p) => { p.hidden = p.id !== 'op-' + el.dataset.arg; }); quiet(S4.runHref({out: el.dataset.arg})); },
     'r4-dtab': (el) => { const d = el.closest('.dbody'); d.querySelectorAll('[role=tab]').forEach((t) => t.setAttribute('aria-selected', String(t === el))); d.querySelectorAll('[data-dpanel]').forEach((p) => { p.hidden = p.dataset.dpanel !== el.dataset.arg; }); },
     'r4-monitor': () => { window.open(location.pathname + location.search + monitorHref(), '_blank', 'noopener'); },
-    'r4-use': () => { K.close(); K.toast('Kept for this run'); },
+    'r4-measure': (el) => { const k = el.dataset.measure, l = (S().measurements || []).filter((x) => x !== k); if (el.checked) l.push(k); K.setSetup('measurements', l); renderLaunch(); },
   });
   document.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.bind === 'mode' && ctx.p0 === RP()) quiet(S4.runHref({mode: e.target.value})); if (e.target.matches && e.target.matches('[data-r4-goto]')) location.hash = e.target.value; });
 
@@ -396,6 +435,8 @@
   S4.mount = (c) => {
     cfg = c; shell(); applySide();
     setInterval(tick, 250);
+    setInterval(() => { if (!document.hidden) refreshRuns(false); }, 2000);
+    K.rerender = rerender;
     K.router(route);
   };
 })();

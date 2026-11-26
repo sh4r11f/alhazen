@@ -53,6 +53,20 @@ ASSETS = Path(__file__).with_name("assets")
 # internet.
 PAGE_ASSETS = {
     "/": ("workspace.html", "text/html; charset=utf-8"),
+    # The page (docs/design: the approved 1b prototype, ported): its data
+    # layer first, then the prototype's kit, blocks, shell and components.
+    "/workspace_boot.js": ("workspace_boot.js", "text/javascript; charset=utf-8"),
+    "/workspace_kit.js": ("workspace_kit.js", "text/javascript; charset=utf-8"),
+    "/workspace_feed.js": ("workspace_feed.js", "text/javascript; charset=utf-8"),
+    "/workspace_blocks.js": ("workspace_blocks.js", "text/javascript; charset=utf-8"),
+    "/workspace_shell.js": ("workspace_shell.js", "text/javascript; charset=utf-8"),
+    "/workspace_ui.js": ("workspace_ui.js", "text/javascript; charset=utf-8"),
+    "/workspace_options.js": ("workspace_options.js", "text/javascript; charset=utf-8"),
+    "/workspace_dialogs.js": ("workspace_dialogs.js", "text/javascript; charset=utf-8"),
+    "/workspace_page.js": ("workspace_page.js", "text/javascript; charset=utf-8"),
+    "/workspace_rams.css": ("workspace_rams.css", "text/css; charset=utf-8"),
+    "/workspace_shell.css": ("workspace_shell.css", "text/css; charset=utf-8"),
+    "/workspace_ui.css": ("workspace_ui.css", "text/css; charset=utf-8"),
     "/workspace.js": ("workspace.js", "text/javascript; charset=utf-8"),
     "/workspace_parameters.js": ("workspace_parameters.js", "text/javascript; charset=utf-8"),
     "/workspace_calibration.js": ("workspace_calibration.js", "text/javascript; charset=utf-8"),
@@ -499,6 +513,22 @@ class Handler(BaseHTTPRequestHandler):
                 # The rail and the Rig check: this dashboard's alhazen, this
                 # machine's name and the free space where the experiment writes.
                 self._json(system_info(workspace, query.get("project", [""])[0] or None))
+            elif path.startswith("/api/runs/") and path.endswith("/monitor"):
+                # Live session's trial view: the running trial's picture, gaze
+                # and phase, asked of the run's monitor for the page.
+                run_id = path.removeprefix("/api/runs/")[: -len("/monitor")]
+
+                def number(name: str) -> int:
+                    text = query.get(name, ["0"])[0]
+                    if not text.isdigit():
+                        raise ValueError(f"{name} must be a whole number")
+                    return int(text)
+
+                self._json(
+                    self.server.live.feed(
+                        run_id, number("trial"), number("gaze"), number("state")
+                    )
+                )
             elif path.startswith("/api/runs/") and path.endswith("/live"):
                 # Live session: what the run's own live monitor reports
                 # (workspace_live.LiveReports), or the last report kept.
