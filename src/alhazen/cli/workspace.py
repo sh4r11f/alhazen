@@ -3613,7 +3613,7 @@ class Workspace:
                 calibration_presets = self._calibration_catalog(Path(project["path"]))
             except ConfigError as exc:
                 calibration_presets = {"error": str(exc)}
-        if self.machine.read(None) is None:
+        if not self.machine.index()["configs"]:
             # A machine before its first rig config: the ordinary state of a first
             # run, so an answer the page reads, not a refusal. What does not depend
             # on a rig (the task's events, the calibration presets) is still told.

@@ -302,6 +302,10 @@ class TestSessions:
         assert "missing" not in workspace.session_rig(pid, None, "simulate")
         with pytest.raises(ValueError, match="no rig config 'nope'"):
             workspace.session_rig(pid, None, "simulate", "nope")
+        # A default whose file is gone does not stand in the way of another config.
+        other = set_up(workspace, name="second")
+        workspace.machine.find(None).file.unlink()
+        assert workspace.session_rig(pid, None, "simulate", other["id"])["config"]
 
     def test_a_session_runs_its_own_copy_and_records_what_changed(self, workspace):
         set_up(workspace, "configs/rig-lab.yaml", "lab")
