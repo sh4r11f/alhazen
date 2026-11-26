@@ -540,6 +540,46 @@ class TestLaunches:
         with pytest.raises(ValueError, match="no longer active"):
             workspace.stop(run["id"])
 
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX signal inheritance")
+    def test_stop_ends_a_session_whose_launcher_ignores_the_interrupt(self, workspace):
+        """A launcher started in the background (``alhazen dashboard &``) has
+        SIGINT ignored, and its children inherit that: Stop run's interrupt
+        was then never heard, and a simulated session ran to its last trial.
+        The stopped session must end within seconds, with fewer trials."""
+        import signal
+        import time
+
+        root = Path(workspace.projects[0]["path"])
+        trials = root / "trials.txt"
+        (root / "run.py").write_text(
+            "import time\nfrom pathlib import Path\n"
+            f"out = Path({str(trials)!r})\n"
+            "try:\n"
+            "    for trial in range(40):\n"
+            "        with out.open('a') as f:\n"
+            "            f.write(f'{trial}\\n')\n"
+            "        time.sleep(0.25)\n"
+            "except KeyboardInterrupt:\n"
+            "    print('stopped by the experimenter', flush=True)\n"
+            "    raise SystemExit(130)\n"
+        )
+        before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            run = workspace.start(request_for(workspace))
+        finally:
+            signal.signal(signal.SIGINT, before)
+        deadline = time.monotonic() + 10
+        while not (trials.exists() and len(trials.read_text().splitlines()) >= 3):
+            assert time.monotonic() < deadline, "the session never started its trials"
+            time.sleep(0.05)
+        asked = time.monotonic()
+        workspace.stop(run["id"])
+        detail = finish(workspace, run)
+        assert time.monotonic() - asked < 5, "Stop did not reach the session promptly"
+        assert detail["status"] == "cancelled"
+        assert "stopped by the experimenter" in detail["log"]
+        assert len(trials.read_text().splitlines()) < 40
+
     def test_a_forced_kill_is_recorded_honestly(self, workspace, monkeypatch):
         """A run that ignores the interrupt for the whole grace period is
         killed — and the history must say so, because a killed session has

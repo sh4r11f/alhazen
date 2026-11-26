@@ -227,8 +227,10 @@
     /* Start run is drawn whatever else fails: a reason, estimate or summary that cannot be worked out is left out, not fatal. */
     const soft = window.Safe.soft;
     const st = run.state, active = st === 'running', blk = active ? '' : soft('Launch row, reason', () => S4.blocker(), ''), m = S().mode;
+    /* Asked here, or already being stopped when the page was opened: the key says so and cannot be pressed again. */
+    const stopping = run.stopping || !!(cur() && cur().status === 'stopping');
     const go = active
-      ? (run.confirm ? `<span class="confirm go" role="group" aria-label="Stop this run?"><b>Stop this run?</b><button type="button" class="big stopkey" data-act="r4-stop-yes">${IC.stop}Stop run</button><button type="button" class="big" data-act="r4-stop-no">Keep running</button></span>` : `<button type="button" class="big stopkey go" data-act="r4-stop"${run.stopping ? ' disabled' : ''}>${IC.stop}${run.stopping ? 'Stopping…' : 'Stop run'}</button>`)
+      ? (run.confirm ? `<span class="confirm go" role="group" aria-label="Stop this run?"><b>Stop this run?</b><button type="button" class="big stopkey" data-act="r4-stop-yes">${IC.stop}Yes, stop the run</button><button type="button" class="big" data-act="r4-stop-no">Keep running</button></span>` : `<button type="button" class="big stopkey go" data-act="r4-stop"${stopping ? ' disabled' : ''}>${IC.stop}${stopping ? 'Stopping…' : 'Stop run'}</button>`)
       : `<button type="button" class="primary big go" data-act="r4-start"${blk || run.starting ? ' disabled aria-describedby="launch-note"' : ''}>${IC.play}${layout === 'head' && st !== 'ready' && st !== 'refused' ? 'Start run again' : 'Start run'}</button>`;
     if (layout === 'head') {
       if (active) return go;
@@ -352,7 +354,7 @@
       ? MENU.map((m) => (m ? `<a href="#/${m[0]}" title="${m[1]}"${here(m[0] === 'live' && p0 === 'monitor' ? 'monitor' : m[0])}>${IC[m[2]]}<span class="lbl">${m[1]}</span>${m[0] === 'live' && run.state === 'running' ? live : ''}</a>` : '<hr>')).join('')
       : NAV.map(([id, t]) => `<a href="#/${id}" title="${t}"${here(id === 'run' && p0 === 'monitor' ? 'monitor' : id)}>${IC[id]}<span class="lbl">${t}</span></a>`).join('');
     const shownProjects = K.projects.filter((x) => !x.archived || x.id === proj.id);
-    document.getElementById('tree').innerHTML = shownProjects.length ? shownProjects.map((x) => (x.id === proj.id ? `<a class="exp" href="#/${RP()}" title="${esc(x.title)}" aria-expanded="true">${IC.exp}<span class="lbl">${esc(x.title)}</span></a><div class="pages">${links}</div>` : `<a class="exp" href="#/${RP()}" data-act="do" data-do="open-project" data-arg="${esc(x.id)}" title="${esc(x.title)}">${IC.exp}<span class="lbl">${esc(x.title)}</span></a>`)).join('') : '<p class="muted treenote">No experiment yet. Register one with the + above.</p>';
+    document.getElementById('tree').innerHTML = shownProjects.length ? shownProjects.map((x) => (x.id === proj.id ? `<a class="exp" href="#/${RP()}" title="${esc(K.expTip(x))}" aria-expanded="true">${IC.exp}<span class="lbl">${K.expLabel(x)}</span></a><div class="pages">${links}</div>` : `<a class="exp" href="#/${RP()}" data-act="do" data-do="open-project" data-arg="${esc(x.id)}" title="${esc(K.expTip(x))}">${IC.exp}<span class="lbl">${K.expLabel(x)}</span></a>`)).join('') : '<p class="muted treenote">No experiment yet. Register one with the + above.</p>';
     document.getElementById(cfg.ui ? 'menu-settings' : 'setpop').innerHTML = `${Object.entries(pages.settings).map(([id, [t]]) => `<a href="#/settings/${id}"${p0 === 'settings' && parts[1] === id ? ' aria-current="page"' : ''}>${t}</a>`).join('')}<span class="label">Theme</span>
       <div class="themeseg" role="group" aria-label="Colour theme">${[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([v, t]) => `<button type="button" data-act="r4-theme" data-arg="${v}" aria-pressed="${themeChoice === v}">${t}</button>`).join('')}</div>`;
     const chip = document.getElementById('runchip');
@@ -382,12 +384,17 @@
     run.href = hashNow(); return true;
   }
   /* The dashboard's state, read again: on its own every two seconds, and after a start or a stop. */
-  let seen = '';
+  let seen = '', running = fx.experiments.active || '';
   async function refreshRuns(force) {
     try { await window.Boot.load(['experiments']); } catch { return; }
     const act = fx.experiments.active || '', mark = act + '|' + (fx.experiments.runs || []).map((r) => r.id + r.status).join(',');
     if (!force && mark === seen) return; seen = mark;
-    await window.Boot.load(['sessions']); K.drop('/api/runs/'); K.drop('/api/data/'); K.build(); rerender();
+    const was = running; running = act;
+    await window.Boot.load(['sessions']); K.drop('/api/runs/'); K.drop('/api/data/'); K.build();
+    /* A run of this experiment has ended: the form's session number moves on, as it would after a reload (unless it was changed meanwhile). */
+    const ended = was && was !== act ? K.sessions.find((x) => x.launch === was) : null;
+    if (ended) { const next = window.Gate.nextSession(S().sessionNo, ended.ses); if (next !== String(S().sessionNo)) { K.setup.sessionNo = next; K.store.set('setup.' + proj.id, K.setup); } }
+    rerender();
   }
   S4.refreshRuns = refreshRuns;
   function onDone() { refreshRuns(true); }
@@ -411,7 +418,7 @@
     derive(); if (onRun(p0) && !syncRun(q)) return;
     ctx.state = run.state; ctx.active = run.state === 'running'; ctx.sub = parts[1] || '';
     run.confirm = false; overlay = false; applySide(); document.body.classList.remove('fit');
-    const main = document.getElementById('main'), exp = [S4.href('/' + RP()), esc(proj.title)];
+    const main = document.getElementById('main'), exp = [S4.href('/' + RP()), `<span title="${esc(K.expTip(proj))}">${esc(proj.title)}${K.expTwin(proj) ? ` <span class="crumbsub mono">${esc(K.expFolder(proj))}</span>` : ''}</span>`];
     let html;
     /* A page that fails as a whole says so in its place; the sidebar, the breadcrumb and the other pages go on. */
     const draw = () => {

@@ -21,6 +21,14 @@
   K.machine = (fx.rig_configs.machine && fx.rig_configs.machine.label) || fx.system.machine || 'this computer';
   /* The experiment's short name: the breadcrumb chip and the launch summary. */
   K.short = proj.title;
+  /* Experiments that share a title are told apart by their folder (and its parent when the folders share a name too). */
+  const segs = (x) => String(x.path || '').split(/[\\/]/).filter(Boolean);
+  K.expFolder = (x) => { const twins = K.projects.filter((y) => y.id !== x.id && y.title === x.title), mine = segs(x), last = mine[mine.length - 1] || x.slug || x.name || '';
+    return twins.some((y) => { const s = segs(y); return s[s.length - 1] === last; }) && mine.length > 1 ? mine.slice(-2).join('/') : last; };
+  K.expTwin = (x) => K.projects.some((y) => y.id !== x.id && y.title === x.title);
+  K.expTip = (x) => `${x.title} · ${x.path || K.expFolder(x)}`;
+  /* The title as a label: with the folder as a second line when another experiment has the same title. */
+  K.expLabel = (x) => `${esc(x.title)}${K.expTwin(x) ? `<span class="expsub mono">${esc(K.expFolder(x))}</span>` : ''}`;
   K.modes = [
     {id: 'run', label: 'Run experiment', desc: 'Collect a real session using the selected rig and its data directory.', real: true},
     {id: 'test', label: 'Test session', desc: 'Rehearse with a person, using fewer trials and rehearsal data.'},
@@ -37,6 +45,10 @@
   const fill = (arr, items) => { arr.length = 0; arr.push(...items); return arr; };
   /* The calibration presets of the open experiment: one object, filled again by build(). */
   K.presets = {};
+  /* A session's name is who and which session; its mode is shown beside it, once. A simulated
+   * session with no subject is the simulated one's (the data folder is sub-sim). */
+  K.sessionName = (l, d) => { const who = l.subject || (d && d.subject) || '', ses = l.session || (d && d.session);
+    return `${who ? `sub-${String(who).replace(/^sub-/, '')}` : l.mode === 'simulate' ? 'sub-sim' : 'No subject'}${ses ? ` · ses ${ses}` : ''}`; };
   K.build = () => {
     const dataRows = Object.fromEntries((fx.sessions.sessions || []).filter((s) => s.launch).map((s) => [s.launch, s]));
     const row = (l, d) => {
@@ -49,7 +61,7 @@
         rig: l.rig_name || l.rig || '', experimenter: l.experimenter ? l.experimenter.name || String(l.experimenter) : (d && d.experimenter && d.experimenter.name) || '', seed: l.seed, paramSet: l.parameter_set,
         failure: det.failure || l.failure || (l.status === 'failed' ? {kind: 'failed', heading: 'The session failed', reason: ''} : null), log: det.log || '', command: det.command || l.command || [], dataId: d ? d.id : null,
         root: d ? d.root : null, page: d ? d.page : null, rootKind: d ? d.root_kind : null, rootPath: d ? d.root_path : null, age: l.identity?.subject?.age, sex: l.identity?.subject?.sex,
-        name: l.subject ? `sub-${l.subject} · ses ${l.session}` : K.mode(l.mode).label, data: d || null, raw: l,
+        name: K.sessionName(l, d), data: d || null, raw: l,
       };
     };
     const rows = (fx.sessions.launches || []).map((l) => row(l, dataRows[l.id] || null));

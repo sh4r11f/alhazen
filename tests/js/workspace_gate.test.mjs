@@ -60,3 +60,11 @@ test('the launch row asks the gate for Start run, Simulate first and the chip', 
   assert.match(shell, /ready: window\.Gate\.chip\(!!S4\.blocker\(\)\)/);
   assert.match(shell, /data-name="\$\{S4\.gate\(\)\.fix\}">Fix</);
 });
+
+test('the session number moves on when the run that held it ends', () => {
+  assert.equal(G.nextSession('1', 1), '2');
+  assert.equal(G.nextSession(4, '4'), '5');
+  assert.equal(G.nextSession('7', 1), '7', 'a number typed meanwhile is kept');
+  assert.equal(G.nextSession('1', undefined), '1', 'a run with no session number changes nothing');
+  assert.equal(G.nextSession('', 1), '');
+});

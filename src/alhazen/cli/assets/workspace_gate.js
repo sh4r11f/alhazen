@@ -16,7 +16,9 @@ const Gate = (() => {
   function chip(blocked) { return blocked ? ['bad', 'Cannot start'] : ['off', 'Ready']; }
   /* How the summary of the choices begins: it promises a start only when Start run would start. */
   function word(active, blocked) { return active ? 'Running' : blocked ? 'Selected' : 'Will start'; }
-  return {refusal, chip, word};
+  /* The session number the form holds once a run has ended: the one after it, when the form still holds the run's own. */
+  function nextSession(held, ran) { const n = Number(ran); return Number.isInteger(n) && n >= 1 && Number(held) === n ? String(n + 1) : String(held); }
+  return {refusal, chip, word, nextSession};
 })();
 
 if (typeof window !== 'undefined') window.Gate = Gate;

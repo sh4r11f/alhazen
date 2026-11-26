@@ -111,3 +111,88 @@ test('a part that throws is said in its place and the launch row is still drawn'
   assert.match(page.launch(), /data-act="r4-start"/);
   assert.equal(page.thrown.length, 0);
 });
+
+/* ---- A run from Session setup: its name, the Stop key, and the next session number ---- */
+const LAUNCH = {id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', mode: 'simulate', subject: '', initials: '', session: 1, status: 'running', started: '2026-11-26T09:25:00+00:00', finished: null, rig_name: 'mac', parameter_set: 'task'};
+function withRun(status, more = {}) {
+  const fx = fixture('current'), pid = fx.experiments.projects[0].id, live = ['running', 'stopping'].includes(status);
+  const launch = Object.assign({}, LAUNCH, {project: pid, status, finished: live ? null : '2026-11-26T09:25:34+00:00'}, more);
+  fx.experiments.runs = [launch]; fx.experiments.active = live ? launch.id : null;
+  fx.sessions.launches = [launch];
+  fx.sessions.sessions = live ? [] : [{id: 'sub-sim/ses-001/run-01', launch: launch.id, subject: 'sim', session: 1, mode: 'simulate', trials: 20, root: 'r1', root_kind: 'rehearsal', root_path: '/home/lab/experiments/dot_probe/data-rehearsal', date: launch.started}];
+  return fx;
+}
+
+test('a simulated session with no subject is sub-sim, and its mode is said once', async () => {
+  const page = await loadWorkspace({answer: answersFrom(withRun('completed')), hash: '#/results'});
+  await page.go('#/results');
+  const s = page.K.sessions[0];
+  assert.equal(s.name, 'sub-sim · ses 1');
+  const option = page.document.querySelector('select[name="results-session"] option').textContent;
+  assert.match(option, /^sub-sim · ses 1 · Simulate · /);
+  assert.equal(option.match(/Simulate/g).length, 1);
+  await page.go('#/sessions');
+  const row = page.document.querySelector('#main table.tbl tbody tr');
+  assert.equal(row.querySelector('a.rowlink').textContent, 'sub-sim · ses 1');
+  assert.equal(row.textContent.match(/Simulate/g).length, 1);
+  assert.equal(page.K.sessionName({mode: 'demo'}, null), 'No subject');
+  assert.equal(page.K.sessionName({mode: 'run', subject: 's01', session: 3}, null), 'sub-s01 · ses 3');
+  assert.deepEqual(page.problems(), []);
+});
+
+test('when a run ends the form moves on to the next session number without a reload', async () => {
+  let fx = withRun('running');
+  const page = await loadWorkspace({answer: (path, body) => answersFrom(fx)(path, body)});
+  /* The form as it was when Start run was pressed: it still holds the session that is running. */
+  page.K.setup.sessionNo = '1';
+  assert.match(page.launch(), /data-act="r4-stop"/);
+  fx = withRun('completed');
+  await page.S4.refreshRuns(true); await page.settle();
+  assert.equal(page.K.setup.sessionNo, '2');
+  await page.go('#/setup?settings=1');
+  assert.equal(page.document.querySelector('[data-bind="sessionNo"]').value, '2');
+  /* A number the experimenter typed meanwhile is theirs. */
+  const typed = await loadWorkspace({answer: (path, body) => answersFrom(fx)(path, body)});
+  fx = withRun('running'); await typed.S4.refreshRuns(true); typed.K.setup.sessionNo = '7';
+  fx = withRun('completed'); await typed.S4.refreshRuns(true);
+  assert.equal(typed.K.setup.sessionNo, '7');
+});
+
+test('Stop asks with its own words, and says Stopping while the run is being stopped', async () => {
+  let fx = withRun('running');
+  const page = await loadWorkspace({answer: (path, body) => (path === '/api/stop' ? {ok: true} : answersFrom(fx)(path, body))});
+  const stop = page.document.querySelector('[data-launch="row"] [data-act="r4-stop"]');
+  assert.equal(stop.textContent.trim(), 'Stop run');
+  await page.act(stop);
+  const yes = page.document.querySelector('[data-act="r4-stop-yes"]');
+  assert.equal(yes.textContent.trim(), 'Yes, stop the run');
+  assert.equal(page.document.querySelector('[data-act="r4-stop-no"]').textContent.trim(), 'Keep running');
+  fx = withRun('stopping');
+  await page.act(yes);
+  const key = page.document.querySelector('[data-launch="row"] [data-act="r4-stop"]');
+  assert.equal(key.textContent.trim(), 'Stopping…');
+  assert.equal(key.disabled, true);
+  /* Opened afresh while the launcher is still stopping it: the same. */
+  const late = await loadWorkspace({answer: answersFrom(fx)});
+  const again = late.document.querySelector('[data-launch="row"] [data-act="r4-stop"]');
+  assert.equal(again.textContent.trim(), 'Stopping…');
+  assert.equal(again.disabled, true);
+});
+
+test('experiments that share a title are told apart by their folder', async () => {
+  const fx = fixture('current'), a = fx.experiments.projects[0];
+  const b = Object.assign(clone(a), {id: 'b'.repeat(16), path: '/home/lab/experiments/copy/dot_probe'}), c = Object.assign(clone(a), {id: 'c'.repeat(16), path: '/home/lab/experiments/mib-rdk-old', title: a.title});
+  fx.experiments.projects.push(b, c);
+  const page = await loadWorkspace({answer: answersFrom(fx)});
+  const tree = [...page.document.querySelectorAll('#tree a.exp')];
+  assert.equal(tree.length, 3);
+  assert.deepEqual(tree.map((n) => n.querySelector('.expsub').textContent), ['experiments/dot_probe', 'copy/dot_probe', 'mib-rdk-old']);
+  assert.equal(tree[0].title, `${a.title} · ${a.path}`);
+  assert.match(page.document.getElementById('crumb').textContent, /experiments\/dot_probe/);
+  await page.go('#/settings/experiments');
+  assert.equal(page.document.querySelectorAll('#exps .exptitle .crumbsub').length, 3);
+  /* One title, one line: no folder is added when nothing collides. */
+  const alone = await loadWorkspace({answer: answersFrom(fixture('current'))});
+  assert.equal(alone.document.querySelector('#tree a.exp .expsub'), null);
+  assert.equal(alone.document.querySelector('#tree a.exp').title, `${a.title} · ${a.path}`);
+});
