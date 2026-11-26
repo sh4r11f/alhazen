@@ -178,3 +178,6 @@ td.act5::before { content: none !important; }
 .spacer { flex: 1 1 auto; }
 .est-big { font-size: 18px; }
 .derr { margin: 0 0 8px; }
+
+/* Names the rig's measurement section (workspace_measure.css, workspace_rig_measure.css) reads. */
+:root { --run-ink: var(--focus); --selected-bg: var(--key); --selected-ink: var(--ink); }

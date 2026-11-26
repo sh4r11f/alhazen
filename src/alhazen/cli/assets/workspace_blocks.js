@@ -146,7 +146,9 @@
     const d = K.dataDetail(s); if (!d) return K.loading('Reading the figures…'); if (d.error) return `<p class="muted">${esc(d.error)}</p>`;
     if (!d.images.length) return '<p class="muted">This session saved no figure.</p>';
     const fig = (i) => `<figure class="figure"><img src="${esc(K.fileUrl(s, i.name || i))}" alt="Figure ${esc(figName(i))} of ${esc(s.name)}" loading="lazy"><figcaption><b>${esc(figName(i))}</b></figcaption></figure>`;
-    const first = d.images.slice(0, 2), rest = d.images.slice(2);
+    /* One picture per figure: the PNG where a figure was saved in two formats. */
+    const byName = new Map(); d.images.forEach((i) => { const n = figName(i); if (!byName.has(n) || /\.png$/i.test(String(i.name || i))) byName.set(n, i); });
+    const imgs = [...byName.values()], first = imgs.slice(0, 2), rest = imgs.slice(2);
     return `${first.map(fig).join('')}${rest.length ? `<details class="fold"><summary>The other saved figures (${rest.length})</summary><div class="stack tight">${rest.map(fig).join('')}</div></details>` : ''}`; };
   /* What a launch itself saved (Demo's screenshots, Record movies' clips), and the saved monitor page. */
   B.sessionMedia = (s) => { const d = s.launch ? K.need(`/api/runs/${s.launch}`) : null, arts = (d && d.artifacts) || [];

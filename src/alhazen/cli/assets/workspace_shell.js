@@ -249,7 +249,7 @@
       ${tabs.map((t) => `<div role="tabpanel" id="op-${t}" aria-labelledby="ot-${t}" class="stack"${t === open ? '' : ' hidden'}>${panels[t]}</div>`).join('')}`;
   };
   S4.recent = () => `<section class="recent" aria-labelledby="recent-title"><div class="row"><h3 id="recent-title" class="pushr">Recent runs</h3><a class="key" href="#/${HP()}">All in ${HN()}</a></div>
-    <div class="mini">${K.sessions.slice(0, 3).map((s) => `<a href="${rec(s)}"><b>${esc(s.name)}</b><span class="muted">${esc(s.modeLabel)} · ${when(s.started)}${s.hasData ? ` · ${s.trials} trials` : ''}</span>${runTag(s)}</a>`).join('')}</div></section>`;
+    <div class="mini">${K.sessions.slice(0, 3).map((s) => `<a href="${rec(s)}"><b>${esc(s.name)}</b><span class="muted">${esc(s.modeLabel)} · ${when(s.started)}${s.hasData ? ` · ${s.trials} ${s.trials === 1 ? "trial" : "trials"}` : ''}</span>${runTag(s)}</a>`).join('')}</div></section>`;
 
   /* ---- Pages (the old dashboard's, from the shared blocks) ---- */
   const pages = {

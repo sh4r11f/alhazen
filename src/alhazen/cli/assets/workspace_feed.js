@@ -87,7 +87,7 @@
     }
     if (rep !== drawnReport) {
       drawnReport = rep;
-      const others = rep ? rep.outcomes.filter((o) => !(o.label === 'CORRECT' || o.success)).reduce((a, o) => a + o.count, 0) : 0;
+      const others = rep && rep.success ? Math.max(0, rep.success.of - rep.success.success) : 0;
       set('done', done); set('correct', rep && rep.success ? `${rep.success.success} / ${rep.success.of}` : '0 / 0');
       set('breaks', rep ? others : '–'); set('reward', rep && rep.reward != null ? rep.reward : '–');
       set('drops', '–');

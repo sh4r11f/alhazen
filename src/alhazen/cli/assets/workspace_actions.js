@@ -26,7 +26,22 @@
   const selection = (list) => { const by = {}; for (const s of list) (by[s.root] = by[s.root] || []).push(s.id); return Object.entries(by).map(([root, runs]) => ({root, runs})); };
   A.selection = selection;
 
+  const cal = (action, v, more) => api('/api/calibration-settings', Object.assign({project: pid(), action, target: v.target, sha256: (fx.session_rig.calibration_presets || {}).sha256}, more));
+
   const DO = {
+    /* ---- Config editors: a rig config is saved on this machine; a preset and a parameter file are changed for one run ---- */
+    'cfg-use': async (el, c) => { const [kind, name] = el.dataset.arg.split(/:(.*)/), v = JSON.parse(JSON.stringify(c.values));
+      if (kind === 'rig') { const r = K.rig(name); await api('/api/rig-settings', {id: r.id, values: v, sha256: r.sha256}); K.tempRig = {name: r.name, values: v}; }
+      else if (kind === 'cal') { K.tempTarget = (await cal('use', v)).target; }
+      else { await api('/api/parameters', {text: JSON.stringify(v)}); K.tempParams = v; }
+      if (K.rerender) K.rerender(); },
+    'cfg-update': async (el, c) => { const [kind, name] = el.dataset.arg.split(/:(.*)/);
+      if (kind === 'cal') { await cal('update', c.values, {selected: name}); K.tempTarget = null; await again('session_rig'); return; }
+      const r = K.rig(name); await api('/api/machine-rigs/save', {id: r.id, values: c.values, sha256: r.sha256}); if (K.tempRig && K.tempRig.name === r.name) K.tempRig = null; await again('rig_configs', 'session_rig'); },
+    'cfg-saveas': async (el, c) => { const [kind, name] = el.dataset.arg.split(/:(.*)/), n = el.closest('.popover5, .pop5, dialog').querySelector('[name=saveas-name]').value.trim();
+      if (kind === 'cal') { const out = await cal('copy', c.values, {name: n}); K.tempTarget = null; await again('session_rig'); if (out.selected) K.setSetup('preset', out.selected); if (K.rerender) K.rerender(); return; }
+      const r = K.rig(name), out = await api('/api/machine-rigs/create', {copy_of: r.id, values: c.values, sha256: r.sha256, name: n}); await again('rig_configs');
+      const made = K.rigs.find((x) => x.id === out.created); if (made) K.setSetup('rig', made.name); await again('session_rig'); },
     /* ---- Experiments ---- */
     'open-project': async (el) => { Boot.open(el.dataset.arg); },
     recheck: async () => { await api('/api/projects', {path: proj.path, python: proj.python || ''}); await again('experiments', 'system'); },
