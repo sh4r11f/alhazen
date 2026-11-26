@@ -33,6 +33,9 @@
   /* For the shell: take the open-state keys out of a route's query, and give them back after it rendered. */
   U.take = (q) => { const got = {}; for (const k of KEYS) { if (q.has(k)) { got[k] = q.get(k); q.delete(k); } } return got; };
   U.clean = (hash) => { const i = hash.indexOf('?'); if (i < 0) return hash; const q = new URLSearchParams(hash.slice(i + 1)); KEYS.forEach((k) => q.delete(k)); const s = q.toString(); return hash.slice(0, i) + (s ? '?' + s : ''); };
+  /* What a page redraw found open is put back, unless the dialog was closed for good meanwhile: its action ended,
+   * and the address names it only until the step back over its history entry lands. */
+  U.restoreLater = (got) => { if (got.dlg && (closing || hashParts()[1].get('dlg') !== got.dlg)) return; U.restore(got); };
   U.restore = (got) => {
     if (got.dlg) U.open(got.dlg, got.dlgArg || '', got.dlgView || '', true);
     if (got.menu) { const root = document.querySelector('dialog[open]') || document; const b = root.querySelector(`[data-menu="${CSS.escape(got.menu)}"], [data-pop="${CSS.escape(got.menu)}"], .lb5-btn[data-name="${CSS.escape(got.menu)}"]`); if (b) { for (let d = b.closest('details:not([open])'); d; d = d.parentElement.closest('details:not([open])')) d.open = true; b.scrollIntoView({block: 'center'}); b.click(); } }
@@ -249,7 +252,7 @@
     sel.dispatchEvent(new Event('input', {bubbles: true})); sel.dispatchEvent(new Event('change', {bubbles: true})); sel.focus(); };
 
   /* ---- Dialog: title, what it changes, a body that scrolls, a footer ---- */
-  let opener = null, current = null, pushed = false;
+  let opener = null, current = null, pushed = false, closing = false;
   const dlgEl = () => {
     let d = document.getElementById('u5dialog');
     if (!d) {
@@ -257,19 +260,23 @@
       document.body.append(d);
       d.addEventListener('click', (e) => { if (e.target === d) U.close(); });
       d.addEventListener('cancel', (e) => { if (pop) { e.preventDefault(); closePop(); } });
-      d.addEventListener('close', () => {
-        if (d.open) return;
-        /* Opened from the page: closing goes back over the entry opening made, so Forward reopens it. */
-        const back = pushed && hashParts()[1].get('dlg') === (current && current.name); current = null; pushed = false;
-        if (back) history.back(); else setUrl({dlg: null, dlgArg: null, dlgView: null, menu: null});
-        const t = opener && (opener.isConnected ? opener : opener.dataset && opener.dataset.name ? document.querySelector(`[data-name="${CSS.escape(opener.dataset.name)}"]`) : null); opener = null;
-        if (t) t.focus();
-      });
+      /* The bookkeeping of a close is done once, at the moment it closes: the element's own close event comes a task later,
+       * and a page redraw in between would otherwise find the address still naming the dialog and open it again. */
+      d.addEventListener('close', () => shut(d));
     }
     return d;
   };
+  const shut = (d) => {
+        if (d.open || !current) return;
+        /* Opened from the page: closing goes back over the entry opening made, so Forward reopens it. */
+        const back = pushed && hashParts()[1].get('dlg') === (current && current.name); current = null; pushed = false;
+        if (back) { closing = true; history.back(); } else setUrl({dlg: null, dlgArg: null, dlgView: null, menu: null});
+        const t = opener && (opener.isConnected ? opener : opener.dataset && opener.dataset.name ? document.querySelector(`[data-name="${CSS.escape(opener.dataset.name)}"]`) : null); opener = null;
+        if (t) t.focus();
+  };
   U.open = (name, arg = '', view = '', fromUrl = false) => {
     const make = U.dialogs[name]; if (!make) return;
+    closing = false;
     /* A dialog that cannot be drawn says so in its own place; the page behind it is untouched. */
     let spec; try { spec = make(arg, view); } catch (x) { window.Safe.report(`Dialog ${name}`, x); spec = {title: 'This dialog could not be drawn', what: '', body: window.Safe.html(`Dialog ${name}`, x), right: ['<button type="button" data-act="close">Close</button>']}; }
     if (!spec) return;
@@ -297,19 +304,20 @@
     if (!e.oldURL || !e.newURL) return;
     const h = (u) => { const i = u.indexOf('#'); return i < 0 ? '' : u.slice(i); };
     if (U.clean(h(e.oldURL)) !== U.clean(h(e.newURL)) || !document.querySelector('main')) return;
-    e.stopImmediatePropagation();
+    e.stopImmediatePropagation(); closing = false;
     const got = U.take(hashParts()[1]);
     if (got.dlg) { if (!current || current.name !== got.dlg || (current.arg || '') !== (got.dlgArg || '')) { U.restore(got); pushed = true; } }
     else { pushed = false; closePop(false); U.close(); if (got.menu) U.restore(got); }
   }, true);
-  U.close = () => { const d = document.getElementById('u5dialog'); if (d && d.open) { closePop(false); d.close(); } };
+  /* A page redraw takes the dialog down and puts it back from the address (U.close(true)): only a real close is booked. */
+  U.close = (redraw = false) => { const d = document.getElementById('u5dialog'); if (d && d.open) { closePop(false); d.close(); if (!redraw) shut(d); } };
   U.setView = (view) => setUrl({dlgView: view});
   K.arrived = () => U.arrived();
   /* A dialog that shows something read on demand is drawn again when it arrives. */
   U.arrived = () => { const d = document.getElementById('u5dialog'); if (d && d.open && current && current.spec.waits) { const top = d.querySelector('.d5-body').scrollTop; U.open(current.name, current.arg); d.querySelector('.d5-body').scrollTop = top; } };
   U.current = () => current;
   const oldClose = K.close;
-  K.close = () => { U.close(); oldClose(); };
+  K.close = (redraw) => { U.close(redraw === true); oldClose(); };
   K.open = (name, arg) => U.open(name, arg);
   /* The kit calls this after a route rendered and after its own dialogs. */
   K.afterRender = (root) => { if (root === document) closePop(false); U.enhance(root); };
@@ -482,9 +490,10 @@
     if (el.closest('.popover5')) closePop(false);
     let n = body.querySelector(':scope > .derr'); if (!n) { n = document.createElement('div'); n.setAttribute('role', 'alert'); body.prepend(n); }
     n.className = `derr banner${bad ? ' bad' : ''}`;
-    const known = live ? labels(live.form) : new Map(), at = (p) => (known.has(p) ? p : [...known.keys()].find((k) => k.startsWith(p + '.')) || '');
-    const name = (p) => known.get(p) || (at(p) ? `${known.get(at(p)).split(' > ')[0]} (${p})` : '');
-    const inner = window.Problem.read(msg) ? window.Problem.html(msg, {label: name, say: (x) => (name(x.path) ? '' : `Unknown setting: ${x.path}`),
+    const known = live ? labels(live.form) : new Map(), at = (p) => { for (let q = String(p); q; q = q.includes('.') ? q.slice(0, q.lastIndexOf('.')) : '') { const k = known.has(q) ? q : [...known.keys()].find((x) => x.startsWith(q + '.')); if (k) return k; } return ''; };
+    /* A fault of a whole group of settings is named by its section; Edit goes to the section's first field. */
+    const name = (p) => known.get(p) || (at(p) ? `${known.get(at(p)).split(' > ')[0]} > ${p}` : '');
+    const inner = window.Problem.read(msg) ? window.Problem.html(msg, {label: name, say: (x) => (x.words === window.Problem.UNKNOWN ? `Unknown setting: ${x.path}` : ''),
       key: (p) => (at(p) ? `<button type="button" class="key small" data-act="u5-goto" data-path="${esc(at(p))}" aria-label="Edit ${esc(known.get(at(p)))}">Edit</button>` : '')}) : `<span class="wrapany">${esc(msg)}</span>`;
     n.innerHTML = `<span class="lamp ${bad ? 'bad' : 'live'}" aria-hidden="true"></span><div class="derr-in">${inner}</div>`;
     body.scrollTop = 0; if (n.scrollIntoView) n.scrollIntoView({block: 'nearest'});

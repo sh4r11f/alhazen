@@ -61,7 +61,7 @@ const Problem = (() => {
     return `<div class="prob5"><p class="flush"><b>${esc(line(text, o.subject))}</b></p><ul class="probs5">${p.items.map(item).join('')}</ul>`
       + `<details class="fold"><summary>Show the full error</summary><pre class="display log prob5-raw" id="${id}" tabindex="0">${esc(p.raw)}</pre><div class="row"><button type="button" class="key small" data-act="copy-from" data-from="${id}">Copy</button></div></details></div>`;
   }
-  return {read, line, html, words};
+  return {read, line, html, words, UNKNOWN: WORDS.extra_forbidden};
 })();
 
 if (typeof window !== 'undefined') window.Problem = Problem;

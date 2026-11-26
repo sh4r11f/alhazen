@@ -309,7 +309,7 @@
   K.router = (fn) => {
     const go = () => {
       const raw = (location.hash || '#/').slice(1) || '/'; const [path, qs] = raw.split('?');
-      const parts = path.split('/').filter(Boolean); K.close();
+      const parts = path.split('/').filter(Boolean); K.close(true);
       fn('/' + parts.join('/'), parts, new URLSearchParams(qs || ''));
       K.setTheme(K.theme()); K.refresh(); if (K.afterRender) K.afterRender(document);
       document.querySelectorAll('[data-filters]').forEach(K.applyFilters);

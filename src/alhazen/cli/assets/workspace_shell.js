@@ -436,7 +436,7 @@
     main.innerHTML = html;
     document.body.classList.toggle('has-launch', !!main.querySelector('.launch.row, .launch.end'));
     window.Safe.each('The page frame', [() => { document.title = `${document.getElementById('crumb').lastElementChild.textContent} · Alhazen dashboard`; }, live]);
-    if (open) setTimeout(() => cfg.ui.restore(open), 0);
+    if (open) cfg.ui.restoreLater(open);
     document.querySelectorAll('[data-act=livepause]').forEach((b) => { const paused = !Live.playing && !Live.done; b.hidden = Live.done; b.setAttribute('aria-pressed', String(paused)); b.textContent = paused ? 'Resume monitor' : 'Pause monitor'; });
   }
   /* The launch row is its own step and comes first: nothing else on the page can keep Start run from being drawn. */
