@@ -24,6 +24,8 @@
     sessionStorage.setItem(TOKEN_KEY, token);
     try { history.replaceState(null, '', location.pathname + location.search + '#/setup'); } catch { location.hash = '#/setup'; }
   } else token = sessionStorage.getItem(TOKEN_KEY) || '';
+  /* The old page's address for the Rigs screen (/?view=rigs) opens Settings, Rigs. */
+  if (new URLSearchParams(location.search).get('view') === 'rigs') { try { history.replaceState(null, '', location.pathname + '#/settings/rigs'); } catch { location.hash = '#/settings/rigs'; } }
   Boot.token = () => token;
   /* A restarted launcher reopens the same tab with a new token. */
   window.addEventListener('hashchange', () => {

@@ -158,7 +158,7 @@
   /* ---- Components ---- */
   K.lamp = (state, word) => `<span class="status"><span class="lamp ${state}" aria-hidden="true"></span>${esc(word)}</span>`;
   K.lampList = (rig) => K.lamps(rig).map((l) => `<div class="lampline"><span class="lamp ${l.state}" aria-hidden="true"></span><span><b>${esc(l.name)}</b> · ${esc(l.word)}</span><span class="reading">${esc(l.reading)}</span></div>`).join('');
-  K.statusTag = (s) => s.status === 'completed' ? '<span class="tag ok">Completed</span>' : s.status === 'running' ? '<span class="tag run">Running</span>' : '<span class="tag bad">Failed</span>';
+  K.statusTag = (s) => ['cancelled', 'killed', 'stopped'].includes(s.status) ? '<span class="tag">Stopped</span>' : s.status === 'completed' ? '<span class="tag ok">Completed</span>' : s.status === 'running' ? '<span class="tag run">Running</span>' : '<span class="tag bad">Failed</span>';
   K.uploadTag = (s) => !s.hasData ? '<span class="tag">Nothing recorded</span>' : s.upload ? `<span class="tag ok">Uploaded · ${esc(s.upload.server)}</span>` : '<span class="tag run">Not uploaded</span>';
   K.illus = (t) => `<span class="illus">${esc(t || 'Illustrative')}</span>`;
   K.dial = ({fraction, value, label, size = 104}) => {

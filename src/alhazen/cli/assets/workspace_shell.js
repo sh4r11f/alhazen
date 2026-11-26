@@ -196,7 +196,7 @@
   /* ---- The launch row: estimate, summary, reason, Simulate first, Start/Stop ---- */
   S4.launch = (layout) => `<div class="launch ${layout}" data-launch="${layout}"></div>`;
   S4.stateChip = () => {
-    const st = run.state, map = {ready: ['off', 'Ready'], running: ['live', 'Running'], done: ['live', 'Completed'], refused: ['bad', 'Refused'], stopped: ['warn', 'Stopped']}[st];
+    const st = run.state, map = {ready: ['off', 'Ready'], running: ['live', 'Running'], done: ['live', 'Completed'], refused: ['bad', 'Refused'], stopped: ['warn', 'Stopped']}[st === 'done' && cur() && cur().failure ? 'failed' : st] || ['bad', 'Failed'];
     const t = st === 'running' ? '<span class="num" data-r4-clock>00:00</span>' : st === 'done' || st === 'stopped' ? `<span class="num">${mmss((cur() || {seconds: 0}).seconds)}</span>` : '';
     return `<span class="display statechip" data-r4-state><span class="lamp ${map[0]}" aria-hidden="true"></span>${map[1]}${t}</span>`;
   };
@@ -247,7 +247,7 @@
     let top = '', tabs, panels = {};
     if (st === 'running') top = B.liveWarn();
     if (st === 'stopped') top = `<div class="banner warn"><span class="lamp warn" aria-hidden="true"></span><div><b>Stopped by the operator</b> in trial <span class="num" data-live="trial"></span> of <span class="num" data-live="of"></span>, after ${mmss(s.seconds)}. The finished trials are kept.</div></div>`;
-    if (s.failure && !replay) top = `<div class="banner bad"><span class="lamp bad" aria-hidden="true"></span><div><b>${esc(s.failure.heading || 'The session failed')}.</b> ${esc(String(s.failure.reason || '').replace(/^./, (c) => c.toUpperCase()))}${st === 'refused' ? ` Fix it in stage ${stageOf('rig')}, Rig.` : ''}</div></div>`;
+    if (s.failure && (!replay || st === 'done')) top = `<div class="banner bad"><span class="lamp bad" aria-hidden="true"></span><div><b>${esc(s.failure.heading || 'The session failed')}.</b> ${esc(String(s.failure.reason || '').replace(/^./, (c) => c.toUpperCase()))}${st === 'refused' ? ` Fix it in stage ${stageOf('rig')}, Rig.` : ''}</div></div>`;
     if (replay) {
       panels.live = liveView(st === 'running');
       panels.console = `<div class="display log h420" data-live="console" tabindex="0" role="log" aria-label="Console"></div>${cmdFold(s)}`;
@@ -345,7 +345,7 @@
     if (!s) run.state = 'ready';
     else if (['running', 'stopping'].includes(s.status)) run.state = 'running';
     else if (s.failure && s.failure.kind === 'refused') run.state = 'refused';
-    else if (s.status === 'stopped' || run.stopAsked) run.state = 'stopped';
+    else if (['stopped', 'cancelled', 'killed'].includes(s.status) || run.stopAsked) run.state = 'stopped';
     else if (s.status === 'completed' || s.status === 'failed') run.state = 'done';
     else run.state = 'ready';
   }

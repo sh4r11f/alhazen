@@ -1413,14 +1413,14 @@ class TestHTTP:
         assert status == 502 and "not in the library" in json.loads(body)["error"]
 
     def test_the_rigs_page_has_its_own_address(self, http):
-        """The Rigs page (?view=rigs) is the same page, with its own sidebar
-        entry and screen: the address is the browser's, so a reload of it lands
-        on the page that shows it (tests/js/workspace_machine_rigs.test.mjs)."""
+        """The old address of the Rigs page (?view=rigs) still answers with the
+        page, whose boot script turns it into Settings, Rigs (#/settings/rigs)."""
         call, _ = http
         status, headers, page = call("/?view=rigs")
         assert status == 200 and headers["Content-Type"].startswith("text/html")
-        assert b'id="nav-rigs"' in page and b'href="/?view=rigs"' in page
-        assert b'id="rigs-view"' in page
+        assert b"workspace_boot.js" in page
+        status, _, boot = call("/workspace_boot.js")
+        assert status == 200 and b"view" in boot and b"#/settings/rigs" in boot
 
     def test_the_rail_and_live_session_read_this_machine_and_the_run(self, http, workspace):
         """GET /api/system: the dashboard's alhazen and the free space under the
