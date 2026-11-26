@@ -71,3 +71,17 @@ details[open] > .rmx-entry-head::before { transform: rotate(45deg); }
   .rmx-entry-jobs li { grid-template-columns: 1fr; }
   .rmx-entry-jobs .rmx-summary { grid-column: 1; }
 }
+/* The Measure rig dialog: one card per measurement. */
+.rmx { display: grid; gap: 16px; }
+.rmx .d5-sec { display: grid; gap: 10px; }
+.rmx-how { display: grid; gap: 10px; }
+.meas5 .mvalue { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; }
+.meas5 .mlive { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.meas5 .mlive .mx-progress-head, .meas5 .mlive .mx-bar { display: none; }
+.meas5 .rmx-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.rmx-host > .rmx { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }
+.meas5 > *, .rmx > * { min-width: 0; }
+.meas5 .rmx-report { max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rmx-earlier > summary { font-weight: 500; }
+.rmx-how .rmx-options { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; }
+.rmx-how .rmx-options .f { flex: 0 1 260px; }
