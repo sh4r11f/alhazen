@@ -140,7 +140,7 @@ dialog.dlg5.small { width: min(520px, calc(100vw - 24px)); }
 .chg5[hidden] { display: none; }
 label.f > .chg5 { position: absolute; top: 0; right: 0; }
 .sw > .chg5 { margin-left: 2px; }
-.cstage > .chg5 { float: right; margin-top: -30px; }
+.cstage > .chg5 { position: absolute; top: 2px; right: 0; }
 .r4 .cfg .f > .ferr { font-weight: 500; }
 .r4 .cfg .lastline .link5 { margin-left: 4px; }
 .tools5 { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; }

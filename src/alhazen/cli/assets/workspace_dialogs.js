@@ -41,7 +41,7 @@
     experimenter: (v) => { const e = K.experimenters.find((x) => x.name === v); return e && e.initials ? `Initials ${e.initials}` : ''; },
     rig: (v) => rigSummary(K.rig(v)),
     preset: (v) => (presets[v] ? targetLine(targetOf(v)) : ''),
-    paramSet: (v) => { const p = proj.parameter_sets.find((x) => x.label === v); return p ? `Task ${p.task} · ${p.params}` : ''; },
+    paramSet: (v) => { const p = proj.parameter_sets.find((x) => x.label === v); return p ? `${p.task ? `Task ${p.task} · ` : ""}${p.params}` : ''; },
     species: (v) => ({'': 'Keeps the setting on the device.', human: 'Human optimization.', nhp: 'Non-human primate optimization.'}[v]),
     'up-server': (v) => { const s = fx.servers.servers.find((x) => x.id === v); return s ? `${protoLabel(s.protocol)} · ${s.localPath || s.host}` : ''; },
     'results-session': (v) => { const s = K.session(v.split('/').pop()); return s ? `${s.trials} trials · ${s.upload ? 'uploaded' : 'not uploaded'}` : ''; },

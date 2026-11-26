@@ -76,7 +76,7 @@
 .tl-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .tl-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .tl-title { font-weight: 800; font-size: 15px; line-height: 1.25; }
-.tl-id, .tl-k, .tl-mono { font: 600 11px/1.3 var(--mono); color: var(--muted); }
+.tl-id, .tl-k, .tl-mono { font: 600 12px/1.3 var(--mono); color: var(--muted); }
 .tl-id { letter-spacing: .02em; }
 .tl-desc { color: var(--muted); font-size: 13px; line-height: 1.4; }
 
@@ -96,7 +96,7 @@
 }
 
 .tl-rate { font: 800 18px/1 var(--mono); color: var(--ink); }
-.tl-counts { font: 600 11px/1.3 var(--mono); color: var(--muted); }
+.tl-counts { font: 600 12px/1.3 var(--mono); color: var(--muted); }
 .tl-muted { font-size: 12px; color: var(--muted); }
 
 .tl-meter {
@@ -116,7 +116,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font: 700 11px/1.3 var(--mono);
+  font: 700 12px/1.3 var(--mono);
   color: var(--muted);
   text-align: left;
 }
@@ -165,7 +165,7 @@
   gap: 6px;
 }
 .tl-history-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-.tl-history-head .tl-mark { width: 24px; height: 24px; margin: 0; font-size: 11px; }
+.tl-history-head .tl-mark { width: 24px; height: 24px; margin: 0; font-size: 12px; }
 .tl-sessions td { vertical-align: middle; }
 .tl-sessions td, .tl-sessions th { white-space: nowrap; }
 .tl-success-inner { display: flex; align-items: center; gap: 8px; }
