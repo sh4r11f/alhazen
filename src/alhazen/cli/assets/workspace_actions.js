@@ -1,0 +1,94 @@
+/* What the page's keys do to the dashboard: every action is one request to
+ * the backend, then the parts of FX it changed are read again and the page
+ * redrawn. Dialog keys carry data-do="<name>"; menus and page keys use
+ * data-act="do" data-do="<name>" data-arg="…".
+ *
+ *   A.run(name, el, {values, form, msg, shut})
+ *
+ * A refused action leaves the dialog open and says why inside it. */
+(function () {
+  'use strict';
+  const K = window.K, Boot = window.Boot, fx = window.FX, proj = K.proj;
+  const A = (window.A = {});
+  const api = Boot.api, pid = () => proj.id;
+  const nul = (v) => (v == null || String(v).trim() === '' ? null : v);
+  /* Read parts of FX again, rebuild the model, redraw. */
+  const again = async (...keys) => { if (keys.length) await Boot.load(keys); K.build(); if (K.rerender) K.rerender(); };
+  A.again = again;
+  const fail = (el, msg) => {
+    const d = el && el.closest && el.closest('dialog, .pop5');
+    if (!d) { K.toast(msg); return; }
+    let n = d.querySelector('.derr'); if (!n) { n = document.createElement('p'); n.className = 'derr note bad'; n.setAttribute('role', 'alert'); (d.querySelector('.dfoot, .row.end') || d).before(n); }
+    n.textContent = msg;
+  };
+  const subj = (code) => K.subjects.find((x) => x.code === code);
+  const expr = (name) => K.experimenters.find((x) => x.name === name);
+  const selection = (list) => { const by = {}; for (const s of list) (by[s.root] = by[s.root] || []).push(s.id); return Object.entries(by).map(([root, runs]) => ({root, runs})); };
+  A.selection = selection;
+
+  const DO = {
+    /* ---- Experiments ---- */
+    'open-project': async (el) => { Boot.open(el.dataset.arg); },
+    recheck: async () => { await api('/api/projects', {path: proj.path, python: proj.python || ''}); await again('experiments', 'system'); },
+    'check-folder': async (el, c) => { const v = c.values || {}; const a = await api(`/api/manage/folder?path=${encodeURIComponent(v.folder || '')}&python=${encodeURIComponent(v.python || '')}`); c.keep = true; c.msg = a.error || a.problem || a.message || (a.ok === false ? 'This folder cannot be registered.' : `Found ${a.title || a.name || 'an experiment'}${a.alhazen_version ? ` · alhazen ${a.alhazen_version}` : ''}.`); },
+    register: async (el, c) => { const p = await api('/api/manage/register', {path: c.values.folder, python: c.values.python || ''}); await Boot.load(['experiments']); if (p && p.id) Boot.open(p.id); },
+    'project-save': async (el, c) => { await api('/api/projects', {path: proj.path, python: c.values.python || ''}); await again('experiments', 'system'); },
+    unregister: async () => { await api('/api/projects/remove', {id: pid()}); Boot.open(''); },
+    archive: async () => { await api('/api/manage/archive', {project: pid(), archived: true}); await again('experiments'); },
+    restore: async (el) => { await api('/api/manage/archive', {project: el.dataset.arg || pid(), archived: false}); await again('experiments'); },
+    'meta-save': async (el) => { const box = el.closest('form, .stack, section') || document, g = (n) => (box.querySelector(`[name="${n}"]`) || {}).value || ''; await api('/api/manage/meta', {project: pid(), fields: {description: g('description'), notes: g('notes')}}); await again('experiments'); },
+    /* ---- People ---- */
+    'subject-save': async (el, c) => { const v = c.values, old = subj(el.dataset.arg), prev = old || {};
+      const fields = {code: v.code, initials: nul(v.initials), age: v.age == null ? null : String(v.age), sex: nul(v.sex), notes: nul(v.notes), extra: prev.extra || {}};
+      await api(old ? '/api/manage/people/subject-update' : '/api/manage/people/subject-add', old ? {project: pid(), id: old.id, revision: old.revision, fields} : {project: pid(), fields}); await again('subjects'); },
+    'experimenter-save': async (el, c) => { const v = c.values, old = expr(el.dataset.arg), fields = {name: v.name, initials: nul(v.initials), notes: nul(v.notes)};
+      await api(old ? '/api/manage/people/experimenter-update' : '/api/manage/people/experimenter-add', old ? {project: pid(), id: old.id, revision: old.revision, fields} : {project: pid(), fields, assign: true}); await again('subjects'); },
+    'archive-subject': async (el) => { const s = K.subjects.find((x) => x.id === el.dataset.arg); await api('/api/manage/people/subject-status', {project: pid(), id: s.id, revision: s.revision, status: s.status === 'archived' ? 'active' : 'archived'}); await again('subjects'); },
+    'archive-experimenter': async (el) => { const e = K.experimenters.find((x) => x.id === el.dataset.arg); await api('/api/manage/people/experimenter-status', {project: pid(), id: e.id, revision: e.revision, status: e.status === 'archived' ? 'active' : 'archived'}); await again('subjects'); },
+    assign: async (el) => { await api('/api/manage/people/assign', {project: pid(), experimenter: el.dataset.arg}); await again('subjects'); },
+    unassign: async (el) => { await api('/api/manage/people/unassign', {project: pid(), experimenter: el.dataset.arg}); await again('subjects'); },
+    'people-export': async () => { await api('/api/manage/people/export', {project: pid()}); await again('subjects'); },
+    'import-apply': async () => { const path = `/api/manage/participants-plan?project=${encodeURIComponent(pid())}`, plan = K.need(path); await api('/api/manage/people/participants-apply', {project: pid(), digest: plan.digest}); K.drop('/api/manage/'); await again('subjects'); },
+    readback: async (el) => { const kind = el.dataset.arg || 'subjects', plan = K.need(`/api/manage/csv-plan?project=${encodeURIComponent(pid())}&kind=${kind}`); await api('/api/manage/people/csv-apply', {project: pid(), kind, digest: plan.digest}); K.drop('/api/manage/'); await again('subjects'); },
+    /* ---- Rigs ---- */
+    'rig-default': async (el) => { await api('/api/machine-rigs/default', {id: el.dataset.arg}); await again('rig_configs', 'session_rig'); },
+    'rig-delete': async (el) => { const r = K.rigs.find((x) => x.id === el.dataset.arg); if (!window.confirm(`Remove the rig config “${r.name}” from this machine?`)) { throw new Error(''); } await api('/api/machine-rigs/delete', {id: r.id, sha256: r.sha256}); await again('rig_configs', 'session_rig'); },
+    'rig-add': async (el, c) => { const v = c.values, body = {name: v.name}; if (v.from) body.template = v.from; const a = await api('/api/machine-rigs/create', body); const made = a && (a.created || a.id || (a.config && a.config.id)); if (v.default && made) await api('/api/machine-rigs/default', {id: made}); await again('rig_configs', 'rig_templates', 'session_rig'); },
+    'rig-rename': async (el, c) => { const r = K.rigs.find((x) => x.id === el.dataset.arg); await api('/api/machine-rigs/rename', {id: r.id, name: c.values.name, sha256: r.sha256}); await again('rig_configs', 'session_rig'); },
+    'rig-sync': async () => { await api('/api/machine-rigs/sync', {}); await again('rig_configs'); },
+    'rig-resolve': async (el) => { await api('/api/machine-rigs/resolve', {id: el.dataset.arg, keep: el.dataset.keep}); await again('rig_configs', 'session_rig'); },
+    'machine-name': async (el, c) => { await api('/api/machine-rigs/machine-name', {name: c.values.name}); await again('rig_configs'); },
+    /* ---- Servers ---- */
+    'server-save': async (el, c) => { const v = Object.assign({}, c.values), old = (fx.servers.servers || []).find((x) => x.id === el.dataset.arg); if (old) v.id = old.id; for (const k of ['password', 'passphrase', 'privateKey']) if (!v[k]) delete v[k]; await api('/api/upload/servers/save', {server: v}); await again('servers'); },
+    'server-test': async (el, c) => { const a = await api('/api/upload/servers/test', {id: el.dataset.arg}); c.keep = true; c.msg = a.ok === false ? a.error || a.message || 'Not reachable.' : a.message || 'Reachable.'; },
+    'server-default': async (el) => { await api('/api/upload/servers/default', {id: el.dataset.arg}); await again('servers'); },
+    'server-delete': async (el) => { const s = fx.servers.servers.find((x) => x.id === el.dataset.arg); if (!window.confirm(`Remove the server “${s.name}”?`)) throw new Error(''); await api('/api/upload/servers/delete', {id: s.id}); await again('servers'); },
+    'server-sync': async () => { await api('/api/upload/servers/sync', {}); await again('servers'); },
+    'server-resolve': async (el) => { await api('/api/upload/servers/resolve', {id: el.dataset.arg, keep: el.dataset.keep}); await again('servers'); },
+    /* ---- Uploads ---- */
+    upload: async (el) => { const s = K.session(el.dataset.arg), box = el.closest('.stack, section') || document, pick = box.querySelector('[name="upload-server"]'); await api('/api/upload/start', {project: pid(), selection: selection([s]), include_incomplete: false, server: (pick && pick.value) || fx.servers.default}); K.drop('/api/upload/'); await again(); },
+    'upload-all': async () => { const list = K.sessions.filter((s) => s.hasData && !s.upload); await api('/api/upload/start', {project: pid(), selection: selection(list), include_incomplete: false, server: fx.servers.default}); K.drop('/api/upload/'); await again(); },
+    'upload-cancel': async () => { await api('/api/upload/cancel', {}); K.drop('/api/upload/'); await again(); },
+    /* ---- Library and account ---- */
+    'library-refresh': async () => { await api('/api/library/refresh', {}); await again('library'); },
+    'library-connect': async (el, c) => { await api('/api/library/connect', {url: c.values.url, token: c.values.token, label: ''}); await again('library', 'account', 'ai', 'servers'); },
+    'library-disconnect': async () => { await api('/api/library/disconnect', {}); await again('library', 'account', 'ai', 'servers'); },
+    'library-upload': async () => { await api('/api/library/upload', {project: pid(), uncommitted: false}); await again('library'); },
+    'library-download': async (el) => { await api('/api/library/download', {id: el.dataset.arg, replace: el.dataset.replace === '1'}); await again('library', 'experiments'); },
+    'account-refresh': async () => { await api('/api/account/refresh', {}); await again('account'); },
+    /* ---- The dashboard itself ---- */
+    shutdown: async () => { await api('/api/shutdown', {}); document.getElementById('app').innerHTML = '<p class="boot" role="status">The dashboard has shut down. You can close this tab.</p>'; },
+    'open-page': async (el) => { const s = K.session(el.dataset.arg), a = await api(`/api/data/page?${K.runQuery(s)}&name=${encodeURIComponent(el.dataset.name || 'live_monitor.html')}`); if (a && a.url) window.open(a.url, '_blank', 'noopener'); else throw new Error('This session saved no such page.'); },
+    copy: async (el) => { await navigator.clipboard.writeText(el.dataset.arg || ''); },
+  };
+  A.DO = DO;
+  A.run = async (name, el, c = {}) => {
+    const fn = DO[name];
+    if (!fn) { if (c.shut) c.shut(); K.toast(c.msg || el.dataset.msg || ''); return; }
+    const was = el.disabled; el.disabled = true; el.setAttribute('aria-busy', 'true');
+    try { await fn(el, c); if (c.shut && !c.keep) c.shut(); const m = c.msg || el.dataset.msg; if (m) (c.keep ? fail(el, m) : K.toast(m)); }
+    catch (e) { if (e.message) fail(el, e.message); }
+    finally { if (el.isConnected) { el.disabled = was; el.removeAttribute('aria-busy'); } }
+  };
+  K.acts.do = (el) => A.run(el.dataset.do, el, {});
+})();

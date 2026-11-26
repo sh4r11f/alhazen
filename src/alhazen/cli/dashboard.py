@@ -63,6 +63,7 @@ PAGE_ASSETS = {
     "/workspace_ui.js": ("workspace_ui.js", "text/javascript; charset=utf-8"),
     "/workspace_options.js": ("workspace_options.js", "text/javascript; charset=utf-8"),
     "/workspace_dialogs.js": ("workspace_dialogs.js", "text/javascript; charset=utf-8"),
+    "/workspace_actions.js": ("workspace_actions.js", "text/javascript; charset=utf-8"),
     "/workspace_page.js": ("workspace_page.js", "text/javascript; charset=utf-8"),
     "/workspace_rams.css": ("workspace_rams.css", "text/css; charset=utf-8"),
     "/workspace_shell.css": ("workspace_shell.css", "text/css; charset=utf-8"),
