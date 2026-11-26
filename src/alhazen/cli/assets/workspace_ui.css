@@ -174,7 +174,7 @@ td.act5::before { content: none !important; }
 .pushr { margin-right: auto; }
 .grow220 { flex: 1 1 220px; min-width: 0; }
 .grow240 { flex: 1 1 240px; min-width: 0; }
-.wrapany { overflow-wrap: anywhere; }
+.wrapany, .mono.wrap, .well > .mono { overflow-wrap: anywhere; }
 .exptitle { font-weight: 600; color: var(--ink); font-size: 16px; }
 .h420 { max-height: 420px; }
 .rectitle { font-size: 22px; }
