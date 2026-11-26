@@ -26,6 +26,9 @@
   const selection = (list) => { const by = {}; for (const s of list) (by[s.root] = by[s.root] || []).push(s.dataId || s.id); return Object.entries(by).map(([root, runs]) => ({root, runs})); };
   A.selection = selection;
 
+  /* A task parameter file is checked by the experiment's own Python, then kept for this run, written back, or saved as a new one. */
+  const task = (action, label, v, more) => { const ps = (proj.parameter_sets || []).find((x) => x.label === label) || {}, file = ps.params ? K.need(`/api/config?project=${encodeURIComponent(pid())}&path=${encodeURIComponent(ps.params)}`) : null;
+    return api('/api/task-settings', Object.assign({action, project: pid(), selected: label || null, values: v, sha256: file ? file.sha256 : null}, more)); };
   const cal = (action, v, more) => api('/api/calibration-settings', Object.assign({project: pid(), action, target: v.target, sha256: (fx.session_rig.calibration_presets || {}).sha256}, more));
 
   const node = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
@@ -39,6 +42,13 @@
     window.ArchiveUpload.begin(upCtx(server), host, selection(list)); };
   /* Wherever an Upload block is drawn, the upload in progress shows in it, and the page reads the receipts again when it ends. */
   const upWatch = () => document.querySelectorAll('[data-up-progress]:not([data-on])').forEach((n) => { n.dataset.on = '1'; window.ArchiveUpload.watch(n, upCtx(null), upDone); });
+  /* The parts the earlier dashboard drew itself are mounted where the page leaves a place for them. */
+  const mPanel = (eyebrow, title, aside) => { const box = node('section', 'panel'), head = node('div', 'panel-head'); head.append(node('h2', '', title)); if (aside) head.append(aside); box.append(head); return box; };
+  const MOUNT = {
+    juice: (n) => { const d = K.dataDetail(K.session(n.dataset.arg)); if (d && d.juice && window.JuiceChart) n.replaceChildren(window.JuiceChart.render(d.juice, {node})); },
+    training: (n) => { const t = K.need(`/api/training?project=${encodeURIComponent(pid())}`); const box = t && !t.error && window.TrainingLadder ? window.TrainingLadder.historyPanel(t, {node, panel: mPanel}) : null; if (box) n.replaceChildren(box); }};
+  const mountAll = () => document.querySelectorAll('[data-mount]:not([data-on])').forEach((n) => { n.dataset.on = '1'; MOUNT[n.dataset.mount](n); });
+  new MutationObserver(mountAll).observe(document.getElementById('app'), {childList: true, subtree: true});
   new MutationObserver(upWatch).observe(document.getElementById('app'), {childList: true, subtree: true}); upWatch();
 
   const DO = {
@@ -46,13 +56,15 @@
     'cfg-use': async (el, c) => { const [kind, name] = el.dataset.arg.split(/:(.*)/), v = JSON.parse(JSON.stringify(c.values));
       if (kind === 'rig') { const r = K.rig(name); await api('/api/rig-settings', {id: r.id, values: v, sha256: r.sha256}); K.tempRig = {name: r.name, values: v}; }
       else if (kind === 'cal') { K.tempTarget = (await cal('use', v)).target; }
-      else { await api('/api/parameters', {text: JSON.stringify(v)}); K.tempParams = v; }
+      else { K.tempParams = (await task('use', name, v)).values; K.tempParamsOf = name; }
       if (K.rerender) K.rerender(); },
     'cfg-update': async (el, c) => { const [kind, name] = el.dataset.arg.split(/:(.*)/);
       if (kind === 'cal') { await cal('update', c.values, {selected: name}); K.tempTarget = null; await again('session_rig'); return; }
+      if (kind === 'par') { await task('update', name, c.values); K.tempParams = null; K.drop('/api/config'); await again('experiments'); return; }
       const r = K.rig(name); await api('/api/machine-rigs/save', {id: r.id, values: c.values, sha256: r.sha256}); if (K.tempRig && K.tempRig.name === r.name) K.tempRig = null; await again('rig_configs', 'session_rig'); },
     'cfg-saveas': async (el, c) => { const [kind, name] = el.dataset.arg.split(/:(.*)/), n = el.closest('.popover5, .pop5, dialog').querySelector('[name=saveas-name]').value.trim();
       if (kind === 'cal') { const out = await cal('copy', c.values, {name: n}); K.tempTarget = null; await again('session_rig'); if (out.selected) K.setSetup('preset', out.selected); if (K.rerender) K.rerender(); return; }
+      if (kind === 'par') { const out = await task('copy', name, c.values, {name: n}); K.tempParams = null; K.drop('/api/config'); await again('experiments'); if (out.label) K.setSetup('paramSet', out.label); if (K.rerender) K.rerender(); return; }
       const r = K.rig(name), out = await api('/api/machine-rigs/create', {copy_of: r.id, values: c.values, sha256: r.sha256, name: n}); await again('rig_configs');
       const made = K.rigs.find((x) => x.id === out.created); if (made) K.setSetup('rig', made.name); await again('session_rig'); },
     /* ---- Experiments ---- */

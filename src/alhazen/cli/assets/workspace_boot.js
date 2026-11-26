@@ -87,7 +87,7 @@
   Boot.open = (id) => { localStorage.setItem(PROJECT_KEY, id); location.hash = '#/setup'; location.reload(); };
 
   /* measure and rig_measure are the rig's measurement section, shown in the Measure rig dialog. */
-  const SCRIPTS = ['measure', 'rig_measure', 'upload', 'kit', 'feed', 'blocks', 'shell', 'actions', 'ui', 'options', 'dialogs', 'page'];
+  const SCRIPTS = ['measure', 'rig_measure', 'upload', 'juice', 'training', 'kit', 'feed', 'blocks', 'shell', 'actions', 'ui', 'options', 'dialogs', 'page'];
   const script = (name) => new Promise((done, fail) => {
     const s = document.createElement('script');
     s.src = `workspace_${name}.js`; s.onload = done; s.onerror = () => fail(new Error(`workspace_${name}.js did not load`));

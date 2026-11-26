@@ -111,7 +111,7 @@
     if (S4.calibrates(m) && s.preset && K.presets[s.preset] && !K.tempTarget) d.calibration_preset = s.preset;
     if (rig.id) { d.rig_config = rig.id; const v = K.tempRig && K.tempRig.name === rig.name ? JSON.parse(JSON.stringify(K.tempRig.values)) : null;
       if (m !== 'measure' && (v || (K.tempTarget && S4.calibrates(m)))) { d.rig_values = v || JSON.parse(JSON.stringify(rig.values)); if (K.tempTarget && S4.calibrates(m) && d.rig_values.devices && d.rig_values.devices.eyetracker) d.rig_values.devices.eyetracker.calibration_target = K.tempTarget; } }
-    if (usesParams(m) && K.tempParams) d.parameters = K.tempParams;
+    if (usesParams(m) && K.tempParams && K.tempParamsOf === S().paramSet) d.parameters = K.tempParams;
     return d;
   };
   S4.request = (m = S().mode) => {
@@ -257,7 +257,7 @@
   /* ---- Pages (the old dashboard's, from the shared blocks) ---- */
   const pages = {
     record: (s) => `<div class="row"><a class="key" href="#/${HP()}">All in ${HN()}</a></div>${B.sessionHead(s).replace('<h1>', '<h2 class="rectitle">').replace('</h1>', '</h2>')}${B.sessionFailure(s)}
-      <div class="g12"><div class="c7 stack">${panel('Dials', B.sessionDials(s))}${panel('Saved figures', B.sessionFigures(s))}${panel('Media and the saved live monitor', B.sessionMedia(s))}</div>
+      <div class="g12"><div class="c7 stack">${panel('Dials', B.sessionDials(s))}${((j) => (j ? panel('Reward delivered', j) : ''))(B.sessionJuice(s))}${panel('Saved figures', B.sessionFigures(s))}${panel('Media and the saved live monitor', B.sessionMedia(s))}</div>
       <div class="c5 stack">${panel('The setup it ran with', B.sessionSetup(s))}${panel('Data files', B.sessionFiles(s) + B.sessionTables(s))}${panel('Upload', B.sessionUpload(s))}</div></div>`,
     /* The Session menu's Results: one session's results, with a select for the others. */
     results: (s) => { const all = K.sessions.filter((x) => x.hasData);
