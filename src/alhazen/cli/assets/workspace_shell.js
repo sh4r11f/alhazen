@@ -484,7 +484,7 @@
       document.querySelectorAll('[data-act="r4-theme"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.arg === themeChoice)));
     },
     'r4-start': () => start(S().mode),
-    'r4-headless': () => { K.setup.headless = true; K.setSetup('mode', 'simulate'); if (K.rerender) K.rerender(); },
+    'r4-headless': () => { K.setup.headless = true; K.setSetup('mode', 'simulate'); if (ctx.p0 === RP()) quiet(S4.runHref({mode: 'simulate'})); if (K.rerender) K.rerender(); },
     'r4-simfirst': () => { K.toast('Simulate first: the same choices with a simulated subject'); start('simulate'); },
     'r4-stop': () => { run.confirm = true; renderLaunch(); const b = document.querySelector('[data-act="r4-stop-no"]'); if (b) b.focus(); },
     'r4-stop-no': () => { run.confirm = false; renderLaunch(); const b = document.querySelector('[data-act="r4-stop"]'); if (b) b.focus(); },
