@@ -16,6 +16,7 @@
  *   Safe.STAND                 the stand-in of each FX source
  *   Safe.fill(value, stand)    value over its stand-in, deeply
  *   Safe.source(key, value)    the same, for a named FX source
+ *   Safe.answer(path, value)   the same, for what is read on demand (K.need)
  *   Safe.part(what, fn, ...a)  fn(...a), or the notice when it throws
  *   Safe.soft(what, fn, alt)   fn(), or alt when it throws
  *   Safe.each(what, fns)       every fn, whichever of them throws
@@ -54,6 +55,29 @@ const Safe = (() => {
     training: {ladders: []},
   };
 
+  /* What the page reads on demand (K.need), by the start of its address. An answer that is not a
+   * mapping at all is said as an error, which every part that reads one already shows. */
+  const NEED = [
+    ['/api/data/run', {images: [], files: [], tables: [], texts: [], artifacts: []}],
+    ['/api/data/notes', {text: ''}],
+    ['/api/data/table', {columns: [], rows: []}],
+    ['/api/data/text', {text: ''}],
+    ['/api/upload/receipts', {receipts: []}],
+    ['/api/config', {values: {}}],
+    ['/api/runs/', {log: '', command: []}],
+    ['/api/machine-rigs/history', {saves: [], versions: []}],
+    ['/api/machine-rigs/version', {text: ''}],
+    ['/api/manage/csv-plan', {rows: [], files: []}],
+    ['/api/manage/participants-plan', {rows: [], files: []}],
+    ['/api/training', {ladders: []}],
+  ];
+  function answer(path, value) {
+    if (!isMap(value)) return {error: 'The launcher answered nothing for this part.'};
+    if (value.error) return value;
+    const hit = NEED.find(([p]) => String(path).startsWith(p));
+    return hit ? fill(value, hit[1]) : value;
+  }
+
   function fill(value, stand) {
     if (Array.isArray(stand)) {
       if (!Array.isArray(value)) return [];
@@ -90,7 +114,7 @@ const Safe = (() => {
     }
     return obj;
   }
-  return {STAND, PROJECT, fill, source, empty, failures, report, html, part, soft, each, wrap, clone};
+  return {STAND, PROJECT, NEED, answer, fill, source, empty, failures, report, html, part, soft, each, wrap, clone};
 })();
 
 if (typeof window !== 'undefined') window.Safe = Safe;
