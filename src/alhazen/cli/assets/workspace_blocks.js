@@ -140,7 +140,8 @@
     const rts = rt < 0 ? [] : t.rows.map((r) => parseFloat(r[rt])).filter((x) => Number.isFinite(x)).sort((x, y) => x - y);
     const mid = rts.length ? (rts.length % 2 ? rts[(rts.length - 1) / 2] : (rts[rts.length / 2 - 1] + rts[rts.length / 2]) / 2) : null;
     return {n: t.rows.length, ok: ok < 0 ? null : t.rows.filter((r) => String(r[ok]).toLowerCase() === 'true').length, rt: mid}; };
-  B.table = (s, kind) => K.need(`/api/data/table?project=${encodeURIComponent(proj.id)}&root=${encodeURIComponent(s.root)}&runs=${encodeURIComponent(s.dataId)}&kind=${kind}`);
+  /* A run stopped before its first trial has no trials table: say so rather than ask for a file that is not there. */
+  B.table = (s, kind) => (kind === 'trials' && s.noTable ? {error: 'This session saved no trials table.'} : K.need(`/api/data/table?project=${encodeURIComponent(proj.id)}&root=${encodeURIComponent(s.root)}&runs=${encodeURIComponent(s.dataId)}&kind=${kind}`));
   B.sessionDials = (s) => { if (!s.hasData) return '<p class="muted">No trials file: this session recorded nothing.</p>';
     const t = B.table(s, 'trials'); if (!t) return K.loading('Reading the trials…');
     if (t.error || !t.rows) return `<div class="dials">${K.dial({fraction: 1, value: String(s.trials), label: 'Trials'})}</div><p class="small muted">${esc(t.error || 'The trials file could not be read.')}</p>`;
