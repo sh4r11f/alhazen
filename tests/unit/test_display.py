@@ -1509,9 +1509,9 @@ class TestAMissingPsychoPyIsNamedWithItsInterpreter:
         import alhazen.cli
         from alhazen.display.psychopy_backend import PSYCHOPY_INSTALL
 
-        script = (
-            Path(alhazen.cli.__file__).parent / "assets" / "workspace_shell.js"
-        ).read_text(encoding="utf-8")
+        script = (Path(alhazen.cli.__file__).parent / "assets" / "workspace_shell.js").read_text(
+            encoding="utf-8"
+        )
         from alhazen.display.psychopy_backend import PSYCHOPY_INSTALL_UV
 
         assert PSYCHOPY_INSTALL == 'pip install --upgrade "alhazen-vision"'
