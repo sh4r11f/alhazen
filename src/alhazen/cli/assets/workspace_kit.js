@@ -1,0 +1,221 @@
+/* Shared kit for the dashboard concept prototypes: the data model built from
+ * fixtures.js (window.FX, captured from the real dashboard), state, theme,
+ * hash router, dialogs and small components. No framework, no network. */
+(function () {
+  'use strict';
+  const fx = window.FX;
+  const K = (window.K = {});
+  const esc = (K.esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c])));
+  const store = {
+    get(k, d) { try { const v = sessionStorage.getItem('adc.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { sessionStorage.setItem('adc.' + k, JSON.stringify(v)); } catch { /* file:// in some browsers */ } },
+  };
+  K.store = store;
+
+  /* ---- Data model ---- */
+  const proj = (K.proj = fx.experiments.projects[0]);
+  K.machine = fx.system.machine;
+  K.modes = [
+    {id: 'run', label: 'Run experiment', desc: 'Collect a real session using the selected rig and its data directory.', real: true},
+    {id: 'test', label: 'Test session', desc: 'Rehearse with a person, using fewer trials and rehearsal data.'},
+    {id: 'simulate', label: 'Simulate', desc: 'Run the complete session with a simulated participant.'},
+    {id: 'demo', label: 'Demo', desc: 'View the stimulus on the rig’s display. Screenshots you save appear here.'},
+    {id: 'preview', label: 'Preview images', desc: 'The project’s own preview script: stimulus images without a session.'},
+    {id: 'movie', label: 'Record movies', desc: 'Render stimulus clips without opening a display.'},
+  ];
+  K.mode = (id) => K.modes.find((m) => m.id === id) || {id, label: id, desc: ''};
+  const dataRows = Object.fromEntries(fx.sessions.sessions.map((s) => [s.launch, s]));
+  const details = {};
+  for (const k of ['launch_sim_completed', 'launch_sim_failed', 'launch_test_failed', 'launch_sim_sub008']) details[fx[k].id] = fx[k];
+  K.sessions = fx.sessions.launches.map((l) => {
+    const d = dataRows[l.id] || null, det = details[l.id] || {};
+    const a = new Date(l.started), b = new Date(l.finished);
+    return {
+      id: l.id.slice(0, 8), launch: l.id, subject: l.subject, initials: l.initials, ses: l.session, mode: l.mode,
+      modeLabel: K.mode(l.mode).label, status: l.status, started: l.started, finished: l.finished,
+      seconds: Math.round((b - a) / 1000), trials: d ? d.trials : 0, upload: d ? d.upload : null, hasData: !!d,
+      rig: l.rig, experimenter: l.experimenter ? l.experimenter.name : '', seed: l.seed, paramSet: l.parameter_set,
+      failure: det.failure || null, log: det.log || '', command: det.command || [], dataId: d ? d.id : null,
+      rootKind: d ? d.root_kind : null, rootPath: d ? d.root_path : null, age: l.identity?.subject?.age, sex: l.identity?.subject?.sex,
+      name: `sub-${l.subject} · ses ${l.session}`,
+    };
+  }).sort((x, y) => (x.started < y.started ? 1 : -1));
+  K.session = (id) => K.sessions.find((s) => s.id === id) || K.sessions.find((s) => s.status === 'completed');
+  K.last = K.sessions[0];
+  K.recorded = K.sessions.find((s) => s.dataId === fx.live_recording.run); /* the session the Live replay comes from */
+  K.dataDetail = (s) => (!s.hasData ? null : s.subject === '007' ? fx.session_sub007 : s.subject === '008' ? fx.session_sub008 : null);
+  K.subjects = fx.subjects.subjects.slice().sort((a, b) => a.code.localeCompare(b.code));
+  K.experimenters = fx.subjects.experimenters;
+  K.rigs = fx.rig_configs.configs;
+  K.rig = (name) => K.rigs.find((r) => r.name === name) || K.rigs[0];
+
+  /* The rig's lamps: each a state, a word and the reading it comes from. */
+  K.lamps = (name) => {
+    const v = K.rig(name).values, m = v.monitor, dv = v.devices || {};
+    const lamp = (n, state, word, reading) => ({name: n, state, word, reading});
+    const gb = Math.round(fx.system.disk.free / 1e9), tot = Math.round(fx.system.disk.total / 1e9);
+    return [
+      lamp('Display', 'live', 'Ready', `${m.width_px} × ${m.height_px} px · ${m.refresh_rate_hz} Hz · ${m.width_cm} cm at ${m.distance_cm} cm`),
+      dv.eyetracker ? lamp('Eye tracker', 'live', 'Configured', `${dv.eyetracker.backend} · ${dv.eyetracker.calibration_type}`) : lamp('Eye tracker', 'off', 'None', 'No eye tracker in this rig config; Simulate brings its own'),
+      dv.reward ? lamp('Reward', 'live', 'Configured', `${dv.reward.backend} · ${dv.reward.channel}`) : lamp('Reward', 'off', 'None', 'No dispenser; deliveries are logged, not pumped'),
+      dv.sync ? lamp('Event lines', 'live', 'Configured', `${dv.sync.backend} · ${dv.sync.pulse_ms} ms pulses`) : lamp('Event lines', 'off', 'None', 'No event goes out on a line'),
+      lamp('Data folder', v.real_data ? 'live' : 'warn', v.real_data ? 'Real data' : 'Rehearsal only', `${v.data_root}/ · ${gb} of ${tot} GB free`),
+    ];
+  };
+
+  /* ---- Setup state (defaults from the last session) ---- */
+  const defaults = {
+    experiment: proj.id, rig: 'laptop', subject: K.last.subject, experimenter: K.last.experimenter, mode: 'simulate',
+    paramSet: proj.default_parameter_set, trials: '2', seed: '', preset: 'standard-dot', autoCal: false, rewardCal: false,
+    sessionNo: String(K.last.ses + 1), headless: true, mouseGaze: false, windowed: false, gazeTraces: true, camera: true,
+    extra: '', species: '', usubject: '', uinitials: '', uage: '', usex: '',
+  };
+  K.setup = Object.assign({}, defaults, store.get('setup', {}));
+  K.setSetup = (k, v) => { K.setup[k] = v; store.set('setup', K.setup); K.refresh(); };
+  K.resetSetup = () => { K.setup = Object.assign({}, defaults); store.set('setup', K.setup); };
+  K.summary = () => {
+    const s = K.setup, sub = K.subjects.find((x) => x.code === s.subject);
+    return {
+      subject: s.subject === '_new' ? (s.usubject ? 'sub-' + s.usubject : 'Unregistered subject') : 'sub-' + s.subject + (sub ? ' · ' + sub.initials : ''),
+      experiment: proj.title, short: 'MIB RDK', mode: K.mode(s.mode).label, rig: s.rig, experimenter: s.experimenter,
+      session: 'ses ' + s.sessionNo, line: '',
+    };
+  };
+  K.refresh = () => {
+    document.querySelectorAll('table.tbl:not(.data)').forEach((t) => {
+      const heads = [...t.querySelectorAll('thead th')].map((h) => h.textContent.trim());
+      t.querySelectorAll('tbody tr').forEach((r) => [...r.children].forEach((c, i) => { if (i && heads[i] && c.textContent.trim()) c.dataset.l = heads[i]; }));
+    });
+    const sm = K.summary();
+    sm.line = `${sm.subject} · ${sm.short} · ${sm.mode} on ${sm.rig}`;
+    document.querySelectorAll('[data-sum]').forEach((n) => { n.textContent = sm[n.dataset.sum] ?? ''; });
+    document.querySelectorAll('[data-when]').forEach((n) => { const [k, v] = n.dataset.when.split('='); n.hidden = !v.split('|').includes(String(K.setup[k])); });
+    document.querySelectorAll('[data-rig-lamps]').forEach((n) => { n.innerHTML = K.lampList(K.setup.rig); });
+    (K.onRefresh || []).forEach((f) => f());
+  };
+
+  /* Run state: a "running" session in these prototypes replays the recording. */
+  K.runState = () => store.get('run', 'ready');
+  K.setRun = (v) => store.set('run', v);
+
+  /* ---- Formatting ---- */
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  K.time = (iso) => iso.slice(11, 16) + ' UTC';
+  K.date = (iso) => `${+iso.slice(8, 10)} ${MON[+iso.slice(5, 7) - 1]} ${iso.slice(0, 4)}`;
+  K.dur = (s) => (s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`);
+  K.size = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : n >= 1e3 ? (n / 1e3).toFixed(1) + ' kB' : n + ' B');
+
+  /* ---- Components ---- */
+  K.lamp = (state, word) => `<span class="status"><span class="lamp ${state}" aria-hidden="true"></span>${esc(word)}</span>`;
+  K.lampList = (rig) => K.lamps(rig).map((l) => `<div class="lampline"><span class="lamp ${l.state}" aria-hidden="true"></span><span><b>${esc(l.name)}</b> · ${esc(l.word)}</span><span class="reading">${esc(l.reading)}</span></div>`).join('');
+  K.statusTag = (s) => s.status === 'completed' ? '<span class="tag ok">Completed</span>' : s.status === 'running' ? '<span class="tag run">Running</span>' : '<span class="tag bad">Failed</span>';
+  K.uploadTag = (s) => !s.hasData ? '<span class="tag">Nothing recorded</span>' : s.upload ? `<span class="tag ok">Uploaded · ${esc(s.upload.server)}</span>` : '<span class="tag run">Not uploaded</span>';
+  K.illus = (t) => `<span class="illus">${esc(t || 'Illustrative')}</span>`;
+  K.dial = ({fraction, value, label, size = 104}) => {
+    const r = size / 2 - 10, c = size / 2, a0 = Math.PI * 0.75, sweep = Math.PI * 1.5, f = Math.max(0, Math.min(1, fraction));
+    const pt = (a) => [c + r * Math.cos(a), c + r * Math.sin(a)];
+    const arc = (a, b, cls) => { const [x0, y0] = pt(a), [x1, y1] = pt(b); return `<path class="${cls}" d="M${x0.toFixed(1)} ${y0.toFixed(1)} A${r} ${r} 0 ${b - a > Math.PI ? 1 : 0} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}"/>`; };
+    const [dx, dy] = pt(a0 + sweep * f);
+    return `<figure class="dial"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${esc(label)}: ${esc(value)}">${arc(a0, a0 + sweep, 'dial-track')}${f > 0 ? arc(a0, a0 + sweep * f, 'dial-fill') : ''}<circle class="dial-dot" cx="${dx.toFixed(1)}" cy="${dy.toFixed(1)}" r="4"/><text class="dial-value" x="${c}" y="${c + 6}" text-anchor="middle">${esc(value)}</text></svg><figcaption>${esc(label)}</figcaption></figure>`;
+  };
+  K.scope = (level, name) => {
+    const lv = ['Machine', 'Experiment', 'Session'], names = {Machine: K.machine, Experiment: 'MIB RDK', Session: name || ''};
+    const i = lv.indexOf(level);
+    return `<ol class="scope" aria-label="Scope">${lv.slice(0, i + 1).map((l, j) => `<li ${j === i ? 'aria-current="true"' : ''}><span class="lvl">${l}</span>${names[l] ? ` <span>${esc(names[l])}</span>` : ''}</li>`).join('')}</ol>`;
+  };
+  K.opts = (items, cur) => items.map((o) => { const [v, t] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}"${String(v) === String(cur) ? ' selected' : ''}>${esc(t)}</option>`; }).join('');
+
+  /* ---- Theme ---- */
+  K.theme = () => document.documentElement.dataset.theme || 'light';
+  K.setTheme = (t) => {
+    document.documentElement.dataset.theme = t;
+    try { localStorage.setItem('adc.theme', t); } catch { /* ignore */ }
+    document.querySelectorAll('[data-act=theme]').forEach((b) => { b.setAttribute('aria-pressed', String(t === 'dark')); const l = b.querySelector('[data-theme-label]'); if (l) l.textContent = t === 'dark' ? 'Dark' : 'Light'; });
+    let m = document.querySelector('meta[name=theme-color]');
+    if (m) m.content = t === 'dark' ? '#0c0c0e' : '#e6e4df';
+  };
+  K.themeKey = (cls = '') => `<button type="button" class="${cls}" data-act="theme" aria-pressed="false">Theme: <span data-theme-label>Light</span></button>`;
+  (function () {
+    let t = new URLSearchParams(location.search).get('theme');
+    if (!t) { try { t = localStorage.getItem('adc.theme'); } catch { /* ignore */ } }
+    if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    document.documentElement.dataset.theme = t === 'dark' ? 'dark' : 'light';
+  })();
+
+  /* ---- Dialogs: K.dialogs[name](arg) -> {title, body, sheet} ---- */
+  K.dialogs = {};
+  let opener = null;
+  K.open = (name, arg) => {
+    const spec = K.dialogs[name] && K.dialogs[name](arg);
+    if (!spec) return;
+    let d = document.getElementById('kdialog');
+    if (!d) { d = document.createElement('dialog'); d.id = 'kdialog'; document.body.append(d); d.addEventListener('click', (e) => { if (e.target === d) d.close(); }); d.addEventListener('close', () => { const t = opener && opener.isConnected ? (opener.closest('details.menu:not([open])')?.querySelector('summary') || opener) : null; if (t) t.focus(); }); }
+    d.className = spec.sheet ? 'sheet' : '';
+    d.setAttribute('aria-labelledby', 'kdialog-title');
+    d.innerHTML = `<div class="dhead"><h2 id="kdialog-title">${esc(spec.title)}</h2>${spec.scope ? `<span class="tag">${esc(spec.scope)}</span>` : ''}<button type="button" data-act="close">Close</button></div><div class="dbody">${spec.body}</div>`;
+    if (!d.open) { opener = document.activeElement; d.showModal(); }
+    K.refresh(); if (K.afterRender) K.afterRender(d);
+  };
+  K.close = () => { const d = document.getElementById('kdialog'); if (d && d.open) d.close(); };
+
+  /* ---- Actions and bindings (event delegation) ---- */
+  K.acts = {
+    theme: () => K.setTheme(K.theme() === 'dark' ? 'light' : 'dark'),
+    close: () => K.close(),
+    open: (el) => K.open(el.dataset.name, el.dataset.arg),
+    toast: (el) => K.toast(el.dataset.msg),
+    toggle: (el) => { const t = document.getElementById(el.dataset.target); if (t) { t.hidden = !t.hidden; el.setAttribute('aria-expanded', String(!t.hidden)); } },
+  };
+  K.toast = (msg) => {
+    let t = document.getElementById('ktoast');
+    if (!t) { t = document.createElement('div'); t.id = 'ktoast'; t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite'); t.style.cssText = 'position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:200;max-width:calc(100vw - 24px);padding:10px 16px;border-radius:12px;background:var(--display);color:var(--display-ink);box-shadow:var(--sh-pop);font-size:14.5px'; (document.querySelector('dialog[open]') || document.body).append(t); }
+    else (document.querySelector('dialog[open]') || document.body).append(t);
+    t.textContent = msg + ' (prototype: nothing is changed)'; t.hidden = false;
+    clearTimeout(K._tt); K._tt = setTimeout(() => { t.hidden = true; }, 3200);
+  };
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-act]');
+    if (el && K.acts[el.dataset.act]) { if (el.tagName === 'A') e.preventDefault(); K.acts[el.dataset.act](el, e); }
+    document.querySelectorAll('details.menu[open]').forEach((m) => { if (!m.contains(e.target) || e.target.closest('.pop a, .pop button')) m.open = false; });
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('details.menu[open]').forEach((m) => { m.open = false; m.querySelector('summary').focus(); }); });
+  document.addEventListener('change', (e) => {
+    const el = e.target;
+    if (el.dataset.bind) K.setSetup(el.dataset.bind, el.type === 'checkbox' ? el.checked : el.value);
+    if (el.closest('[data-filters]')) K.applyFilters(el.closest('[data-filters]'));
+  });
+  document.addEventListener('input', (e) => { if (e.target.closest('[data-filters]')) K.applyFilters(e.target.closest('[data-filters]')); });
+  document.addEventListener('submit', (e) => { e.preventDefault(); });
+
+  /* Filterable lists: controls in [data-filters="listId"], rows carry data-* */
+  K.applyFilters = (box) => {
+    const list = document.getElementById(box.dataset.filters); if (!list) return;
+    const f = {}; box.querySelectorAll('[data-f]').forEach((c) => { f[c.dataset.f] = c.type === 'checkbox' ? c.checked : c.value; });
+    const rows = [...list.querySelectorAll('[data-row]')]; let shown = 0;
+    for (const r of rows) {
+      const d = r.dataset;
+      const ok = (!f.mode || d.mode === f.mode) && (!f.subject || d.subject === f.subject) && (!f.failed || d.status === 'failed') && (!f.notup || d.upload === 'no')
+        && (!f.kind || d.kind === f.kind) && (!f.archived ? d.archived !== 'yes' : true) && (!f.q || r.textContent.toLowerCase().includes(String(f.q).toLowerCase()));
+      r.hidden = !ok; if (ok) shown++;
+    }
+    if (f.sort) { const [key, dir] = f.sort.split(':'); const parent = rows[0] && rows[0].parentNode; rows.sort((a, b) => (key === 'trials' ? a.dataset.trials - b.dataset.trials : a.dataset[key].localeCompare(b.dataset[key])) * (dir === 'desc' ? -1 : 1)).forEach((r) => parent.append(r)); }
+    const n = box.querySelector('[data-count]'); if (n) n.textContent = `${shown} of ${rows.length}`;
+    list.querySelectorAll('[data-group]').forEach((g) => { g.hidden = !g.querySelector('[data-row]:not([hidden])'); });
+    const empty = document.getElementById(box.dataset.filters + '-empty'); if (empty) empty.hidden = shown > 0;
+  };
+
+  /* ---- Hash router: K.router((path, parts, query) => void) ---- */
+  K.router = (fn) => {
+    const go = () => {
+      const raw = (location.hash || '#/').slice(1) || '/'; const [path, qs] = raw.split('?');
+      const parts = path.split('/').filter(Boolean); K.close();
+      fn('/' + parts.join('/'), parts, new URLSearchParams(qs || ''));
+      K.setTheme(K.theme()); K.refresh(); if (K.afterRender) K.afterRender(document);
+      document.querySelectorAll('[data-filters]').forEach(K.applyFilters);
+      if (K._nav) { const m = document.querySelector('main'); if (m) { m.setAttribute('tabindex', '-1'); m.focus({preventScroll: true}); window.scrollTo(0, 0); } }
+      K._nav = true;
+    };
+    window.addEventListener('hashchange', go); go();
+  };
+  K.cur = (href, path, exact) => ((exact ? path === href.slice(1) : path === href.slice(1) || path.startsWith(href.slice(1) + '/')) ? ' aria-current="page"' : '');
+})();
