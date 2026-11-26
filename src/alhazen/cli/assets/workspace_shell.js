@@ -95,7 +95,7 @@
   /* Why Start cannot go, in plain words, naming the stage to fix. */
   /* What the backend would refuse this launch for (workspace_gate.js). The estimate speaks for the form's own mode only. */
   /* Whether a launch of this mode opens a fullscreen PsychoPy window on the rig's display. */
-  S4.fullscreen = (m = S().mode) => { const s = S(), v = K.rig(s.rig).values || {}, backend = (v.display || {}).backend;
+  S4.fullscreen = (m = S().mode) => { const s = S(), r = K.rig(s.rig), v = (K.tempRig && K.tempRig.name === r.name ? K.tempRig.values : r.values) || {}, backend = (v.display || {}).backend;
     const as = m === 'training' ? (s.rehearse ? 'simulate' : 'run') : m;
     const opens = ['demo', 'measure'].includes(as) || (['test', 'run', 'simulate'].includes(as) && !(as === 'simulate' && s.headless) && (backend || 'psychopy') === 'psychopy');
     return opens && !s.windowed && (v.monitor || {}).fullscreen !== false; };

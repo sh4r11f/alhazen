@@ -74,3 +74,16 @@ test('a footer key refused for a wrong field says so in the header line, with no
   assert.deepEqual(said, []);
   assert.match(d.querySelector('[data-fstate]').textContent, /1 field needs fixing/);
 });
+
+test('values used for this run only that match the screen release the launch', async () => {
+  const {page, rig} = await mac(WRONG);
+  assert.notEqual(page.S4.gate('demo'), null);
+  const values = JSON.parse(JSON.stringify(rig.values));
+  Object.assign(values.monitor, {width_px: 4112, height_px: 2658});
+  page.K.tempRig = {name: rig.name, values};
+  assert.equal(page.S4.gate('demo'), null);
+  values.monitor.width_px = 2056;
+  assert.notEqual(page.S4.gate('demo'), null);
+  values.monitor.fullscreen = false;
+  assert.equal(page.S4.gate('demo'), null);
+});

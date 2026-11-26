@@ -110,6 +110,7 @@
     if (dp) spec.body = `<div class="banner warn" data-size-fix><span class="lamp warn" aria-hidden="true"></span><div>${esc(dp.problem)} On a Retina or HiDPI screen, Width and Height are the panel’s native pixels. <button type="button" class="key small" data-act="rig-use-size" data-w="${dp.surface[0]}" data-h="${dp.surface[1]}">Use ${dp.surface[0]} x ${dp.surface[1]}</button></div></div>${spec.body}`;
     return spec; };
   K.acts['rig-use-size'] = (el) => { const l = U.formOf(el); if (!l) return;
+    const te = l.root.querySelector('[data-terr]'); if (te && !te.hidden) { K.toast('Fix the text first: it cannot be read yet'); l.root.querySelector('#u5-text').focus(); return; }
     U.setPath(l.form.values, 'monitor.width_px', Number(el.dataset.w)); U.setPath(l.form.values, 'monitor.height_px', Number(el.dataset.h));
     U.rewrite(l.form, l.root); const t = l.root.querySelector('#u5-text'); if (t && l.form.text) t.value = l.form.text();
     const b = el.closest('[data-size-fix]'); if (b) { b.className = 'banner ok'; b.setAttribute('role', 'status'); b.innerHTML = `<span class="lamp live" aria-hidden="true"></span><div>Width and Height now read ${Number(el.dataset.w)} x ${Number(el.dataset.h)}, the screen’s drawing size. Press Update config to save them.</div>`; } };

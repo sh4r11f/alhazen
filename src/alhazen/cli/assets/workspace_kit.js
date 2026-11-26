@@ -113,7 +113,11 @@
       key: (p) => (r.values && at(p) ? `<button type="button" class="key small" data-act="rig-field" data-rig="${K.esc(r.name)}" data-path="${K.esc(at(p))}" aria-label="Edit ${K.esc(known.get(at(p)))} in the rig config">Edit</button>` : '')}); };
   K.err = (text) => window.Problem.html(text);
   K.errLine = (text) => window.Problem.line(text);
-  K.displayProblem = (name) => { const r = K.rig(name); return (r.display && r.display.problem) || ''; };
+  K.displayProblem = (name) => { const r = K.rig(name), d = r.display || {};
+    /* Values used for this run only speak for themselves: the screen's own size, or a window, clears the saved config's problem. */
+    const m = K.tempRig && K.tempRig.name === r.name ? (K.tempRig.values || {}).monitor || {} : null;
+    if (m && d.surface && (m.fullscreen === false || (Number(m.width_px) === d.surface[0] && Number(m.height_px) === d.surface[1]))) return '';
+    return d.problem || ''; };
   K.lamps = (name) => {
     const r = K.rig(name), v = r.values || {}, m = v.monitor || {}, dv = v.devices || {};
     const lamp = (n, state, word, reading) => ({name: n, state, word, reading});

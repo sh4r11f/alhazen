@@ -192,7 +192,7 @@
   L.start = (root, opts = {}) => {
     const same = opts.run === L.run && !L.done && timer;
     L.root = root; L.onDone = opts.onDone; L.media = opts.media || null; if (opts.total != null) L.total = opts.total;
-    drawnViewer = null; drawnKey = '\0'; drawnReport = undefined; drawnLog = null;
+    drawnViewer = null; drawnMedia = null; drawnKey = '\0'; drawnReport = undefined; drawnLog = null;
     if (same) { draw(); return; }
     gen++; clearInterval(timer); reset(); busy = false;
     Object.assign(L, {run: opts.run, detail: null, report: null, view: null, phase: null, problem: '', done: false, playing: true, t: 0});

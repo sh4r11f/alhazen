@@ -63,3 +63,9 @@ test('a running Simulate keeps the trial view and its counters', async () => {
   assert.match(out, /Frame drops/);
   assert.equal(page.document.querySelectorAll('[data-live="viewer"]').length, 0);
 });
+
+test('only a Demo, a movie and a script are read as launches without trials', async () => {
+  const page = await loadWorkspace({hash: '#/setup', answer: answersFrom(fixture('current'))});
+  for (const m of ['run', 'test', 'simulate', 'training', 'measure', undefined, null, '']) assert.equal(page.B.trialMode(m), true, String(m));
+  for (const m of ['demo', 'movie', 'preview']) assert.equal(page.B.trialMode(m), false, m);
+});

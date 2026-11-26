@@ -94,7 +94,8 @@
   B.liveWarn = () => '<div data-live="warn" aria-live="polite"></div>';
   /* A launch without trials (Demo, Record movies, an experiment's own script): what it is doing, in the trial view's place.
    * Filled by the feed from the launch's own report (viewer, in /api/runs/<id>). */
-  B.trialMode = (m) => ['run', 'test', 'simulate', 'training'].includes(m);
+  /* Only a Demo, a movie recording and the experiment's own scripts run no trials; a session recorded without a mode is read as one that did. */
+  B.trialMode = (m) => !m || ['run', 'test', 'simulate', 'training', 'measure'].includes(m);
   B.viewer = (s) => `<div class="display viewer" data-live="viewer" data-mode="${esc(s && s.mode || '')}"><p class="cap">Reading what this launch is doing…</p></div>`;
   B.liveProgress = () => '<div class="progress" role="img" aria-label="Session progress"><i data-live="bar"></i></div>';
   const panelDefs = {

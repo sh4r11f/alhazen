@@ -129,11 +129,27 @@ def _x11_sizes() -> list[tuple[int, int]]:
         ctypes.POINTER(ctypes.c_int),
     ]
     xrandr.XRRGetMonitors.restype = ctypes.POINTER(_XRRMonitorInfo)
+    for query in (xrandr.XRRQueryExtension, xrandr.XRRQueryVersion):
+        query.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_int),
+        ]
+        query.restype = ctypes.c_int
     xrandr.XRRFreeMonitors.argtypes = [ctypes.POINTER(_XRRMonitorInfo)]
     display = x11.XOpenDisplay(None)
     if not display:
         return []
     try:
+        # XRRGetMonitors is RandR 1.5. Asked of an older server it is a
+        # protocol error, and Xlib's answer to one is to exit the process.
+        base, error, major, minor = (ctypes.c_int(0) for _ in range(4))
+        if not xrandr.XRRQueryExtension(display, ctypes.byref(base), ctypes.byref(error)):
+            return []
+        if not xrandr.XRRQueryVersion(display, ctypes.byref(major), ctypes.byref(minor)):
+            return []
+        if (major.value, minor.value) < (1, 5):
+            return []
         count = ctypes.c_int(0)
         monitors = xrandr.XRRGetMonitors(
             display, x11.XDefaultRootWindow(display), 1, ctypes.byref(count)
