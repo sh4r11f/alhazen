@@ -199,7 +199,7 @@
     const sum = `<p class="sum" aria-live="polite">${active ? 'Running' : 'Will start'}: ${esc(S4.summary())}</p>`;
     let note = '';
     if (blk) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>Cannot start.</b> ${esc(blk)}</span></p>`;
-    else if (st === 'refused' && refused()) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>The last launch was refused:</b> ${esc(String(refused().failure.reason).split(' — ')[0])}. Fix it in stage ${stageOf('rig')}, Rig (Settings or Measure rig).</span></p>`;
+    else if (st === 'refused' && refused()) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>The last launch was refused:</b> ${esc(String(refused().failure.reason).split(' — ')[0].split(/\.\s/)[0].replace(/\.$/, ''))}. Fix it in stage ${stageOf('rig')}, Rig (Settings or Measure rig).</span></p>`;
     else if (run.error) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>Not started.</b> ${esc(run.error)}</span></p>`;
     else if (!active && K.rig(S().rig).problem) note = `<p class="note" id="launch-note"><span class="lamp warn" aria-hidden="true"></span><span>${esc(K.rig(S().rig).problem)} <button type="button" data-act="open" data-name="r4-env">Details</button></span></p>`;
     if (layout === 'row') return `${go}${sim}${est}<div class="txt">${active ? '' : sum}${note}</div>${S4.stateChip()}`;
@@ -244,9 +244,9 @@
       tabs = ['results', 'live', 'console', 'media'];
     } else tabs = replay ? ['live', 'console', 'media'] : ['console', 'media', 'live'];
     const names = {results: 'Results', live: st === 'running' ? 'Live monitor' : replay || s.hasData ? 'Saved live monitor' : 'Live monitor', console: 'Console', media: 'Media'};
-    const cur = tabs.includes(ctx.q.get('out')) ? ctx.q.get('out') : tabs.includes(first) ? first : tabs[0];
-    return `${head(line, trialn)}${top}<div class="ftabs" role="tablist" aria-label="Run output" data-otabs>${tabs.map((t) => `<button type="button" role="tab" id="ot-${t}" aria-controls="op-${t}" aria-selected="${t === cur}" data-act="r4-otab" data-arg="${t}">${names[t]}</button>`).join('')}</div>
-      ${tabs.map((t) => `<div role="tabpanel" id="op-${t}" aria-labelledby="ot-${t}" class="stack"${t === cur ? '' : ' hidden'}>${panels[t]}</div>`).join('')}`;
+    const open = tabs.includes(ctx.q.get('out')) ? ctx.q.get('out') : tabs.includes(first) ? first : tabs[0];
+    return `${head(line, trialn)}${top}<div class="ftabs" role="tablist" aria-label="Run output" data-otabs>${tabs.map((t) => `<button type="button" role="tab" id="ot-${t}" aria-controls="op-${t}" aria-selected="${t === open}" data-act="r4-otab" data-arg="${t}">${names[t]}</button>`).join('')}</div>
+      ${tabs.map((t) => `<div role="tabpanel" id="op-${t}" aria-labelledby="ot-${t}" class="stack"${t === open ? '' : ' hidden'}>${panels[t]}</div>`).join('')}`;
   };
   S4.recent = () => `<section class="recent" aria-labelledby="recent-title"><div class="row"><h3 id="recent-title" class="pushr">Recent runs</h3><a class="key" href="#/${HP()}">All in ${HN()}</a></div>
     <div class="mini">${K.sessions.slice(0, 3).map((s) => `<a href="${rec(s)}"><b>${esc(s.name)}</b><span class="muted">${esc(s.modeLabel)} · ${when(s.started)}${s.hasData ? ` · ${s.trials} trials` : ''}</span>${runTag(s)}</a>`).join('')}</div></section>`;
@@ -328,7 +328,7 @@
     else if (['running', 'stopping'].includes(s.status)) run.state = 'running';
     else if (s.failure && s.failure.kind === 'refused') run.state = 'refused';
     else if (s.status === 'stopped' || run.stopAsked) run.state = 'stopped';
-    else if (s.status === 'completed') run.state = 'done';
+    else if (s.status === 'completed' || s.status === 'failed') run.state = 'done';
     else run.state = 'ready';
   }
   function syncRun(q) {

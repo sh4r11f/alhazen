@@ -40,14 +40,14 @@
   K.build = () => {
     const dataRows = Object.fromEntries((fx.sessions.sessions || []).filter((s) => s.launch).map((s) => [s.launch, s]));
     const row = (l, d) => {
-      const det = K.details[l.id] || {};
+      const det = K.details[l.id] || (l.status === 'failed' && K.need ? K.need(`/api/runs/${l.id}`) : null) || {};
       const a = new Date(l.started), b = l.finished ? new Date(l.finished) : new Date();
       return {
         id: l.id.slice(0, 8), launch: l.id, subject: l.subject || '', initials: l.initials || '', ses: l.session, mode: l.mode,
         modeLabel: K.mode(l.mode).label, status: l.status, started: l.started, finished: l.finished,
         seconds: Math.max(0, Math.round((b - a) / 1000)), trials: d ? d.trials : 0, upload: d ? d.upload : null, hasData: !!d,
         rig: l.rig_name || l.rig || '', experimenter: l.experimenter ? l.experimenter.name || String(l.experimenter) : (d && d.experimenter && d.experimenter.name) || '', seed: l.seed, paramSet: l.parameter_set,
-        failure: det.failure || l.failure || null, log: det.log || '', command: det.command || l.command || [], dataId: d ? d.id : null,
+        failure: det.failure || l.failure || (l.status === 'failed' ? {kind: 'failed', heading: 'The session failed', reason: ''} : null), log: det.log || '', command: det.command || l.command || [], dataId: d ? d.id : null,
         root: d ? d.root : null, page: d ? d.page : null, rootKind: d ? d.root_kind : null, rootPath: d ? d.root_path : null, age: l.identity?.subject?.age, sex: l.identity?.subject?.sex,
         name: l.subject ? `sub-${l.subject} · ses ${l.session}` : K.mode(l.mode).label, data: d || null, raw: l,
       };
@@ -83,7 +83,7 @@
   K.need = (path) => {
     if (known.has(path)) return known.get(path);
     known.set(path, undefined);
-    Boot.api(path).then((v) => v, (e) => ({error: e.message})).then((v) => { if (!known.has(path)) return; known.set(path, v); if (K.rerender) K.rerender(); });
+    Boot.api(path).then((v) => v, (e) => ({error: e.message})).then((v) => { if (!known.has(path)) return; known.set(path, v); if (path.startsWith('/api/runs/') && v && v.status === 'failed') K.build(); if (K.rerender) K.rerender(); });
     return undefined;
   };
   K.drop = (prefix = '') => { for (const k of [...known.keys()]) if (k.startsWith(prefix)) known.delete(k); };
