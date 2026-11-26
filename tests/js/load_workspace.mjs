@@ -40,7 +40,7 @@ class Storage { constructor() { this.m = new Map(); } getItem(k) { return this.m
 
 export async function loadWorkspace({answer, hash = '#/setup', project = ''} = {}) {
   const document = new Document('<a class="skip" href="#main">Skip to content</a><div id="app" class="app"><p class="boot" id="boot" role="status">Loading the workspace…</p></div>');
-  const thrown = [], consoleErrors = [], listeners = {}, timers = new Map(); let timerId = 0, pending = 0;
+  const thrown = [], consoleErrors = [], refused = [], listeners = {}, timers = new Map(); let timerId = 0, pending = 0;
   const location = {pathname: '/', search: '', origin: 'http://127.0.0.1', host: '127.0.0.1', protocol: 'http:',
     _hash: '#token=test-token',
     get hash() { return this._hash; }, set hash(v) { const old = this.href; this._hash = v ? (v[0] === '#' ? v : '#' + v) : ''; fire('hashchange', {oldURL: old, newURL: this.href}); },
@@ -54,7 +54,7 @@ export async function loadWorkspace({answer, hash = '#/setup', project = ''} = {
   const fetch = (path, init = {}) => track(Promise.resolve().then(() => {
     const body = init.body === undefined ? undefined : JSON.parse(init.body);
     try { const data = answer(path, body); return {ok: true, status: 200, json: async () => data, text: async () => JSON.stringify(data), blob: async () => ({})}; }
-    catch (e) { return {ok: false, status: e.status || 400, json: async () => ({error: e.message}), text: async () => e.message}; }
+    catch (e) { refused.push(path); return {ok: false, status: e.status || 400, json: async () => ({error: e.message}), text: async () => e.message}; }
   }));
   const window = {
     document, location, history, fetch, localStorage: new Storage(), sessionStorage: new Storage(), navigator: {clipboard: {writeText: async () => {}}, userAgent: 'node', platform: 'node'},
@@ -93,6 +93,8 @@ export async function loadWorkspace({answer, hash = '#/setup', project = ''} = {
   await settle();
   const page = {
     window, document, thrown, consoleErrors, settle,
+    /* The addresses that were answered with an error: a browser logs each as a console error. */
+    refused,
     get K() { return window.K; }, get S4() { return window.S4; }, get U() { return window.U5; }, get Safe() { return window.Safe; },
     async go(h) { location.hash = h; await settle(); return page; },
     async open(name, arg = '', view = '') { guard(() => window.U5.open(name, arg, view)); await settle(); return page; },

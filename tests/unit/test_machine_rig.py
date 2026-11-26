@@ -288,6 +288,21 @@ class TestSessions:
         with pytest.raises(ValueError, match="no rig config yet"):
             workspace.start(Launch(project=pid, mode="simulate"))
 
+    def test_before_the_first_rig_config_the_run_page_is_answered_not_refused(self, workspace):
+        pid = workspace.projects[0]["id"]
+        start = workspace.session_rig(pid, None, "simulate")
+        assert start["missing"] == "no-rig-config"
+        assert "no rig config yet" in start["message"]
+        assert start["configs"] == [] and start["values"] == {}
+        assert start["machine"] is None and start["config"] is None
+        # What does not depend on a rig is still told.
+        assert start["events"] and "calibration_presets" in start
+        # A config that is named but not there is still refused, once there is one.
+        set_up(workspace)
+        assert "missing" not in workspace.session_rig(pid, None, "simulate")
+        with pytest.raises(ValueError, match="no rig config 'nope'"):
+            workspace.session_rig(pid, None, "simulate", "nope")
+
     def test_a_session_runs_its_own_copy_and_records_what_changed(self, workspace):
         set_up(workspace, "configs/rig-lab.yaml", "lab")
         machine_file = workspace.machine.require().path
@@ -614,6 +629,11 @@ class TestTheDashboardRoutes:
                 status == 200 and rigs["configs"] == [] and rigs["machine"]["id"].startswith("mc_")
             )
             assert rigs["sync"]["state"] == "not-connected"
+            # A machine before its first rig config is an ordinary state: the page's
+            # read of the session's rig is answered, not refused.
+            status, fresh = call(f"/api/session-rig?project={pid}&mode=simulate")
+            assert status == 200 and fresh["missing"] == "no-rig-config"
+            assert "no rig config yet" in fresh["message"]
             status, templates = call("/api/machine-rigs/templates")
             assert f"{pid}:configs/rig-lab.yaml" in {t["id"] for t in templates["templates"]}
             status, made = call(

@@ -470,17 +470,34 @@
     if (hit.d.type === 'duration' && e.target.dataset.part === 'u') hit.box.querySelector('[data-part=n]').step = v.frames != null ? 1 : 'any';
     setPath(live.form.values, hit.d.path, v);
     if (hit.d.device && v == null) setPath(live.form.values, hit.d.device, undefined);
-    if (hit.d.onChange || hit.d.type === 'present' || hit.d.device) { if (hit.d.onChange) hit.d.onChange(live.form.values, live.form); for (const d of defsOf(live.form)) { const b = live.root.querySelector(`[data-fld="${CSS.escape(d.path)}"]`); if (b && d !== hit.d && !b.contains(document.activeElement)) writeControl(d, b, valOf(d, live.form.values)); } }
+    if (hit.d.onChange || hit.d.type === 'present' || hit.d.device) { if (hit.d.onChange) hit.d.onChange(live.form.values, live.form); showAll(live, hit.d); }
     U.sync(live.root, live.form);
   };
   document.addEventListener('input', onEdit); document.addEventListener('change', onEdit);
   document.addEventListener('focusout', (e) => { const hit = e.target.closest && fieldOf(e.target); if (!hit || !(hit.d.required || hit.d.soft)) return; const live = hit.live; (live.form.touched = live.form.touched || new Set()).add(hit.d.path); U.sync(live.root, live.form); });
   /* The primary key was pressed with fields still wrong: show every error and go to the first. */
   U.tryForm = (el) => { const live = U.formOf(el); if (!live) return false; live.form.tried = true; U.sync(live.root, live.form); const te = live.root.querySelector('[data-terr]'); return !!live.form.errors || !!(te && !te.hidden); };
-  const resetOne = (live, d) => { const ref = refOf(d, live.form); const up = d.path.split('.').slice(0, -1).join('.'); if (up && getPath(live.form.values, up) === null) return; setPath(live.form.values, d.path, ref === undefined ? undefined : JSON.parse(JSON.stringify(ref ?? null))); const box = live.root.querySelector(`[data-fld="${CSS.escape(d.path)}"]`); if (box) writeControl(d, box, valOf(d, live.form.values)); };
+  /* Every control is written again from the form's values: a setting that brings others with it (a part that is
+   * there or not, a device's backend) changes what they hold, and a field must show what will be saved. */
+  const showAll = (live, but, all) => { for (const d of defsOf(live.form)) { const b = live.root.querySelector(`[data-fld="${CSS.escape(d.path)}"]`); if (b && d !== but && (all || !b.contains(document.activeElement))) writeControl(d, b, valOf(d, live.form.values)); } };
+  /* An editor of a saved config goes back to exactly what is saved: a setting the file does not have is taken out
+   * again (with the parts left empty by it), not filled with its default, so that a reset config is the saved one. */
+  const unset = (form, path) => { const ks = path.split('.'); for (let n = ks.length; n > 0; n--) { const up = ks.slice(0, n - 1).reduce((x, k) => (x == null ? undefined : x[k]), form.values); if (up == null || typeof up !== 'object') continue; const k = ks[n - 1]; if (n < ks.length && (getPath(form.saved, ks.slice(0, n).join('.')) !== undefined || up[k] == null || typeof up[k] !== 'object' || Object.keys(up[k]).length)) break; delete up[k]; } };
+  const resetOne = (live, d) => { const form = live.form; const up = d.path.split('.').slice(0, -1).join('.'); if (up && getPath(form.values, up) === null) return;
+    if (form.ref === 'saved' && savedOf(d, form) === undefined) unset(form, d.path);
+    else { const ref = refOf(d, form); setPath(form.values, d.path, ref === undefined ? undefined : JSON.parse(JSON.stringify(ref ?? null))); }
+    const box = live.root.querySelector(`[data-fld="${CSS.escape(d.path)}"]`); if (box) writeControl(d, box, valOf(d, form.values)); };
   Object.assign(K.acts, {
-    'u5-reset': (el) => { const hit = fieldOf(el); if (!hit) return; const live = hit.live; resetOne(live, hit.d); if (hit.d.onChange) hit.d.onChange(live.form.values, live.form); U.sync(live.root, live.form); const c = hit.box.querySelector('input, textarea, .lb5-btn'); if (c) c.focus(); },
-    'u5-resetall': (el) => { const live = U.formOf(el); if (!live) return; defsOf(live.form).filter((d) => !d.free && d.type !== 'static' && d.type !== 'file').forEach((d) => resetOne(live, d)); if (live.form.afterReset) live.form.afterReset(live.form); live.form.tried = false; live.form.touched = new Set(); U.sync(live.root, live.form); const tx = live.root.querySelector('#u5-text'); if (tx && live.form.text) { tx.value = live.form.text(); tx.classList.remove('bad'); const te = live.root.querySelector('[data-terr]'); te.hidden = true; te.textContent = ''; } K.toast(`Every field is back to ${live.form.refWord || 'its default'}`); },
+    'u5-reset': (el) => { const hit = fieldOf(el); if (!hit) return; const live = hit.live; resetOne(live, hit.d);
+      /* A device's backend brings its own settings: back on the saved backend, the saved device is back whole,
+       * with nothing of the backends that were tried left in it. */
+      if (hit.d.device && live.form.ref === 'saved') { const was = getPath(live.form.saved, hit.d.device); setPath(live.form.values, hit.d.device, was === undefined ? undefined : JSON.parse(JSON.stringify(was))); }
+      else if (hit.d.onChange) hit.d.onChange(live.form.values, live.form);
+      showAll(live, hit.d, true); U.sync(live.root, live.form); const c = hit.box.querySelector('input, textarea, .lb5-btn'); if (c) c.focus(); },
+    'u5-resetall': (el) => { const live = U.formOf(el); if (!live) return; /* A saved config comes back whole; defaults are set field by field, twice, since a setting inside a part that
+       * was taken off is only reset once the part itself is back. */
+      if (live.form.ref === 'saved' && live.form.saved) { const kept = defsOf(live.form).filter((d) => d.free || d.type === 'static' || d.type === 'file').map((d) => [d.path, getPath(live.form.values, d.path)]); for (const k of Object.keys(live.form.values)) delete live.form.values[k]; Object.assign(live.form.values, JSON.parse(JSON.stringify(live.form.saved))); kept.forEach(([p, v]) => { if (v !== undefined) setPath(live.form.values, p, v); }); }
+      else for (let pass = 0; pass < 2; pass++) defsOf(live.form).filter((d) => !d.free && d.type !== 'static' && d.type !== 'file').forEach((d) => resetOne(live, d)); if (live.form.afterReset) live.form.afterReset(live.form); showAll(live, null, true); live.form.tried = false; live.form.touched = new Set(); U.sync(live.root, live.form); const tx = live.root.querySelector('#u5-text'); if (tx && live.form.text) { tx.value = live.form.text(); tx.classList.remove('bad'); const te = live.root.querySelector('[data-terr]'); te.hidden = true; te.textContent = ''; } K.toast(`Every field is back to ${live.form.refWord || 'its default'}`); },
     'u5-chip': (el) => { const hit = fieldOf(el); if (!hit) return; const live = hit.live, v = JSON.parse(el.dataset.val); setPath(live.form.values, hit.d.path, v); writeControl(hit.d, hit.box, v); U.sync(live.root, live.form); },
   });
   /* A dialog says what went wrong in one place: a full-width alert at the top of its body, never among the fields. */

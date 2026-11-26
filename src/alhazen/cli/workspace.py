@@ -3604,10 +3604,35 @@ class Workspace:
         none), the settings a session of ``task`` starts with, the task's events and where
         the carried settings came from, and every config the chooser offers."""
         project = self.project(key)
-        machine = self.machine.require(config or None)
         task = task or None
         is_mode = mode is None or mode in {m.value for m in Mode}
         declared = self._declared_events(project, task) if is_mode else None
+        calibration_presets = None
+        if (project.get("calibration_targets") or {}).get("presets"):
+            try:
+                calibration_presets = self._calibration_catalog(Path(project["path"]))
+            except ConfigError as exc:
+                calibration_presets = {"error": str(exc)}
+        if self.machine.read(None) is None:
+            # A machine before its first rig config: the ordinary state of a first
+            # run, so an answer the page reads, not a refusal. What does not depend
+            # on a rig (the task's events, the calibration presets) is still told.
+            return {
+                "missing": "no-rig-config",
+                "message": mr.NOT_SET_UP,
+                "machine": None,
+                "config": None,
+                "configs": [],
+                "values": {},
+                "events": declared,
+                "task_events": self._task_events(project, task) if declared is not None else None,
+                "events_source": None,
+                "dropped": [],
+                "reward_calibration": None,
+                "calibration_presets": calibration_presets,
+                "live_streams": None,
+            }
+        machine = self.machine.require(config or None)
         source: dict[str, Any] | None
         dropped: list[str]
         if mode == Mode.MEASURE.value:
@@ -3616,12 +3641,6 @@ class Workspace:
             values, source, dropped = self._prefilled(project, task, machine, declared)
         choices = self._machine_choices() or {"default": None, "configs": []}
         problem = next((c["problem"] for c in choices["configs"] if c["id"] == machine.id), None)
-        calibration_presets = None
-        if (project.get("calibration_targets") or {}).get("presets"):
-            try:
-                calibration_presets = self._calibration_catalog(Path(project["path"]))
-            except ConfigError as exc:
-                calibration_presets = {"error": str(exc)}
         return {
             "machine": {
                 "id": machine.id,

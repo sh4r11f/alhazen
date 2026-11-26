@@ -69,6 +69,25 @@ test('an interpreter with no PsychoPy is said beside Mode, with the mode that ru
   assert.deepEqual(page.problems(), []);
 });
 
+/* A machine before its first rig config, as the launcher answers it: an ordinary state, so nothing is refused. */
+function freshMachine(version) {
+  const fx = fixture(version), was = fx.session_rig;
+  fx.rig_configs = Object.assign({}, fx.rig_configs, {default: null, configs: []});
+  fx.session_rig = {missing: 'no-rig-config', message: 'This machine has no rig config yet. Add one on the Rigs page, or run `alhazen rig init` in a terminal.',
+    machine: null, config: null, configs: [], values: {}, events: was.events, task_events: was.task_events, events_source: null, dropped: [],
+    reward_calibration: null, calibration_presets: was.calibration_presets, live_streams: null};
+  return fx;
+}
+for (const v of VERSIONS) {
+  test(`a fresh machine with no rig config, project on alhazen ${v}: every route and dialog is drawn and no source is refused`, async () => {
+    const page = await drawAll(answersFrom(freshMachine(v)), `fresh machine, ${v}`);
+    assert.deepEqual(page.refused.filter((p) => Object.values(SOURCE_PATHS).includes(p.split('?')[0])), []);
+    assert.match(page.launch().replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), /Cannot start\. This machine has no rig config yet\. Add one in Settings, Rigs\./);
+    assert.match(page.launch(), /data-act="r4-start"[^>]* disabled/);
+    assert.equal(page.document.querySelectorAll('.cstage').length >= 5, true, 'the five stages are drawn');
+  });
+}
+
 /* Each source answered wrongly in turn, the rest as the current project answers. */
 const OLD = fixture('3.9.9');
 for (const key of Object.keys(SOURCE_PATHS)) {
