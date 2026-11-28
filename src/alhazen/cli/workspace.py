@@ -41,6 +41,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from alhazen.cli import machine_rig as mr
 from alhazen.cli.launch_failure import launch_failure
 from alhazen.cli.machine_rig_sync import rig_sync_view
+from alhazen.cli.monitor_proxy import can_adapt as monitor_adapts
 from alhazen.cli.people import Conflict as PeopleConflict
 from alhazen.cli.people import PeopleError, PeopleRegistry
 from alhazen.cli.rig_measurements import ANSWERS as MEASURE_ANSWERS
@@ -4416,6 +4417,14 @@ class Workspace:
             # strand the run as "stopping" for the next start to call interrupted.
             self.worker.join(timeout=STOP_GRACE_S + 5)
 
+    def _run_alhazen(self, run: dict[str, Any]) -> str | None:
+        """The alhazen the run's project is pinned to, or None when the
+        project is no longer registered."""
+        try:
+            return self.project(run.get("project") or "").get("alhazen_version")
+        except (ValueError, KeyError):
+            return None
+
     def detail(self, key: str) -> dict[str, Any]:
         with self.lock:
             if key not in self.runs:
@@ -4466,5 +4475,10 @@ class Workspace:
             # page to fold under one line (alhazen.cli.stop_fold); else None.
             "stop": stop_report(run, tail),
             "monitor": urls[-1] if urls else None,
+            # Whether the dashboard can serve its own live monitor page for
+            # this run's alhazen (cli/monitor_proxy.py); else the page frames
+            # the session's own, and says so.
+            "monitor_adapted": monitor_adapts(self._run_alhazen(run)),
+            "alhazen_version": self._run_alhazen(run),
             "measurement": measurement_status(directory),
         }

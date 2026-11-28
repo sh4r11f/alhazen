@@ -1277,9 +1277,13 @@ html[data-framed] .trial-view[data-keyboard="true"] .trial-body { grid-template-
 html[data-framed] .trial-camera { display: block; }
 html[data-framed] .trial-camera figcaption { margin-top: 6px; }
 html[data-framed] .trial-controls { margin-top: 8px; padding-top: 8px; }
+/* Every key shows its whole label and its shortcut: four to a row where
+ * they fit, and a label too long for its key wraps rather than being cut. */
 html[data-framed] .trial-controls .control-grid {
-  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(max(150px, calc((100% - 18px) / 4)), 1fr));
 }
+html[data-framed] .trial-controls button.control { min-width: 0; white-space: normal; text-align: left; }
+html[data-framed] .trial-controls button.control kbd { white-space: nowrap; }
 /* One grid for the whole page: the trial view takes two columns,
  * the first plot the column beside it, the rest follow three to a row. */
 html[data-framed] main {

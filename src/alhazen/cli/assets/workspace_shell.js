@@ -291,7 +291,7 @@
     const st = run.state, replay = ['running', 'done', 'stopped'].includes(st);
     const s = replay || st === 'refused' ? cur() || last : last;
     if (!s) empty = true;
-    const head = (line, more = '') => `<div class="out-head">${lead}<h2>Live session</h2>${chip ? S4.stateChip() : ''}<span class="runline">${line}${more ? ' · ' + more : ''}</span><span class="spacer"></span>${extra}<a class="key" data-mon-open target="_blank" rel="noreferrer" hidden>Open in new tab</a></div>`;
+    const head = (line, more = '') => `<div class="out-head">${lead}<h2 title="${esc(proj.title)} · ${esc(proj.path)}">Live session</h2>${chip ? S4.stateChip() : ''}<span class="runline">${line}${more ? ' · ' + more : ''}</span><span class="spacer"></span>${extra}<a class="key" data-mon-open target="_blank" rel="noreferrer" hidden>Open in new tab</a></div>`;
     if (empty) return `${head('')}<div class="empty"><h3>No run yet</h3><p class="muted">The run shows here once it starts.</p><a class="key" href="${S4.runHref({empty: null}, cfg.startSub ? 'configure' : '')}">Configure a run</a></div>`;
     const line = `${st === 'ready' ? 'Last run: ' : ''}${esc(lastLine(s))} · ${when(s.started)}`;
     const trials = B.trialMode(s.mode);
@@ -454,7 +454,7 @@
     else if (p0 === HP() && parts[1]) { const s = K.session(parts[1]); crumb([exp, ['#/' + HP(), HN()], esc(s ? s.name : parts[1])]); html = phead() + (s ? pages.record(s) : `<div class="empty"><h3>No such session</h3><p class="muted">This experiment has no session “${esc(parts[1])}”.</p><a class="key" href="#/${HP()}">All in ${HN()}</a></div>`); }
     else if (p0 === 'monitor') { crumb([exp, cfg.menu ? ['#/live', 'Live session'] : ['#/run', 'Run'], 'Live monitor']); html = phead() + pages.monitor(); }
     else if (p0 === RP()) { crumb([exp, cfg.menu ? 'Session setup' : 'Run']); html = phead() + cfg.run(ctx); }
-    else if (cfg.menu && p0 === 'live') { crumb([exp, 'Live session']); html = phead() + cfg.live(ctx); }
+    else if (cfg.menu && p0 === 'live') { crumb([exp, 'Live session']); html = cfg.live(ctx); }
     else if (cfg.menu && p0 === 'sessions') { crumb([exp, 'Sessions']); html = phead() + pages.history(); }
     else if (cfg.menu && p0 === 'results') { const all = K.sessions.filter((x) => x.hasData), s = all.find((x) => x.id === parts[1]) || (run.state === 'done' && cur() && cur().hasData ? cur() : all[0]) || null; crumb(parts[1] && s ? [exp, ['#/results', 'Results'], esc(s.name)] : [exp, 'Results']); html = phead() + pages.results(s); }
     else { const id = ['general', 'data'].concat(cfg.menu ? [] : ['history']).includes(p0) ? p0 : 'general'; crumb([exp, NAV.find((n) => n[0] === id)[1]]); html = phead() + pages[id](); }

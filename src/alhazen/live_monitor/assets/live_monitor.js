@@ -45,6 +45,24 @@ if (FRAMED) document.documentElement.dataset.framed = 'true';
 /* Set when the workspace says it is taking the frame away (the session is
  * ending): what the cut requests then throw is not a failure to report. */
 let pageLeaving = false;
+/* Where the session's monitor server is asked. '' when the session serves
+ * this page itself; the workspace's path for the run when the workspace
+ * serves it and passes the requests on (cli/monitor_proxy.py). */
+const API = typeof API_BASE === 'string' ? API_BASE : '';
+/* The workspace answers "gone" once the run has ended or its monitor no
+ * longer answers: the page then stops asking, and nothing fails. */
+let monitorGone = false;
+async function api(path, options) {
+  if (monitorGone) throw new Error('the session has ended');
+  const response = await fetch(API + path, options);
+  if (response.headers.get('X-Alhazen-Monitor') === 'gone') {
+    monitorGone = true;
+    pageLeaving = true;
+    if (FRAMED) tellFrame();
+    throw new Error('the session has ended');
+  }
+  return response;
+}
 
 /**
  * One plot height for every panel on the page.
@@ -2179,7 +2197,7 @@ async function sendTrackerSetting(control, value) {
     return;
   }
   try {
-    const response = await fetch('/api/tracker', {
+    const response = await api('/api/tracker', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Alhazen-Token': token },
       body: JSON.stringify({ setting: control.setting, value: value, request_id: crypto.randomUUID() }),
@@ -2255,7 +2273,7 @@ async function cameraLoop(signal) {
   while (!signal.aborted) {
     let retryMs = 0;
     try {
-      const response = await fetch('/api/camera?token=' + encodeURIComponent(token) +
+      const response = await api('/api/camera?token=' + encodeURIComponent(token) +
         '&after=' + cameraSeq + '&wait_ms=2000', { signal: signal });
       if (response.status === 200) {
         const width = Number(response.headers.get('X-Frame-Width'));
@@ -3208,7 +3226,7 @@ function renderRoutine(routine, status) {
 async function sendCalibrationRoutine(routine, advance) {
   const label = advance === 'auto' ? 'automated' : 'manual';
   try {
-    const response = await fetch('/api/tracker', {
+    const response = await api('/api/tracker', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Alhazen-Token': token },
       body: JSON.stringify({
@@ -3989,7 +4007,7 @@ async function trialLoop() {
   for (;;) {
     let retryMs = 0;
     try {
-      const response = await fetch('/api/trial?token=' + encodeURIComponent(token) +
+      const response = await api('/api/trial?token=' + encodeURIComponent(token) +
         '&after=' + trialView.seq + '&wait_ms=2000');
       if (response.status === 200) {
         trialView.seq = Number(response.headers.get('X-Trial-Seq')) || trialView.seq + 1;
@@ -4015,7 +4033,7 @@ async function gazeLoop(signal) {
   while (!signal.aborted) {
     let retryMs = 0;
     try {
-      const response = await fetch('/api/gaze?token=' + encodeURIComponent(token) +
+      const response = await api('/api/gaze?token=' + encodeURIComponent(token) +
         '&after=' + trialView.gazeSeq + '&wait_ms=2000', { signal: signal });
       if (response.status === 200) {
         takeGaze(await response.json());
@@ -4217,7 +4235,7 @@ async function trialStateLoop() {
   for (;;) {
     let retryMs = 0;
     try {
-      const response = await fetch('/api/trial_state?token=' + encodeURIComponent(token) +
+      const response = await api('/api/trial_state?token=' + encodeURIComponent(token) +
         '&after=' + trialView.stateSeq + '&wait_ms=2000');
       if (response.status === 200) {
         const next = await response.json();
@@ -4598,7 +4616,7 @@ async function syncStreams() {
   let answer = null;
   let problem = '';
   try {
-    const response = await fetch('/api/streams?token=' + encodeURIComponent(token));
+    const response = await api('/api/streams?token=' + encodeURIComponent(token));
     if (response.ok) answer = await response.json();
     else problem = 'the server answered ' + response.status;
   } catch (error) {
@@ -4651,7 +4669,7 @@ async function sendStreamSwitch(name, button) {
   const note = byId('streams-note');
   button.dataset.pending = 'true';
   try {
-    const response = await fetch('/api/stream', {
+    const response = await api('/api/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Alhazen-Token': token },
       body: JSON.stringify({ stream: name, on: !streams[name] }),
@@ -4916,7 +4934,7 @@ async function sendCommand(name) {
   controlFeedback = '';
   renderControls();
   try {
-    const response = await fetch('/api/command', {
+    const response = await api('/api/command', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Alhazen-Token': token },
       body: JSON.stringify({ name: name, request_id: requestId }),
@@ -4943,7 +4961,7 @@ async function watchAcknowledgements() {
     while (pendingCommands.size) {
       let retryMs = 0;
       try {
-        const response = await fetch('/api/commands?token=' + encodeURIComponent(token) +
+        const response = await api('/api/commands?token=' + encodeURIComponent(token) +
           '&after=' + acknowledgementSeq + '&wait_ms=2000');
         if (response.status === 200) {
           const record = await response.json();
@@ -4954,6 +4972,7 @@ async function watchAcknowledgements() {
           throw new Error('the server answered ' + response.status);
         }
       } catch (error) {
+        if (pageLeaving) return;
         console.error('acknowledgements failed', error);
         retryMs = 1000;
       }
@@ -4966,7 +4985,7 @@ async function watchAcknowledgements() {
 
 async function poll() {
   try {
-    const response = await fetch('/api/state?token=' + encodeURIComponent(token) +
+    const response = await api('/api/state?token=' + encodeURIComponent(token) +
       '&revision=' + ((state && state.revision) || 0));
     if (response.ok) {
       const next = await response.json();
@@ -4987,6 +5006,7 @@ async function poll() {
     status.textContent = 'disconnected';
     status.dataset.state = 'disconnected';
   }
+  if (monitorGone) return;
   setTimeout(poll, 50);
 }
 
@@ -5045,7 +5065,7 @@ function tellFrame() {
     height: Math.ceil(shell ? shell.offsetHeight : document.body.offsetHeight),
     /* The session is ending and this page's server with it: the workspace
      * takes the frame away before the streams lose their answers. */
-    ended: !!state && TERMINAL_STATUSES.includes(state.status),
+    ended: monitorGone || (!!state && TERMINAL_STATUSES.includes(state.status)),
     section: section,
     sections: framedSections.map((row) => ({ key: row[0], label: row[1], count: row[2] })),
   };

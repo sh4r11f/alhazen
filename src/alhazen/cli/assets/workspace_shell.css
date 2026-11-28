@@ -286,8 +286,19 @@ body.r4 { font-size: 15.5px; }
  * (data-fit=own) keeps that height and scrolls inside itself. */
 .r4 .monpane iframe { height: max(420px, calc(100vh - 250px)); }
 .r4 .liveside { display: grid; gap: 10px; align-content: start; min-width: 0; position: sticky; top: 56px; }
-.r4 .liveside .watch .readout { padding: 8px 12px; }
-.r4 .liveside .watch .readout .v { font-size: 22px; }
+/* What the session counts, on the page's light surface: the numbers the original showed, without its black block. */
+.r4 .liveside .counts { border: 1px solid var(--line); border-radius: var(--r-m, 12px); background: var(--panel, transparent); }
+.r4 .liveside .counts .readout { padding: 7px 12px; }
+.r4 .liveside .counts .readout + .readout { border-top: 1px solid var(--line); }
+.r4 .liveside .counts .readout .v { font-size: 22px; color: var(--ink); }
+.r4 .liveside .counts .readout .k { color: var(--muted); }
+.r4 .liveside .dialbox { display: grid; justify-items: center; padding: 6px 12px; min-height: 132px; }
+.r4 .liveside .dialbox .dial { margin: 0; }
+/* The page's first screen is the monitor: one bar (Stop run, state, which run) over the plot bar, no title row. */
+.r4 .livepage { padding-top: 10px; gap: 8px; }
+.r4 .livepage .out-head { gap: 4px 10px; min-height: 40px; }
+.r4 .livepage .out-head h2 { font-size: 17px; margin: 0; }
+.r4 .livepage .out-head .go { min-height: 36px; padding-block: 4px; }
 .r4 .liveside .sidebox { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-m, 12px); }
 .r4 .liveside .sidebox h3 { margin: 0 0 6px; font-size: 13px; color: var(--muted); font-weight: 500; }
 .r4 .liveside [data-live=outcomes] { min-height: 2.8em; margin: 0; }

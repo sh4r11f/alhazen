@@ -62,7 +62,13 @@
       const bar = frame.closest('[data-mon]').querySelector('[data-monbar]'); if (bar) bar.hidden = true;
       return;
     }
-    const src = url + (url.includes('?') ? '&' : '?') + 'framed=1';
+    /* The dashboard's own copy of the monitor page, asking the session's monitor through the dashboard (cli/monitor_proxy.py):
+     * the same page for every project, whatever alhazen it is pinned to. Only an alhazen whose monitor the dashboard cannot
+     * read is framed as its own page, and the note under the frame says so. */
+    const own = !L.detail.monitor_adapted;
+    const src = own ? url + (url.includes('?') ? '&' : '?') + 'framed=1' : new URL(`/api/runs/${encodeURIComponent(L.run)}/monitor-page?token=${encodeURIComponent(window.Boot.token())}&framed=1`, location.href).href;
+    const old = frame.closest('[data-mon]').querySelector('[data-mon-own]');
+    if (old) { old.hidden = !own; if (own) old.textContent = `This experiment runs alhazen ${L.detail.alhazen_version || 'of an unknown version'}, whose live monitor the dashboard cannot read; its own page is shown as it is.`; }
     if (mon.src !== src) { clearTimeout(mon.wait); mon = {src, origin: new URL(src).origin, hello: false, legacy: false, heights: {}, section: 'all', sections: [], bar: '', wait: 0}; }
     if (frame.dataset.src !== src) { frame.dataset.src = src; frame.src = src; mon.hello = false; }
     if (frame.hidden) frame.hidden = false;
@@ -157,6 +163,9 @@
       drawnReport = rep;
       const others = rep && rep.success ? Math.max(0, rep.success.of - rep.success.success) : 0;
       set('done', done); set('correct', rep && rep.success ? `${rep.success.success} / ${rep.success.of}` : '0 / 0');
+      /* The session's proportion correct, as the original Live session drew it beside the monitor. */
+      const dial = L.root.querySelector('[data-live-dial]');
+      if (dial) { const ok = rep && rep.success ? rep.success : null, f = ok && ok.of ? ok.success / ok.of : 0, html = K.dial({fraction: f, value: ok && ok.of ? Math.round(100 * f) + '%' : '–', label: 'Correct', size: 96}); if (dial.dataset.key !== html) { dial.dataset.key = html; dial.innerHTML = html; } }
       set('breaks', rep ? others : '–'); set('reward', rep && rep.reward != null ? rep.reward : '–');
       set('drops', '–');
       set('rt', rep && rep.rt && rep.rt.median != null ? Math.round(rep.rt.median) + ' ms' : '–');

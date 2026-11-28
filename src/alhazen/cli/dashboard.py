@@ -38,6 +38,7 @@ from alhazen.cli.workspace_account import AccountView
 from alhazen.cli.workspace_data import DataView
 from alhazen.cli.workspace_estimate import DurationEstimator, EstimateRequest
 from alhazen.cli.workspace_library import Library, session_summaries
+from alhazen.cli.monitor_proxy import GONE, Gone, MonitorProxy
 from alhazen.cli.workspace_live import LiveReports, system_info
 from alhazen.cli.workspace_manage import Management
 from alhazen.cli.workspace_upload import Uploads
@@ -102,6 +103,12 @@ PAGE_CSP = (
     # on another loopback port; nothing else may be framed.
     "connect-src 'self'; frame-src http://127.0.0.1:*; "
     "frame-ancestors 'none'; base-uri 'none'"
+)
+# The live monitor page the dashboard serves for a run (cli/monitor_proxy.py):
+# one self-contained document, framed only by this dashboard, asking only it.
+MONITOR_PAGE_CSP = (
+    "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'"
 )
 # A figure from a data folder (/data/file). Shown in an <img>, where no
 # policy matters; opened on its own, an SVG is a document that could carry
@@ -250,6 +257,7 @@ class DashboardServer(ThreadingHTTPServer):
         # Live session's reports, read from a session's own live monitor
         # (workspace_live.py).
         self.live = LiveReports(workspace)
+        self.monitors = MonitorProxy(workspace)
         # Uploads of saved sessions to an upload server (workspace_upload.py), and the
         # servers, synced with the library's account like the rig configs (upload_servers.py).
         self.uploads = Uploads(workspace, self.data, connection=self._rig_connection)
@@ -339,6 +347,23 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy", csp)
+
+    def _monitor(self, ask: Any) -> None:
+        """A live monitor's answer, passed on; 204 marked gone once the run
+        has ended or its monitor no longer answers (cli/monitor_proxy.py)."""
+        try:
+            status, data, kind, passed = ask()
+        except Gone:
+            self._headers(204, "text/plain", 0)
+            self.send_header(GONE, "gone")
+            self.end_headers()
+            return
+        self._headers(status, kind, len(data))
+        for name, value in passed.items():
+            self.send_header(name, value)
+        self.end_headers()
+        if status != 204:
+            self.wfile.write(data)
 
     def _json(self, payload: Any, status: int = 200) -> None:
         data = json.dumps(payload, allow_nan=False).encode()
@@ -461,6 +486,17 @@ class Handler(BaseHTTPRequestHandler):
                 # The rail and the Rig check: this dashboard's alhazen, this
                 # machine's name and the free space where the experiment writes.
                 self._json(system_info(workspace, query.get("project", [""])[0] or None))
+            elif path.startswith("/api/runs/") and path.endswith("/monitor-page"):
+                # This alhazen's live monitor page for the run, whatever
+                # alhazen the run's project is pinned to (cli/monitor_proxy.py).
+                run_id = path.removeprefix("/api/runs/")[: -len("/monitor-page")]
+                data = self.server.monitors.page(run_id).encode()
+                self._headers(200, "text/html; charset=utf-8", len(data), MONITOR_PAGE_CSP)
+                self.end_headers()
+                self.wfile.write(data)
+            elif path.startswith("/api/runs/") and "/monitor/api/" in path:
+                run_id, name = path.removeprefix("/api/runs/").split("/monitor/api/", 1)
+                self._monitor(lambda: self.server.monitors.get(run_id, name, {k: v[0] for k, v in query.items()}))
             elif path.startswith("/api/runs/") and path.endswith("/monitor"):
                 # Live session's trial view: the running trial's picture, gaze
                 # and phase, asked of the run's monitor for the page.
@@ -587,7 +623,11 @@ class Handler(BaseHTTPRequestHandler):
             body = self._body()
             path, _ = self._request()
             workspace = self.server.workspace
-            if path == "/api/projects":
+            if path.startswith("/api/runs/") and "/monitor/api/" in path:
+                run_id, name = path.removeprefix("/api/runs/").split("/monitor/api/", 1)
+                sent = json.dumps(body).encode()
+                self._monitor(lambda: self.server.monitors.post(run_id, name, sent))
+            elif path == "/api/projects":
                 if not isinstance(body.get("path"), str) or not isinstance(
                     body.get("python", ""), str
                 ):
