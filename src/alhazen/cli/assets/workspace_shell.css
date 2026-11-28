@@ -152,7 +152,6 @@ body.r4 { font-size: 15.5px; }
 .r4 .runline { color: var(--muted); min-width: 0; margin-top: -6px; }
 .r4 pre.display.log { white-space: pre-wrap; }
 .r4 .trialn { font-size: 14.5px; white-space: nowrap; }
-.r4 .liverow { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 14px; align-items: start; }
 .r4 .watch { display: grid; }
 .r4 .watch .readout + .readout { border-top: 1px solid var(--display-line); }
 .r4 [data-live=warn] .banner.ok { display: none; }
@@ -167,7 +166,7 @@ body.r4 { font-size: 15.5px; }
 .r4 .mini a .muted { margin-right: auto; }
 .r4 .empty { display: grid; gap: 8px; justify-items: start; padding: 4px 0 6px; }
 @container (max-width: 700px) {
-  .r4 .liverow, .r4 .resgrid { grid-template-columns: minmax(0, 1fr); }
+  .r4 .livegrid, .r4 .resgrid { grid-template-columns: minmax(0, 1fr); }
   .r4 .watch { grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); }
   .r4 .watch .readout + .readout { border-top: 0; }
   .r4 .watch .readout .v { font-size: 21px; white-space: nowrap; }
@@ -265,3 +264,46 @@ body.r4 { font-size: 15.5px; }
 .display.log details.stopfold > summary .muted { color: inherit; opacity: .7; }
 .display.log details.stopfold[open] > summary { margin-bottom: 2px; }
 .display.log details.stopfold > div { white-space: pre-wrap; opacity: .7; padding-left: 14px; }
+
+/* ---- Live session: the session's own live monitor, framed (B.monitor, workspace_feed.js) ----
+ * One bar per level, each joined to the pane it switches: the monitor's panel groups on top, staying in view while
+ * the page scrolls; the Console | Media switch under the monitor. Every height here is reserved, so a trial ending
+ * moves nothing. */
+.r4 .livepage .out-head .runline { margin-top: 0; }
+.r4 .livepage [data-live=warn] { min-height: 0; }
+.r4 .mon { display: grid; gap: 10px; }
+.r4 .monbar { position: sticky; top: 0; z-index: 5; border-radius: var(--r-m, 12px) var(--r-m, 12px) 0 0; margin-bottom: -10px; background: var(--track); }
+.r4 .monbar[hidden] { display: none; }
+.r4 .monbar .count { margin-left: 6px; color: var(--muted); font-size: 12px; }
+.r4 .livegrid { display: grid; grid-template-columns: minmax(0, 1fr) 216px; gap: 12px; align-items: start; }
+.r4 .monpane { min-width: 0; border: 1px solid var(--line-strong); border-radius: var(--r-m, 12px); background: var(--panel, transparent); overflow: hidden; }
+.r4 .monbar:not([hidden]) + .livegrid .monpane { border-top-left-radius: 0; border-top-right-radius: 0; }
+.r4 .monnote { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0; padding: 18px; color: var(--muted); }
+.r4 .monnote[hidden] { display: none; }
+.r4 .monpane iframe { display: block; width: 100%; border: 0; background: #fff; }
+.r4 .monpane iframe[hidden] { display: none; }
+/* A monitor that sizes the frame (data-fit=page) starts at the height of the screen left for it; an older one
+ * (data-fit=own) keeps that height and scrolls inside itself. */
+.r4 .monpane iframe { height: max(420px, calc(100vh - 250px)); }
+.r4 .liveside { display: grid; gap: 10px; align-content: start; min-width: 0; position: sticky; top: 56px; }
+.r4 .liveside .watch .readout { padding: 8px 12px; }
+.r4 .liveside .watch .readout .v { font-size: 22px; }
+.r4 .liveside .sidebox { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-m, 12px); }
+.r4 .liveside .sidebox h3 { margin: 0 0 6px; font-size: 13px; color: var(--muted); font-weight: 500; }
+.r4 .liveside [data-live=outcomes] { min-height: 2.8em; margin: 0; }
+.r4 .phasestrip { display: flex; gap: 6px; list-style: none; margin: 0; padding: 0; height: 52px; overflow: hidden; }
+.r4 .phasestrip li { flex: 1 1 0; min-width: 0; display: grid; align-content: start; gap: 2px; padding-top: 7px; border-top: 4px solid var(--line-strong); text-align: center; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.r4 .phasestrip li b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.r4 .phasestrip li span { color: var(--muted); font-size: 12px; }
+.r4 .phasestrip li.on { border-top-color: var(--ok, #2fa866); }
+.r4 .phasestrip li.none { border-top-color: var(--line); color: var(--muted); text-align: left; }
+.r4 .under { display: grid; gap: 0; }
+.r4 .under > .ftabs { padding: 6px; border: 1px solid var(--line-strong); border-bottom: 0; border-radius: var(--r-m, 12px) var(--r-m, 12px) 0 0; }
+.r4 .under > [role=tabpanel] { padding: 12px; border: 1px solid var(--line-strong); border-radius: 0 0 var(--r-m, 12px) var(--r-m, 12px); }
+/* ---- Session setup's Run output ---- */
+.r4 .statusline b { color: var(--ink); }
+.r4 .golive { font-weight: 600; border-color: var(--run-line); background: var(--accent-soft); }
+.r4 .endline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 0; }
+@media (max-width: 900px) {
+  .r4 .liveside { position: static; }
+}

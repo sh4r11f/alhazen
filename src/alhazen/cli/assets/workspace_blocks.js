@@ -88,7 +88,14 @@
 
   /* ================= Live ================= */
   B.liveNote = () => '';
-  B.stage = () => '<div class="display stage" data-live="stage"></div>';
+  /* The session's own live monitor (alhazen.live_monitor's page), framed: its trial view, the eye camera beside it
+   * and its plots. The feed gives the frame its address, its height and the bar of the monitor's panel groups, which
+   * stays in view above it (workspace_feed.js, "The framed monitor"). Right of it, what the session reports; under
+   * it, the last trial's events. Nothing here is redrawn by this page. */
+  B.monitor = (note) => `<div class="mon" data-mon><div class="tabs monbar" role="tablist" aria-label="Plots of the live monitor" data-monbar hidden></div>
+    <div class="livegrid"><div class="monpane"><p class="monnote" data-mon-note>${note}</p><iframe data-mon-frame title="Live session monitor" sandbox="allow-scripts allow-same-origin allow-downloads allow-modals" referrerpolicy="no-referrer" hidden></iframe></div>
+    <aside class="liveside" aria-label="What the session reports">${B.watch()}<div class="sidebox"><h3>Outcomes</h3><p class="small" data-live="outcomes"></p></div><div class="sidebox"><h3>Rig</h3><div class="stack tight" data-rig-lamps></div></div></aside></div>
+    <ol class="phasestrip" data-live="phasestrip" aria-label="The last trial’s events"></ol></div>`;
   B.watch = (cls = 'display') => { const cell = (k, v) => `<div class="readout"><span class="v" data-live="${v}">–</span><span class="k">${k}</span></div>`;
     return `<div class="${cls} watch"><div class="readout"><span class="v"><span data-live="trial">–</span><span class="of" data-live-of> of <span data-live="of"></span></span></span><span class="k">Trial</span></div>${cell('Correct', 'correct')}${cell('Fixation breaks, aborts', 'breaks')}${cell('Reward', 'reward')}${cell('Frame drops', 'drops')}</div>`; };
   B.liveWarn = () => '<div data-live="warn" aria-live="polite"></div>';
@@ -97,28 +104,8 @@
   /* Only a Demo, a movie recording and the experiment's own scripts run no trials; a session recorded without a mode is read as one that did. */
   B.trialMode = (m) => !m || ['run', 'test', 'simulate', 'training', 'measure'].includes(m);
   B.viewer = (s) => `<div class="display viewer" data-live="viewer" data-mode="${esc(s && s.mode || '')}"><p class="cap">Reading what this launch is doing…</p></div>`;
-  B.liveProgress = () => '<div class="progress" role="img" aria-label="Session progress"><i data-live="bar"></i></div>';
-  const panelDefs = {
-    trial: ['Trial', () => `<dl class="kv"><dt>Condition</dt><dd data-live="condition"></dd><dt>Result</dt><dd data-live="result"></dd><dt>Gaze now</dt><dd class="num" data-live="gaze"></dd><dt>Session clock</dt><dd class="num" data-live="elapsed"></dd></dl>`],
-    session: ['Session', () => `<dl class="kv"><dt>Finished trials</dt><dd class="num"><span data-live="done"></span><span data-live-of> of <span data-live="of"></span></span></dd><dt>Outcomes</dt><dd data-live="outcomes"></dd><dt>Correct</dt><dd class="num" data-live="correct"></dd></dl>`],
-    behaviour: ['Behaviour', () => `<p>Median reaction time <b class="num" data-live="rt"></b></p><div data-live="rtchart"></div>`],
-    gaze: ['Gaze', () => `<p>Gaze now <b class="num" data-live="gaze"></b>. The trace is drawn on the trial view.</p><p class="small muted">Stream: gaze traces ${S().gazeTraces ? 'on' : 'off'}.</p>`],
-    conditions: ['Conditions', () => `<h3 data-live="conditions-title">Conditions</h3><div data-live="conditions"></div><p class="small muted">The task’s own grouped panel; the two colours are its two series.</p>`],
-    reward: ['Reward', () => `<p>Reward so far <b class="num" data-live="reward"></b></p><p class="small muted" data-reward-note></p>`],
-    rig: ['Rig lamps', () => '<div class="stack tight" data-rig-lamps></div>'],
-    tracker: ['Eye tracker', () => `<p data-eye-line></p>`],
-    camera: ['Eye camera', () => `<div class="display camnote"><span class="dim" data-live="camera">The eye camera is shown in the monitor’s own window while the session reads frames.</span></div>`],
-    phases: ['Phase timings', () => `<h3 data-live="phase-title">Last trial</h3><div class="stack tight" data-live="phases"></div>`],
-    console: ['Console', () => `<div class="display log h300" data-live="console" tabindex="0" role="log" aria-label="Console"></div>`],
-  };
-  B.livePanel = (id) => panelDefs[id][1]();
-  B.livePanelNames = Object.fromEntries(Object.entries(panelDefs).map(([k, v]) => [k, v[0]]));
-  B.livePanels = (ids = Object.keys(panelDefs), cur) => { cur = cur || ids[0];
-    return `<div class="stack" data-ptabs><div class="tabs" role="tablist" aria-label="Live monitor panels">${ids.map((id) => `<button type="button" role="tab" id="pt-${id}" aria-controls="pp-${id}" aria-selected="${id === cur}" data-act="ptab" data-arg="${id}">${panelDefs[id][0]}</button>`).join('')}</div>${ids.map((id) => `<div role="tabpanel" id="pp-${id}" aria-labelledby="pt-${id}" class="stack tight"${id === cur ? '' : ' hidden'}>${panelDefs[id][1]()}</div>`).join('')}</div>`; };
-  K.acts.ptab = (el) => { const box = el.closest('[data-ptabs]'); box.querySelectorAll('[role=tab]').forEach((t) => t.setAttribute('aria-selected', String(t === el))); box.querySelectorAll('[role=tabpanel]').forEach((p) => { p.hidden = p.id !== 'pp-' + el.dataset.arg; }); };
-  B.liveAllPanels = () => `<div class="grid2">${Object.keys(panelDefs).map((id) => `<section class="panel"><h3>${panelDefs[id][0]}</h3>${panelDefs[id][1]()}</section>`).join('')}</div>`;
-  B.pauseKey = () => `<button type="button" data-act="livepause" aria-pressed="false">Pause monitor</button>`;
-  K.acts.livepause = (el) => { const p = window.Live.toggle(); el.setAttribute('aria-pressed', String(!p)); el.textContent = p ? 'Pause monitor' : 'Resume monitor'; };
+  /* The bar of the monitor's panel groups: the choice is the monitor's own, so it is asked to show the group. */
+  K.acts.monsec = (el) => window.Live.section(el.dataset.arg);
 
   /* ================= Records ================= */
   /* opts.href(s) -> link; opts.id list id */

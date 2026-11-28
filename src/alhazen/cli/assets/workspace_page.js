@@ -9,15 +9,13 @@
    * unfolds it); Live session is the same Run output without the form. */
   S4.mount({n: '1b', name: 'Run output below, Session menu', startSub: '', menu: true, ui: window.U5, live(ctx) {
     const none = ctx.state === 'ready' ? `<p class="norun"><b>No session running.</b><span class="muted">Below is the last session that recorded trials.</span><a class="key" href="#/setup">Go to Session setup</a></p>` : '';
-    return `<section class="panel out" aria-label="Live session">${none}${S4.output({lead: ctx.state === 'ready' ? '' : S4.launch('head'), first: 'live', last: K.sessions.find((s) => s.hasData)})}${S4.recent()}</section>`;
+    return `<section class="panel out livepage" aria-label="Live session">${none}${S4.output({lead: ctx.state === 'ready' ? '' : S4.launch('head'), last: K.sessions.find((s) => s.hasData)})}${S4.recent()}</section>`;
   }, run(ctx) {
-    const st = ctx.state, busy = ['running', 'done', 'stopped'].includes(st), open = !busy || ctx.q.get('settings') === '1';
+    /* The form folds only while the run goes; when it ends the form is back, over one line about the run. */
+    const st = ctx.state, busy = st === 'running', open = !busy || ctx.q.get('settings') === '1';
     const form = open
       ? S4.form({cols: 2, head: busy ? `<a class="key" href="${S4.runHref({settings: null})}">Hide settings</a>` : ''})
-      : `<section class="panel cfg-fold" aria-labelledby="cfg-title"><h2 id="cfg-title">Configure a run</h2><p class="sum">${st === 'running' ? 'Running' : 'Last started'}: ${window.K.esc(S4.ranSummary())}</p><a class="key" href="${S4.runHref({settings: 1})}">${st === 'running' ? 'Show settings' : 'Change settings'}</a></section>`;
-    const body = st === 'ready'
-      ? `<div class="out-head"><h2>Run output</h2><span class="runline">The run opens here when you press Start run.</span></div>`
-      : S4.output({chip: false});
-    return `${form}<section class="panel out" aria-label="Run output">${S4.launch('row')}${body}${S4.recent()}</section>`;
+      : `<section class="panel cfg-fold" aria-labelledby="cfg-title"><h2 id="cfg-title">Configure a run</h2><p class="sum">Running: ${window.K.esc(S4.ranSummary())}</p><a class="key" href="${S4.runHref({settings: 1})}">Show settings</a></section>`;
+    return `${form}<section class="panel out" aria-label="Run output">${S4.launch('row')}${S4.setupOutput()}${S4.recent()}</section>`;
   }});
 })();

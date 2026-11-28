@@ -1,6 +1,6 @@
-/* A launch without trials (Demo, Record movies): Run output says what the launch does, not "Waiting for the first trial".
+/* A launch without trials (Demo, Record movies): Live session says what the launch does, not "Waiting for the first trial".
  *
- * The page is drawn with a Demo running, then with a Simulate running: the Demo has its display, its keys and its
+ * Live session is drawn with a Demo running, then with a Simulate running: the Demo has its display, its keys and its
  * screenshots where the Simulate has the trial view and its counters. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -24,7 +24,7 @@ async function running(mode, detail = {}) {
     if (path.startsWith(`/api/runs/${RUN}`)) return Object.assign({}, launch, {log: '', command: ['python', 'run.py'], artifacts: [], viewer: null}, detail);
     throw Object.assign(new Error('Not found'), {status: 404});
   })});
-  return page;
+  return page.go('#/live');
 }
 
 test('a running Demo shows its display, its keys and its screenshots, and no trial counters', async () => {
@@ -56,12 +56,13 @@ test('a movie run shows its clips', async () => {
   assert.doesNotMatch(out, /Waiting for the first trial|Fixation breaks/);
 });
 
-test('a running Simulate keeps the trial view and its counters', async () => {
+test('a running Simulate has the framed monitor and its counters, not a viewer', async () => {
   const page = await running('simulate');
   const out = text(page.main());
   assert.match(out, /Fixation breaks/);
   assert.match(out, /Frame drops/);
   assert.equal(page.document.querySelectorAll('[data-live="viewer"]').length, 0);
+  assert.match(page.main(), /data-mon-frame/);
 });
 
 test('only a Demo, a movie and a script are read as launches without trials', async () => {
