@@ -56,8 +56,9 @@
     const frame = monFrame(); if (!frame) return;
     const note = frame.parentNode.querySelector('[data-mon-note]');
     if (!url) {
-      if (!frame.hidden) { frame.hidden = true; frame.removeAttribute('src'); delete frame.dataset.src; }
-      if (note) note.hidden = false;
+      /* The frame is emptied, not only hidden: a hidden page would go on asking its closed port. */
+      if (!frame.hidden) { frame.hidden = true; delete frame.dataset.src; if (mon.hello) monSay(frame, {leave: true}); setTimeout(() => { if (!frame.dataset.src) frame.src = 'about:blank'; }, 60); }
+      if (note) { note.hidden = false; if (mon.released && L.detail && !L.done) note.innerHTML = '<span>The session is ending; its live monitor has closed.</span>'; }
       const bar = frame.closest('[data-mon]').querySelector('[data-monbar]'); if (bar) bar.hidden = true;
       return;
     }
@@ -72,7 +73,8 @@
     const frame = monFrame(), d = e.data || {};
     if (!frame || e.source !== frame.contentWindow || e.origin !== mon.origin || d.type !== 'alhazen-monitor') return;
     const first = !mon.hello;
-    mon.hello = true; mon.section = String(d.section || 'all'); mon.sections = Array.isArray(d.sections) ? d.sections : [];
+    if (d.ended) { mon.released = true; drawMonitor(); return; }
+        mon.hello = true; mon.section = String(d.section || 'all'); mon.sections = Array.isArray(d.sections) ? d.sections : [];
     mon.heights[mon.section] = Math.max(mon.heights[mon.section] || 0, Math.round(Number(d.height) || 0));
     monApply(frame);
     if (first) monSay(frame, {viewport: monRoom(frame)});
@@ -137,6 +139,8 @@
     if (!L.root) return;
     drawViewer();
     const tr = L.view, rep = L.report && L.report.available ? L.report : null, done = rep ? rep.trials || 0 : 0;
+    /* An older monitor does not say that it is ending; the session's report does. */
+    if (L.report && ['complete', 'failed', 'cancelled', 'stopping'].includes(L.report.status)) mon.released = true;
     drawMonitor();
     const now = tr ? tr.trial_index : done;
     set('trial', now || '–'); set('of', L.total || '');

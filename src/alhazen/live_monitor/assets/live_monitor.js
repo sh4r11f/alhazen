@@ -42,6 +42,9 @@ const FRAMED = (() => {
   } catch (e) { return false; }
 })();
 if (FRAMED) document.documentElement.dataset.framed = 'true';
+/* Set when the workspace says it is taking the frame away (the session is
+ * ending): what the cut requests then throw is not a failure to report. */
+let pageLeaving = false;
 
 /**
  * One plot height for every panel on the page.
@@ -2287,6 +2290,8 @@ async function cameraLoop(signal) {
       if (signal.aborted) break;
       /* Said under the image and in the console, never swallowed: a frozen
        * picture that looks live is the failure this panel must not have. */
+      /* The workspace is taking this frame away: the request was cut by it. */
+      if (pageLeaving) break;
       console.error('camera stream failed', error);
       cameraProblem = 'Camera stream failed: ' + error.message;
       retryMs = 1000;
@@ -3994,6 +3999,8 @@ async function trialLoop() {
         throw new Error('the server answered ' + response.status + ': ' + await response.text());
       }
     } catch (error) {
+      /* The workspace is taking this frame away: the request was cut by it. */
+      if (pageLeaving) return;
       console.error('trial stream failed', error);
       trialView.problem = 'Trial stream failed: ' + error.message;
       queueGazePaint();
@@ -4020,6 +4027,8 @@ async function gazeLoop(signal) {
     } catch (error) {
       /* Switched off (applyStreams aborted the request): not a failure. */
       if (signal.aborted) break;
+      /* The workspace is taking this frame away: the request was cut by it. */
+      if (pageLeaving) break;
       console.error('gaze stream failed', error);
       trialView.problem = 'Gaze stream failed: ' + error.message;
       retryMs = 1000;
@@ -4222,6 +4231,8 @@ async function trialStateLoop() {
         throw new Error('the server answered ' + response.status + ': ' + await response.text());
       }
     } catch (error) {
+      /* The workspace is taking this frame away: the request was cut by it. */
+      if (pageLeaving) return;
       console.error('trial state stream failed', error);
       retryMs = 1000;
     }
@@ -4593,6 +4604,7 @@ async function syncStreams() {
   } catch (error) {
     /* A network failure (the session ended, the server is gone): said in
      * the console and under the switches below. */
+    if (pageLeaving) return;
     console.error('stream switches not read', error);
     problem = error.message;
   } finally {
@@ -5031,6 +5043,9 @@ function tellFrame() {
   const message = {
     type: 'alhazen-monitor',
     height: Math.ceil(shell ? shell.offsetHeight : document.body.offsetHeight),
+    /* The session is ending and this page's server with it: the workspace
+     * takes the frame away before the streams lose their answers. */
+    ended: !!state && TERMINAL_STATUSES.includes(state.status),
     section: section,
     sections: framedSections.map((row) => ({ key: row[0], label: row[1], count: row[2] })),
   };
@@ -5048,6 +5063,7 @@ if (FRAMED) {
     if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(event.origin || '')) return;
     const data = event.data || {};
     if (data.type !== 'alhazen-dashboard') return;
+    if (data.leave) { pageLeaving = true; return; }
     if (typeof data.viewport === 'number' && data.viewport > 0 && data.viewport !== framedViewport) {
       framedViewport = data.viewport;
       if (trialView.view) drawTrialStage();
