@@ -27,6 +27,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from contextlib import suppress
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -58,20 +59,30 @@ def can_adapt(version: str | None) -> bool:
     return found is not None and found >= ADAPTED_SINCE
 
 
-def adapt_state(state: dict[str, Any], version: str | None) -> dict[str, Any]:
-    """An older release's state document, as this release's page reads it.
-
-    Before 3.16: no ``calibration_routine`` (the page then offers no choice of
-    routine, which that session could not act on), and the "Behaviour" section.
-    Everything else the page reads was already there in 3.9.9.
-    """
-    found = release(version)
-    if found is None or found >= (3, 16):
-        return state
+def _before_3_16(state: dict[str, Any]) -> None:
+    """3.9 to 3.15: no ``calibration_routine`` (the page then offers no choice
+    of routine, which that session could not act on), and "Behaviour"."""
     state.setdefault("calibration_routine", None)
     for panel in state.get("panels") or []:
         if isinstance(panel, dict) and panel.get("section") in _SECTIONS:
             panel["section"] = _SECTIONS[panel["section"]]
+
+
+# One adapter per span of releases, newest first: each brings the state
+# document of a release before its bound up to what this release's page reads.
+# 3.16 and later need none. The requests the page sends are understood as
+# they are by every release since ``ADAPTED_SINCE``.
+ADAPTERS: tuple[tuple[tuple[int, int], Any], ...] = (((3, 16), _before_3_16),)
+
+
+def adapt_state(state: dict[str, Any], version: str | None) -> dict[str, Any]:
+    """A session's state document, as this release's page reads it."""
+    found = release(version)
+    if found is None:
+        return state
+    for before, adapter in ADAPTERS:
+        if found < before:
+            adapter(state)
     return state
 
 
@@ -96,10 +107,8 @@ class MonitorProxy:
             active = detail.get("status") in ("running", "stopping")
             url = detail.get("monitor") if active else None
             version = None
-            try:
+            with suppress(ValueError, KeyError):
                 version = self.workspace.project(detail.get("project")).get("alhazen_version")
-            except (ValueError, KeyError):
-                pass
             kept = (now, url, version)
             with self.lock:
                 self.known[run_id] = kept
@@ -117,9 +126,8 @@ class MonitorProxy:
         """This release's live monitor page, asking through this dashboard."""
         self.workspace.detail(run_id)  # an unknown run is refused
         base = json.dumps(f"/api/runs/{run_id}/monitor").replace("<", "\\u003c")
-        return page_html("null").replace(
-            "<script>const STATIC_STATE", f"<script>const API_BASE = {base};</script>\n<script>const STATIC_STATE", 1
-        )
+        ours = f"<script>const API_BASE = {base};</script>\n<script>const STATIC_STATE"
+        return page_html("null").replace("<script>const STATIC_STATE", ours, 1)
 
     def _open(self, run_id: str, name: str, query: dict[str, str], body: bytes | None):
         url, version = self._target(run_id)
@@ -154,10 +162,8 @@ class MonitorProxy:
         except OSError as gone:
             raise Gone from gone
         if name == "state" and status == 200:
-            try:
+            with suppress(ValueError, AttributeError):
                 data = json.dumps(adapt_state(json.loads(data), version)).encode()
-            except (ValueError, AttributeError):
-                pass
         return status, data, kind, passed
 
     def get(self, run_id: str, name: str, query: dict[str, str]):

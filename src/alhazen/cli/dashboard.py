@@ -24,6 +24,7 @@ from pydantic import ValidationError
 from alhazen import __version__
 from alhazen.cli.console_break import interrupt_on_console_break
 from alhazen.cli.machine_rig_sync import RigSync
+from alhazen.cli.monitor_proxy import GONE, Gone, MonitorProxy
 from alhazen.cli.people import Conflict
 from alhazen.cli.workspace import (
     MEDIA_TYPES,
@@ -38,7 +39,6 @@ from alhazen.cli.workspace_account import AccountView
 from alhazen.cli.workspace_data import DataView
 from alhazen.cli.workspace_estimate import DurationEstimator, EstimateRequest
 from alhazen.cli.workspace_library import Library, session_summaries
-from alhazen.cli.monitor_proxy import GONE, Gone, MonitorProxy
 from alhazen.cli.workspace_live import LiveReports, system_info
 from alhazen.cli.workspace_manage import Management
 from alhazen.cli.workspace_upload import Uploads
@@ -496,7 +496,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(data)
             elif path.startswith("/api/runs/") and "/monitor/api/" in path:
                 run_id, name = path.removeprefix("/api/runs/").split("/monitor/api/", 1)
-                self._monitor(lambda: self.server.monitors.get(run_id, name, {k: v[0] for k, v in query.items()}))
+                asked = {k: v[0] for k, v in query.items()}
+                self._monitor(lambda: self.server.monitors.get(run_id, name, asked))
             elif path.startswith("/api/runs/") and path.endswith("/monitor"):
                 # Live session's trial view: the running trial's picture, gaze
                 # and phase, asked of the run's monitor for the page.

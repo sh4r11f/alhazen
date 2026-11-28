@@ -55,7 +55,7 @@ let monitorGone = false;
 async function api(path, options) {
   if (monitorGone) throw new Error('the session has ended');
   const response = await fetch(API + path, options);
-  if (response.headers.get('X-Alhazen-Monitor') === 'gone') {
+  if (response.headers && response.headers.get('X-Alhazen-Monitor') === 'gone') {
     monitorGone = true;
     pageLeaving = true;
     if (FRAMED) tellFrame();
@@ -4529,11 +4529,24 @@ byId('trial-trail').onchange = (event) => {
   try { localStorage.setItem('alhazen-trail', String(trailSeconds)); } catch (e) { /* private mode */ }
   paintGaze();
 };
-new ResizeObserver(() => {
-  if (trialView.view) drawTrialStage();
-}).observe(byId('trial-stage'));
+/* A redraw changes the size of what these observers watch. Done inside the
+ * observer's own callback that leaves a notification undelivered in the same
+ * frame, which WebKit reports as a page error ("ResizeObserver loop completed
+ * with undelivered notifications"); so the redraw waits for the next frame. */
+let stageResizeHandle = 0;
+let stageResized = false;
+function afterResize(stage) {
+  stageResized = stageResized || stage;
+  cancelAnimationFrame(stageResizeHandle);
+  stageResizeHandle = requestAnimationFrame(() => {
+    const redraw = stageResized;
+    stageResized = false;
+    if (redraw) { if (trialView.view) drawTrialStage(); } else refitTrialStage();
+  });
+}
+new ResizeObserver(() => afterResize(true)).observe(byId('trial-stage'));
 {
-  const refit = new ResizeObserver(() => refitTrialStage());
+  const refit = new ResizeObserver(() => afterResize(false));
   ['procedure', 'trial-controls', 'trial-legend', 'trial-response', 'trial-frames', 'trial-stream',
     'trial-readout'].forEach((id) => {
     const el = byId(id);
@@ -5096,7 +5109,14 @@ if (FRAMED) {
     framedTold = '';
     tellFrame();
   });
-  new ResizeObserver(() => tellFrame()).observe(document.querySelector('.shell'));
+  /* tellFrame holds the trial view's height, which resizes the shell this
+   * observer watches: told in the observer's own callback, WebKit reports
+   * "ResizeObserver loop completed with undelivered notifications". */
+  let tellHandle = 0;
+  new ResizeObserver(() => {
+    cancelAnimationFrame(tellHandle);
+    tellHandle = requestAnimationFrame(tellFrame);
+  }).observe(document.querySelector('.shell'));
   tellFrame();
 }
 

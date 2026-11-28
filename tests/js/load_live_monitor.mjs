@@ -221,6 +221,9 @@ export function loadLiveMonitor(options = {}) {
 
   const context = vm.createContext(sandbox);
   /* index.html's own first script, which the saved copy fills in. */
+  if (options.apiBase !== undefined) {
+    vm.runInContext('const API_BASE = ' + JSON.stringify(options.apiBase) + ';', context);
+  }
   vm.runInContext('const STATIC_STATE = ' + JSON.stringify(staticState) + ';', context, {
     filename: 'index.html',
   });
