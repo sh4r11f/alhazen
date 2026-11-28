@@ -697,3 +697,48 @@ class TestRoutes:
         assert call("/data-page/forged", headers={"X-Alhazen-Token": ""})[0] == 404
         # The workspace's own page keeps its strict policy.
         assert "script-src 'self'" in call("/")[1]["Content-Security-Policy"]
+
+    def test_framed_the_saved_snapshot_is_shown_by_this_releases_page(self, routes, project):
+        """Live session frames a finished run's monitor: this dashboard's page
+        with the file's snapshot, under the saved page's policy except that
+        the dashboard may frame it."""
+        from alhazen.cli.dashboard import SAVED_FRAMED_CSP
+
+        call, _, key, root = routes
+        run_id = "v1.2.0/sub-01/ses-001/run-01_task-demo"
+        page = project / "data" / run_id / "figures/live_monitor.html"
+        state = {"status": "complete", "panels": [{"section": "Behaviour"}], "n_trials": 2}
+        page.write_text(
+            "<!doctype html><title>old page</title>"
+            f"<script>const STATIC_STATE = {json.dumps(state)};</script><script>old()</script>",
+            encoding="utf-8",
+        )
+        ask = (
+            f"/api/data/page?project={key}&root={root}&run={run_id}&name=figures/live_monitor.html"
+        )
+        url = json.loads(call(ask + "&framed=1")[2])["url"]
+        assert url.endswith("?framed=1")
+        status, headers, body = call(url, headers={"X-Alhazen-Token": ""})
+        text = body.decode()
+        assert status == 200 and "old()" not in text and "<title>old page" not in text
+        # An older release's state, read as this one's.
+        assert '"section": "Behavior"' in text and '"calibration_routine": null' in text
+        assert headers["Content-Security-Policy"] == SAVED_FRAMED_CSP
+        assert "frame-ancestors 'self'" in SAVED_FRAMED_CSP
+        assert "connect-src 'none'" in SAVED_FRAMED_CSP and "'unsafe-inline'" in SAVED_FRAMED_CSP
+        # Opened in a tab the file is served as it is, and may not be framed.
+        status, headers, body = call(
+            json.loads(call(ask)[2])["url"], headers={"X-Alhazen-Token": ""}
+        )
+        assert b"old()" in body and "frame-ancestors 'none'" in headers["Content-Security-Policy"]
+        # A file whose snapshot cannot be read is framed as it is.
+        page.write_text("<!doctype html><script>1</script>", encoding="utf-8")
+        status, headers, body = call(
+            json.loads(call(ask + "&framed=1")[2])["url"], headers={"X-Alhazen-Token": ""}
+        )
+        assert status == 200 and body.startswith(b"<!doctype html><script>1")
+        assert headers["Content-Security-Policy"] == SAVED_FRAMED_CSP
+        # The workspace's own page is as strict as before.
+        policy = call("/")[1]["Content-Security-Policy"]
+        assert "style-src 'self'" in policy and "script-src 'self'" in policy
+        assert "unsafe-inline" not in policy

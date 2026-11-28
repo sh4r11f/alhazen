@@ -95,7 +95,7 @@ export async function loadWorkspace({answer, hash = '#/setup', project = ''} = {
     window, document, thrown, consoleErrors, settle,
     /* The addresses that were answered with an error: a browser logs each as a console error. */
     refused,
-    get K() { return window.K; }, get S4() { return window.S4; }, get B() { return window.B; }, get U() { return window.U5; }, get Safe() { return window.Safe; },
+    get K() { return window.K; }, get S4() { return window.S4; }, get Live() { return window.Live; }, get B() { return window.B; }, get U() { return window.U5; }, get Safe() { return window.Safe; },
     async go(h) { location.hash = h; await settle(); return page; },
     async open(name, arg = '', view = '') { guard(() => window.U5.open(name, arg, view)); await settle(); return page; },
     close() { guard(() => window.U5.close()); },

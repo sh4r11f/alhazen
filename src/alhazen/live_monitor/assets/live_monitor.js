@@ -36,12 +36,15 @@ const PAD = { top: 16, right: 22, bottom: 52, left: 52 };
  * Opened on its own, with or without the parameter, nothing changes. */
 const FRAMED = (() => {
   try {
-    return typeof STATIC_STATE !== 'undefined' && STATIC_STATE === null
+    return typeof STATIC_STATE !== 'undefined'
       && new URLSearchParams(location.search).get('framed') === '1'
       && !!window.parent && window.parent !== window;
   } catch (e) { return false; }
 })();
 if (FRAMED) document.documentElement.dataset.framed = 'true';
+/* Framed with a snapshot (a run that has ended, see cli/monitor_proxy.py
+ * saved_page): the same layout, without the keys a session no longer reads. */
+if (FRAMED && STATIC_STATE !== null) document.documentElement.dataset.saved = 'true';
 /* Set when the workspace says it is taking the frame away (the session is
  * ending): what the cut requests then throw is not a failure to report. */
 let pageLeaving = false;
@@ -5078,7 +5081,7 @@ function tellFrame() {
     height: Math.ceil(shell ? shell.offsetHeight : document.body.offsetHeight),
     /* The session is ending and this page's server with it: the workspace
      * takes the frame away before the streams lose their answers. */
-    ended: monitorGone || (!!state && TERMINAL_STATUSES.includes(state.status)),
+    ended: STATIC_STATE === null && (monitorGone || (!!state && TERMINAL_STATUSES.includes(state.status))),
     section: section,
     sections: framedSections.map((row) => ({ key: row[0], label: row[1], count: row[2] })),
   };

@@ -88,6 +88,33 @@ def adapt_state(state: dict[str, Any], version: str | None) -> dict[str, Any]:
     return state
 
 
+_SAVED_STATE = re.compile(r"<script>const STATIC_STATE = (.*?);</script>", re.S)
+
+
+def saved_page(html: str) -> str | None:
+    """This release's monitor page showing the snapshot a saved monitor page
+    (``figures/live_monitor.html``) carries, so Live session can frame a
+    finished run in the layout it frames a running one in, whatever alhazen
+    wrote the file. None when the file's snapshot cannot be read; it is then
+    framed as it is.
+
+    The file does not say which alhazen wrote it, so every adapter is applied:
+    each only fills in or renames what an older state lacks.
+    """
+    found = _SAVED_STATE.search(html)
+    if found is None:
+        return None
+    try:
+        state = json.loads(found[1])
+    except ValueError:
+        return None
+    if not isinstance(state, dict) or not isinstance(state.get("panels"), list):
+        return None
+    for _, adapter in ADAPTERS:
+        adapter(state)
+    return page_html(json.dumps(state))
+
+
 class Gone(Exception):
     """The run has ended, or its monitor no longer answers."""
 

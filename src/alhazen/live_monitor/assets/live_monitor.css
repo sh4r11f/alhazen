@@ -1267,6 +1267,7 @@ html[data-framed] .sidebar .controls,
 html[data-framed] .sidebar .streams { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
 html[data-framed] .sidebar #notice { margin: 0; flex-basis: 100%; }
 html[data-framed] .sidebar #notice:empty { display: none; }
+html[data-framed][data-saved] .sidebar { display: none; }
 html[data-framed] .trial-view { margin-bottom: 12px; padding: 12px 14px; }
 html[data-framed] .trial-body {
   grid-template-columns: minmax(0, 3fr) minmax(150px, 1fr);
@@ -1285,13 +1286,13 @@ html[data-framed] .trial-controls .control-grid {
 html[data-framed] .trial-controls button.control {
   min-width: 0;
   min-height: 34px;
-  padding: 5px 6px 5px 9px;
-  gap: 6px;
+  padding: 5px 5px 5px 8px;
+  gap: 4px;
   font-size: 12.5px;
   white-space: normal;
   text-align: left;
 }
-html[data-framed] .trial-controls button.control kbd { min-width: 0; padding: 1px 5px; white-space: nowrap; }
+html[data-framed] .trial-controls button.control kbd { min-width: 0; padding: 1px 4px; white-space: nowrap; }
 /* One grid for the whole page: the trial view takes two columns,
  * the first plot the column beside it, the rest follow three to a row. */
 html[data-framed] main {
@@ -1306,6 +1307,10 @@ html[data-framed] main > .grid { display: contents; }
 html[data-framed] main > .grid > .panel { grid-column: auto; }
 html[data-framed] .panel { min-height: var(--card-hold, 0); padding: 12px 14px 10px; }
 html[data-framed] .stats { gap: 14px; margin: 6px 0 0; min-height: 36px; }
+/* Room for a note of four lines from the start: a note that grows during a
+ * run (frame intervals, at the first dropped frame) would otherwise make
+ * every card taller and move the plots below it. */
+html[data-framed] .note { min-height: 75px; }
 @media (max-width: 700px) {
   html[data-framed] main { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   html[data-framed] main > .trial-view { grid-row: auto; }

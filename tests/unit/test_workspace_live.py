@@ -112,6 +112,19 @@ class TestSummarize:
         assert summary["reward"] == "0.60 s"
         assert summary["controls"] == ["skip_trial", "quit"]
 
+    def test_trials_ended_early_are_not_counted_as_done(self):
+        """A fixation break is served again: three trials run, two done."""
+        summary = live.summarize(STATE)
+        assert (summary["trials"], summary["completed"]) == (3, 2)
+
+    def test_done_is_not_guessed_from_a_part_of_the_trials(self):
+        """The state carries only its latest trials once a session is long
+        (live_monitor.max_rows), and an older trial may not say."""
+        capped = {**STATE, "n_trials": 1200}
+        assert live.summarize(capped)["completed"] is None
+        unsaid = {**STATE, "trials": [{"trial_index": i, "outcome": "X"} for i in (1, 2, 3)]}
+        assert live.summarize(unsaid)["completed"] is None
+
     def test_what_a_state_does_not_report_is_left_out(self):
         """No panels: the outcomes are counted from the trials; nothing else
         is made up."""

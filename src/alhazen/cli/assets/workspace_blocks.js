@@ -94,12 +94,12 @@
    * it, the last trial's events. Nothing here is redrawn by this page. */
   B.monitor = (note) => `<div class="mon" data-mon><div class="tabs monbar" role="tablist" aria-label="Plots of the live monitor" data-monbar hidden></div>
     <div class="livegrid"><div class="monpane"><p class="monnote" data-mon-note>${note}</p><iframe data-mon-frame title="Live session monitor" sandbox="allow-scripts allow-same-origin allow-downloads allow-modals" referrerpolicy="no-referrer" hidden></iframe></div>
-    <aside class="liveside" aria-label="What the session reports">${B.watch('counts')}<div class="sidebox dialbox" data-live-dial></div><div class="sidebox"><h3>Outcomes</h3><p class="small" data-live="outcomes"></p></div><div class="sidebox"><h3>Rig</h3><div class="stack tight" data-rig-lamps></div></div></aside></div>
+    <aside class="liveside" aria-label="What the session reports">${B.watch('counts')}<div class="sidebox dialbox" data-live-dial></div><div class="sidebox"><h3>Outcomes</h3><p class="small" data-live="outcomes"></p></div><div class="sidebox"><h3>Rig</h3><div class="stack tight" data-rig-lamps></div></div><div data-live="lag" aria-live="polite"></div></aside></div>
     <p class="small" data-mon-own hidden></p>
   <ol class="phasestrip" data-live="phasestrip" aria-label="The last trial’s events"></ol></div>`;
   B.watch = (cls = 'display') => { const cell = (k, v) => `<div class="readout"><span class="v" data-live="${v}">–</span><span class="k">${k}</span></div>`;
-    return `<div class="${cls} watch"><div class="readout"><span class="v"><span data-live="trial">–</span><span class="of" data-live-of> of <span data-live="of"></span></span></span><span class="k">Trial</span></div>${cell('Correct', 'correct')}${cell('Fixation breaks, aborts', 'breaks')}${cell('Reward', 'reward')}${cell('Frame drops', 'drops')}</div>`; };
-  B.liveWarn = () => '<div data-live="warn" aria-live="polite"></div>';
+    return `<div class="${cls} watch"><div class="readout"><span class="v" data-live="trials-n">–</span><span class="k" data-live="trials-k">Trials done</span></div>${cell('Correct', 'correct')}${cell('Fixation breaks, aborts', 'breaks')}${cell('Reward', 'reward')}${cell('Frame drops', 'drops')}</div>`; };
+  B.liveWarn = (only = '') => `<div data-live="warn"${only ? ` data-only="${only}"` : ''} aria-live="polite"></div>`;
   /* A launch without trials (Demo, Record movies, an experiment's own script): what it is doing, in the trial view's place.
    * Filled by the feed from the launch's own report (viewer, in /api/runs/<id>). */
   /* Only a Demo, a movie recording and the experiment's own scripts run no trials; a session recorded without a mode is read as one that did. */

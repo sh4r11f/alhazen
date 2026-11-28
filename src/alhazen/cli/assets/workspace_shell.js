@@ -61,7 +61,8 @@
     return S4.href('/' + (onRun(ctx.p0) ? ctx.p0 : RP()) + (sp ? '/' + sp : ''), Object.assign(cur, changes));
   };
   const hashNow = () => (cfg.ui ? cfg.ui.clean(location.hash) : location.hash);
-  const rerender = () => window.dispatchEvent(new HashChangeEvent('hashchange'));
+  /* Drawing the same page again is not a move to another: the page keeps its place. */
+  const rerender = () => { K._nav = false; window.dispatchEvent(new HashChangeEvent('hashchange')); };
   const replaceHash = (href) => { if (location.hash === href) rerender(); else location.replace(href); };
   const quiet = (href) => { try { history.replaceState(null, '', href); } catch { /* file:// in some browsers */ } const p = parse(); ctx.q = p.q; if (onRun(ctx.p0) && run.state !== 'ready') run.href = hashNow(); };
   const mmss = (s) => { s = Math.max(0, Math.floor(s)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
@@ -269,7 +270,7 @@
   const resultsBlock = (s, upload) => `<div class="resgrid"><div class="stack">${sub('Dials', B.sessionDials(s))}${sub('Saved figures', B.sessionFigures(s))}</div><div class="stack">${sub('', B.sessionNotes(s))}${sub('Upload', upload)}<div class="row"><a class="key" href="${rec(s)}">Open this run’s record</a></div></div></div>`;
   const failBanner = (s, st) => `<div class="banner bad"><span class="lamp bad" aria-hidden="true"></span><div><b>${esc((s.failure && s.failure.heading) || 'The session failed')}.</b> ${esc(String((s.failure && s.failure.reason) || '').replace(/^./, (c) => c.toUpperCase()))}</div></div>`;
   const keptConsole = (s) => { const d = s.launch ? K.need(`/api/runs/${s.launch}`) : null; return `<div class="display log flush h420" tabindex="0" role="log" aria-label="Console">${d ? K.consoleHtml(d.error ? {log: d.error} : d, 200) : 'Reading the console…'}</div>${cmdFold(s)}`; };
-  const trialLine = '<span class="trialn num">trial <span data-live="trial">–</span><span data-live-of> of <span data-live="of"></span></span></span>';
+  const trialLine = '<span class="trialn num" data-live="trials">no trial yet</span>';
   /* Session setup's Run output. While the run goes: its state, clock and trial, the Console, the command, and the way
    * to Live session; no trial view, plots or media here, in any mode. A run that finished or was stopped leaves one
    * line. One that failed or was refused keeps its reason and its Console until the next start or until dismissed. */
@@ -291,16 +292,19 @@
     const st = run.state, replay = ['running', 'done', 'stopped'].includes(st);
     const s = replay || st === 'refused' ? cur() || last : last;
     if (!s) empty = true;
-    const head = (line, more = '') => `<div class="out-head">${lead}<h2 title="${esc(proj.title)} · ${esc(proj.path)}">Live session</h2>${chip ? S4.stateChip() : ''}<span class="runline">${line}${more ? ' · ' + more : ''}</span><span class="spacer"></span>${extra}<a class="key" data-mon-open target="_blank" rel="noreferrer" hidden>Open in new tab</a></div>`;
+    const head = (line, more = '') => `<div class="out-head">${lead}<h2 title="${esc(proj.title)} · ${esc(proj.path)}">Live session</h2>${chip ? S4.stateChip() : ''}<span class="runline" title="${line}">${more ? more + ' · ' : ''}${line}</span><span class="spacer"></span>${extra}<a class="key" data-mon-open target="_blank" rel="noreferrer" hidden>Open in new tab</a></div>`;
     if (empty) return `${head('')}<div class="empty"><h3>No run yet</h3><p class="muted">The run shows here once it starts.</p><a class="key" href="${S4.runHref({empty: null}, cfg.startSub ? 'configure' : '')}">Configure a run</a></div>`;
     const line = `${st === 'ready' ? 'Last run: ' : ''}${esc(lastLine(s))} · ${when(s.started)}`;
     const trials = B.trialMode(s.mode);
     const trialn = st === 'running' && trials ? trialLine : '';
     let top = '', tabs, panels = {};
-    if (st === 'running') top = B.liveWarn();
-    if (st === 'stopped') top = `<div class="banner warn"><span class="lamp warn" aria-hidden="true"></span><div><b>Stopped by the operator</b>${trials ? ' in trial <span class="num" data-live="trial"></span><span data-live-of> of <span class="num" data-live="of"></span></span>' : ''}, after ${mmss(s.seconds)}.${trials ? ' The finished trials are kept.' : ''}</div></div>`;
+    if (st === 'running') top = B.liveWarn('failure');
+    if (st === 'stopped') top = `<div class="banner warn"><span class="lamp warn" aria-hidden="true"></span><div><b>Stopped by the operator</b>${trials ? ' with <span class="num" data-live="trials"></span>' : ''}, after ${mmss(s.seconds)}.${trials ? ' The finished trials are kept.' : ''}</div></div>`;
     if (s.failure && (!replay || st === 'done')) top = failBanner(s, st);
     const saved = s.hasData ? `<span>The live monitor of this run was saved with its figures (figures/live_monitor.html).</span> ${B.act('Open saved live monitor', 'open-page', s.id)}` : '<span>No live monitor: the launch ended before the first trial.</span>';
+    /* The saved monitor is framed in the note's place (live(), below); its key for a new tab moves to the bar. */
+    const keptPage = st !== 'running' && trials && s.hasData && s.page === 'figures/live_monitor.html';
+    if (keptPage) extra += B.act('Open saved live monitor', 'open-page', s.id);
     const main = !trials ? B.viewer(s) : B.monitor(st === 'running' ? '<span>The live monitor shows here once the session has started it.</span>' : saved);
     if (replay) {
       panels.console = `<div class="display log h420" data-live="console" tabindex="0" role="log" aria-label="Console"></div>${cmdFold(s)}`;
@@ -426,11 +430,15 @@
   function onDone() { refreshRuns(true); }
   function live() {
     const s = cur(), total = () => (est.answer && est.answer.counts && est.answer.counts.trials) || 0;
+    const kept = run.state === 'running' ? null : s || K.last;
+    const page = kept && B.trialMode(kept.mode) && kept.hasData && kept.page === 'figures/live_monitor.html' && kept.root && kept.dataId;
     if (run.state === 'running' && s) { Live.start(document.body, {run: s.launch, started: s.started, total: total(), restart: run.fresh, onDone, media: (d) => B.sessionMedia(s, d)}); run.fresh = false; }
     else if ((run.state === 'done' || run.state === 'stopped') && s) Live.final(document.body, {run: s.launch});
     /* The last run's record, of a launch without trials: its report is read once, into the same place. */
     else if (s || K.last) { const x = s || K.last; if (!B.trialMode(x.mode) && x.launch) Live.final(document.body, {run: x.launch}); else Live.stop(); }
     else Live.stop();
+    Live.root = Live.root || document.body;
+    Live.saved(page ? K.runQuery(kept) : '');
   }
   function tick() {
     const t = mmss(Live.t);

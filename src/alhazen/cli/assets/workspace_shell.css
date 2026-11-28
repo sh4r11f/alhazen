@@ -269,8 +269,12 @@ body.r4 { font-size: 15.5px; }
  * One bar per level, each joined to the pane it switches: the monitor's panel groups on top, staying in view while
  * the page scrolls; the Console | Media switch under the monitor. Every height here is reserved, so a trial ending
  * moves nothing. */
-.r4 .livepage .out-head .runline { margin-top: 0; }
+/* One row: the run's line gives way (its end is cut, the trial count leads it) before a key wraps under the bar. */
+.r4 .livepage .out-head .runline { margin-top: 0; flex: 1 1 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .r4 .livepage [data-live=warn] { min-height: 0; }
+.r4 .livepage [data-live=warn]:empty { display: none; }
+/* Heights on this page are reserved; the browser's own scroll anchoring would move the page a second time. */
+.r4 .livepage, .r4 .livepage * { overflow-anchor: none; }
 .r4 .mon { display: grid; gap: 10px; }
 .r4 .monbar { position: sticky; top: 0; z-index: 5; border-radius: var(--r-m, 12px) var(--r-m, 12px) 0 0; margin-bottom: -10px; background: var(--track); }
 .r4 .monbar[hidden] { display: none; }
@@ -302,6 +306,8 @@ body.r4 { font-size: 15.5px; }
 .r4 .liveside .sidebox { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-m, 12px); }
 .r4 .liveside .sidebox h3 { margin: 0 0 6px; font-size: 13px; color: var(--muted); font-weight: 500; }
 .r4 .liveside [data-live=outcomes] { min-height: 2.8em; margin: 0; }
+.r4 .liveside [data-live=lag]:empty { display: none; }
+.r4 .liveside [data-live=lag] .banner { padding: 8px 10px; gap: 8px; font-size: 13px; }
 .r4 .phasestrip { display: flex; gap: 6px; list-style: none; margin: 0; padding: 0; height: 52px; overflow: hidden; }
 .r4 .phasestrip li { flex: 1 1 0; min-width: 0; display: grid; align-content: start; gap: 2px; padding-top: 7px; border-top: 4px solid var(--line-strong); text-align: center; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .r4 .phasestrip li b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }

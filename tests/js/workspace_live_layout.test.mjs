@@ -11,7 +11,7 @@ const MONITOR = 'http://127.0.0.1:45000/?token=abc';
 const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 const LIVE_VIEW = [/data-mon-frame/, /data-monbar/, /data-live="viewer"/, /data-live="media"/, /data-otabs/, /data-live="phasestrip"/, /role="tablist"/];
 
-async function started(mode, hash, detail = {}) {
+async function started(mode, hash, detail = {}, report = {available: false}) {
   const fx = fixture('current'), pid = fx.experiments.projects[0].id;
   const launch = {id: RUN, project: pid, mode, status: 'running', started: new Date().toISOString(), finished: null, subject: '', session: 1, parameter_set: 'task'};
   fx.experiments.active = RUN;
@@ -20,7 +20,8 @@ async function started(mode, hash, detail = {}) {
   const answers = answersFrom(fx, (path, body) => {
     if (body !== undefined) return {status: 'ok'};
     if (path.startsWith(`/api/runs/${RUN}/monitor`)) return {seq: {}, trial: null};
-    if (path.startsWith(`/api/runs/${RUN}/live`)) return {available: false};
+    if (path.startsWith(`/api/runs/${RUN}/live`)) return report;
+    if (path.startsWith('/api/data/page')) return {url: '/data-page/ticket' + (path.includes('framed=1') ? '?framed=1' : '')};
     if (path.startsWith(`/api/runs/${RUN}`)) return Object.assign({}, launch, {log: 'running dot-probe\n', command: ['python', 'run.py'], artifacts: [], viewer: null, monitor: MONITOR}, detail);
     throw Object.assign(new Error('Not found'), {status: 404});
   });
@@ -29,6 +30,7 @@ async function started(mode, hash, detail = {}) {
   page.end = async (status, more = {}) => {
     Object.assign(launch, {status, finished: new Date().toISOString()}, more);
     fx.experiments.active = null;
+    if (more.data) fx.sessions.sessions = [Object.assign({}, fx.sessions.sessions[0], {launch: RUN}, more.data), ...fx.sessions.sessions.slice(1)];
     await page.S4.refreshRuns(true); await page.settle();
     await page.go('#/sessions'); await page.go('#/setup');
     return page;
@@ -46,7 +48,7 @@ for (const mode of ['simulate', 'demo', 'movie']) {
     assert.match(html, /data-live="console"/);
     assert.match(out, /Command &amp; working directory/);
     assert.match(html, /<a class="key golive" href="#\/live[^"]*">.*Open Live session<\/a>/s);
-    if (mode === 'simulate') assert.match(html, /data-live="trial"/); else assert.doesNotMatch(html, /data-live="trial"/);
+    if (mode === 'simulate') assert.match(html, /data-live="trials"/); else assert.doesNotMatch(html, /data-live="trials"/);
     for (const not of LIVE_VIEW) assert.doesNotMatch(html, not);
     assert.doesNotMatch(out, /Fixation breaks|Frame drops|Display now showing/);
     assert.match(out, /Stop run/);
@@ -138,4 +140,67 @@ test('Live session of a Demo keeps its viewer and frames nothing', async () => {
   assert.match(html, /data-live="viewer"/);
   assert.doesNotMatch(html, /data-mon-frame/);
   assert.match(html, /data-otabs/);
+});
+
+/* Trials ended early (a fixation break, an abort) are served again, so the session runs more trials than planned. */
+const REPORT = {available: true, stale: false, status: 'running', outcomes: [], success: {success: 0, of: 0}, rt: null, last_trial: null, reward: null, controls: []};
+const counted = (page) => ({
+  bar: page.document.querySelector('.out-head [data-live="trials"]').textContent,
+  value: page.document.querySelector('.liveside [data-live="trials-n"]').textContent,
+  label: page.document.querySelector('.liveside [data-live="trials-k"]').textContent,
+});
+
+test('repeated trials are said as repeated, the same in the bar and in the right column', async () => {
+  const page = await started('simulate', '#/live', {}, {...REPORT, trials: 22, completed: 20});
+  page.Live.total = 20; await page.Live.tick(); await page.settle();
+  assert.deepEqual(counted(page), {bar: '20 of 20 done · 2 repeated', value: '20 of 20', label: 'Trials done · 2 repeated'});
+  assert.doesNotMatch(text(page.main()), /22 of 20/);
+});
+
+test('no trial repeated: done of planned, and nothing about repeats', async () => {
+  const page = await started('simulate', '#/live', {}, {...REPORT, trials: 7, completed: 7});
+  page.Live.total = 20; await page.Live.tick(); await page.settle();
+  assert.deepEqual(counted(page), {bar: '7 of 20 done', value: '7 of 20', label: 'Trials done'});
+});
+
+test('a session that does not say which trials completed: trials run beside trials planned, never “n of N”', async () => {
+  const page = await started('simulate', '#/live', {}, {...REPORT, trials: 22, completed: null});
+  page.Live.total = 20; await page.Live.tick(); await page.settle();
+  assert.deepEqual(counted(page), {bar: '22 trials · 20 planned', value: '22', label: 'Trials · 20 planned'});
+});
+
+test('Session setup says the same count while the run goes on', async () => {
+  const page = await started('simulate', '#/setup', {}, {...REPORT, trials: 22, completed: 20});
+  page.Live.total = 20; await page.Live.tick(); await page.settle();
+  assert.equal(page.document.querySelector('[data-setup-status] [data-live="trials"]').textContent, '20 of 20 done · 2 repeated');
+});
+
+test('a report that is late is said beside the monitor, so nothing above it changes height', async () => {
+  const page = await started('simulate', '#/live', {}, {...REPORT, stale: true, trials: 3, completed: 3});
+  await page.Live.tick(); await page.settle();
+  const side = page.document.querySelector('.liveside [data-live="lag"]');
+  assert.match(side.textContent, /Showing the last report kept/);
+  for (const slot of page.document.querySelectorAll('[data-live="warn"]')) assert.equal(slot.textContent.trim(), '');
+});
+
+test('after the run ends the saved monitor is framed where the live one was, with the key for a new tab', async () => {
+  const page = await (await started('simulate', '#/live')).end('completed', {data: {page: 'figures/live_monitor.html', trials: 20}});
+  await page.go('#/live'); await page.settle();
+  const frame = page.document.querySelector('[data-mon-frame]');
+  assert.ok(frame, 'the frame stays');
+  assert.equal(frame.hidden, false);
+  assert.match(frame.dataset.src, /\/data-page\/ticket\?framed=1$/);
+  assert.equal(page.document.querySelector('[data-mon-note]').hidden, true);
+  const keys = [...page.document.querySelectorAll('.out-head [data-do="open-page"]')];
+  assert.deepEqual(keys.map((k) => k.textContent), ['Open saved live monitor']);
+  assert.ok(page.document.querySelector('[data-monbar]'), 'the plot bar is there for the saved page’s groups');
+  assert.deepEqual(page.problems(), []);
+});
+
+test('a run that left no saved monitor keeps the note and frames nothing', async () => {
+  const page = await (await started('simulate', '#/live')).end('completed');
+  await page.go('#/live'); await page.settle();
+  const frame = page.document.querySelector('[data-mon-frame]');
+  assert.ok(!frame || frame.hidden);
+  assert.equal(page.document.querySelectorAll('[data-do="open-page"]').length, 0);
 });

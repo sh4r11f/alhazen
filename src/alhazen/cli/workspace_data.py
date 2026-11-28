@@ -771,7 +771,11 @@ class DataView:
             runs = [r for r in arg("runs").split(",") if r]
             return self.table(arg("project"), arg("root"), runs, arg("kind"))
         if route == "page":
-            return self.page_ticket(arg("project"), arg("root"), arg("run"), arg("name"))
+            link = self.page_ticket(arg("project"), arg("root"), arg("run"), arg("name"))
+            # Live session frames the saved monitor in place of the live one.
+            if arg("framed") == "1" and arg("name") == SAVED_PAGES[0]:
+                link["url"] += "?framed=1"
+            return link
         raise FileNotFoundError(f"No data route {route!r}")
 
 

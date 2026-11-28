@@ -35,6 +35,7 @@
    * moves when a trial ends. An older alhazen's monitor never answers: its frame keeps a fixed height and scrolls
    * inside itself, as the dashboard framed it before. */
   let mon = {src: '', origin: '', hello: false, legacy: false, heights: {}, section: 'all', sections: [], bar: '', wait: 0};
+  let room = null;
   const monFrame = () => (L.root ? L.root.querySelector('[data-mon-frame]') : null);
   const monRoom = (frame) => Math.max(320, Math.round(window.innerHeight - (frame.getBoundingClientRect().top + window.scrollY) - 8));
   function monSay(frame, what) { try { frame.contentWindow.postMessage(Object.assign({type: 'alhazen-dashboard'}, what), mon.origin); } catch { /* the frame is gone */ } }
@@ -49,30 +50,51 @@
     if (bar.dataset.key !== html) { bar.dataset.key = html; bar.innerHTML = html; }
     bar.hidden = !html;
   }
+  /* For a few seconds after the live monitor goes, its pane keeps the room it had and the page its place. */
+  const docTop = (n) => n.getBoundingClientRect().top + window.scrollY;
+  const free = (pane) => { pane.style.minHeight = ''; pane.style.marginTop = ''; };
+  function hold(frame) {
+    const pane = frame.parentNode;
+    if (!room || Date.now() - room.at > 15000 || pane.style.minHeight) return;
+    pane.style.minHeight = room.h + 'px';
+    /* The plot bar is away with the monitor; the pane stands where it stood under it. */
+    const gap = room.top - docTop(pane); if (gap > 0) pane.style.marginTop = gap + 'px';
+    window.scrollTo(0, room.y);
+    setTimeout(() => free(pane), 15000 - (Date.now() - room.at));
+  }
   function drawMonitor() {
     /* A session asked to stop closes its monitor at once: the frame goes first, so it does not ask a closed port. */
     const url = L.detail && !L.done && !mon.released && L.detail.status === 'running' ? L.detail.monitor || '' : '';
     if (L.root) L.root.querySelectorAll('[data-mon-open]').forEach((a) => { a.hidden = !url; if (url && a.getAttribute('href') !== url) a.setAttribute('href', url); });
     const frame = monFrame(); if (!frame) return;
     const note = frame.parentNode.querySelector('[data-mon-note]');
-    if (!url) {
+    /* A run that has ended: its saved monitor in the same frame (L.saved). */
+    const kept = !url && saved && saved.url && (!L.run || L.done) ? saved.url : '';
+    if (!url && !kept) {
       /* The frame is emptied, not only hidden: a hidden page would go on asking its closed port. */
-      if (!frame.hidden) { frame.hidden = true; delete frame.dataset.src; if (mon.hello) monSay(frame, {leave: true}); setTimeout(() => { if (!frame.dataset.src) frame.src = 'about:blank'; }, 60); }
+      /* The frame's room and the page's place are kept (room) for the saved monitor that follows the last trial. */
+      if (!frame.hidden) { if (mon.hello && frame.offsetHeight > 300) room = {h: frame.offsetHeight, y: window.scrollY, top: docTop(frame.parentNode), at: Date.now()};
+        frame.hidden = true; delete frame.dataset.src; if (mon.hello) monSay(frame, {leave: true}); setTimeout(() => { if (!frame.dataset.src) frame.src = 'about:blank'; }, 60); }
       if (note) { note.hidden = false; if (mon.released && L.detail && !L.done) note.innerHTML = '<span>The session is ending; its live monitor has closed.</span>'; }
       const bar = frame.closest('[data-mon]').querySelector('[data-monbar]'); if (bar) bar.hidden = true;
+      hold(frame);
       return;
     }
     /* The dashboard's own copy of the monitor page, asking the session's monitor through the dashboard (cli/monitor_proxy.py):
      * the same page for every project, whatever alhazen it is pinned to. Only an alhazen whose monitor the dashboard cannot
      * read is framed as its own page, and the note under the frame says so. */
-    const own = !L.detail.monitor_adapted;
-    const src = own ? url + (url.includes('?') ? '&' : '?') + 'framed=1' : new URL(`/api/runs/${encodeURIComponent(L.run)}/monitor-page?token=${encodeURIComponent(window.Boot.token())}&framed=1`, location.href).href;
+    const own = !kept && !L.detail.monitor_adapted;
+    const src = kept ? kept : own ? url + (url.includes('?') ? '&' : '?') + 'framed=1' : new URL(`/api/runs/${encodeURIComponent(L.run)}/monitor-page?token=${encodeURIComponent(window.Boot.token())}&framed=1`, location.href).href;
     const old = frame.closest('[data-mon]').querySelector('[data-mon-own]');
     if (old) { old.hidden = !own; if (own) old.textContent = `This experiment runs alhazen ${L.detail.alhazen_version || 'of an unknown version'}, whose live monitor the dashboard cannot read; its own page is shown as it is.`; }
     if (mon.src !== src) { clearTimeout(mon.wait); mon = {src, origin: new URL(src).origin, hello: false, legacy: false, heights: {}, section: 'all', sections: [], bar: '', wait: 0}; }
     if (frame.dataset.src !== src) { frame.dataset.src = src; frame.src = src; mon.hello = false; }
     if (frame.hidden) frame.hidden = false;
     if (note && !note.hidden) note.hidden = true;
+    /* The saved monitor takes the live one's place: the pane keeps the room the live one had until the saved page
+     * says its own height, and the page stays where it was read, not thrown back to its top. */
+    if (kept) hold(frame);
+    else if (mon.hello && frame.offsetHeight > 300) room = {h: frame.offsetHeight, y: window.scrollY, top: docTop(frame.parentNode), at: Date.now()};
     monApply(frame);
   }
   window.addEventListener('message', (e) => {
@@ -80,15 +102,33 @@
     if (!frame || e.source !== frame.contentWindow || e.origin !== mon.origin || d.type !== 'alhazen-monitor') return;
     const first = !mon.hello;
     if (d.ended) { mon.released = true; drawMonitor(); return; }
-        mon.hello = true; mon.section = String(d.section || 'all'); mon.sections = Array.isArray(d.sections) ? d.sections : [];
+    mon.hello = true; mon.section = String(d.section || 'all'); mon.sections = Array.isArray(d.sections) ? d.sections : [];
     mon.heights[mon.section] = Math.max(mon.heights[mon.section] || 0, Math.round(Number(d.height) || 0));
     monApply(frame);
+    /* Given back once the page has said its groups, which is when the plot bar is drawn above it again. */
+    if (frame.parentNode.style.minHeight && mon.sections.length) free(frame.parentNode);
     if (first) monSay(frame, {viewport: monRoom(frame)});
   });
   window.addEventListener('resize', () => { const frame = monFrame(); mon.heights = {}; if (frame && mon.hello) monSay(frame, {viewport: monRoom(frame)}); });
   /* The bar's choice: the monitor shows the group and answers with its height. The page keeps its place: scrolled
    * past the monitor's top, it goes back to it, since the new group starts there. */
+  /* Read the run again now, without waiting for the next turn. */
+  L.tick = () => tick();
   L.release = () => { mon.released = true; drawMonitor(); };
+  /* The saved monitor of a run that has ended (figures/live_monitor.html), framed where the live one was, so the
+   * run's plots stay on Live session. `query` names the run's data folder (K.runQuery); '' takes it away. The link
+   * is a ticket for this dashboard's own copy of the page with the file's snapshot (cli/monitor_proxy.py). */
+  let saved = null;
+  L.saved = async (query) => {
+    { const f = monFrame(); if (f) hold(f); }
+    if (!query) { saved = null; return; }
+    if (saved && saved.query === query) { drawMonitor(); return; }
+    const mine = saved = {query, url: ''};
+    try {
+      const a = await Boot.api(`/api/data/page?${query}&name=${encodeURIComponent('figures/live_monitor.html')}&framed=1`);
+      if (saved === mine && a && a.url) { mine.url = new URL(a.url, location.href).href; drawMonitor(); }
+    } catch { /* the note and its key to open the page stay */ }
+  };
   L.section = (key) => {
     const frame = monFrame(); if (!frame || !mon.hello) return;
     mon.section = key; monApply(frame); monSay(frame, {section: key});
@@ -129,6 +169,18 @@
     return `<div class="vrow">${head}${saved}${cell(done ? 'Ran for' : 'Running for', `<span data-live="vtime">${Math.floor(L.t / 60)}:${String(Math.floor(L.t % 60)).padStart(2, '0')}</span>`)}</div>${keys}${list}<p class="cap">${note}</p>`;
   };
   let drawnViewer = null, drawnMedia = null;
+  /* How far the session is, in its own counts. A trial ended early (a fixation break, an abort) is served again,
+   * so the trials run can pass the number planned: "22 of 20" would read as a fault. With the session's count of
+   * completed trials: those done of those planned, and how many were repeated. Without it (an older report):
+   * the trials run and the number planned, side by side. */
+  L.trialCount = (rep, total) => {
+    if (!rep) return {line: 'no trial yet', value: '–', label: 'Trials done'};
+    const run = rep.trials || 0, done = rep.completed;
+    if (typeof done !== 'number') return {line: `${run} ${run === 1 ? 'trial' : 'trials'}${total ? ` · ${total} planned` : ''}`, value: String(run), label: `Trials${total ? ` · ${total} planned` : ''}`};
+    const again = Math.max(0, run - done), more = again ? ` · ${again} repeated` : '';
+    return {line: `${done}${total ? ` of ${total}` : ''} done${more}`, value: `${done}${total ? ` of ${total}` : ''}`, label: `Trials done${more}`};
+  };
+
   function drawViewer() {
     const d = L.detail, v = d && d.viewer;
     if (!v) return;
@@ -148,9 +200,8 @@
     /* An older monitor does not say that it is ending; the session's report does. */
     if (L.report && ['complete', 'failed', 'cancelled', 'stopping'].includes(L.report.status)) mon.released = true;
     drawMonitor();
-    const now = tr ? tr.trial_index : done;
-    set('trial', now || '–'); set('of', L.total || '');
-    if (L.root) L.root.querySelectorAll('[data-live-of]').forEach((n) => { n.hidden = !L.total; });
+    const count = L.trialCount(rep, L.total);
+    set('trials', count.line); set('trials-n', count.value); set('trials-k', count.label);
     set('elapsed', L.t.toFixed(1) + ' s');
     set('state', statusWord());
     const key = tr ? `${tr.trial_index}:${tr.attempt}:${tr.result ? tr.result.line : ''}` : '';
@@ -182,7 +233,13 @@
       : L.problem ? `<div class="banner warn"><span class="lamp warn" aria-hidden="true"></span><div><b>The live monitor is not answering.</b> ${esc(L.problem)} The session goes on; the console below is current.</div></div>`
       : rep && rep.stale && !L.done ? '<div class="banner warn"><span class="lamp warn" aria-hidden="true"></span><div><b>Showing the last report kept.</b> The live monitor has not answered since.</div></div>'
       : '<div class="banner ok"><span class="lamp live" aria-hidden="true"></span><div>Nothing needs attention.</div></div>';
-    each('warn', (n) => { if (n.dataset.key !== warn) { n.dataset.key = warn; n.innerHTML = warn; } });
+    /* On Live session a warning that comes and goes with a report (the monitor late to answer) is shown in the
+     * column beside the monitor, where it takes no room from it: above the monitor it pushed the plots down
+     * for as long as it showed. Only a failure, which ends the run, is said above it. */
+    const beside = !!L.root.querySelector('[data-live="warn"][data-only]');
+    const put = (n, h) => { if (n.dataset.key !== h) { n.dataset.key = h; n.innerHTML = h; } };
+    each('warn', (n) => put(n, n.dataset.only && !f ? '' : warn));
+    each('lag', (n) => put(n, beside && !f && (L.problem || (rep && rep.stale && !L.done)) ? warn : ''));
   }
 
   async function fast(mine) {

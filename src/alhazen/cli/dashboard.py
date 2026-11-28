@@ -24,7 +24,7 @@ from pydantic import ValidationError
 from alhazen import __version__
 from alhazen.cli.console_break import interrupt_on_console_break
 from alhazen.cli.machine_rig_sync import RigSync
-from alhazen.cli.monitor_proxy import GONE, Gone, MonitorProxy
+from alhazen.cli.monitor_proxy import GONE, Gone, MonitorProxy, saved_page
 from alhazen.cli.people import Conflict
 from alhazen.cli.workspace import (
     MEDIA_TYPES,
@@ -125,6 +125,9 @@ SAVED_PAGE_CSP = (
     "img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; "
     "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 )
+# The same page framed by the workspace's Live session page, for a run that has
+# ended (?framed=1): the one difference is that this dashboard may frame it.
+SAVED_FRAMED_CSP = SAVED_PAGE_CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
 
 
 def record_holder(directory: Path, *, url: str | None = None) -> None:
@@ -573,7 +576,19 @@ class Handler(BaseHTTPRequestHandler):
                 )
             elif path.startswith("/data-page/"):
                 target = self.server.data.page(path.removeprefix("/data-page/"))
-                self._file(target, "text/html; charset=utf-8", csp=SAVED_PAGE_CSP)
+                framed = query.get("framed", [""])[0] == "1"
+                ours = saved_page(target.read_text(encoding="utf-8")) if framed else None
+                if ours is not None:
+                    data = ours.encode()
+                    self._headers(200, "text/html; charset=utf-8", len(data), SAVED_FRAMED_CSP)
+                    self.end_headers()
+                    self.wfile.write(data)
+                else:
+                    self._file(
+                        target,
+                        "text/html; charset=utf-8",
+                        csp=SAVED_FRAMED_CSP if framed else SAVED_PAGE_CSP,
+                    )
             elif path in PAGE_ASSETS:
                 name, kind = PAGE_ASSETS[path]
                 self._file(ASSETS / name, kind)

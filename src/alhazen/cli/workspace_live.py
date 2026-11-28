@@ -255,6 +255,19 @@ def _last_trial(state: dict[str, Any]) -> dict[str, Any] | None:
     return {"index": index, "events": shown, "outcome": outcome}
 
 
+def _completed(state: dict[str, Any]) -> int | None:
+    """Trials the session counted as completed. The rest were ended early (a
+    fixation break, an abort) and are served again, so its trial count runs
+    past the number planned. None when the state does not carry every trial
+    or a trial does not say."""
+    trials = state.get("trials") or []
+    if len(trials) != state.get("n_trials"):
+        return None
+    if not all(isinstance(t, dict) and isinstance(t.get("completed"), bool) for t in trials):
+        return None
+    return sum(1 for t in trials if t["completed"])
+
+
 def summarize(state: dict[str, Any]) -> dict[str, Any]:
     """What the Live session page draws of one monitor state."""
     rewards = _panel(state, "rewards")
@@ -264,6 +277,7 @@ def summarize(state: dict[str, Any]) -> dict[str, Any]:
         "status": state.get("status"),
         "identity": state.get("identity") or {},
         "trials": state.get("n_trials"),
+        "completed": _completed(state),
         "outcomes": _outcomes(state),
         "success": _success(state),
         "rt": _histogram(state),
