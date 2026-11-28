@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import {loadWorkspace, answersFrom, fixture} from './load_workspace.mjs';
 
 const RUN = 'b'.repeat(32);
+const tickets = {n: 0};
 const MONITOR = 'http://127.0.0.1:45000/?token=abc';
 const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 const LIVE_VIEW = [/data-mon-frame/, /data-monbar/, /data-live="viewer"/, /data-live="media"/, /data-otabs/, /data-live="phasestrip"/, /role="tablist"/];
@@ -21,7 +22,7 @@ async function started(mode, hash, detail = {}, report = {available: false}) {
     if (body !== undefined) return {status: 'ok'};
     if (path.startsWith(`/api/runs/${RUN}/monitor`)) return {seq: {}, trial: null};
     if (path.startsWith(`/api/runs/${RUN}/live`)) return report;
-    if (path.startsWith('/api/data/page')) return {url: '/data-page/ticket' + (path.includes('framed=1') ? '?framed=1' : '')};
+    if (path.startsWith('/api/data/page')) return {url: '/data-page/ticket' + (++tickets.n) + (path.includes('framed=1') && !detail.unreadable ? '?framed=1' : '')};
     if (path.startsWith(`/api/runs/${RUN}`)) return Object.assign({}, launch, {log: 'running dot-probe\n', command: ['python', 'run.py'], artifacts: [], viewer: null, monitor: MONITOR}, detail);
     throw Object.assign(new Error('Not found'), {status: 404});
   });
@@ -189,7 +190,7 @@ test('after the run ends the saved monitor is framed where the live one was, wit
   const frame = page.document.querySelector('[data-mon-frame]');
   assert.ok(frame, 'the frame stays');
   assert.equal(frame.hidden, false);
-  assert.match(frame.dataset.src, /\/data-page\/ticket\?framed=1$/);
+  assert.match(frame.dataset.src, /\/data-page\/ticket\d+\?framed=1$/);
   assert.equal(page.document.querySelector('[data-mon-note]').hidden, true);
   const keys = [...page.document.querySelectorAll('.out-head [data-do="open-page"]')];
   assert.deepEqual(keys.map((k) => k.textContent), ['Open saved live monitor']);
@@ -203,4 +204,25 @@ test('a run that left no saved monitor keeps the note and frames nothing', async
   const frame = page.document.querySelector('[data-mon-frame]');
   assert.ok(!frame || frame.hidden);
   assert.equal(page.document.querySelectorAll('[data-do="open-page"]').length, 0);
+});
+
+test('a saved monitor the dashboard cannot read is not framed; the key for a new tab stays', async () => {
+  const page = await (await started('simulate', '#/live', {unreadable: true})).end('completed', {data: {page: 'figures/live_monitor.html', trials: 20}});
+  await page.go('#/live'); await page.settle();
+  const frame = page.document.querySelector('[data-mon-frame]');
+  assert.ok(!frame || frame.hidden);
+  assert.equal(page.document.querySelectorAll('.out-head [data-do="open-page"]').length, 1);
+});
+
+test('a saved monitor’s link taken long before Live session is opened is asked for again', async (t) => {
+  const page = await (await started('simulate', '#/live')).end('completed', {data: {page: 'figures/live_monitor.html', trials: 20}});
+  const before = tickets.n, now = Date.now();
+  t.mock.method(Date, 'now', () => now + 130000);
+  await page.go('#/live'); await page.settle();
+  assert.ok(tickets.n > before, 'a new link');
+  assert.match(page.document.querySelector('[data-mon-frame]').dataset.src, new RegExp(`ticket${tickets.n}\\?framed=1$`));
+  /* Once the frame shows it, it is not asked for again. */
+  const shown = tickets.n;
+  await page.go('#/sessions'); await page.go('#/live'); await page.settle();
+  assert.ok(tickets.n - shown <= 1);
 });

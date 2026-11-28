@@ -69,7 +69,7 @@
     const frame = monFrame(); if (!frame) return;
     const note = frame.parentNode.querySelector('[data-mon-note]');
     /* A run that has ended: its saved monitor in the same frame (L.saved). */
-    const kept = !url && saved && saved.url && (!L.run || L.done) ? saved.url : '';
+    const kept = !url && saved && saved.url && (!L.run || L.done) && (saved.frame === frame || Date.now() - saved.at < 60000) ? saved.url : '';
     if (!url && !kept) {
       /* The frame is emptied, not only hidden: a hidden page would go on asking its closed port. */
       /* The frame's room and the page's place are kept (room) for the saved monitor that follows the last trial. */
@@ -89,6 +89,7 @@
     if (old) { old.hidden = !own; if (own) old.textContent = `This experiment runs alhazen ${L.detail.alhazen_version || 'of an unknown version'}, whose live monitor the dashboard cannot read; its own page is shown as it is.`; }
     if (mon.src !== src) { clearTimeout(mon.wait); mon = {src, origin: new URL(src).origin, hello: false, legacy: false, heights: {}, section: 'all', sections: [], bar: '', wait: 0}; }
     if (frame.dataset.src !== src) { frame.dataset.src = src; frame.src = src; mon.hello = false; }
+    if (kept) saved.frame = frame;
     if (frame.hidden) frame.hidden = false;
     if (note && !note.hidden) note.hidden = true;
     /* The saved monitor takes the live one's place: the pane keeps the room the live one had until the saved page
@@ -122,9 +123,9 @@
   L.saved = async (query) => {
     { const f = monFrame(); if (f) hold(f); }
     if (!query) { saved = null; return; }
-    /* A ticket lasts two minutes: one the frame is not yet showing is asked for again when it may have run out. */
-    const f = monFrame(), shown = saved && saved.url && f && f.dataset.src === saved.url;
-    if (saved && saved.query === query && (shown || Date.now() - saved.at < 60000)) { drawMonitor(); return; }
+    /* A ticket lasts two minutes: when it may have run out it is asked for again, unless this frame loaded the page while it was good. */
+    const f = monFrame(), fresh = saved && Date.now() - saved.at < 60000;
+    if (saved && saved.query === query && (fresh || (f && saved.frame === f))) { drawMonitor(); return; }
     const mine = saved = {query, url: '', at: Date.now()};
     try {
       const a = await Boot.api(`/api/data/page?${query}&name=${encodeURIComponent('figures/live_monitor.html')}&framed=1`);
