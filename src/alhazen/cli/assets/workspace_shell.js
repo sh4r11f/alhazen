@@ -294,7 +294,7 @@
     const st = run.state, replay = ['running', 'done', 'stopped'].includes(st);
     const s = replay || st === 'refused' ? cur() || last : last;
     if (!s) empty = true;
-    const head = (line, more = '') => `<div class="out-head">${lead}<h2 title="${esc(proj.title)} · ${esc(proj.path)}">Live session</h2>${chip ? S4.stateChip() : ''}<span class="runline" title="${line}">${more ? more + ' · ' : ''}${line}</span><span class="spacer"></span>${extra}<a class="key" data-mon-open target="_blank" rel="noreferrer" hidden>Open in new tab</a></div>`;
+    const head = (line, more = '') => `<div class="out-head">${lead}<h2 title="${esc(proj.title)} · ${esc(proj.path)}">Live session</h2>${chip ? S4.stateChip() : ''}${more}<span class="runline" title="${line}">${more ? '· ' : ''}${line}</span><span class="spacer"></span>${extra}<a class="key" data-mon-open target="_blank" rel="noreferrer" hidden>Open in new tab</a></div>`;
     if (empty) return `${head('')}<div class="empty"><h3>No run yet</h3><p class="muted">The run shows here once it starts.</p><a class="key" href="${S4.runHref({empty: null}, cfg.startSub ? 'configure' : '')}">Configure a run</a></div>`;
     const line = `${st === 'ready' ? 'Last run: ' : ''}${esc(lastLine(s))} · ${when(s.started)}`;
     const trials = B.trialMode(s.mode);

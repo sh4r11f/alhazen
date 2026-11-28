@@ -152,6 +152,8 @@ body.r4 { font-size: 15.5px; }
 .r4 .runline { color: var(--muted); min-width: 0; margin-top: -6px; }
 .r4 pre.display.log { white-space: pre-wrap; }
 .r4 .trialn { font-size: 14.5px; white-space: nowrap; }
+/* In the Live session bar the count is its own item: the run line beside it gives way, the count is never cut. */
+.r4 .livepage .out-head .trialn { flex: none; color: var(--muted); }
 .r4 .watch { display: grid; }
 .r4 .watch .readout + .readout { border-top: 1px solid var(--display-line); }
 .r4 [data-live=warn] .banner.ok { display: none; }
