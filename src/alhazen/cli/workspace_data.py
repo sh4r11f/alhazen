@@ -772,9 +772,19 @@ class DataView:
             return self.table(arg("project"), arg("root"), runs, arg("kind"))
         if route == "page":
             link = self.page_ticket(arg("project"), arg("root"), arg("run"), arg("name"))
-            # Live session frames the saved monitor in place of the live one.
+            # Live session frames the saved monitor in place of the live one: only
+            # as the dashboard's own page with the file's snapshot, never the file.
             if arg("framed") == "1" and arg("name") == SAVED_PAGES[0]:
-                link["url"] += "?framed=1"
+                from alhazen.cli.monitor_proxy import saved_page
+
+                try:
+                    readable = saved_page(
+                        self.page(link["url"].rsplit("/", 1)[1]).read_text("utf-8")
+                    )
+                except (OSError, ValueError):
+                    readable = None
+                if readable is not None:
+                    link["url"] += "?framed=1"
             return link
         raise FileNotFoundError(f"No data route {route!r}")
 

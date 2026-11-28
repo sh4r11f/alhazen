@@ -587,7 +587,10 @@ class Handler(BaseHTTPRequestHandler):
                     self._file(
                         target,
                         "text/html; charset=utf-8",
-                        csp=SAVED_FRAMED_CSP if framed else SAVED_PAGE_CSP,
+                        # A file whose snapshot cannot be read is the file's own
+                        # script: it is never framed, where it would run inside
+                        # this dashboard's page.
+                        csp=SAVED_PAGE_CSP,
                     )
             elif path in PAGE_ASSETS:
                 name, kind = PAGE_ASSETS[path]

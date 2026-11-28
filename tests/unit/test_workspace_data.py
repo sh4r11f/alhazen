@@ -731,13 +731,14 @@ class TestRoutes:
             json.loads(call(ask)[2])["url"], headers={"X-Alhazen-Token": ""}
         )
         assert b"old()" in body and "frame-ancestors 'none'" in headers["Content-Security-Policy"]
-        # A file whose snapshot cannot be read is framed as it is.
+        # A file whose snapshot cannot be read is the file's own script: it is
+        # not offered for framing, and may not be framed if asked for.
         page.write_text("<!doctype html><script>1</script>", encoding="utf-8")
-        status, headers, body = call(
-            json.loads(call(ask + "&framed=1")[2])["url"], headers={"X-Alhazen-Token": ""}
-        )
+        url = json.loads(call(ask + "&framed=1")[2])["url"]
+        assert "framed" not in url
+        status, headers, body = call(url + "?framed=1", headers={"X-Alhazen-Token": ""})
         assert status == 200 and body.startswith(b"<!doctype html><script>1")
-        assert headers["Content-Security-Policy"] == SAVED_FRAMED_CSP
+        assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
         # The workspace's own page is as strict as before.
         policy = call("/")[1]["Content-Security-Policy"]
         assert "style-src 'self'" in policy and "script-src 'self'" in policy

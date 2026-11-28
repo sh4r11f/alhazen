@@ -126,7 +126,8 @@
     const mine = saved = {query, url: ''};
     try {
       const a = await Boot.api(`/api/data/page?${query}&name=${encodeURIComponent('figures/live_monitor.html')}&framed=1`);
-      if (saved === mine && a && a.url) { mine.url = new URL(a.url, location.href).href; drawMonitor(); }
+      /* Without framed=1 the file's snapshot could not be read: it is not framed, and the key to open it stays. */
+      if (saved === mine && a && a.url && /[?&]framed=1$/.test(a.url)) { mine.url = new URL(a.url, location.href).href; drawMonitor(); }
     } catch { /* the note and its key to open the page stay */ }
   };
   L.section = (key) => {
