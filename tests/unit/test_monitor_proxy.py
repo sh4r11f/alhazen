@@ -242,3 +242,16 @@ class TestThroughTheDashboard:
             status, headers, data = self._ask(server, method, path, body)
             assert (status, data) == (204, b"")
             assert headers["X-Alhazen-Monitor"] == "gone"
+
+
+def test_a_quiet_session_is_not_taken_for_one_that_ended() -> None:
+    """The monitor holds a state request while nothing changes; the dashboard
+    waits longer than that before it calls the monitor gone."""
+    import inspect
+
+    from alhazen.cli import monitor_proxy
+    from alhazen.live_monitor import runtime
+
+    held = inspect.signature(runtime._State.wait_after).parameters["timeout"].default
+    assert held * 1.5 < monitor_proxy.UPSTREAM_TIMEOUT_S
+    assert runtime._CAMERA_WAIT_MAX_MS / 1000 * 1.5 < monitor_proxy.UPSTREAM_TIMEOUT_S

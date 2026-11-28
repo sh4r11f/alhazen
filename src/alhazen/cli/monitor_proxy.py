@@ -40,8 +40,10 @@ POSTS = frozenset({"command", "tracker", "stream"})
 # one is framed as its own page instead.
 ADAPTED_SINCE = (3, 9)
 GONE = "X-Alhazen-Monitor"
-# A long poll waits up to 2 s on the monitor; its answer follows at once.
-UPSTREAM_TIMEOUT_S = 10.0
+# The monitor holds a state request up to 15 s while nothing changes (a session
+# waiting at its instructions), and the other long polls up to 5 s; a timeout
+# shorter than that would read a quiet session as one that has ended.
+UPSTREAM_TIMEOUT_S = 30.0
 # Response headers the page reads beside a body (a camera frame's size and
 # time, a trial picture's number).
 _PASSED = re.compile(r"^x-(frame|trial|gaze|state|camera)-", re.IGNORECASE)
