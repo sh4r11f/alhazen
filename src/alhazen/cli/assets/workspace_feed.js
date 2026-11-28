@@ -45,7 +45,7 @@
     const want = h ? h + 'px' : '';
     if (frame.style.height !== want) frame.style.height = want;
     if (!bar) return;
-    const html = mon.hello ? mon.sections.map((x) => `<button type="button" role="tab" aria-selected="${x.key === mon.section}" data-act="monsec" data-arg="${esc(x.key)}">${esc(x.label)}${x.count !== '' && x.count != null ? ` <span class="count num">${esc(x.count)}</span>` : ''}</button>`).join('') : '';
+    const html = mon.hello ? mon.sections.map((x) => `<button type="button" role="tab" id="montab-${esc(x.key)}" aria-selected="${x.key === mon.section}" data-act="monsec" data-arg="${esc(x.key)}">${esc(x.label)}${x.count !== '' && x.count != null ? ` <span class="count num">${esc(x.count)}</span>` : ''}</button>`).join('') : '';
     if (bar.dataset.key !== html) { bar.dataset.key = html; bar.innerHTML = html; }
     bar.hidden = !html;
   }
@@ -217,7 +217,7 @@
     L.root = root; L.onDone = opts.onDone; L.media = opts.media || null; if (opts.total != null) L.total = opts.total;
     drawnViewer = null; drawnMedia = null; drawnKey = '\0'; drawnReport = undefined; drawnLog = null;
     if (same) { draw(); return; }
-    gen++; clearInterval(timer); reset(); busy = false;
+    gen++; clearInterval(timer); reset(); busy = false; mon.released = false;
     Object.assign(L, {run: opts.run, detail: null, report: null, view: null, phase: null, problem: '', done: false, playing: true, t: 0});
     started = opts.started ? new Date(opts.started).getTime() : Date.now();
     draw(); timer = setInterval(tick, FAST_MS); tick();
