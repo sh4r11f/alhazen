@@ -22,6 +22,7 @@ async function started(mode, hash, detail = {}, report = {available: false}) {
     if (body !== undefined) return {status: 'ok'};
     if (path.startsWith(`/api/runs/${RUN}/monitor`)) return {seq: {}, trial: null};
     if (path.startsWith(`/api/runs/${RUN}/live`)) return report;
+    if (path.startsWith('/api/data/final')) return detail.final || {available: false};
     if (path.startsWith('/api/data/page')) return {url: '/data-page/ticket' + (++tickets.n) + (path.includes('framed=1') && !detail.unreadable ? '?framed=1' : '')};
     if (path.startsWith(`/api/runs/${RUN}`)) return Object.assign({}, launch, {log: 'running dot-probe\n', command: ['python', 'run.py'], artifacts: [], viewer: null, monitor: MONITOR}, detail);
     throw Object.assign(new Error('Not found'), {status: 404});
@@ -225,4 +226,18 @@ test('a saved monitor’s link taken long before Live session is opened is asked
   const shown = tickets.n;
   await page.go('#/sessions'); await page.go('#/live'); await page.settle();
   assert.ok(tickets.n - shown <= 1);
+});
+
+test('after the run ends the bar, the right column and Session setup read the saved monitor’s numbers, not the last live report', async () => {
+  const last = Object.assign({}, REPORT, {trials: 22, completed: 19, success: {success: 19, of: 19}, reward: '7.60 s'});
+  const final = Object.assign({}, REPORT, {available: true, final: true, trials: 23, completed: 20, success: {success: 20, of: 20}, reward: '8.00 s'});
+  const page = await (await started('simulate', '#/live', {final}, last)).end('completed', {data: {page: 'figures/live_monitor.html', trials: 23}});
+  await page.settle(); await page.go('#/setup'); await page.settle();
+  assert.match(text(page.document.querySelector('[data-setup-ended]').innerHTML), /20 (of \d+ )?done · 3 repeated/);
+  await page.go('#/live'); await page.settle();
+  const get = (k) => { const el = page.document.querySelector(`[data-live="${k}"]`); assert.ok(el, k + ' is drawn'); return el.textContent; };
+  assert.match(get('trials'), /^20 (of \d+ )?done · 3 repeated$/);
+  assert.match(get('trials-n'), /^20/); assert.equal(get('trials-k'), 'Trials done · 3 repeated');
+  assert.equal(get('correct'), '20 / 20'); assert.equal(get('reward'), '8.00 s');
+  assert.deepEqual(page.problems(), []);
 });

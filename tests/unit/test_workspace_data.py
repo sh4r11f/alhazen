@@ -698,6 +698,48 @@ class TestRoutes:
         # The workspace's own page keeps its strict policy.
         assert "script-src 'self'" in call("/")[1]["Content-Security-Policy"]
 
+    def test_a_finished_runs_numbers_are_read_from_its_saved_monitor(self, routes, project):
+        """Live session and Session setup show, beside the saved monitor, what
+        that page's own snapshot says: the last live report can be a trial short."""
+        call, _, key, root = routes
+        run_id = "v1.2.0/sub-01/ses-001/run-01_task-demo"
+        page = project / "data" / run_id / "figures/live_monitor.html"
+        trials = [
+            {"trial_index": 1, "completed": True, "success": True, "outcome": "CORRECT"},
+            {"trial_index": 2, "completed": False, "outcome": "FIX_BREAK"},
+            {"trial_index": 3, "completed": True, "success": True, "outcome": "CORRECT"},
+        ]
+        panels = [
+            {
+                "kind": "outcomes",
+                "data": {
+                    "form": "bars",
+                    "items": [{"label": "CORRECT", "value": 2}, {"label": "FIX_BREAK", "value": 1}],
+                },
+            },
+            {"kind": "rewards", "data": {"stats": [{"label": "Total", "value": "0.80 s"}]}},
+        ]
+        state = {"status": "complete", "n_trials": 3, "trials": trials, "panels": panels}
+        page.write_text(
+            f"<!doctype html><script>const STATIC_STATE = {json.dumps(state)};</script>",
+            encoding="utf-8",
+        )
+        ask = f"/api/data/final?project={key}&root={root}&run={run_id}"
+        final = json.loads(call(ask)[2])
+        assert final["available"] is True and final["final"] is True
+        assert (final["trials"], final["completed"]) == (3, 2)
+        assert final["success"] == {"success": 2, "of": 2}
+        assert final["reward"] == "0.80 s"
+        assert [(o["label"], o["count"]) for o in final["outcomes"]] == [
+            ("CORRECT", 2),
+            ("FIX_BREAK", 1),
+        ]
+        # A page whose snapshot cannot be read, or no page: nothing is made up.
+        page.write_text("<!doctype html><script>1</script>", encoding="utf-8")
+        assert json.loads(call(ask)[2]) == {"available": False}
+        page.unlink()
+        assert json.loads(call(ask)[2]) == {"available": False}
+
     def test_framed_the_saved_snapshot_is_shown_by_this_releases_page(self, routes, project):
         """Live session frames a finished run's monitor: this dashboard's page
         with the file's snapshot, under the saved page's policy except that

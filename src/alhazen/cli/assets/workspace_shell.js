@@ -283,7 +283,9 @@
       <div class="display log h420" data-live="console" tabindex="0" role="log" aria-label="Console"></div>${cmdFold(s)}`;
     if (st === 'refused' || s.status === 'failed' || s.failure) return `<div class="out-head"><h2>Run output</h2>${runTag(s)}<span class="spacer"></span><button type="button" class="key" data-act="r4-dismiss">Dismiss</button></div>
       <p class="runline">${what}</p>${failBanner(s, st)}${keptConsole(s)}`;
-    const n = trials && s.hasData ? ` · ${s.trials} ${s.trials === 1 ? 'trial' : 'trials'}` : '';
+    /* The count the saved live monitor gives, as Live session shows it; the trial table's count until it is read, or without one. */
+    const fin = trials && s.hasData && s.page === 'figures/live_monitor.html' && s.root && s.dataId ? Live.finalFor(K.runQuery(s)) : null;
+    const n = trials && s.hasData ? ' · ' + (fin && fin.available ? Live.trialCount(fin, Live.run === s.launch ? Live.total : 0).line : `${s.trials} ${s.trials === 1 ? 'trial' : 'trials'}`) : '';
     return `<p class="runline endline" data-setup-ended>${runTag(s)}<span>${what} · ${mmss(s.seconds)}${n}</span><span class="spacer"></span>${s.hasData && trials ? `<a class="key" href="#/results/${s.id}">Results</a>` : ''}<a class="key" href="${rec(s)}">Sessions</a></p>`;
   };
   /* Live session: the session's own live monitor framed as the main view (a launch without trials: what it is
@@ -296,7 +298,8 @@
     if (empty) return `${head('')}<div class="empty"><h3>No run yet</h3><p class="muted">The run shows here once it starts.</p><a class="key" href="${S4.runHref({empty: null}, cfg.startSub ? 'configure' : '')}">Configure a run</a></div>`;
     const line = `${st === 'ready' ? 'Last run: ' : ''}${esc(lastLine(s))} · ${when(s.started)}`;
     const trials = B.trialMode(s.mode);
-    const trialn = st === 'running' && trials ? trialLine : '';
+    /* After the end the count stays in the bar, read from the saved monitor shown below it. */
+    const trialn = trials && (st === 'running' || (s.hasData && s.page === 'figures/live_monitor.html')) ? trialLine : '';
     let top = '', tabs, panels = {};
     if (st === 'running') top = B.liveWarn('failure');
     if (st === 'stopped') top = `<div class="banner warn"><span class="lamp warn" aria-hidden="true"></span><div><b>Stopped by the operator</b>${trials ? ' with <span class="num" data-live="trials"></span>' : ''}, after ${mmss(s.seconds)}.${trials ? ' The finished trials are kept.' : ''}</div></div>`;

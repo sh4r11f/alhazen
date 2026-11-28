@@ -120,6 +120,23 @@
    * run's plots stay on Live session. `query` names the run's data folder (K.runQuery); '' takes it away. The link
    * is a ticket for this dashboard's own copy of the page with the file's snapshot (cli/monitor_proxy.py). */
   let saved = null;
+  /* The numbers of a run that has ended, from the snapshot in its saved monitor: the page framed beside them
+   * draws the same snapshot, where the last live report can be a trial short. */
+  const finals = new Map();
+  L.finalFor = (query) => {
+    const had = finals.get(query);
+    if (had && (had.report || had.asking || Date.now() - had.at < 3000)) return had.report;
+    const mine = {report: null, asking: true, at: Date.now()};
+    finals.set(query, mine);
+    Boot.api(`/api/data/final?${query}`).then((r) => {
+      mine.asking = false;
+      if (!r || !r.available) return;
+      mine.report = r; draw();
+      if (document.querySelector('[data-setup-ended]') && K.rerender) K.rerender();
+    }, () => { mine.asking = false; });
+    return null;
+  };
+  L.finalReport = () => (saved && (!L.run || L.done) ? L.finalFor(saved.query) : null);
   L.saved = async (query) => {
     { const f = monFrame(); if (f) hold(f); }
     if (!query) { saved = null; return; }
@@ -127,6 +144,7 @@
     const f = monFrame(), fresh = saved && Date.now() - saved.at < 60000;
     if (saved && saved.query === query && (fresh || (f && saved.frame === f))) { drawMonitor(); return; }
     const mine = saved = {query, url: '', at: Date.now()};
+    L.finalFor(query);
     try {
       const a = await Boot.api(`/api/data/page?${query}&name=${encodeURIComponent('figures/live_monitor.html')}&framed=1`);
       /* Without framed=1 the file's snapshot could not be read: it is not framed, and the key to open it stays. */
@@ -200,7 +218,7 @@
   function draw() {
     if (!L.root) return;
     drawViewer();
-    const tr = L.view, rep = L.report && L.report.available ? L.report : null, done = rep ? rep.trials || 0 : 0;
+    const tr = L.view, rep = L.finalReport() || (L.report && L.report.available ? L.report : null), done = rep ? rep.trials || 0 : 0;
     /* An older monitor does not say that it is ending; the session's report does. */
     if (L.report && ['complete', 'failed', 'cancelled', 'stopping'].includes(L.report.status)) mon.released = true;
     drawMonitor();

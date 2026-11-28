@@ -736,6 +736,25 @@ class DataView:
             self._tickets[ticket] = (path, now + TICKET_TTL_S)
         return {"url": f"/data-page/{ticket}"}
 
+    def final(self, project_id: str, root_id: str, run_id: str) -> dict[str, Any]:
+        """What a finished run's saved live monitor says of the session, in the
+        shape of a live report (GET /api/data/final): the numbers Live session
+        and Session setup show beside that page, so they agree with its panels.
+        The last live report was read up to a few seconds before the end and can
+        be a trial short. ``available`` is False when the run saved no monitor
+        page or its snapshot cannot be read."""
+        from alhazen.cli.monitor_proxy import saved_state
+        from alhazen.cli.workspace_live import summarize
+
+        folder = _run_folder(self._root(project_id, root_id).path, run_id)
+        try:
+            state = saved_state(path_inside(folder, SAVED_PAGES[0]).read_text("utf-8"))
+        except (OSError, ValueError):
+            state = None
+        if state is None:
+            return {"available": False}
+        return {"available": True, "stale": False, "final": True, **summarize(state)}
+
     def page(self, ticket: str) -> Path:
         """The file a ticket was issued for, while it is valid."""
         with self._ticket_lock:
@@ -770,6 +789,8 @@ class DataView:
             # refused by the handler.
             runs = [r for r in arg("runs").split(",") if r]
             return self.table(arg("project"), arg("root"), runs, arg("kind"))
+        if route == "final":
+            return self.final(arg("project"), arg("root"), arg("run"))
         if route == "page":
             link = self.page_ticket(arg("project"), arg("root"), arg("run"), arg("name"))
             # Live session frames the saved monitor in place of the live one: only

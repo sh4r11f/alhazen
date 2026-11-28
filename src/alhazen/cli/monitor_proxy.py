@@ -91,12 +91,9 @@ def adapt_state(state: dict[str, Any], version: str | None) -> dict[str, Any]:
 _SAVED_STATE = re.compile(r"<script>const STATIC_STATE = (.*?);</script>", re.S)
 
 
-def saved_page(html: str) -> str | None:
-    """This release's monitor page showing the snapshot a saved monitor page
-    (``figures/live_monitor.html``) carries, so Live session can frame a
-    finished run in the layout it frames a running one in, whatever alhazen
-    wrote the file. None when the file's snapshot cannot be read; it is then
-    framed as it is.
+def saved_state(html: str) -> dict[str, Any] | None:
+    """The snapshot a saved monitor page carries: the session's last state, in
+    this release's shape. None when it cannot be read.
 
     The file does not say which alhazen wrote it, so every adapter is applied:
     each only fills in or renames what an older state lacks.
@@ -112,7 +109,18 @@ def saved_page(html: str) -> str | None:
         return None
     for _, adapter in ADAPTERS:
         adapter(state)
-    return page_html(json.dumps(state))
+    return state
+
+
+def saved_page(html: str) -> str | None:
+    """This release's monitor page showing the snapshot a saved monitor page
+    (``figures/live_monitor.html``) carries, so Live session can frame a
+    finished run in the layout it frames a running one in, whatever alhazen
+    wrote the file. None when the file's snapshot cannot be read; it is then
+    framed as it is.
+    """
+    state = saved_state(html)
+    return None if state is None else page_html(json.dumps(state))
 
 
 class Gone(Exception):
