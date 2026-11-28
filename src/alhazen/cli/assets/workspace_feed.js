@@ -142,7 +142,7 @@
     if (!query) { saved = null; return; }
     /* A ticket lasts two minutes: when it may have run out it is asked for again, unless this frame loaded the page while it was good. */
     const f = monFrame(), fresh = saved && Date.now() - saved.at < 60000;
-    if (saved && saved.query === query && (fresh || (f && saved.frame === f))) { drawMonitor(); return; }
+    if (saved && saved.query === query && (fresh || (f && saved.frame === f))) { /* The page may have been drawn again: its numbers are put back. */ drawnReport = undefined; draw(); return; }
     const mine = saved = {query, url: '', at: Date.now()};
     L.finalFor(query);
     try {

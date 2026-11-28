@@ -239,5 +239,8 @@ test('after the run ends the bar, the right column and Session setup read the sa
   assert.match(get('trials'), /^20 (of \d+ )?done · 3 repeated$/);
   assert.match(get('trials-n'), /^20/); assert.equal(get('trials-k'), 'Trials done · 3 repeated');
   assert.equal(get('correct'), '20 / 20'); assert.equal(get('reward'), '8.00 s');
+  /* The page is drawn again (an answer arrives, the runs are read again): the numbers are put back. */
+  page.K.rerender(); await page.settle();
+  assert.match(get('trials'), /^20 (of \d+ )?done · 3 repeated$/); assert.equal(get('correct'), '20 / 20'); assert.equal(get('reward'), '8.00 s');
   assert.deepEqual(page.problems(), []);
 });
