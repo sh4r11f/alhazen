@@ -122,8 +122,10 @@
   L.saved = async (query) => {
     { const f = monFrame(); if (f) hold(f); }
     if (!query) { saved = null; return; }
-    if (saved && saved.query === query) { drawMonitor(); return; }
-    const mine = saved = {query, url: ''};
+    /* A ticket lasts two minutes: one the frame is not yet showing is asked for again when it may have run out. */
+    const f = monFrame(), shown = saved && saved.url && f && f.dataset.src === saved.url;
+    if (saved && saved.query === query && (shown || Date.now() - saved.at < 60000)) { drawMonitor(); return; }
+    const mine = saved = {query, url: '', at: Date.now()};
     try {
       const a = await Boot.api(`/api/data/page?${query}&name=${encodeURIComponent('figures/live_monitor.html')}&framed=1`);
       /* Without framed=1 the file's snapshot could not be read: it is not framed, and the key to open it stays. */
