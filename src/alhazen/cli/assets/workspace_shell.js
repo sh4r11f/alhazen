@@ -267,7 +267,7 @@
    * the refused launch, else the last run's record. */
   const uploadNow = (s) => B.sessionUpload(s);
   const resultsBlock = (s, upload) => `<div class="resgrid"><div class="stack">${sub('Dials', B.sessionDials(s))}${sub('Saved figures', B.sessionFigures(s))}</div><div class="stack">${sub('', B.sessionNotes(s))}${sub('Upload', upload)}<div class="row"><a class="key" href="${rec(s)}">Open this run’s record</a></div></div></div>`;
-  const failBanner = (s, st) => `<div class="banner bad"><span class="lamp bad" aria-hidden="true"></span><div><b>${esc((s.failure && s.failure.heading) || 'The session failed')}.</b> ${esc(String((s.failure && s.failure.reason) || '').replace(/^./, (c) => c.toUpperCase()))}${st === 'refused' ? ` Fix it in stage ${stageOf('rig')}, Rig.` : ''}</div></div>`;
+  const failBanner = (s, st) => `<div class="banner bad"><span class="lamp bad" aria-hidden="true"></span><div><b>${esc((s.failure && s.failure.heading) || 'The session failed')}.</b> ${esc(String((s.failure && s.failure.reason) || '').replace(/^./, (c) => c.toUpperCase()))}</div></div>`;
   const keptConsole = (s) => { const d = s.launch ? K.need(`/api/runs/${s.launch}`) : null; return `<div class="display log flush h420" tabindex="0" role="log" aria-label="Console">${d ? K.consoleHtml(d.error ? {log: d.error} : d, 200) : 'Reading the console…'}</div>${cmdFold(s)}`; };
   const trialLine = '<span class="trialn num">trial <span data-live="trial">–</span><span data-live-of> of <span data-live="of"></span></span></span>';
   /* Session setup's Run output. While the run goes: its state, clock and trial, the Console, the command, and the way
