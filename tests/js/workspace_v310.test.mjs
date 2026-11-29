@@ -244,3 +244,13 @@ test('a registered subject needs an experimenter before Run starts; Run reminds 
   t.page.window.FX.experiments.active = 'x1'; await t.page.open('shutdown');
   const d = t.$('#u5dialog'); assert.ok(d.textContent.includes('shutting down never ends a session')); assert.equal(d.querySelector('[data-do="shutdown"]'), null);
 });
+
+test('an AI answer is drawn as paragraphs, lists, headings and fenced code, escaped', async () => {
+  const t = await load();
+  const h = t.page.B.aiReply('## Plan\nfirst **bold** `x<y`\nsame para\n\n- one\n- two\n1. a\n2) b\n```\n<b>raw</b>\n```\n<script>');
+  assert.match(h, /<p class="flush wrapany"><b>Plan<\/b><\/p>/);
+  assert.match(h, /first <b>bold<\/b> <span class="mono">x&lt;y<\/span> same para/);
+  assert.match(h, /<ul[^>]*><li>one<\/li><li>two<\/li><\/ul><ol[^>]*><li>a<\/li><li>b<\/li><\/ol>/);
+  assert.match(h, /<pre[^>]*>&lt;b&gt;raw&lt;\/b&gt;<\/pre>/);
+  assert.ok(!h.includes('<script>'));
+});

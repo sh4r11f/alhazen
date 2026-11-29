@@ -330,7 +330,17 @@
     return {title: 'Load and pool tables', what: 'Joins one table of several sessions into one file; nothing is changed on disk.', wide: true, reset: true, body: `${U.fields(f)}<section class="d5-sec"><h3>Preview</h3><div data-pool></div></section>`, ready: (d) => U.bind(d, f), right: [cancel('Close')], primary: done('Download pooled CSV', 'Pooled table downloaded', 'primary', 'pool-download')}; };
   /* Ask AI: the conversation lives while the page does; each question goes to POST /api/ai/chat with what is on screen. */
   const chat = {messages: [], pending: false, error: ''};
-  const aiBody = () => `${chat.messages.map((m) => `<div class="well"><span class="label">${m.role === 'user' ? 'You' : 'AI'}</span><p class="flush wrapany">${esc(m.text).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<span class="mono">$1</span>').replace(/\n/g, '<br>')}</p>${m.note ? `<p class="fhint">${esc(m.note)}</p>` : ''}</div>`).join('')}${chat.pending ? '<p class="muted" role="status">Waiting for the answer…</p>' : ''}${chat.error ? `<p class="note bad" role="alert">${esc(chat.error)}</p>` : ''}`;
+  // An answer as blocks: fenced code, bullet and numbered lists, headings, paragraphs. The text is escaped first.
+  B.aiReply = (text) => { const inl = (t) => esc(t).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<span class="mono">$1</span>');
+    const L = String(text || '').split('\n'), out = [], ul = /^\s*[-*] /, ol = /^\s*\d+[.)] /, hd = /^#{1,3} /, fence = /^```/; let i = 0;
+    const list = (re, tag) => { const li = []; while (i < L.length && re.test(L[i])) li.push(`<li>${inl(L[i++].replace(re, ''))}</li>`); out.push(`<${tag} class="wrapany">${li.join('')}</${tag}>`); };
+    while (i < L.length) { const l = L[i];
+      if (fence.test(l)) { const code = []; i++; while (i < L.length && !fence.test(L[i])) code.push(L[i++]); i++; out.push(`<pre class="console" tabindex="0">${esc(code.join('\n'))}</pre>`); }
+      else if (ul.test(l)) list(ul, 'ul'); else if (ol.test(l)) list(ol, 'ol'); else if (!l.trim()) i++;
+      else if (hd.test(l)) { out.push(`<p class="flush wrapany"><b>${inl(l.replace(hd, ''))}</b></p>`); i++; }
+      else { const para = []; while (i < L.length && L[i].trim() && !fence.test(L[i]) && !ul.test(L[i]) && !ol.test(L[i]) && !hd.test(L[i])) para.push(L[i++]); out.push(`<p class="flush wrapany">${inl(para.join(' '))}</p>`); } }
+    return `<div data-aimd>${out.join('')}</div>`; };
+  const aiBody = () => `${chat.messages.map((m) => `<div class="well"><span class="label">${m.role === 'user' ? 'You' : 'AI'}</span>${m.role === 'user' ? `<p class="flush wrapany">${esc(m.text).replace(/\n/g, '<br>')}</p>` : B.aiReply(m.text)}${m.note ? `<p class="fhint">${esc(m.note)}</p>` : ''}</div>`).join('')}${chat.pending ? '<p class="muted" role="status">Waiting for the answer…</p>' : ''}${chat.error ? `<p class="note bad" role="alert">${esc(chat.error)}</p>` : ''}`;
   D.ai = () => { const ok = !!fx.ai.available;
     return {title: 'Ask AI', what: 'Asks a question about this experiment or a session; nothing is changed.', body: `${ok ? '' : `<div class="banner"><span class="lamp off" aria-hidden="true"></span><div><b>Ask AI is not available.</b> ${esc(fx.ai.reason || '')}</div></div>`}<div class="stack tight" data-ai-log aria-live="polite">${aiBody()}</div><label class="f"><span>Question</span><textarea name="ai-q" rows="4"${ok ? '' : ' disabled'} placeholder="Ask about this experiment or a session…"></textarea></label>`,
       left: ok && chat.messages.length ? ['<button type="button" data-act="ai-new">New conversation</button>'] : [], right: [cancel('Close')], primary: `<button type="button" class="primary" data-act="ai-ask"${ok ? '' : ' disabled'}>Ask</button>`}; };
