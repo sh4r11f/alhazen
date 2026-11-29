@@ -216,3 +216,8 @@ td.act5::before { content: none !important; }
 .probs5 > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; overflow-wrap: anywhere; }
 .prob5-raw { max-height: 220px; margin: 0 0 8px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .display .prob5, .lamps .prob5 { color: inherit; }
+/* A list of named values in a form (a subject's other columns): name, value, and the key that takes the row out. */
+.pairs5 { display: grid; gap: 8px; justify-items: start; }
+.pairs5-rows { display: grid; gap: 6px; width: 100%; }
+.pairs5-rows:empty { display: none; }
+.pairs5-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 8px; align-items: center; }

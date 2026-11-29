@@ -365,6 +365,9 @@
   const refOf = (d, form) => { const s = savedOf(d, form); return s !== undefined ? s : d.def !== undefined ? d.def : getPath(form.saved, d.path); };
   /* A JSON field with nothing in it (no value, or an empty mapping or list) is an empty box, not "{}". */
   const jsonText = (v) => (v == null || (typeof v === 'object' && !Object.keys(v).length) ? '' : JSON.stringify(v));
+  /* One row of a list of named values (a subject's other columns): its name, its value, and a key that takes it out. A value the file leaves out is shown as missing and stays so until typed in. */
+  const pairRow = ([name, value]) => `<div class="pairs5-row"><input class="mono" data-fpath data-part="k" aria-label="Column" placeholder="column" autocomplete="off" spellcheck="false" value="${esc(name ?? '')}"><input data-fpath data-part="v" aria-label="Value" autocomplete="off" placeholder="${value === null ? '(missing)' : 'value'}"${value === null ? ' data-missing="1"' : ''} value="${esc(value ?? '')}"><button type="button" class="key small icon" data-act="u5-pair-del" aria-label="Remove column${name ? ` ${esc(name)}` : ''}">×</button></div>`;
+  const readPairs = (box) => $$('.pairs5-row', box).map((r) => { const k = r.querySelector('[data-part=k]'), c = r.querySelector('[data-part=v]'); return [k.value.trim(), c.dataset.missing === '1' && !c.value ? null : c.value]; }).filter(([k]) => k);
   function control(d, v, id) {
     const a = `id="${id}" name="${esc(d.path)}" data-fpath="${esc(d.path)}"`;
     if (d.type === 'present') { const ch = d.choices || ['Not used', 'Used']; return `<div class="seg" role="radiogroup" aria-labelledby="${id}-l">${ch.map((t, i) => `<label><input type="radio" name="${esc(d.path)}" data-fpath="${esc(d.path)}" value="${i}"${!!v === !!i ? ' checked' : ''}>${esc(t)}</label>`).join('')}</div>`; }
@@ -387,6 +390,7 @@
     if (d.type === 'json') return `<input class="mono" ${a} autocomplete="off" spellcheck="false" value="${esc(jsonText(v))}" placeholder="None">`;
     if (d.type === 'area') return `<textarea ${a} autocomplete="off"${d.mono ? ' class="mono" spellcheck="false"' : ''} rows="${d.rows || 3}" placeholder="${esc(d.placeholder || '')}">${esc(v ?? '')}</textarea>`;
     if (d.type === 'file') return `<input type="file" ${a}${d.accept ? ` accept="${esc(d.accept)}"` : ''}>`;
+    if (d.type === 'pairs') return `<div class="pairs5" ${a} role="group" aria-label="${esc(d.label)}"><div class="pairs5-rows">${(v || []).map(pairRow).join('')}</div><button type="button" class="key small" data-act="u5-pair-add">＋ ${esc(d.add || 'Row')}</button></div>`;
     if (d.type === 'static') return `<p class="static5${d.mono ? ' mono' : ''}" id="${id}">${esc(v ?? '')}</p>`;
     return `<input ${a} type="${d.secret ? 'password' : d.url ? 'url' : 'text'}"${d.mono ? ' class="mono" spellcheck="false"' : ''} autocomplete="off"${d.maxlength ? ` maxlength="${d.maxlength}"` : ''} placeholder="${esc(d.placeholder || '')}" value="${esc(v ?? '')}">`;
   }
@@ -417,6 +421,7 @@
     if (d.type === 'duration') { const n = el.value.trim() === '' ? null : Number(el.value), u = (box.querySelector('[data-part=u]:checked') || {}).value || 'ms'; return u === 'frames' ? {ms: null, frames: n} : {ms: n, frames: null}; }
     if (d.type === 'list') { const parts = el.value.split(',').map((x) => x.trim()).filter(Boolean); return d.numbers ? parts.map(Number) : parts; }
     if (d.type === 'json') { if (el.value.trim() === '') return d.def && typeof d.def === 'object' ? (Array.isArray(d.def) ? [] : {}) : null; try { return JSON.parse(el.value); } catch { return el.value; } }
+    if (d.type === 'pairs') return readPairs(box);
     if (d.type === 'static' || d.type === 'file') return undefined;
     return el.value === '' && d.nullable ? null : el.value;
   };
@@ -428,6 +433,7 @@
     else if (d.type === 'multi') [...el.options].forEach((o) => { o.selected = (v || []).includes(o.value); });
     else if (d.type === 'duration') { const fr = v && v.frames != null; el.value = v ? (fr ? v.frames : v.ms) ?? '' : ''; $$('[data-part=u]', box).forEach((r) => { r.checked = r.value === (fr ? 'frames' : 'ms'); }); }
     else if (d.type === 'list') el.value = (v || []).join(', ');
+    else if (d.type === 'pairs') el.querySelector('.pairs5-rows').innerHTML = (v || []).map(pairRow).join('');
     else if (d.type === 'json') el.value = jsonText(v);
     else if (d.type === 'path') { if (![...el.options].some((o) => o.value === v) && v != null) el.add(new Option(v, v)); el.value = v ?? ''; }
     else el.value = v ?? '';
@@ -466,6 +472,7 @@
   const fieldOf = (el, live = U.formOf(el)) => { if (!live) return null; const box = el.closest('[data-fld]'); if (!box || !live.root.contains(box)) return null; const d = defsOf(live.form).find((x) => x.path === box.dataset.fld); return d ? {d, box, live} : null; };
   const onEdit = (e) => {
     const hit = e.target.dataset && e.target.dataset.fpath != null && fieldOf(e.target); if (!hit) return;
+    if (e.target.dataset.part === 'v' && e.target.dataset.missing) delete e.target.dataset.missing;
     const live = hit.live, v = readControl(hit.d, hit.box, live.form); if (v === undefined) return;
     if (hit.d.type === 'duration' && e.target.dataset.part === 'u') hit.box.querySelector('[data-part=n]').step = v.frames != null ? 1 : 'any';
     setPath(live.form.values, hit.d.path, v);
@@ -525,6 +532,9 @@
     body.scrollTop = 0; if (n.scrollIntoView) n.scrollIntoView({block: 'nearest'});
     return true;
   };
+  const pairsChanged = (el) => { const hit = fieldOf(el); if (!hit) return; setPath(hit.live.form.values, hit.d.path, readPairs(hit.box)); U.sync(hit.live.root, hit.live.form); };
+  K.acts['u5-pair-add'] = (el) => { const rows = el.closest('.pairs5').querySelector('.pairs5-rows'); rows.insertAdjacentHTML('beforeend', pairRow(['', ''])); rows.lastElementChild.querySelector('input').focus(); };
+  K.acts['u5-pair-del'] = (el) => { const box = el.closest('.pairs5'), row = el.closest('.pairs5-row'), next = row.nextElementSibling || row.previousElementSibling; row.remove(); pairsChanged(box); (next ? next.querySelector('input') : box.querySelector('[data-act="u5-pair-add"]')).focus(); };
   K.acts['u5-goto'] = (el) => { const live = U.formOf(el); if (!live) return; const d = live.root, fv = d.querySelector('[data-view="fields"]');
     if (fv && fv.hidden) { const tab = d.querySelector('[data-act="u5-view"][data-arg="fields"]'); if (tab) K.acts['u5-view'](tab); if (fv.hidden) return; }
     const box = d.querySelector(`[data-fld="${CSS.escape(el.dataset.path)}"]`); if (!box) return;

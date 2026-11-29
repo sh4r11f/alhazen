@@ -83,7 +83,7 @@
     'meta-save': async (el) => { const box = el.closest('form, .stack, section') || document, g = (n) => (box.querySelector(`[name="${n}"]`) || {}).value || ''; await api('/api/manage/meta', {project: pid(), fields: {description: g('exp-desc'), notes: g('exp-notes')}}); await again('experiments'); },
     /* ---- People ---- */
     'subject-save': async (el, c) => { const v = c.values, old = subj(el.dataset.arg), prev = old || {};
-      const fields = {code: v.code, initials: nul(v.initials), age: v.age == null ? null : String(v.age), sex: nul(v.sex), notes: nul(v.notes), extra: prev.extra || {}};
+      const fields = {code: v.code, initials: nul(v.initials), age: v.age == null ? null : String(v.age), sex: nul(v.sex), notes: nul(v.notes), extra: v.extra || prev.extra || []};
       await api(old ? '/api/manage/people/subject-update' : '/api/manage/people/subject-add', old ? {project: pid(), id: old.id, revision: old.revision, fields} : {project: pid(), fields}); await again('subjects'); },
     'experimenter-save': async (el, c) => { const v = c.values, old = expr(el.dataset.arg), fields = {name: v.name, initials: nul(v.initials), notes: nul(v.notes)};
       await api(old ? '/api/manage/people/experimenter-update' : '/api/manage/people/experimenter-add', old ? {project: pid(), id: old.id, revision: old.revision, fields} : {project: pid(), fields, assign: true}); await again('subjects'); },
