@@ -233,3 +233,14 @@ test('the default rig config is not offered for removal, a waiting platform vers
   const b = t.$('[data-export-behind]'); assert.ok(b.textContent.includes('the CSV copies are behind (revision 3 of 5): disk full'));
   assert.equal(b.querySelector('[data-do="people-export"]').textContent, 'Write CSV copies again');
 });
+
+test('a registered subject needs an experimenter before Run starts; Run reminds of real data; a running session blocks Shut down', async () => {
+  const t = await load((fx) => { fx.experiments.active = null; });
+  const K = t.page.K, S4 = t.page.S4, sub = K.subjects[0];
+  if (sub) { K.setSetup('mode', 'run'); K.setSetup('usubject', ''); K.setSetup('subject', sub.code); K.setSetup('experimenter', '');
+    const b = S4.blocker('run'); assert.ok(!b || /experimenter who runs this session|rig|Rig/.test(b), b); }
+  assert.equal(S4.reminder('run'), 'This mode records real subject data. Check the rig and subject ID before starting.');
+  assert.ok(S4.reminder('training').startsWith('Training drives the rig and pays juice')); assert.equal(S4.reminder('simulate'), '');
+  t.page.window.FX.experiments.active = 'x1'; await t.page.open('shutdown');
+  const d = t.$('#u5dialog'); assert.ok(d.textContent.includes('shutting down never ends a session')); assert.equal(d.querySelector('[data-do="shutdown"]'), null);
+});

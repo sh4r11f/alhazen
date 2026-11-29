@@ -107,11 +107,13 @@
     if (!proj.id) return 'No experiment is registered yet. Register one with the + beside Experiments.';
     if (!proj.available) return `${proj.title}’s environment is not ready${proj.error ? ': ' + proj.error : ''}. See General, Project settings.`;
     if (other) return 'Another experiment is running a session. Stop it first, or wait until it ends.';
+    if (proj.tasks_error) return `Nothing can be launched until run.py’s task table (TASKS) can be read: ${K.errLine(proj.tasks_error)}`;
     if (!isScript(m) && !K.rigs.length) return 'This machine has no rig config yet. Add one in Settings, Rigs.';
     const gate = S4.gate(m); if (gate) return gate.reason;
     if (usesWho(m)) {
       if (!s.usubject && !s.subject && ['run', 'test'].includes(m)) return `${K.mode(m).label} needs a subject. Choose or type one in stage 2, Subject & session.`;
       if (!(Number(s.sessionNo) >= 1) || (cfg.ui && !Number.isInteger(Number(s.sessionNo)))) return `Session must be ${cfg.ui ? 'a whole number, ' : ''}1 or more. Fix it in stage 2, Subject & session.`;
+      if (!s.usubject && (['run', 'test'].includes(m) || (m === 'training' && !s.rehearse)) && K.subjects.some((x) => x.code === s.subject) && !K.experimenters.some((x) => x.name === s.experimenter)) return 'Choose the experimenter who runs this session, in stage 2, Subject & session.';
       if (s.usubject && ['run', 'test'].includes(m) && !s.uinitials) return `${K.mode(m).label} needs the initials of sub-${s.usubject}. Type them in stage 2, Subject & session.`;
     }
     if (['test', 'simulate'].includes(m) && (!(Number(s.trials) >= 1) || (cfg.ui && !Number.isInteger(Number(s.trials))))) return `Trials per condition must be ${cfg.ui ? 'a whole number, ' : ''}1 or more. Fix it in stage 3, Run options.`;
@@ -141,6 +143,8 @@
   const PSYCHOPY_INSTALL = 'pip install --upgrade "alhazen-vision"';
   const PSYCHOPY_INSTALL_UV = 'uv sync --locked --inexact';
   /* A launch that would open a PsychoPy window in an interpreter that has none: said, not refused (the run says it again). */
+  /* What v3.10.0 reminded of before a start that touches a real subject. */
+  S4.reminder = (m = S().mode) => (m === 'run' ? 'This mode records real subject data. Check the rig and subject ID before starting.' : m === 'training' && !S().rehearse ? 'Training drives the rig and pays juice on the stage’s success. Check the stage, the rig and the subject before starting.' : '');
   S4.caution = (m = S().mode) => { const s = S(), backend = ((K.rig(s.rig).values || {}).display || {}).backend;
     let as = m === 'training' ? (s.rehearse ? 'simulate' : 'run') : m;
     const needs = ['demo', 'measure'].includes(as) || (['test', 'run', 'simulate'].includes(as) && !(as === 'simulate' && s.headless) && backend === 'psychopy');
@@ -265,6 +269,7 @@
     else if (run.error) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>Not started.</b> ${esc(K.errLine(run.error))}</span></p>`;
     else if (!active && K.rig(S().rig).problem) note = `<p class="note" id="launch-note"><span class="lamp warn" aria-hidden="true"></span><span>${esc(K.rigProblem(S().rig))}. <button type="button" data-act="open" data-name="r4-env">Details</button></span></p>`;
     else if (!active && S4.caution()) note = `<p class="note" id="launch-note"><span class="lamp warn" aria-hidden="true"></span><span>${esc(S4.caution())} <button type="button" data-act="open" data-name="r4-env">Details</button></span></p>`;
+    else if (!active && S4.reminder()) note = `<p class="note" id="launch-note" data-reminder><span class="lamp off" aria-hidden="true"></span><span>${esc(S4.reminder())}</span></p>`;
     return note; }, '');
     if (layout === 'row') return `${go}${sim}${est}<div class="txt">${active ? '' : sum}${note}</div>${soft('Launch row, state', () => S4.stateChip(), '')}`;
     return `<div class="line1">${sum}${est}</div>${note}${go}${sim}`;
