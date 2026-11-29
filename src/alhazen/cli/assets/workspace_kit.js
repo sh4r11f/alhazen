@@ -54,6 +54,8 @@
     a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
     return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36); };
   K.build = () => {
+    /* The experiment as last read: pages hold this one object, so what was saved is what they draw next. */
+    const fresh = fx.experiments.projects.find((p) => p.id === proj.id); if (fresh && fresh !== proj) Object.assign(proj, fresh);
     const dataRows = Object.fromEntries((fx.sessions.sessions || []).filter((s) => s.launch).map((s) => [s.launch, s]));
     const row = (l, d) => {
       const det = K.details[l.id] || (l.status === 'failed' && K.need ? K.need(`/api/runs/${l.id}`) : null) || {};

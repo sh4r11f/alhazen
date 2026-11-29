@@ -22,9 +22,15 @@ test('About this experiment: type, Save, reload, read back the description and t
   await page.act(page.document.querySelector('[data-do="meta-save"]'));
   const sent = posts.find((x) => x.path === '/api/manage/meta');
   assert.deepEqual(sent.body.fields, {description: 'Dot probe, attention bias', notes: 'Rig 2 only.\nSecond line.'});
+  /* A second Save in the same page changes one field and keeps the other as it was saved. */
+  await page.go('#/sessions'); await page.go('#/general');
+  assert.ok(page.main().includes('<textarea name="exp-desc">Dot probe, attention bias</textarea>'), 'the page draws what was saved');
+  box('exp-notes').value = 'Rig 3 now.';
+  await page.act(page.document.querySelector('[data-do="meta-save"]'));
+  assert.deepEqual(posts.filter((x) => x.path === '/api/manage/meta')[1].body.fields, {description: 'Dot probe, attention bias', notes: 'Rig 3 now.'});
   const again = await loadWorkspace({answer});
   await again.go('#/general');
   const read = (n) => again.document.querySelector(`[name="${n}"]`).value;
   assert.equal(read('exp-desc'), 'Dot probe, attention bias');
-  assert.equal(read('exp-notes'), 'Rig 2 only.\nSecond line.');
+  assert.equal(read('exp-notes'), 'Rig 3 now.');
 });
