@@ -254,3 +254,22 @@ test('an AI answer is drawn as paragraphs, lists, headings and fenced code, esca
   assert.match(h, /<pre[^>]*>&lt;b&gt;raw&lt;\/b&gt;<\/pre>/);
   assert.ok(!h.includes('<script>'));
 });
+
+test('a server row says where it uploads to, which credentials are saved and when it last changed', async () => {
+  const t = await load();
+  const F = t.page.B.serverFacts;
+  const a = F({protocol: 'sftp', host: 'nas.lab', port: 2222, username: 'operator', basePath: '/data', hasPrivateKey: true, hasPassphrase: true, updated: '2026-11-29T03:18:33+00:00', updatedBy: 'this machine'});
+  assert.equal(a.to, 'operator@nas.lab:2222:/data');
+  assert.match(a.line, /^Credentials: Saved: private key with passphrase · Last changed .+ from this machine$/);
+  assert.equal(F({protocol: 'sftp', host: 'h', port: 22, username: 'u', basePath: '/d'}).line, 'Credentials: None saved: the host asks when you connect');
+  assert.equal(F({protocol: 'rsync', host: 'h', username: 'u', basePath: '/d'}).line, 'Credentials: Your SSH keys or the connection you open in a terminal');
+  const l = F({protocol: 'local', localPath: '/mnt/x'}); assert.equal(l.to, '/mnt/x'); assert.equal(l.line, 'Credentials: None needed');
+  assert.equal(F({protocol: 'sftp', host: 'h', username: 'u', basePath: '/d', secretProblem: 'The keyring is locked.'}).line, 'Credentials: The keyring is locked.');
+});
+
+test('Project settings shows the short name, the protocol version and when it was registered', async () => {
+  const t = await load((fx) => { for (const p of fx.experiments.projects) { p.slug = 'rdk'; p.version = '0.1.0'; p.registered = '2026-11-26T09:24:00+00:00'; } });
+  const h = t.page.B.projectSettings();
+  assert.match(h, /<dt>Short name<\/dt><dd class="mono">rdk<\/dd><dt>Protocol version<\/dt><dd class="mono">v0\.1\.0<\/dd>/);
+  assert.match(h, /<dt>Registered<\/dt><dd class="num">[^<]+, [^<]+<\/dd>/);
+});
