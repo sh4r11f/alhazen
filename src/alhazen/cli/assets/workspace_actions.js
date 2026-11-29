@@ -16,6 +16,8 @@
   const again = async (...keys) => { if (keys.length) await Boot.load(keys); K.build(); if (K.rerender) K.rerender(); };
   A.again = again;
   /* What an action answers: in a dialog, the one alert at the top of its body (U.say); elsewhere a toast. */
+  /* Session setup follows a rig config that was just made this machine's default, as the dashboard before this design did (1d8851c opened on the default unless one was picked in the form). */
+  const follow = (id) => { const r = K.rigs.find((x) => x.id === id); if (r && !r.problem && K.setup.rig !== r.name) K.setSetup('rig', r.name); };
   const fail = (el, msg, bad = true, detail = '') => { if (!(window.U5 && window.U5.say(el, msg, bad, detail))) K.toast(K.errLine(msg)); };
   const subj = (code) => K.subjects.find((x) => x.code === code);
   const expr = (name) => K.experimenters.find((x) => x.name === name);
@@ -114,9 +116,10 @@
     'import-apply': async () => { const path = `/api/manage/participants-plan?project=${encodeURIComponent(pid())}`, plan = K.need(path); await api('/api/manage/people/participants-apply', {project: pid(), digest: plan.digest}); K.drop('/api/manage/'); await again('subjects'); },
     readback: async () => { const plan = K.need(`/api/manage/participants-plan?project=${encodeURIComponent(pid())}`); await api('/api/manage/people/participants-apply', {project: pid(), digest: plan.digest}); K.drop('/api/manage/'); await again('subjects'); },
     /* ---- Rigs ---- */
-    'rig-default': async (el) => { await api('/api/machine-rigs/default', {id: el.dataset.arg}); await again('rig_configs', 'session_rig'); },
-    'rig-delete': async (el) => { const r = K.rigs.find((x) => x.id === el.dataset.arg); if (!window.confirm(`Remove the rig config “${r.name}” from this machine?`)) { throw new Error(''); } await api('/api/machine-rigs/delete', {id: r.id, sha256: r.sha256}); await again('rig_configs', 'session_rig'); },
-    'rig-add': async (el, c) => { const v = c.values, body = {name: v.name}; if (v.from) body.template = v.from; const a = await api('/api/machine-rigs/create', body); const made = a && (a.created || a.id || (a.config && a.config.id)); if (v.default && made) await api('/api/machine-rigs/default', {id: made}); await again('rig_configs', 'rig_templates', 'session_rig'); },
+    'rig-default': async (el) => { await api('/api/machine-rigs/default', {id: el.dataset.arg}); await again('rig_configs', 'session_rig'); follow(el.dataset.arg); },
+    'rig-delete': async (el) => { const r = K.rigs.find((x) => x.id === el.dataset.arg); await api('/api/machine-rigs/delete', {id: r.id, sha256: r.sha256}); await again('rig_configs', 'session_rig'); },
+    'rig-add': async (el, c) => { const v = c.values, body = {name: v.name}; if (v.from) body.template = v.from; const a = await api('/api/machine-rigs/create', body); const made = a && (a.created || a.id || (a.config && a.config.id)); if (v.default && made) await api('/api/machine-rigs/default', {id: made}); await again('rig_configs', 'rig_templates', 'session_rig');
+      if (v.default && made) follow(made); },
     'rig-rename': async (el, c) => { const r = K.rigs.find((x) => x.id === el.dataset.arg); await api('/api/machine-rigs/rename', {id: r.id, name: c.values.name, sha256: r.sha256}); await again('rig_configs', 'session_rig'); },
     'rig-sync': async () => { await api('/api/machine-rigs/sync', {}); await again('rig_configs'); },
     'rig-resolve': async (el) => { await api('/api/machine-rigs/resolve', {id: el.dataset.arg, keep: el.dataset.keep}); await again('rig_configs', 'session_rig'); },
@@ -125,7 +128,7 @@
     'server-save': async (el, c) => { const v = Object.assign({}, c.values), old = (fx.servers.servers || []).find((x) => x.id === el.dataset.arg); if (old) v.id = old.id; for (const k of ['password', 'passphrase', 'privateKey']) if (!v[k]) delete v[k]; await api('/api/upload/servers/save', {server: v}); await again('servers'); },
     'server-test': async (el, c) => { const a = await api('/api/upload/servers/test', {id: el.dataset.arg}); c.keep = true; c.msg = a.ok === false ? a.error || a.message || 'Not reachable.' : a.message || 'Reachable.'; },
     'server-default': async (el) => { await api('/api/upload/servers/default', {id: el.dataset.arg}); await again('servers'); },
-    'server-delete': async (el) => { const s = fx.servers.servers.find((x) => x.id === el.dataset.arg); if (!window.confirm(`Remove the server “${s.name}”?`)) throw new Error(''); await api('/api/upload/servers/delete', {id: s.id}); await again('servers'); },
+    'server-delete': async (el) => { const s = fx.servers.servers.find((x) => x.id === el.dataset.arg); await api('/api/upload/servers/delete', {id: s.id}); await again('servers'); },
     'server-sync': async () => { await api('/api/upload/servers/sync', {}); await again('servers'); },
     'server-resolve': async (el) => { await api('/api/upload/servers/resolve', {id: el.dataset.arg, keep: el.dataset.keep}); await again('servers'); },
     /* ---- Uploads ---- */
