@@ -122,3 +122,70 @@ test('Project settings say whether session.json gets the experimenter, age and s
   assert.match(line, /records age and sex is not known: open Project settings and save to ask it/);
   assert.match(t.page.S4.subjectFacts(who, {experimenter: 'SS'}) + line, /age and sex is not known/);
 });
+
+test('a rig config changed on both sides shows both versions and keeps the one chosen', async () => {
+  const t = await load((fx) => { const c = fx.rig_configs.configs[0]; c.text = 'a: 1\nb: 2\n';
+    c.sync = {state: 'conflict', conflict: {platform_text: 'a: 1\nb: 3\n', platform_revision: 4, by: 'platform', at: '2026-11-20T10:00:00Z'}, rejected: {revision: 3, reason: 'monitor.width_px is missing', text: 'a: 0\n'}}; });
+  await t.page.go('#/settings/rigs');
+  const box = t.$('[aria-label^="Sync conflict for"]'); assert.ok(box);
+  assert.deepEqual([...box.querySelectorAll('mark')].map((m) => m.textContent), ['b: 2', 'b: 3']);
+  assert.deepEqual([...box.querySelectorAll('[data-keep]')].map((b) => [b.textContent, b.dataset.keep]), [['Keep this machine’s', 'machine'], ['Keep the platform’s', 'platform']]);
+  const no = t.$('[aria-label="Platform edit refused"]');
+  assert.ok(no.textContent.includes('(revision 3) was refused here: monitor.width_px is missing'));
+  assert.ok(no.textContent.includes('The refused version'));
+  assert.deepEqual(t.page.problems(), []);
+});
+
+test('an upload server changed here and deleted on the account offers to delete it here too', async () => {
+  const t = await load((fx) => { fx.servers.servers = [{id: 's1', name: 'lab', protocol: 'sftp', host: 'h', basePath: '/d', hasPassword: true, sync: {dirty: true, conflict: {deleted: true, updatedBy: 'mac'}}}]; });
+  await t.page.go('#/settings/servers');
+  const box = t.$('[aria-label="Sync conflict for lab"]'); assert.ok(box);
+  assert.ok(box.textContent.includes('deleted on your account'));
+  assert.deepEqual([...box.querySelectorAll('[data-keep]')].map((b) => [b.textContent, b.dataset.keep]), [['Keep this machine’s', 'machine'], ['Delete it here too', 'account']]);
+});
+
+test('the library lists each copy with its state and asks before a folder with sessions is updated', async () => {
+  const t = await load((fx) => { Object.assign(fx.library, {configured: true, source: {label: 'Lab platform', copies: '/copies'}, items: [
+    {id: 'a', title: 'Alpha', by: 'ann', revision: 2, downloadable: true, disk: {state: 'absent', data: {sessions: 0, folders: []}}},
+    {id: 'b', title: 'Beta', revision: 5, downloadable: true, disk: {state: 'outdated', path: '/copies/beta', marker: {bundle: 3}, data: {sessions: 2, folders: ['data']}}},
+    {id: 'c', title: 'Gamma', downloadable: true, job: {status: 'running', stage: 'building'}, disk: {state: 'absent', data: {}}},
+    {id: 'd', title: 'Delta', downloadable: false, disk: {state: 'absent', data: {}}}]}); });
+  await t.page.go('#/settings/experiments');
+  const row = (id) => t.$(`[data-copy="${id}"]`);
+  assert.ok(row('a').textContent.includes('Not downloaded')); assert.equal(row('a').querySelector('[data-do="library-download"]').textContent, 'Download');
+  assert.ok(row('b').textContent.includes('Newer revision in the library'));
+  assert.ok(row('b').textContent.includes('/copies/beta holds revision 3 and 2 saved sessions.'));
+  assert.deepEqual([...row('b').querySelectorAll('button')].map((b) => [b.textContent, b.dataset.replace || '']), [['Update the files, keep the data', '1'], ['Keep as it is', '']]);
+  assert.ok(row('c').textContent.includes('Building the environment…')); assert.equal(row('c').querySelector('[data-do="library-download"]'), null);
+  assert.ok(row('d').textContent.includes('No revision yet'));
+});
+
+test('a rig config’s card gives its facts, and a migrated 3.5.0 rig is said once', async () => {
+  const t = await load((fx) => { const c = fx.rig_configs.configs[0]; c.saves = [{at: '2026-11-20T10:00:00Z', by: 'dashboard', changes: ['monitor.distance_cm']}]; fx.rig_configs.migrated = {from: '3.5.0', config: c.id}; });
+  await t.page.go('#/settings/rigs');
+  const f = t.$('[data-rigfacts]').textContent;
+  for (const k of ['Screen', 'Devices', 'Real data', 'Data folder', 'Last saved', 'File']) assert.ok(f.includes(k), k);
+  assert.ok(f.includes('from the dashboard (monitor.distance_cm)'));
+  assert.ok(t.$('[data-migrated]').textContent.includes('Your rig from 3.5.0 is now the config'));
+});
+
+test('a saved server credential is said, and ticking its line removes it on save', async () => {
+  const t = await load((fx) => { fx.servers.servers = [{id: 's1', name: 'lab', protocol: 'sftp', host: 'h', port: 22, username: 'u', basePath: '/d', hasPassword: true, sync: {}}]; });
+  await t.page.go('#/settings/servers'); await t.page.open('server', 's1');
+  const d = t.$('#u5dialog');
+  assert.ok(d.textContent.includes('A password is saved.')); assert.ok(d.querySelector('[name="clear-password"]'));
+  assert.equal(d.querySelector('[name="clear-privateKey"]'), null);
+  d.querySelector('[name="clear-password"]').checked = true;
+  await t.page.act(d.querySelector('[data-do="server-save"]'));
+  const sent = t.posts.find((x) => x.path.startsWith('/api/upload/servers/save'));
+  assert.equal(sent.body.server.password, null); assert.ok(!('passphrase' in sent.body.server));
+});
+
+test('the account page says the connection in a word and what each kept thing is', async () => {
+  const t = await load((fx) => { fx.account = {configured: true, state: 'expired', message: 'The token expired', stale: true, library: {label: 'Lab', kind: 'server', address: 'https://x', readAt: '2026-11-20T10:00:00Z'}, links: {},
+    summary: {account: {name: 'Ann'}, uploadServers: {kept: true, servers: [{name: 'nas', protocol: 'sftp', host: 'nas.lab', default: true}]}, ai: {kept: true, providers: [{provider: 'anthropic', model: 'm1', default: true}]}, githubTokens: {kept: false}, rigConfigs: {kept: false}, listings: {total: 3, public: 1, people: 2}, copies: 1}}; });
+  const html = t.page.B.account();
+  assert.ok(html.includes('Token expired')); assert.ok(html.includes('Showing what it said on'));
+  assert.ok(html.includes('nas (SFTP · nas.lab) · default')); assert.ok(html.includes('Anthropic (m1) · default'));
+  assert.ok(html.includes('3 (1 public, 2 shared with people)')); assert.ok(html.includes('This platform keeps no GitHub tokens.'));
+});
