@@ -435,7 +435,7 @@
     const act = fx.experiments.active || '', mark = act + '|' + (fx.experiments.runs || []).map((r) => r.id + r.status).join(',');
     if (!force && mark === seen) return; seen = mark;
     const was = running; running = act;
-    await window.Boot.load(['sessions']); K.drop('/api/runs/'); K.drop('/api/data/'); K.build();
+    await window.Boot.load(['sessions', 'data_roots']); K.drop('/api/runs/'); K.drop('/api/data/'); K.build();
     /* A run of this experiment has ended: the form's session number moves on, as it would after a reload (unless it was changed meanwhile). */
     const ended = was && was !== act ? K.sessions.find((x) => x.launch === was) : null;
     if (ended) { const next = window.Gate.nextSession(S().sessionNo, ended.ses); if (next !== String(S().sessionNo)) { K.setup.sessionNo = next; K.store.set('setup.' + proj.id, K.setup); } }
