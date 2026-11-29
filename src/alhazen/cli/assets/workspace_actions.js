@@ -68,7 +68,9 @@
     'cfg-update': async (el, c) => { const [kind, name] = el.dataset.arg.split(/:(.*)/);
       if (kind === 'cal') { await cal('update', c.values, {selected: name}); K.tempTarget = null; await again('session_rig'); return; }
       if (kind === 'par') { await task('update', name, c.values); K.tempParams = null; K.drop('/api/config'); await again('experiments'); return; }
-      const r = K.rig(name); await api('/api/machine-rigs/save', {id: r.id, values: c.values, sha256: r.sha256}); if (K.tempRig && K.tempRig.name === r.name) K.tempRig = null; await again('rig_configs', 'session_rig'); },
+      const r = K.rig(name);
+      try { await api('/api/machine-rigs/save', {id: r.id, values: c.values, sha256: r.sha256}); }
+      catch (e) { if (e.status === 409 || /changed (elsewhere|on disk|since)/.test(e.message || '')) throw new Error(`${r.name} changed since you opened it (here, in another tab or by a sync), so this was not saved. Close and open it again to see the new version; copy anything you want to keep first.`); throw e; } if (K.tempRig && K.tempRig.name === r.name) K.tempRig = null; await again('rig_configs', 'session_rig'); },
     'cfg-saveas': async (el, c) => { const [kind, name] = el.dataset.arg.split(/:(.*)/), n = el.closest('.popover5, .pop5, dialog').querySelector('[name=saveas-name]').value.trim();
       if (kind === 'cal') { const out = await cal('copy', c.values, {name: n}); K.tempTarget = null; await again('session_rig'); if (out.selected) K.setSetup('preset', out.selected); if (K.rerender) K.rerender(); return; }
       if (kind === 'par') { const out = await task('copy', name, c.values, {name: n}); K.tempParams = null; K.drop('/api/config'); await again('experiments'); if (out.label) K.setSetup('paramSet', out.label); if (K.rerender) K.rerender(); return; }
@@ -132,7 +134,7 @@
     'rig-resolve': async (el) => { await api('/api/machine-rigs/resolve', {id: el.dataset.arg, keep: el.dataset.keep}); await again('rig_configs', 'session_rig'); },
     'machine-name': async (el, c) => { await api('/api/machine-rigs/machine-name', {name: c.values.name}); await again('rig_configs'); },
     /* ---- Servers ---- */
-    'server-save': async (el, c) => { const v = Object.assign({}, c.values), old = (fx.servers.servers || []).find((x) => x.id === el.dataset.arg); if (old) v.id = old.id; for (const k of ['password', 'passphrase', 'privateKey']) if (!v[k]) delete v[k]; await api('/api/upload/servers/save', {server: v}); await again('servers'); },
+    'server-save': async (el, c) => { const v = Object.assign({}, c.values), old = (fx.servers.servers || []).find((x) => x.id === el.dataset.arg); if (old) v.id = old.id; const dl = el.closest('dialog'); for (const k of ['password', 'passphrase', 'privateKey']) if (!v[k]) { const x = dl && dl.querySelector(`[name="clear-${k}"]`); if (x && x.checked) v[k] = null; else delete v[k]; } await api('/api/upload/servers/save', {server: v}); await again('servers'); },
     'server-test': async (el, c) => { const a = await api('/api/upload/servers/test', {id: el.dataset.arg}); c.keep = true; c.msg = a.ok === false ? a.error || a.message || 'Not reachable.' : a.message || 'Reachable.'; },
     'server-default': async (el) => { await api('/api/upload/servers/default', {id: el.dataset.arg}); await again('servers'); },
     'server-delete': async (el) => { const s = fx.servers.servers.find((x) => x.id === el.dataset.arg); await api('/api/upload/servers/delete', {id: s.id}); await again('servers'); },
