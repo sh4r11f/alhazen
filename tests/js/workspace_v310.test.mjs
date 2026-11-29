@@ -287,3 +287,36 @@ test('a rig config file is edited as written and saved as text, so its comments 
   const sent = t.posts.find((x) => x.path.startsWith('/api/machine-rigs/save'));
   assert.equal(sent.body.text, TEXT); assert.equal(sent.body.sha256, r.sha256); assert.ok(!('values' in sent.body));
 });
+
+test('while a library transfer is followed, unsaved edits are not drawn over', async () => {
+  const t = await load(); await t.page.go('#/general');
+  t.page.window.FX.library.uploads = [{status: 'running'}];
+  let draws = 0; const was = t.page.K.rerender; t.page.K.rerender = () => { draws++; was(); };
+  const timers = []; const st = t.page.window.setTimeout; t.page.window.setTimeout = (fn) => { timers.push(fn); return timers.length; };
+  try {
+    t.page.K.followUpload(); assert.equal(timers.length, 1);
+    t.$('[name="exp-desc"]').value = 'typed, not saved';
+    await timers.shift()(); assert.equal(draws, 0, 'not drawn again over the edit'); assert.equal(timers.length, 1, 'and asked again later');
+    t.$('[name="exp-desc"]').value = t.$('[name="exp-desc"]').defaultValue;
+    await timers.shift()(); assert.ok(draws > 0, 'drawn again once nothing is unsaved');
+  } finally { t.page.window.setTimeout = st; t.page.K.rerender = was; }
+});
+
+test('what an upload would send is read again each time the dialog is opened, and after Refresh', async () => {
+  let reads = 0;
+  const t = await load((fx) => { Object.assign(fx.library, LIB(fx.experiments.projects[0].id)); }, (path) => { if (path.startsWith('/api/library/upload')) { reads++; return PREVIEW(false); } throw Object.assign(new Error('Not found'), {status: 404}); });
+  await t.page.go('#/settings/experiments');
+  const key = () => t.$('main [data-do="library-upload-open"]'); assert.ok(key(), 'the key is there');
+  await t.page.act(key()); await t.page.settle(); const first = reads; t.page.close();
+  await t.page.act(key()); await t.page.settle();
+  assert.ok(reads > first, 'read again');
+});
+
+test('text in a config editor that cannot be read yet is an unsaved edit: closing asks first', async () => {
+  const t = await load(); await t.page.go('#/settings/rigs');
+  await t.page.open('rig-settings', t.page.K.rigs[0].name, 'text'); await t.page.settle();
+  const box = t.$('#u5-text'); assert.ok(box, 'the text view is open');
+  box.value = 'display: [not closed'; box.dispatchEvent({type: 'input', target: box, bubbles: true}); await t.page.settle();
+  t.page.close();
+  assert.ok(t.page.dialog(), 'still open'); assert.ok(t.$('#u5dialog .leave5'), 'and it asks');
+});

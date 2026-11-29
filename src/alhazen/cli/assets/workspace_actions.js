@@ -17,7 +17,8 @@
   A.again = again;
   /* While the library uploads an experiment in the background, read it again until the job ends, so the page says how it went. */
   K.followUpload = () => { clearTimeout(K._up); const busy = () => Object.values(fx.library.uploads || {}).concat((fx.library.items || []).map((x) => x.job)).some((j) => j && j.status === 'running');
-    const step = async () => { try { await again('library'); } catch (e) { /* asked again on the next step */ } if (busy()) K._up = setTimeout(step, 1500); }; if (busy()) K._up = setTimeout(step, 1500); };
+    /* Unsaved edits are not drawn over: it asks again once they are saved or left. */
+    const step = async () => { if (window.U5 && window.U5.dirty && window.U5.dirty()) { K._up = setTimeout(step, 1500); return; } try { await again('library'); } catch (e) { /* asked again on the next step */ } if (busy()) K._up = setTimeout(step, 1500); }; if (busy()) K._up = setTimeout(step, 1500); };
   /* What an action answers: in a dialog, the one alert at the top of its body (U.say); elsewhere a toast. */
   /* Session setup follows a rig config that was just made this machine's default, as the dashboard before this design did (1d8851c opened on the default unless one was picked in the form). */
   const follow = (id) => { const r = K.rigs.find((x) => x.id === id); if (r && !r.problem && K.setup.rig !== r.name) K.setSetup('rig', r.name); };
