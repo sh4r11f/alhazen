@@ -16,7 +16,7 @@
   const again = async (...keys) => { if (keys.length) await Boot.load(keys); K.build(); if (K.rerender) K.rerender(); };
   A.again = again;
   /* What an action answers: in a dialog, the one alert at the top of its body (U.say); elsewhere a toast. */
-  const fail = (el, msg, bad = true) => { if (!(window.U5 && window.U5.say(el, msg, bad))) K.toast(K.errLine(msg)); };
+  const fail = (el, msg, bad = true, detail = '') => { if (!(window.U5 && window.U5.say(el, msg, bad, detail))) K.toast(K.errLine(msg)); };
   const subj = (code) => K.subjects.find((x) => x.code === code);
   const expr = (name) => K.experimenters.find((x) => x.name === name);
   const selection = (list) => { const by = {}; for (const s of list) (by[s.root] = by[s.root] || []).push(s.dataId || s.id); return Object.entries(by).map(([root, runs]) => ({root, runs})); };
@@ -135,7 +135,12 @@
     'upload-cancel': async () => { await api('/api/upload/cancel', {}); K.drop('/api/upload/'); await again(); },
     /* ---- Library and account ---- */
     'library-refresh': async () => { await api('/api/library/refresh', {}); await again('library'); },
-    'library-connect': async (el, c) => { await api('/api/library/connect', {url: c.values.url, token: c.values.token, label: ''}); await again('library', 'account', 'ai', 'servers'); },
+    /* A platform that does not answer is said in a sentence; what the system said of it (a resolver's or a socket's error) is kept under Details. The typed address stays. */
+    'library-connect': async (el, c) => {
+      try { await api('/api/library/connect', {url: c.values.url, token: c.values.token, label: ''}); }
+      catch (e) { const m = /cannot be reached: ([\s\S]+)$/.exec(e.message || ''); if (!m) throw e;
+        throw Object.assign(new Error(`The platform at ${c.values.url} cannot be reached. Check the address and that this machine is online.`), {detail: m[1]}); }
+      await again('library', 'account', 'ai', 'servers'); },
     'library-disconnect': async () => { await api('/api/library/disconnect', {}); await again('library', 'account', 'ai', 'servers'); },
     'library-upload': async () => { await api('/api/library/upload', {project: pid(), uncommitted: false}); await again('library'); },
     'library-download': async (el) => { await api('/api/library/download', {id: el.dataset.arg, replace: el.dataset.replace === '1'}); await again('library', 'experiments'); },
@@ -152,7 +157,7 @@
     if (!fn) { if (c.shut) c.shut(); K.toast(c.msg || el.dataset.msg || ''); return; }
     const was = el.disabled; el.disabled = true; el.setAttribute('aria-busy', 'true');
     try { await fn(el, c); if (c.shut && !c.keep) c.shut(); const m = c.msg || el.dataset.msg; if (m) (c.keep ? fail(el, m, false) : K.toast(m)); }
-    catch (e) { if (e.message) fail(el, e.message); }
+    catch (e) { if (e.message) fail(el, e.message, true, e.detail); }
     finally { if (el.isConnected) { el.disabled = was; el.removeAttribute('aria-busy'); } }
   };
   /* A key inside a dialog acts on that dialog's own form. */

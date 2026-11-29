@@ -72,7 +72,9 @@
       const box = c.closest('.sw, .f, .cstage'); if (!box) continue;
       const diff = !off && String(S()[k]) !== String(LAST[k]); if (diff && !c.closest('[hidden]')) changed.push(name);
       let m = box.querySelector(':scope > .chg5, :scope > .pick > .chg5');
-      if (!m) { m = document.createElement('span'); m.className = 'chg5'; m.innerHTML = `<span class="fchg">Changed</span><button type="button" class="link5" data-act="s5-reset" data-arg="${k}" aria-label="Reset ${esc(name)} to the last run’s">Reset</button>`; if (box.classList.contains('cstage')) box.querySelector('.stage-title').after(m); else if (box.classList.contains('f') && box.firstElementChild) box.firstElementChild.after(m); else box.append(m); box.classList.add('has-chg5'); }
+      if (!m) { m = document.createElement('span'); m.className = 'chg5'; m.innerHTML = `<span class="fchg">Changed</span><button type="button" class="link5" data-act="s5-reset" data-arg="${k}" aria-label="Reset ${esc(name)} to the last run’s">Reset</button>`; if (box.classList.contains('cstage')) box.querySelector('.stage-title').after(m); else if (box.classList.contains('f') && box.firstElementChild) box.firstElementChild.after(m); else box.append(m); box.classList.add('has-chg5');
+        /* A label names its first control, which is now Reset: it is told which one it is the label of. */
+        if (box.tagName === 'LABEL' && !box.htmlFor) { const c = box.querySelector('input:not([type=hidden]), select, textarea'); if (c) { if (!c.id) c.id = `f-${k}`; box.htmlFor = c.id; } } }
       m.hidden = !diff;
     }
     for (const [k, rule] of Object.entries(RULES)) {

@@ -398,10 +398,21 @@
   const crumb = (items) => { document.getElementById('crumb').innerHTML = ['Workspace'].concat(items).map((it, i, a) => (i === a.length - 1 ? `<span aria-current="page">${Array.isArray(it) ? it[1] : it}</span>` : Array.isArray(it) ? `<a href="${it[0]}">${it[1]}</a>` : `<span>${it}</span>`)).join('<span class="sl">/</span>'); };
   const phead = () => `<div class="phead"><h1>${esc(proj.title)}</h1><p class="pslug mono">${esc(proj.slug)} · ${esc(proj.path)}</p></div>`;
 
+  /* A run that failed or was refused keeps its reason and Console until the next start or Dismiss, through a reload too: when the
+   * page has no run of its own, the newest run record is taken up again if it ended that way and was not dismissed. */
+  const DISMISSED = 'adc.r4.dismissed';
+  let restored = false;
+  function restore() {
+    if (restored || run.id) return; restored = true;
+    const l = K.sessions[0]; let gone = '';
+    try { gone = localStorage.getItem(DISMISSED) || ''; } catch { /* ignore */ }
+    if (l && l.launch && l.launch !== gone && (l.status === 'failed' || (l.failure && l.failure.kind === 'refused'))) run.id = l.launch;
+  }
   /* Where the run stands, from the dashboard's own state: never from the address. */
   function derive() {
     const act = fx.experiments.active, mine = act && K.sessions.find((x) => x.launch === act);
     if (mine) { if (run.id !== act) { run.id = act; run.fresh = true; } run.state = 'running'; return; }
+    restore();
     const s = cur(); run.stopping = false;
     if (!s) run.state = 'ready';
     else if (['running', 'stopping'].includes(s.status)) run.state = 'running';
@@ -531,7 +542,7 @@
       refreshRuns(true); },
     'r4-otab': (el) => { const box = el.parentNode; box.querySelectorAll('[role=tab]').forEach((t) => t.setAttribute('aria-selected', String(t === el))); box.parentNode.querySelectorAll(':scope > [role=tabpanel]').forEach((p) => { p.hidden = p.id !== 'op-' + el.dataset.arg; }); quiet(S4.runHref({out: el.dataset.arg})); },
     'r4-dtab': (el) => { const d = el.closest('.dbody'); d.querySelectorAll('[role=tab]').forEach((t) => t.setAttribute('aria-selected', String(t === el))); d.querySelectorAll('[data-dpanel]').forEach((p) => { p.hidden = p.dataset.dpanel !== el.dataset.arg; }); },
-    'r4-dismiss': () => { run.id = ''; run.stopAsked = false; rerender(); },
+    'r4-dismiss': () => { try { localStorage.setItem(DISMISSED, run.id); } catch { /* ignore */ } run.id = ''; run.stopAsked = false; rerender(); },
     'r4-monitor': () => { window.open(location.pathname + location.search + monitorHref(), '_blank', 'noopener'); },
     'r4-measure': (el) => { const k = el.dataset.measure, l = (S().measurements || []).filter((x) => x !== k); if (el.checked) l.push(k); K.setSetup('measurements', l); renderLaunch(); },
   });

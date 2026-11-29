@@ -202,6 +202,7 @@ body.r4 { font-size: 15.5px; }
   .r4.has-launch main { padding-bottom: 200px; }
   .r4 .launch.row, .r4 .launch.end { position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; display: grid; gap: 8px; margin: 0; padding: 10px 12px 12px; border-top: 1px solid var(--line-strong); border-radius: 0; background: var(--surface); box-shadow: 0 -6px 18px rgba(0,0,0,.14); }
   .r4 .launch.end::before { display: none; }
+  .r4 .launchbar { display: contents; }
   .r4 .launch .note:not(.bad), .r4 .wideonly { display: none; }
   .r4 .launch.row .txt { order: -2; }
   .r4 .launch.row > .est { order: -1; }
@@ -217,7 +218,8 @@ body.r4 { font-size: 15.5px; }
 .cfg-fold { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .cfg-fold h2 { margin: 0; }
 .cfg-fold .sum { flex: 1 1 240px; color: var(--muted); min-width: 0; }
-.out .launch.row { padding-bottom: 14px; border-bottom: 1px solid var(--line-strong); }
+/* The launch bar stays at the foot of the window while the page under it scrolls; at its own place in the page it rests there. */
+.r4 .launchbar { position: sticky; bottom: 8px; z-index: 6; padding: 12px 20px; box-shadow: var(--sh-panel), 0 -8px 20px rgba(0,0,0,.10); }
 .r4 .cfg.two .stage { padding-bottom: 14px; }
 /* Session menu: a hairline parts the session pages from General and Data. */
 .r4 .tree .pages hr { border: 0; border-top: 1px solid var(--line-strong); margin: 6px 0; width: 100%; }

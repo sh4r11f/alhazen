@@ -200,6 +200,8 @@ td.act5::before { content: none !important; }
 .f.has-chg5, .cstage.has-chg5 { column-gap: 8px; }
 /* The Session column is too narrow for Changed and Reset side by side; it widens only while it shows them. */
 .r4 .who-row:has(> .f:nth-child(2) > .chg5:not([hidden])) { grid-template-columns: minmax(0, 1fr) 132px; }
+/* The typed subject's four columns are too narrow for a label with Changed and Reset beside it; while one shows them the row is two by two, each label on the line of its neighbour's. */
+.r4 .typed .frow:has(> .f > .chg5:not([hidden])) { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 /* On a wide page a changed Trials per condition takes the room its label row needs from Random seed, so it does not wrap and Start run stays in view. */
 @media (min-width: 1100px) {
   .r4 .who-row:has(> .f:nth-child(2) > .chg5:not([hidden])) { grid-template-columns: minmax(0, 1.5fr) 132px minmax(0, 1.3fr); }

@@ -474,7 +474,15 @@
     U.sync(live.root, live.form);
   };
   document.addEventListener('input', onEdit); document.addEventListener('change', onEdit);
-  document.addEventListener('focusout', (e) => { const hit = e.target.closest && fieldOf(e.target); if (!hit || !(hit.d.required || hit.d.soft)) return; const live = hit.live; (live.form.touched = live.form.touched || new Set()).add(hit.d.path); U.sync(live.root, live.form); });
+  /* A field left by a press of the mouse says "Required" only once the press is over: its line makes the form taller, and a form
+   * that moves between the press and the release puts the release on another element, so the click never reaches what was pressed. */
+  let held = false, afterPress = null;
+  document.addEventListener('pointerdown', () => { held = true; }, true);
+  const released = () => { held = false; const run = afterPress; afterPress = null; if (run) setTimeout(run, 0); };
+  document.addEventListener('pointerup', released, true); document.addEventListener('pointercancel', released, true);
+  document.addEventListener('focusout', (e) => { const hit = e.target.closest && fieldOf(e.target); if (!hit || !(hit.d.required || hit.d.soft)) return; const live = hit.live; (live.form.touched = live.form.touched || new Set()).add(hit.d.path);
+    const show = () => { if (live.root.isConnected) U.sync(live.root, live.form); };
+    if (held) afterPress = show; else show(); });
   /* The primary key was pressed with fields still wrong: show every error and go to the first. */
   U.tryForm = (el) => { const live = U.formOf(el); if (!live) return false; live.form.tried = true; U.sync(live.root, live.form); const te = live.root.querySelector('[data-terr]'); return !!live.form.errors || !!(te && !te.hidden); };
   /* Every control is written again from the form's values: a setting that brings others with it (a part that is
@@ -502,7 +510,7 @@
   });
   /* A dialog says what went wrong in one place: a full-width alert at the top of its body, never among the fields. */
   const labels = (form) => { const m = new Map(); for (const s of form.sections) for (const d of s.fields) if (d.path) m.set(d.path, s.title ? `${s.title} > ${d.label}` : d.label); return m; };
-  U.say = (el, msg, bad = true) => {
+  U.say = (el, msg, bad = true, detail = '') => {
     const live = U.formOf(el), d = el && el.closest ? (live && live.root.tagName === 'DIALOG' ? live.root : el.closest('dialog')) : null, body = d && d.querySelector('.d5-body');
     if (!body) return false;
     if (el.closest('.popover5')) closePop(false);
@@ -512,7 +520,7 @@
     /* A fault of a whole group of settings is named by its section; Edit goes to the section's first field. */
     const name = (p) => known.get(p) || (at(p) ? `${known.get(at(p)).split(' > ')[0]} > ${p}` : '');
     const inner = window.Problem.read(msg) ? window.Problem.html(msg, {label: name, say: (x) => (x.words === window.Problem.UNKNOWN ? `Unknown setting: ${x.path}` : ''),
-      key: (p) => (at(p) ? `<button type="button" class="key small" data-act="u5-goto" data-path="${esc(at(p))}" aria-label="Edit ${esc(known.get(at(p)))}">Edit</button>` : '')}) : `<span class="wrapany">${esc(msg)}</span>`;
+      key: (p) => (at(p) ? `<button type="button" class="key small" data-act="u5-goto" data-path="${esc(at(p))}" aria-label="Edit ${esc(known.get(at(p)))}">Edit</button>` : '')}) : `<span class="wrapany">${esc(msg)}</span>${detail ? `<details class="fold derr-more"><summary>Details</summary><pre class="display log wrapany" tabindex="0">${esc(detail)}</pre></details>` : ''}`;
     n.innerHTML = `<span class="lamp ${bad ? 'bad' : 'live'}" aria-hidden="true"></span><div class="derr-in">${inner}</div>`;
     body.scrollTop = 0; if (n.scrollIntoView) n.scrollIntoView({block: 'nearest'});
     return true;
