@@ -209,7 +209,7 @@
         ${f('Age (years)', `<input data-bind="uage" name="uage" inputmode="decimal" autocomplete="off" maxlength="5" placeholder="optional…" value="${esc(s.uage)}">`)}
         ${f('Sex', `<select data-bind="usex" name="usex">${K.opts(cfg.ui && window.O5 ? [['', 'Not recorded'], ...window.O5.sexes.options.map((o) => o.slice(0, 2))] : SEXES, s.usex)}</select>`)}</div></details>`, 'mode=run|test|simulate|training'));
     const options = part('Session setup, options', () => stage('options', 'Run options', `<div class="frow" data-when="mode=run|test|simulate|demo|movie">
-        ${f('Random seed', `<input class="num" type="number" min="0" step="1" inputmode="numeric" data-bind="seed" name="seed" autocomplete="off" data-seed value="${esc(s.seed)}">`)}
+        ${f('Random seed', `<input class="num" type="number" min="0" step="1" inputmode="numeric" data-bind="seed" name="seed" autocomplete="off" data-seed value="${esc(s.seed)}">`)}<p class="fhint" data-seed-help></p>
         <div data-when="mode=test|simulate">${f('Trials per condition', `<input class="num" type="number" min="1" data-bind="trials" name="trials" autocomplete="off" value="${esc(s.trials)}">`)}</div></div>
       <div class="checks" data-when="mode=run|test|simulate|demo|measure">${sw('headless', 'Headless simulation', 'mode=simulate')}${sw('mouseGaze', 'Mouse as gaze', 'mode=test')}${sw('windowed', 'Windowed display')}</div>
       <div class="checks" role="group" aria-labelledby="lm-label" data-when="mode=run|test|simulate|measure"><span class="label" id="lm-label">Live monitor</span>${sw('gazeTraces', 'Gaze traces')}${sw('camera', 'Eye camera')}</div>
@@ -514,6 +514,7 @@
     },
     function seedHint() { const s = S();
       document.querySelectorAll('[data-seed]').forEach((n) => { n.placeholder = ['run', 'test', 'simulate'].includes(s.mode) ? 'new each run…' : '0'; });
+      document.querySelectorAll('[data-seed-help]').forEach((n) => { n.textContent = ['run', 'test', 'simulate'].includes(s.mode) ? 'Leave the seed empty to draw a new one for every run: the session records the seed it drew and Sessions shows it. Type a seed only to repeat a session.' : 'Leave the seed empty for seed 0, as on the command line; type another for a different random draw of the stimulus.'; });
     },
     function taskLine() { const s = S();
       const ps = (proj.parameter_sets || []).find((p) => p.label === s.paramSet) || (proj.parameter_sets || [])[0];
