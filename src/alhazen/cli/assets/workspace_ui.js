@@ -260,7 +260,7 @@
       d = document.createElement('dialog'); d.id = 'u5dialog'; d.className = 'dlg5'; d.setAttribute('aria-labelledby', 'u5d-title'); d.setAttribute('aria-describedby', 'u5d-what');
       document.body.append(d);
       d.addEventListener('click', (e) => { if (e.target === d) U.close(); });
-      d.addEventListener('cancel', (e) => { if (pop) { e.preventDefault(); closePop(); } });
+      d.addEventListener('cancel', (e) => { if (pop) { e.preventDefault(); closePop(); } else if (!passing() && dirtyDialog()) { e.preventDefault(); ask(true, () => U.close()); } });
       /* The bookkeeping of a close is done once, at the moment it closes: the element's own close event comes a task later,
        * and a page redraw in between would otherwise find the address still naming the dialog and open it again. */
       d.addEventListener('close', () => shut(d));
@@ -285,6 +285,7 @@
     const d = dlgEl();
     if (!d.open) { const a = document.activeElement; opener = a && a.closest('.menu5') && pop ? pop.anchor : a; }
     current = {name, arg, spec};
+    settled = false;
     /* The element is drawn again: the form of the dialog before is not this one's. */
     window.Forms.drop(d);
     d.className = 'dlg5' + (spec.wide ? ' wide' : '') + (spec.small ? ' small' : '');
@@ -301,6 +302,40 @@
     if (first) first.focus({preventScroll: true});
     d.querySelector('.d5-body').scrollTop = 0;
   };
+  /* ---- Unsaved edits: leaving a page or a dialog that holds them asks first (Stay / Discard and leave) ---- */
+  let pass = 0, settled = false;
+  const dirtyDialog = () => { const d = document.getElementById('u5dialog'); if (!d || !d.open || settled) return false;
+    const l = window.Forms.of(d); return !!l && !!l.form.saved && JSON.stringify(l.form.values) !== JSON.stringify(l.form.saved); };
+  const dirtyPage = () => [...document.querySelectorAll('main textarea, main input[type=text][data-keep]')].some((n) => !n.disabled && !n.readOnly && n.value !== n.defaultValue);
+  U.dirty = () => dirtyDialog() || dirtyPage();
+  /* The dialog's edits were saved or used: closing it now asks nothing. */
+  U.settle = () => { settled = true; };
+  const unask = () => document.querySelectorAll('.leave5').forEach((n) => n.remove());
+  const ask = (inDialog, leave, stay) => { unask();
+    const bar = document.createElement('div'); bar.className = 'leave5'; bar.setAttribute('role', 'alertdialog'); bar.setAttribute('aria-label', 'Unsaved changes');
+    bar.innerHTML = `<span>You have unsaved changes ${inDialog ? 'in this dialog' : 'on this page'}.</span><button type="button" data-leave="stay">Stay</button><button type="button" class="danger" data-leave="go">Discard and leave</button>`;
+    bar.addEventListener('click', (e) => { const b = e.target.closest('[data-leave]'); if (!b) return; e.stopPropagation(); bar.remove(); if (b.dataset.leave === 'go') { pass = Date.now(); leave(); } else if (stay) stay(); });
+    const d = document.getElementById('u5dialog'), host = inDialog && d ? d.querySelector('.d5-foot') : document.querySelector('main');
+    if (!host) { leave(); return; } if (inDialog) host.before(bar); else host.prepend(bar);
+    bar.querySelector('[data-leave=stay]').focus(); };
+  const passing = () => Date.now() - pass < 1500;
+  /* A link to another page, pressed over unsaved edits: asked before the address changes; "Discard and leave" presses it again. */
+  window.addEventListener('click', (e) => {
+    const a = e.target.closest && e.target.closest('a[href^="#/"]'); if (!a || passing() || e.defaultPrevented || !dirtyPage() || (!a.dataset.act && U.clean(a.getAttribute('href')) === U.clean(location.hash))) return;
+    if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault(); e.stopPropagation(); ask(false, () => a.click(), () => a.focus());
+  }, true);
+  /* Back, Forward or an address typed over unsaved edits: the address goes back to this page's until the answer. */
+  window.addEventListener('hashchange', (e) => {
+    if (!e.oldURL || !e.newURL || passing()) return;
+    const h = (u) => { const i = u.indexOf('#'); return i < 0 ? '' : u.slice(i); }, was = h(e.oldURL), to = h(e.newURL);
+    if (U.clean(was) === U.clean(to) || !document.querySelector('main') || /[#&]token=/.test(to) || !U.dirty()) return;
+    e.stopImmediatePropagation(); const inDialog = dirtyDialog();
+    try { history.replaceState(null, '', location.pathname + location.search + was); } catch { return; }
+    ask(inDialog, () => { settled = true; location.hash = to; });
+  }, true);
+  /* A reload or a closed tab: the browser asks, as it does for any page with unsaved edits. */
+  window.addEventListener('beforeunload', (e) => { if (U.dirty()) { e.preventDefault(); e.returnValue = ''; } });
   window.addEventListener('hashchange', (e) => {
     if (!e.oldURL || !e.newURL) return;
     const h = (u) => { const i = u.indexOf('#'); return i < 0 ? '' : u.slice(i); };
@@ -311,7 +346,12 @@
     else { pushed = false; closePop(false); U.close(); if (got.menu) U.restore(got); }
   }, true);
   /* A page redraw takes the dialog down and puts it back from the address (U.close(true)): only a real close is booked. */
-  U.close = (redraw = false) => { const d = document.getElementById('u5dialog'); if (d && d.open) { closePop(false); d.close(); if (!redraw) shut(d); } };
+  U.close = (redraw = false) => { const d = document.getElementById('u5dialog'); if (!d || !d.open) return;
+    if (!redraw && !passing() && dirtyDialog()) {
+      /* Back took the dialog out of the address: it is named again while the question stands. */
+      if (current && hashParts()[1].get('dlg') !== current.name) { setUrl({dlg: current.name, dlgArg: current.arg || null}, true); pushed = true; }
+      ask(true, () => U.close()); return; }
+    closePop(false); d.close(); if (!redraw) shut(d); };
   U.setView = (view) => setUrl({dlgView: view});
   K.arrived = () => U.arrived();
   /* A dialog that shows something read on demand is drawn again when it arrives. */
@@ -409,7 +449,7 @@
   };
   /* A form: sections of fields over one values object. Returns html; U.bind wires it. */
   U.fields = (form) => form.sections.map((s) => { const body = s.fields.map((d) => U.field(d, form.values, form.saved, form.id)).join('');
-    return `<section class="d5-sec" data-sec="${esc(s.id || s.title)}"${s.when && !s.when(form.values) ? ' hidden' : ''}>${s.title ? `<h3>${esc(s.title)}</h3>` : ''}${s.note ? `<p class="muted d5-note">${s.note}</p>` : ''}<div class="fgrid5${s.cols === 1 ? ' one' : ''}">${body}</div></section>`; }).join('');
+    return `<section class="d5-sec" data-sec="${esc(s.id || s.title)}"${s.when && !s.when(form.values) ? ' hidden' : ''}>${s.title ? `<h3>${esc(s.title)}</h3>` : ''}${s.note ? `<p class="muted d5-note">${s.note}</p>` : ''}${s.html || ''}<div class="fgrid5${s.cols === 1 ? ' one' : ''}">${body}</div></section>`; }).join('');
   const defsOf = (form) => form.sections.flatMap((s) => s.fields);
   const readControl = (d, box, form) => {
     const el = box.querySelector('[data-fpath]:not([data-part=u]):not(button)'); if (!el) return undefined;

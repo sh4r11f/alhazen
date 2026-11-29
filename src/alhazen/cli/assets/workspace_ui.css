@@ -241,3 +241,14 @@ img[data-large]:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .image5 img { display: block; max-width: calc(94vw - 32px); max-height: calc(94vh - 110px); margin: 0 auto; }
 .image5 p { margin: 10px 0 0; text-align: center; overflow-wrap: anywhere; }
 .image5 [data-image5-close] { display: block; margin: 0 0 10px auto; }
+/* An rsync server's terminal line takes the row's full width, under its name and keys. */
+.opencmd { flex: 1 0 100%; }
+.opencmd code { flex: 1 1 240px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; user-select: all; }
+/* The upload's choice: the last commit, or the folder as it is. */
+.libopt { display: flex; gap: 8px; align-items: flex-start; padding: 8px; border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
+.libopt > span { display: grid; gap: 2px; }
+.libopt input { margin-top: 3px; }
+/* Unsaved edits: the question stands at the top of the page, or above a dialog's keys, until it is answered. */
+.leave5 { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; margin: 0 0 12px; border: 1px solid var(--warn, #b26a00); border-radius: 4px; background: var(--surface, #fff); position: sticky; top: 8px; z-index: 5; }
+.leave5 > span { flex: 1 1 200px; font-weight: 600; }
+.dlg5 .leave5 { margin: 0; border-width: 1px 0 0; border-radius: 0; position: static; }

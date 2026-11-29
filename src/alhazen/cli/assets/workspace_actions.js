@@ -15,6 +15,9 @@
   /* Read parts of FX again, rebuild the model, redraw. */
   const again = async (...keys) => { if (keys.length) await Boot.load(keys); K.build(); if (K.rerender) K.rerender(); };
   A.again = again;
+  /* While the library uploads an experiment in the background, read it again until the job ends, so the page says how it went. */
+  K.followUpload = () => { clearTimeout(K._up); const busy = () => Object.values(fx.library.uploads || {}).some((j) => j && j.status === 'running');
+    const step = async () => { try { await again('library'); } catch (e) { /* asked again on the next step */ } if (busy()) K._up = setTimeout(step, 1500); }; if (busy()) K._up = setTimeout(step, 1500); };
   /* What an action answers: in a dialog, the one alert at the top of its body (U.say); elsewhere a toast. */
   /* Session setup follows a rig config that was just made this machine's default, as the dashboard before this design did (1d8851c opened on the default unless one was picked in the form). */
   const follow = (id) => { const r = K.rigs.find((x) => x.id === id); if (r && !r.problem && K.setup.rig !== r.name) K.setSetup('rig', r.name); };
@@ -149,7 +152,8 @@
         throw Object.assign(new Error(`The platform at ${c.values.url} cannot be reached. Check the address and that this machine is online.`), {detail: m[1]}); }
       await again('library', 'account', 'ai', 'servers'); },
     'library-disconnect': async () => { await api('/api/library/disconnect', {}); await again('library', 'account', 'ai', 'servers'); },
-    'library-upload': async () => { await api('/api/library/upload', {project: pid(), uncommitted: false}); await again('library'); },
+    /* The dialog's choice: the last commit, or the folder with its uncommitted changes. */
+    'library-upload': async (el) => { const d = el && el.closest('dialog'), pick = d && d.querySelector('input[name="lib-what"]:checked'); await api('/api/library/upload', {project: pid(), uncommitted: !!pick && pick.value === '1'}); K.drop('/api/library/upload'); await again('library'); K.followUpload(); },
     'library-download': async (el) => { await api('/api/library/download', {id: el.dataset.arg, replace: el.dataset.replace === '1'}); await again('library', 'experiments'); },
     'account-refresh': async () => { await api('/api/account/refresh', {}); await again('account'); },
     /* ---- The dashboard itself ---- */

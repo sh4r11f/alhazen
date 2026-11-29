@@ -125,6 +125,18 @@
   /* An experiment with no configs/calibration.yaml (or pinned to an alhazen from before presets) has none to choose. */
   const NOPRESETS = 'This experiment has no calibration presets (configs/calibration.yaml).';
   const NOPRESETS_MEANS = 'A run calibrates the eye tracker with the target its rig config names.';
+  /* What the chosen subject's record says of age and sex, and whether this experiment's alhazen writes them, and the experimenter, into session.json. */
+  S4.subjectFacts = (who, s, now = Date.now()) => {
+    if (!who) return 'No subject is registered: add one on General, or type one below.';
+    const sex = who.sex ? (((window.O5.sexes || {}).options || []).find((o) => o[0] === who.sex) || [0, who.sex])[1] : '', days = who.age_recorded ? (now - Date.parse(who.age_recorded)) / 86400000 : 0;
+    const age = who.age == null ? 'age not recorded' : `${who.age} years (${who.age_recorded ? (days > 365 ? `entered ${who.age_recorded}, over a year ago: check it` : `entered ${who.age_recorded}`) : 'date entered not known'})`;
+    const out = [`sub-${who.code}’s record: ${age}, ${sex ? `sex ${sex}` : 'sex not recorded'}.`], both = who.age == null && !who.sex, v = proj.alhazen_version;
+    if (who.age == null || !who.sex) out.push(`Add ${both ? 'them' : 'it'} on General, or the session records ${both ? 'them' : 'it'} as not recorded.`);
+    else if (proj.records_demographics === false) out.push(`${proj.title}’s alhazen (${v}) does not write age and sex into its session folders: they are kept with the launch only.`);
+    else if (proj.records_demographics == null) out.push('Whether this experiment’s alhazen records age and sex is not known: open Project settings and save to ask it.');
+    if (s && s.experimenter && proj.records_experimenter === false) out.push(`${proj.title}’s alhazen (${v}) does not record the experimenter in its session folders: the dashboard keeps it with the launch only. Update its alhazen to record it in session.json.`);
+    else if (s && s.experimenter && proj.records_experimenter == null) out.push('Whether this experiment’s alhazen records the experimenter is not known: open Project settings and save to ask it. Until then it is kept with the launch only.');
+    return out.join(' '); };
   S4.noPresets = () => (Object.keys(K.presets).length ? '' : NOPRESETS);
   const PSYCHOPY_INSTALL = 'pip install --upgrade "alhazen-vision"';
   const PSYCHOPY_INSTALL_UV = 'uv sync --locked --inexact';
@@ -509,7 +521,7 @@
     },
     function subjectFacts() { const s = S();
       const who = K.subjects.find((x) => x.code === s.subject);
-      document.querySelectorAll('[data-r4=facts]').forEach((n) => { n.hidden = !!s.usubject; n.textContent = !who ? 'No subject is registered: add one on General, or type one below.' : who.age ? `sub-${who.code}’s record: ${who.age} years, ${who.sex || 'sex not recorded'}.` : `sub-${s.subject}’s record has no age or sex.`; });
+      document.querySelectorAll('[data-r4=facts]').forEach((n) => { n.hidden = !!s.usubject; n.textContent = S4.subjectFacts(who, s); });
     });
 
   async function start(m) {
