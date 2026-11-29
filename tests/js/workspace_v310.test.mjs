@@ -273,3 +273,17 @@ test('Project settings shows the short name, the protocol version and when it wa
   assert.match(h, /<dt>Short name<\/dt><dd class="mono">rdk<\/dd><dt>Protocol version<\/dt><dd class="mono">v0\.1\.0<\/dd>/);
   assert.match(h, /<dt>Registered<\/dt><dd class="num">[^<]+, [^<]+<\/dd>/);
 });
+
+test('a rig config file is edited as written and saved as text, so its comments stay', async () => {
+  const TEXT = '# the lab rig\ndisplay:\n  distance_cm: 57  # measured\n';
+  const t = await load((fx) => { fx.rig_configs.configs[0].text = TEXT; });
+  const r = t.page.K.rigs[0];
+  await t.page.go('#/settings/rigs');
+  assert.ok(t.$('main').querySelector('[data-name="rig-file"]'), 'the config menu offers the file');
+  await t.page.open('rig-file', r.name);
+  const d = t.$('#u5dialog'), ta = d.querySelector('textarea');
+  assert.equal(ta.value, TEXT);
+  await t.page.act(d.querySelector('[data-do="rig-file-save"]'));
+  const sent = t.posts.find((x) => x.path.startsWith('/api/machine-rigs/save'));
+  assert.equal(sent.body.text, TEXT); assert.equal(sent.body.sha256, r.sha256); assert.ok(!('values' in sent.body));
+});

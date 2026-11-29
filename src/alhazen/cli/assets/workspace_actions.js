@@ -129,6 +129,12 @@
     'rig-delete': async (el) => { const r = K.rigs.find((x) => x.id === el.dataset.arg); await api('/api/machine-rigs/delete', {id: r.id, sha256: r.sha256}); await again('rig_configs', 'session_rig'); },
     'rig-add': async (el, c) => { const v = c.values, body = {name: v.name}; if (v.from) body.template = v.from; const a = await api('/api/machine-rigs/create', body); const made = a && (a.created || a.id || (a.config && a.config.id)); if (v.default && made) await api('/api/machine-rigs/default', {id: made}); await again('rig_configs', 'rig_templates', 'session_rig');
       if (v.default && made) follow(made); },
+    'rig-file-check': async (el, c) => { const r = K.rigs.find((x) => x.id === el.dataset.arg), out = await api('/api/machine-rigs/check', {id: r.id, text: c.values.text});
+      const ch = (out.changes || []).map((x) => x.path || String(x)); c.keep = true; c.msg = ch.length ? `Valid. Saving it would change ${ch.length} setting${ch.length === 1 ? '' : 's'}: ${ch.join(', ')}.` : 'Valid, and the same settings as the saved one.'; },
+    'rig-file-save': async (el, c) => { const r = K.rigs.find((x) => x.id === el.dataset.arg);
+      try { await api('/api/machine-rigs/save', {id: r.id, text: c.values.text, sha256: r.sha256}); }
+      catch (e) { if (e.status === 409 || /changed (elsewhere|on disk|since)/.test(e.message || '')) throw new Error(`${r.name} changed since you opened it (here, in another tab or by a sync), so this was not saved. Close and open it again to see the new version; copy anything you want to keep first.`); throw e; }
+      if (K.tempRig && K.tempRig.name === r.name) K.tempRig = null; await again('rig_configs', 'session_rig'); },
     'rig-rename': async (el, c) => { const r = K.rigs.find((x) => x.id === el.dataset.arg); await api('/api/machine-rigs/rename', {id: r.id, name: c.values.name, sha256: r.sha256}); await again('rig_configs', 'session_rig'); },
     'rig-sync': async () => { await api('/api/machine-rigs/sync', {}); await again('rig_configs'); },
     'rig-resolve': async (el) => { await api('/api/machine-rigs/resolve', {id: el.dataset.arg, keep: el.dataset.keep}); await again('rig_configs', 'session_rig'); },
