@@ -336,3 +336,21 @@ test('text typed on a page is kept, with what is unsaved in a dialog, when the p
   assert.equal(live.form.values.code, 'zz9');
   assert.equal(t.$('[name="exp-desc"]').value, 'typed straight after load', 'and the page behind it kept its text');
 });
+
+test('a config editor’s search keeps its text and its filter when the page is drawn again, and is not an unsaved edit', async () => {
+  for (const [name, arg] of [['r4-params', () => ''], ['r4-rig', (t) => t.page.K.rigs[0].name]]) {
+    const t = await load(undefined, (path) => { if (path.startsWith('/api/config')) return {values: {}}; throw Object.assign(new Error('Not found'), {status: 404}); });
+    await t.page.go('#/setup'); await t.page.open(name, arg(t)); await t.page.settle();
+    const shown = () => t.$$('#u5dialog .fld5').filter((f) => !f.hasAttribute('data-miss')).length;
+    const all = shown(), box = t.$('#u5dialog [data-u5-find]'); assert.ok(box, `${name} has a search`);
+    const word = t.$$('#u5dialog .fld5')[0].dataset.fld.split('.').pop();
+    box.value = word; box.dispatchEvent({type: 'input', target: box}); await t.page.settle();
+    const some = shown(); assert.ok(some > 0 && some < all, `${name}: ${some} of ${all}`);
+    t.page.K.rerender(true); await t.page.settle();
+    const now = t.$('#u5dialog [data-u5-find]');
+    assert.notEqual(now, box, `${name}: the dialog was drawn again`);
+    assert.equal(now.value, word); assert.equal(shown(), some, 'still filtered');
+    t.page.close(); await t.page.settle();
+    assert.equal(t.page.dialog(), '', `${name}: closing does not ask`);
+  }
+});
