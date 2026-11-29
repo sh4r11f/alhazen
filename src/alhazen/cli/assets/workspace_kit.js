@@ -28,7 +28,7 @@
   K.expTwin = (x) => K.projects.some((y) => y.id !== x.id && y.title === x.title);
   K.expTip = (x) => `${x.title} · ${x.path || K.expFolder(x)}`;
   /* The title as a label: with the folder as a second line when another experiment has the same title. */
-  K.expLabel = (x) => `${esc(x.title)}${K.expTwin(x) ? `<span class="expsub mono">${esc(K.expFolder(x))}</span>` : ''}`;
+  K.expLabel = (x) => { const ver = x.version ? `<span class="expver mono">v${esc(x.version)}</span>` : '', dir = K.expTwin(x) ? `<span class="expsub mono">${esc(K.expFolder(x))}</span>` : ''; return `${esc(x.title)}${ver || dir ? `<span class="expline">${ver}${dir}</span>` : ''}`; };
   K.modes = [
     {id: 'run', label: 'Run experiment', desc: 'Collect a real session using the selected rig and its data directory.', real: true},
     {id: 'test', label: 'Test session', desc: 'Rehearse with a person, using fewer trials and rehearsal data.'},
@@ -49,6 +49,10 @@
    * session with no subject is the simulated one's (the data folder is sub-sim). */
   K.sessionName = (l, d) => { const who = l.subject || (d && d.subject) || '', ses = l.session || (d && d.session);
     return `${who ? `sub-${String(who).replace(/^sub-/, '')}` : l.mode === 'simulate' ? 'sub-sim' : 'No subject'}${ses ? ` · ses ${ses}` : ''}`; };
+  /* A short name for a session folder no launch of this dashboard made, from its whole path: two folders that end alike (same task, same run) are still two sessions. */
+  const hash53 = (text) => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36); };
   K.build = () => {
     const dataRows = Object.fromEntries((fx.sessions.sessions || []).filter((s) => s.launch).map((s) => [s.launch, s]));
     const row = (l, d) => {
@@ -67,7 +71,7 @@
     const rows = (fx.sessions.launches || []).map((l) => row(l, dataRows[l.id] || null));
     /* Sessions on disk that no launch here started (run from a terminal, or copied in). */
     for (const d of (fx.sessions.sessions || []).filter((x) => !x.launch || !rows.some((r) => r.launch === x.launch))) {
-      rows.push(Object.assign(row({id: 'data-' + d.id, subject: d.subject, initials: d.initials, session: d.session, mode: d.mode, status: 'completed', started: d.date || d.started || '', finished: d.date || d.started || '', rig: d.rig}, d), {id: 'd' + btoa(unescape(encodeURIComponent(d.id))).replace(/[^a-zA-Z0-9]/g, '').slice(-10), launch: null}));
+      rows.push(Object.assign(row({id: 'data-' + d.id, subject: d.subject, initials: d.initials, session: d.session, mode: d.mode, status: 'completed', started: d.date || d.started || '', finished: d.date || d.started || '', rig: d.rig}, d), {id: 'd' + hash53(d.root + '/' + d.id), launch: null}));
     }
     fill(K.sessions, rows.sort((x, y) => (x.started < y.started ? 1 : -1)));
     K.last = K.sessions[0] || null;

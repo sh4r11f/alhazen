@@ -332,7 +332,7 @@
   const pages = {
     record: (s) => `<div class="row"><a class="key" href="#/${HP()}">All in ${HN()}</a></div>${B.sessionHead(s).replace('<h1>', '<h2 class="rectitle">').replace('</h1>', '</h2>')}${B.sessionFailure(s)}
       <div class="g12"><div class="c7 stack">${panel('Dials', B.sessionDials(s))}${((j) => (j ? panel('Reward delivered', j) : ''))(B.sessionJuice(s))}${panel('Saved figures', B.sessionFigures(s))}${panel('Media and the saved live monitor', B.sessionMedia(s))}</div>
-      <div class="c5 stack">${panel('The setup it ran with', B.sessionSetup(s))}${panel('Notes', B.sessionNotes(s))}${panel('Data files', B.sessionFiles(s) + B.sessionTables(s))}${panel('Upload', B.sessionUpload(s))}</div></div>`,
+      <div class="c5 stack">${panel('The setup it ran with', B.sessionSetup(s))}${panel('Notes', B.sessionNotes(s))}${panel('Data files', B.sessionFiles(s) + B.sessionTables(s))}${((r) => (r ? panel('Launch records', r) : ''))(B.sessionRecords(s))}${panel('Upload', B.sessionUpload(s))}</div></div>`,
     /* The Session menu's Results: one session's results, with a select for the others. */
     results: (s) => { const all = K.sessions.filter((x) => x.hasData);
       return panel('Results', `${!all.length ? '' : f('Session', `<select name="results-session" data-r4-goto>${all.map((x) => `<option value="#/results/${x.id}"${x === s ? ' selected' : ''}>${esc(x.name)} · ${esc(x.modeLabel)} · ${when(x.started)}</option>`).join('')}</select>`)}${s ? resultsBlock(s, B.sessionUpload(s)) : '<div class="empty"><h3>No results yet</h3><p class="muted">A session’s dials and figures show here once one has recorded data.</p><a class="key" href="#/setup">Go to Session setup</a></div>'}`, 'out results'); },
@@ -401,11 +401,12 @@
   /* A run that failed or was refused keeps its reason and Console until the next start or Dismiss, through a reload too: when the
    * page has no run of its own, the newest run record is taken up again if it ended that way and was not dismissed. */
   const DISMISSED = 'adc.r4.dismissed';
+  /* What was dismissed is kept per experiment: dismissing one experiment's failure does not bring another's back. */
+  const dismissed = () => { try { const v = JSON.parse(localStorage.getItem(DISMISSED) || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
   let restored = false;
   function restore() {
     if (restored || run.id) return; restored = true;
-    const l = K.sessions[0]; let gone = '';
-    try { gone = localStorage.getItem(DISMISSED) || ''; } catch { /* ignore */ }
+    const l = K.sessions[0], gone = dismissed()[proj.id] || '';
     if (l && l.launch && l.launch !== gone && (l.status === 'failed' || (l.failure && l.failure.kind === 'refused'))) run.id = l.launch;
   }
   /* Where the run stands, from the dashboard's own state: never from the address. */
@@ -542,7 +543,7 @@
       refreshRuns(true); },
     'r4-otab': (el) => { const box = el.parentNode; box.querySelectorAll('[role=tab]').forEach((t) => t.setAttribute('aria-selected', String(t === el))); box.parentNode.querySelectorAll(':scope > [role=tabpanel]').forEach((p) => { p.hidden = p.id !== 'op-' + el.dataset.arg; }); quiet(S4.runHref({out: el.dataset.arg})); },
     'r4-dtab': (el) => { const d = el.closest('.dbody'); d.querySelectorAll('[role=tab]').forEach((t) => t.setAttribute('aria-selected', String(t === el))); d.querySelectorAll('[data-dpanel]').forEach((p) => { p.hidden = p.dataset.dpanel !== el.dataset.arg; }); },
-    'r4-dismiss': () => { try { localStorage.setItem(DISMISSED, run.id); } catch { /* ignore */ } run.id = ''; run.stopAsked = false; rerender(); },
+    'r4-dismiss': () => { try { localStorage.setItem(DISMISSED, JSON.stringify(Object.assign(dismissed(), {[proj.id]: run.id}))); } catch { /* ignore */ } run.id = ''; run.stopAsked = false; rerender(); },
     'r4-monitor': () => { window.open(location.pathname + location.search + monitorHref(), '_blank', 'noopener'); },
     'r4-measure': (el) => { const k = el.dataset.measure, l = (S().measurements || []).filter((x) => x !== k); if (el.checked) l.push(k); K.setSetup('measurements', l); renderLaunch(); },
   });

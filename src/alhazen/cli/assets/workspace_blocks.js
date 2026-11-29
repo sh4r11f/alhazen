@@ -135,10 +135,12 @@
     return `<label class="f"><span>Notes</span><textarea name="notes-${s.id}" data-notes="${esc(s.id)}" maxlength="20000" placeholder="What happened in this session…">${esc(text)}</textarea></label><div class="row end"><span class="small muted">${d.saved ? `Saved ${K.date(d.saved)} ${K.time(d.saved)} in <span class="mono">${esc(d.name)}</span>` : 'Nothing saved yet'}</span>${act('Save notes', 'notes-save', s.id)}</div>`; };
   document.addEventListener('input', (e) => { const t = e.target; if (t.dataset && t.dataset.notes) drafts[t.dataset.notes] = t.value; });
   const col = (t, n) => t.columns.indexOf(n);
-  const trialStats = (t) => { const ok = col(t, 'success'), rt = col(t, 'rt_ms');
+  const trialStats = (t) => { const ok = col(t, 'success'), rt = col(t, 'rt_ms'), rw = col(t, 'rewarded');
+    /* Rewarded is counted over the trials that say true or false; one that says neither was not judged. */
+    const judged = rw < 0 ? [] : t.rows.map((r) => String(r[rw]).toLowerCase()).filter((x) => x === 'true' || x === 'false');
     const rts = rt < 0 ? [] : t.rows.map((r) => parseFloat(r[rt])).filter((x) => Number.isFinite(x)).sort((x, y) => x - y);
     const mid = rts.length ? (rts.length % 2 ? rts[(rts.length - 1) / 2] : (rts[rts.length / 2 - 1] + rts[rts.length / 2]) / 2) : null;
-    return {n: t.rows.length, ok: ok < 0 ? null : t.rows.filter((r) => String(r[ok]).toLowerCase() === 'true').length, rt: mid}; };
+    return {n: t.rows.length, ok: ok < 0 ? null : t.rows.filter((r) => String(r[ok]).toLowerCase() === 'true').length, rt: mid, rewarded: judged.length ? {n: judged.filter((x) => x === 'true').length, of: judged.length} : null}; };
   /* A run stopped before its first trial has no trials table: say so rather than ask for a file that is not there. */
   B.table = (s, kind) => (kind === 'trials' && s.noTable ? {error: 'This session saved no trials table.'} : K.need(`/api/data/table?project=${encodeURIComponent(proj.id)}&root=${encodeURIComponent(s.root)}&runs=${encodeURIComponent(s.dataId)}&kind=${kind}`));
   B.sessionDials = (s) => { if (!s.hasData) return '<p class="muted">No trials file: this session recorded nothing.</p>';
@@ -146,12 +148,12 @@
     if (t.error || !t.rows) return `<div class="dials">${K.dial({fraction: 1, value: String(s.trials), label: 'Trials'})}</div><p class="small muted">${esc(t.error || 'The trials file could not be read.')}</p>`;
     const st = trialStats(t), fr = K.need(`/api/data/table?project=${encodeURIComponent(proj.id)}&root=${encodeURIComponent(s.root)}&runs=${encodeURIComponent(s.dataId)}&kind=frames`);
     const dc = fr && fr.columns ? col(fr, 'dropped') : -1, drops = dc < 0 ? null : fr.rows.filter((r) => String(r[dc]).toLowerCase() === 'true').length;
-    return `<div class="dials">${st.ok == null ? K.dial({fraction: 1, value: String(st.n), label: 'Trials'}) : K.dial({fraction: st.n ? st.ok / st.n : 0, value: (st.n ? Math.round((100 * st.ok) / st.n) : 0) + '%', label: `Correct (${st.ok} of ${st.n})`})}${st.rt == null ? '' : K.dial({fraction: st.rt / 500, value: String(Math.round(st.rt)), label: 'Median RT (ms)'})}${drops == null ? '' : K.dial({fraction: fr.total ? Math.min(1, (drops / fr.total) * 20) : 0, value: String(drops), label: `Dropped frames (${fr.total ? ((100 * drops) / fr.total).toFixed(1) : 0}%)`})}</div><p class="small muted">From the session’s trials and frames files.</p>`; };
+    return `<div class="dials">${st.ok == null ? K.dial({fraction: 1, value: String(st.n), label: 'Trials'}) : K.dial({fraction: st.n ? st.ok / st.n : 0, value: (st.n ? Math.round((100 * st.ok) / st.n) : 0) + '%', label: `Correct (${st.ok} of ${st.n})`})}${st.rt == null ? '' : K.dial({fraction: st.rt / 500, value: String(Math.round(st.rt)), label: 'Median RT (ms)'})}${st.rewarded ? K.dial({fraction: st.rewarded.n / st.rewarded.of, value: Math.round((100 * st.rewarded.n) / st.rewarded.of) + '%', label: `Rewarded (${st.rewarded.n} of ${st.rewarded.of})`}) : ''}${drops == null ? '' : K.dial({fraction: fr.total ? Math.min(1, (drops / fr.total) * 20) : 0, value: String(drops), label: `Dropped frames (${fr.total ? ((100 * drops) / fr.total).toFixed(1) : 0}%)`})}</div><p class="small muted">From the session’s trials and frames files.</p>`; };
   const figName = (i) => String(i.name || i).split('/').pop().replace(/\.\w+$/, '');
   B.sessionFigures = (s) => { if (!s.hasData) return '<p class="muted">No figures: this session recorded nothing.</p>';
     const d = K.dataDetail(s); if (!d) return K.loading('Reading the figures…'); if (d.error) return `<div class="muted">${K.err(d.error)}</div>`;
     if (!d.images.length) return '<p class="muted">This session saved no figure.</p>';
-    const fig = (i) => `<figure class="figure"><img src="${esc(K.fileUrl(s, i.name || i))}" alt="Figure ${esc(figName(i))} of ${esc(s.name)}" loading="lazy"><figcaption><b>${esc(figName(i))}</b></figcaption></figure>`;
+    const fig = (i) => `<figure class="figure"><img src="${esc(K.fileUrl(s, i.name || i))}" alt="Figure ${esc(figName(i))} of ${esc(s.name)}" loading="lazy" tabindex="0" role="button" data-large="${esc(figName(i))}" title="Open at full size"><figcaption><b>${esc(figName(i))}</b></figcaption></figure>`;
     /* One picture per figure: the PNG where a figure was saved in two formats. */
     const byName = new Map(); d.images.forEach((i) => { const n = figName(i); if (!byName.has(n) || /\.png$/i.test(String(i.name || i))) byName.set(n, i); });
     const imgs = [...byName.values()], first = imgs.slice(0, 2), rest = imgs.slice(2);
@@ -159,11 +161,14 @@
   /* What a launch itself saved (Demo's screenshots, Record movies' clips), and the saved monitor page. */
   B.sessionMedia = (s, now) => { const d = now || (s.launch ? K.need(`/api/runs/${s.launch}`) : null), arts = (d && d.artifacts) || [];
     const url = (a) => `/media/${s.launch}/${String(a.path || a.name || a).split('/').map(encodeURIComponent).join('/')}?token=${encodeURIComponent(window.Boot.token())}`;
-    const one = (a) => { const n = String(a.path || a.name || a); return /\.(png|jpe?g|gif|webp)$/i.test(n) ? `<figure class="figure"><img src="${esc(url(a))}" alt="${esc(n)}" loading="lazy"><figcaption><b>${esc(n)}</b></figcaption></figure>` : /\.(mp4|webm|mov)$/i.test(n) ? `<figure class="figure"><video src="${esc(url(a))}" controls preload="metadata"></video><figcaption><b>${esc(n)}</b></figcaption></figure>` : `<p><a class="mono" href="${esc(url(a))}" target="_blank" rel="noopener">${esc(n)}</a></p>`; };
+    const one = (a) => { const n = String(a.path || a.name || a); return /\.(png|jpe?g|gif|webp)$/i.test(n) ? `<figure class="figure"><img src="${esc(url(a))}" alt="${esc(n)}" loading="lazy" tabindex="0" role="button" data-large="${esc(n)}" title="Open at full size"><figcaption><b>${esc(n)}</b></figcaption></figure>` : /\.(mp4|webm|mov)$/i.test(n) ? `<figure class="figure"><video src="${esc(url(a))}" controls preload="metadata"></video><figcaption><b>${esc(n)}</b></figcaption></figure>` : `<p><a class="mono" href="${esc(url(a))}" target="_blank" rel="noopener">${esc(n)}</a></p>`; };
     return `${s.launch && d === undefined ? K.loading('Reading the media…') : arts.length ? arts.map(one).join('') : `<p class="muted">${s.hasData ? 'No screenshots or movies: this mode saved none.' : 'No media.'}</p>`}${s.hasData && s.page ? `<div class="row">${act('Open saved live monitor', 'open-page', s.id)}</div>` : ''}`; };
   /* What a session paid through the reward line, trial by trial (workspace_juice.js draws it). */
   B.sessionJuice = (s) => { const d = s.hasData ? K.dataDetail(s) : null, j = d && d.juice; if (!j || !j.form) return '';
     return j.form === 'juice' ? `<div data-mount="juice" data-arg="${esc(s.id)}"></div>` : j.form === 'empty' ? '<p class="muted">The reward line was open; no juice was delivered.</p>' : ''; };
+  /* What the dashboard itself kept of the launch (run.json, launch.json, the rig and parameter files it ran with, console.log), each readable as text. */
+  B.sessionRecords = (s) => { const files = (s.raw && s.raw.files) || []; if (!s.launch || !files.length) return '';
+    return `<div class="row" role="group" aria-label="Launch records">${files.map((n) => `<button type="button" class="key small mono" data-act="open" data-name="launch-text" data-arg="${esc(s.id + '|' + n)}">${esc(n)}</button>`).join('')}</div>`; };
   B.sessionFiles = (s) => { if (!s.hasData) return '<p class="muted">No data files.</p>'; const d = K.dataDetail(s); if (!d) return K.loading('Reading the files…'); if (d.error) return `<div class="muted">${K.err(d.error)}</div>`;
     const trials = d.tables.find((t) => t.kind === 'trials');
     return `<div class="row">${trials ? `<a class="key" href="${esc(K.fileUrl(s, trials.name, true))}" download>Download trials (CSV)</a>` : ''}${act('Copy folder path', 'copy', d.path || s.rootPath + '/' + s.dataId)}</div><p class="mono small wrap">${esc(d.path || s.rootPath + '/' + s.dataId)}</p>

@@ -16,7 +16,7 @@
     const form = open
       ? S4.form({cols: 2, head: busy ? `<a class="key" href="${S4.runHref({settings: null})}">Hide settings</a>` : ''})
       : `<section class="panel cfg-fold" aria-labelledby="cfg-title"><h2 id="cfg-title">Configure a run</h2><p class="sum">Running: ${window.K.esc(S4.ranSummary())}</p><a class="key" href="${S4.runHref({settings: 1})}">Show settings</a></section>`;
-    /* The launch bar is its own bar under the form, held at the foot of the window while the form is taller than it: Start run, the estimate, the status and its reason are never below the fold. */
-    return `${form}<div class="panel launchbar">${S4.launch('row')}</div><section class="panel out" aria-label="Run output">${S4.setupOutput()}${S4.recent()}</section>`;
+    /* The launch bar is the page's last part and is held at the foot of the window wherever the page is scrolled: Start run, the estimate, the status and its reason are never below the fold. */
+    return `${form}<section class="panel out" aria-label="Run output">${S4.setupOutput()}${S4.recent()}</section><div class="panel launchbar">${S4.launch('row')}</div>`;
   }});
 })();

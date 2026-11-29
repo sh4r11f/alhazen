@@ -230,3 +230,14 @@ td.act5::before { content: none !important; }
 .sort5:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 6px; }
 th.num .sort5 { text-align: right; }
 .tbl td.chk5 { width: 1%; padding-right: 0; }
+/* A config editor's search hides what does not match without touching what the form itself hides. */
+.fld5[data-miss], .d5-sec[data-miss] { display: none; }
+.find5 { display: block; margin: 0 0 14px; max-width: 420px; }
+/* A figure at full size. */
+img[data-large] { cursor: zoom-in; }
+img[data-large]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.image5 { border: 0; padding: 16px; border-radius: 16px; background: var(--surface); color: var(--ink); max-width: 94vw; max-height: 94vh; box-shadow: var(--sh-panel); }
+.image5::backdrop { background: rgba(0, 0, 0, .55); }
+.image5 img { display: block; max-width: calc(94vw - 32px); max-height: calc(94vh - 110px); margin: 0 auto; }
+.image5 p { margin: 10px 0 0; text-align: center; overflow-wrap: anywhere; }
+.image5 [data-image5-close] { display: block; margin: 0 0 10px auto; }

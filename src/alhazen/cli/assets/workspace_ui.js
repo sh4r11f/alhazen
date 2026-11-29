@@ -595,13 +595,29 @@
   };
 
   /* ---- Config editor: Fields is the first view, Text (YAML | JSON) the second, kept in sync ---- */
-  U.editor = (form, view, fmt = 'yaml') => {
+  /* A figure or image at full size, with its name under it: a click or Enter on the small one opens it; Escape or the × closes it. */
+  const large = (img) => { let d = document.getElementById('image5');
+    if (!d) { d = document.createElement('dialog'); d.id = 'image5'; d.className = 'image5'; d.setAttribute('aria-labelledby', 'image5-cap');
+      d.innerHTML = '<button type="button" class="key small icon" data-image5-close aria-label="Close image">×</button><img alt=""><p id="image5-cap" class="mono small"></p>'; document.body.append(d);
+      d.addEventListener('click', (e) => { if (e.target === d || e.target.closest('[data-image5-close]')) d.close(); });
+      d.addEventListener('close', () => { const back = d.from; d.from = null; if (back && back.isConnected) back.focus(); }); }
+    d.querySelector('img').src = img.currentSrc || img.src; d.querySelector('img').alt = img.alt; d.querySelector('p').textContent = img.dataset.large; d.from = img; d.showModal(); };
+  document.addEventListener('click', (e) => { const img = e.target.closest && e.target.closest('img[data-large]'); if (img) large(img); });
+  document.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('img[data-large]')) { e.preventDefault(); large(e.target); } });
+  /* A config editor's search: as it is typed, only the fields whose name, key, help or section holds every word stay; a section left with none goes too. */
+  const find5 = (root, q) => { const words = q.toLowerCase().split(/\s+/).filter(Boolean); let shown = 0;
+    $$('[data-view="fields"] .d5-sec', root).forEach((sec) => { const head = (sec.querySelector('h3') || {}).textContent || ''; let any = false;
+      $$('.fld5', sec).forEach((f) => { const hay = `${head} ${f.dataset.fld} ${f.textContent}`.toLowerCase(), ok = words.every((w) => hay.includes(w)); f.toggleAttribute('data-miss', !ok); if (ok && !f.hidden) any = true; });
+      sec.toggleAttribute('data-miss', !any && words.length > 0); if (any) shown++; });
+    const none = root.querySelector('[data-u5-none]'); if (none) none.hidden = !words.length || shown > 0; };
+  document.addEventListener('input', (e) => { const t = e.target; if (t && t.dataset && t.dataset.u5Find != null) find5(t.closest('dialog, .popover5') || document, t.value); });
+  U.editor = (form, view, fmt = 'yaml', search = '') => {
     const shape = () => (form.toText ? form.toText(U.prune(form)) : U.prune(form));
     const text = () => (form.fmt === 'json' ? JSON.stringify(shape(), null, 2) : U.yaml(shape()));
     form.fmt = fmt; form.text = text; form.ref = 'saved'; form.refWord = form.refWord || 'the saved config';
     return {
       top: `<div class="d5-views"><div class="ftabs" role="tablist" aria-label="Edit as">${[['fields', 'Fields'], ['text', 'Text']].map(([v, t]) => `<button type="button" role="tab" aria-selected="${v === view}" data-act="u5-view" data-arg="${v}">${t}</button>`).join('')}</div><span class="fstate" data-fstate aria-live="polite"></span></div>`,
-      body: `<div data-view="fields"${view === 'fields' ? '' : ' hidden'}>${U.fields(form)}</div>
+      body: `<div data-view="fields"${view === 'fields' ? '' : ' hidden'}>${search ? `<label class="f find find5"><span class="sr">${esc(search.replace(/…$/, ''))}</span><input type="search" data-u5-find name="u5-find" autocomplete="off" spellcheck="false" placeholder="${esc(search)}"></label><p class="muted" data-u5-none role="status" hidden>No setting matches. Clear the search to see them all.</p>` : ''}${U.fields(form)}</div>
         <div data-view="text" class="d5-text"${view === 'text' ? '' : ' hidden'}><div class="row"><div class="seg" role="radiogroup" aria-label="Text format">${[['yaml', 'YAML'], ['json', 'JSON']].map(([v, t]) => `<label><input type="radio" name="u5-fmt" value="${v}"${v === fmt ? ' checked' : ''}>${t}</label>`).join('')}</div><span class="muted">The same settings as text; what you type here changes the fields.</span></div>
         <label class="sr" for="u5-text">Config as text</label><textarea id="u5-text" class="code" name="config-text" spellcheck="false" autocomplete="off" autocapitalize="off" data-native></textarea><p class="ferr" data-terr role="alert" hidden></p></div>`,
       ready: (d) => { U.bind(d, form); d.querySelector('#u5-text').value = text(); },

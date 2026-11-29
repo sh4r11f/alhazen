@@ -1,0 +1,122 @@
+/* What the dashboard before the redesign could do and this one does again: the pooled table on Data, the search in a
+ * config editor, the Rewarded dial, the experiment's version in the sidebar, a figure at full size, a launch's records. */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {loadWorkspace, answersFrom, fixture} from './load_workspace.mjs';
+
+const TABLE = {columns: ['run', 'trial_index', 'rt_ms', 'outcome', 'rewarded'], added: ['run'], files: [{run: 'a', name: 'a_trials.csv', rows: 4, loaded: 4}], problems: [], capped: false, total: 4, limit: 20000,
+  rows: [['a', '10', '310.5', 'CORRECT', 'True'], ['a', '9', '', 'fix break', ''], ['a', '100', '95', 'Correct', 'False'], ['a', '2', '1e3', 'abort', 'True']]};
+
+async function data() {
+  const fx = fixture('current'), asked = [];
+  const page = await loadWorkspace({answer: answersFrom(fx, (path, body) => {
+    if (body !== undefined) return {ok: true};
+    if (path.startsWith('/api/data/table')) { asked.push(path); return structuredClone(TABLE); }
+    throw Object.assign(new Error('Not found'), {status: 404});
+  })});
+  await page.go('#/data');
+  return {page, fx, asked, $: (q) => page.document.querySelector(q), $$: (q) => [...page.document.querySelectorAll(q)]};
+}
+const column = (t, i) => t.$$('[data-pool-table] tbody tr').map((r) => r.children[i].textContent);
+
+test('Data: the folder chooser, the Version, Subject and Task filters and the folders not created yet are on the page', async () => {
+  const t = await data();
+  for (const f of ['root', 'version', 'subject', 'task']) assert.ok(t.$(`[data-filters="dataruns"] select[data-f="${f}"]`), `no ${f} filter`);
+  assert.equal(t.$('select[data-f="root"]').querySelectorAll('option').length, 1 + t.fx.data_roots.roots.length);
+  assert.match(t.page.main(), /1 more data folder not created yet/);
+  assert.ok(t.page.main().includes(t.page.K.esc(t.fx.data_roots.missing[0].path)));
+  const row = t.$('#dataruns [data-row]');
+  assert.ok(row.dataset.root && row.dataset.version && row.dataset.task, 'a row carries what the filters read');
+  assert.deepEqual(t.page.problems(), []);
+});
+
+test('Data: checked sessions are loaded and pooled into a table on the page, of the kind chosen', async () => {
+  const t = await data(), pool = t.page.K.pool5, ids = t.$$('[data-pool-run]').slice(0, 2).map((c) => c.dataset.poolRun);
+  assert.ok(t.$('[data-act="pool-load"]').disabled, 'nothing checked: nothing to load');
+  ids.forEach((id) => pool.checked.add(id)); pool.kind = 'events';
+  await t.page.act({dataset: {act: 'pool-load'}});
+  assert.equal(t.asked.length, 1);
+  assert.match(t.asked[0], /kind=events/);
+  assert.equal(decodeURIComponent(/runs=([^&]+)/.exec(t.asked[0])[1]).split(',').length, 2);
+  assert.equal(t.$('[data-pool-count]').textContent, '4 of 4 rows');
+  assert.deepEqual(t.$$('[data-pool-table] th').map((h) => h.textContent.trim().split(/\s/)[0]), TABLE.columns);
+  assert.ok(t.$('[data-do="pool-csv"]'), 'the pooled table can be downloaded');
+  assert.ok(t.$('[data-name="pool"]'), 'the CSV download of the checked files stays');
+  assert.deepEqual(t.page.problems(), []);
+});
+
+test('Data: a column of numbers sorts as numbers, a column of text as text, and a second press reverses it', async () => {
+  const t = await data(), pool = t.page.K.pool5;
+  pool.checked.add(t.$('[data-pool-run]').dataset.poolRun);
+  await t.page.act({dataset: {act: 'pool-load'}});
+  assert.deepEqual({...pool.numeric}, {run: false, trial_index: true, rt_ms: true, outcome: false, rewarded: true});
+  const sort = (i) => t.page.act({dataset: {act: 'pool-sort', arg: String(i)}});
+  await sort(1); assert.deepEqual(column(t, 1), ['2', '9', '10', '100']);
+  assert.equal(t.$$('[data-pool-table] th')[1].getAttribute('aria-sort'), 'ascending');
+  await sort(1); assert.deepEqual(column(t, 1), ['100', '10', '9', '2']);
+  /* An empty cell is no number: it goes last. */
+  await sort(2); assert.deepEqual(column(t, 2), ['95', '310.5', '1e3', '']);
+  await sort(3); assert.deepEqual(column(t, 3), ['abort', 'CORRECT', 'Correct', 'fix break'].sort((a, b) => a.localeCompare(b, undefined, {numeric: true})));
+  pool.filter = 'correct'; await sort(3);
+  assert.equal(t.$('[data-pool-count]').textContent, '2 of 4 rows');
+});
+
+test('Results: a session whose trials say rewarded has the Rewarded dial, over the trials that were judged', async () => {
+  const t = await data(), s = t.page.K.sessions.find((x) => x.hasData && !x.noTable);
+  t.page.B.sessionDials(s); await t.page.settle();
+  const html = t.page.B.sessionDials(s);
+  assert.match(html, /Rewarded \(2 of 3\)/);
+  assert.match(html, />67%</);
+});
+
+test('Two session folders that end alike are two sessions', async () => {
+  const t = await data(), ids = t.page.K.sessions.map((s) => s.id);
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+test('Sidebar: each experiment shows its version', async () => {
+  const t = await data(), p = t.fx.experiments.projects[0];
+  assert.ok(p.version, 'the fixture has a version');
+  assert.equal(t.$('#tree a.exp .expver').textContent, `v${p.version}`);
+  assert.ok(t.page.K.expLabel(Object.assign({}, p, {version: ''})).indexOf('expver') < 0);
+});
+
+test('A saved figure is a key that opens it at full size', async () => {
+  const t = await data(), s = t.page.K.sessions.find((x) => x.hasData);
+  t.page.B.sessionFigures(s); await t.page.settle();
+  const html = t.page.B.sessionFigures(s);
+  if (/<img /.test(html)) assert.match(html, /<img [^>]*tabindex="0" role="button" data-large="[^"]+"/);
+});
+
+test('A config editor filters its settings as the search is typed', async () => {
+  for (const [name, arg, word, text] of [['rig-settings', (fx) => fx.rig_configs.configs[0].name, 'width', 'Search rig settings…'], ['params', () => '', '', 'Search parameters…']]) {
+    const fx = fixture('current'), page = await loadWorkspace({answer: answersFrom(fx, (path, body) => { if (body === undefined && path.startsWith('/api/config')) return {values: {}}; if (body === undefined) throw Object.assign(new Error('Not found'), {status: 404}); return {ok: true}; })});
+    await page.open(name, arg(fx)); await page.settle();
+    const d = page.document.getElementById('u5dialog'), box = d.querySelector('[data-u5-find]');
+    assert.ok(box, `${name} has no search`);
+    assert.equal(box.getAttribute('placeholder'), text);
+    if (!word) continue;
+    const shown = () => [...d.querySelectorAll('.fld5')].filter((f) => !f.hasAttribute('data-miss')).map((f) => f.dataset.fld);
+    const all = shown().length, type = async (v) => { box.value = v; box.dispatchEvent({type: 'input', target: box}); await page.settle(); };
+    await type(word);
+    assert.ok(shown().length > 0 && shown().length < all);
+    assert.ok(shown().every((p) => /width/.test(p)), shown().join(' '));
+    assert.ok([...d.querySelectorAll('.d5-sec')].some((x) => x.hasAttribute('data-miss')), 'a section with nothing left is hidden');
+    await type('no such setting'); assert.equal(shown().length, 0); assert.equal(d.querySelector('[data-u5-none]').hidden, false);
+    await type(''); assert.equal(shown().length, all); assert.equal(d.querySelector('[data-u5-none]').hidden, true);
+  }
+});
+
+test('The session record lists what the dashboard kept of the launch, each readable', async () => {
+  const fx = fixture('current'), d = fx.sessions.sessions[0], asked = [];
+  d.launch = 'f79fe0b4760d435bb4dc14102edda867';
+  fx.sessions.launches = [{id: d.launch, mode: 'simulate', status: 'completed', started: '2026-11-26T10:00:00', finished: '2026-11-26T10:02:00', subject: d.subject, session: d.session, files: ['console.log', 'launch.json', 'run.json', 'rig.yaml']}];
+  const page = await loadWorkspace({answer: answersFrom(fx, (path, body) => { if (body === undefined && path.startsWith('/api/manage/launch-text')) { asked.push(path); return {name: 'run.json', size: 12, truncated: false, tail: false, text: '{"id": "f7"}'}; } if (body === undefined) throw Object.assign(new Error('Not found'), {status: 404}); return {ok: true}; })});
+  const s = page.K.sessions.find((x) => x.launch === d.launch);
+  await page.go(`#/sessions/${s.id}`);
+  const keys = [...page.document.querySelectorAll('[data-name="launch-text"]')];
+  assert.deepEqual(keys.map((k) => k.textContent), ['console.log', 'launch.json', 'run.json', 'rig.yaml']);
+  await page.open('launch-text', keys[2].dataset.arg); await page.settle();
+  assert.match(asked[0], new RegExp(`run=${d.launch}&name=run.json`));
+  assert.ok(page.dialog().includes('{&quot;id&quot;: &quot;f7&quot;}'));
+});

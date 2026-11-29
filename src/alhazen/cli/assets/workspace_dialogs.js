@@ -100,13 +100,13 @@
   /* ---- Config editors: rig, calibration preset, task parameters ---- */
   /* The dashboard writes rig configs; a preset or a parameter file is the experiment's own and is changed for one run. */
   const NOWRITE = 'The dashboard does not write this file: change it for this run here, or edit the file in the experiment’s folder.';
-  const editorSpec = (f, view, spec) => { const e = U.editor(f, view === 'text' ? 'text' : 'fields');
+  const editorSpec = (f, view, spec) => { const e = U.editor(f, view === 'text' ? 'text' : 'fields', 'yaml', spec.search || '');
     return Object.assign(e, {wide: true, reset: true, left: [`<button type="button" data-pop="saveas" data-align="start">Save as new…</button><div id="pop-saveas" hidden><h3>Save as a new ${spec.kind}</h3><label class="f"><span>Name</span><input name="saveas-name" autocomplete="off" spellcheck="false" value="${esc(spec.copyName)}"></label><p class="fhint">${spec.nameRule}</p><div class="row end">${spec.writes ? done('Save', `Saved as the new ${spec.kind}`, '', 'cfg-saveas', spec.arg) : ''}</div>${spec.writes ? '' : `<p class="fhint">${NOWRITE}</p>`}</div>`, spec.writes ? done('Update config', spec.updated, '', 'cfg-update', spec.arg) : `<button type="button" disabled title="${NOWRITE}">Update config</button>`, ...(spec.check ? [done('Check', '', '', 'cfg-check', spec.arg)] : [])],
       primary: done('Use for this run', 'Kept for this run only; the saved config is unchanged', 'primary', 'cfg-use', spec.arg)}, spec); };
   D['rig-settings'] = D['r4-rig'] = (name, view) => { const r = K.rig(name || S().rig);
     if (!r.id) return nothing('Rig config', 'This machine has no rig config yet. Add one in Settings, Rigs.');
     const f = form('rig', O.rig(), clone(r.values));
-    const spec = editorSpec(f, view, {title: `Rig config “${r.name}”`, what: `Changes how alhazen drives this rig. Saved on this machine (${esc(K.machine)}) as <span class="mono">${esc(r.file.split('/').pop())}</span>.`, check: true, kind: 'rig config', copyName: r.name + '-copy', nameRule: 'Letters, digits, “-” and “_”. The copy is listed under Settings, Rigs.', updated: `Rig config “${r.name}” updated`, writes: true, arg: 'rig:' + r.name});
+    const spec = editorSpec(f, view, {title: `Rig config “${r.name}”`, what: `Changes how alhazen drives this rig. Saved on this machine (${esc(K.machine)}) as <span class="mono">${esc(r.file.split('/').pop())}</span>.`, search: 'Search rig settings…', check: true, kind: 'rig config', copyName: r.name + '-copy', nameRule: 'Letters, digits, “-” and “_”. The copy is listed under Settings, Rigs.', updated: `Rig config “${r.name}” updated`, writes: true, arg: 'rig:' + r.name});
     /* The screen's own drawing size, where the system tells it: the sentence a fullscreen run would refuse with, and the numbers one press away. */
     const dp = r.display && r.display.problem ? r.display : null;
     if (dp) spec.body = `<div class="banner warn" data-size-fix><span class="lamp warn" aria-hidden="true"></span><div>${esc(dp.problem)} On a Retina or HiDPI screen, Width and Height are the panel’s native pixels. <button type="button" class="key small" data-act="rig-use-size" data-w="${dp.surface[0]}" data-h="${dp.surface[1]}">Use ${dp.surface[0]} x ${dp.surface[1]}</button></div></div>${spec.body}`;
@@ -132,7 +132,7 @@
     const temp = K.tempParams && K.tempParamsOf === ps.label ? K.tempParams : null;
     const f = form('par', O.task(), Object.assign(O.taskDefaults(), clone(temp || file.values || {})));
     if (temp) f.saved = Object.assign(O.taskDefaults(), clone(file.values || {}));
-    return editorSpec(f, view, {writes: !file.error, title: `Task parameters “${ps.label}”`, what: `Changes what the task <span class="mono">${esc(ps.task)}</span> runs with, kept in <span class="mono">${esc(ps.params)}</span>. ${K.illus('Values: the task’s defaults')}`, kind: 'parameter set', copyName: ps.label + ' copy', nameRule: 'The name shown in the Task parameters list.', updated: `“${ps.label}” updated`, arg: 'par:' + ps.label}); };
+    return editorSpec(f, view, {search: 'Search parameters…', writes: !file.error, title: `Task parameters “${ps.label}”`, what: `Changes what the task <span class="mono">${esc(ps.task)}</span> runs with, kept in <span class="mono">${esc(ps.params)}</span>. ${K.illus('Values: the task’s defaults')}`, kind: 'parameter set', copyName: ps.label + ' copy', nameRule: 'The name shown in the Task parameters list.', updated: `“${ps.label}” updated`, arg: 'par:' + ps.label}); };
 
   /* ---- Measure rig ---- */
   D.measure = (name) => { const r = K.rig(name || S().rig), groups = [...new Set(proj.measurements.map((m) => m.group))];
@@ -214,6 +214,10 @@
     return {waits: true, title: name, what: `A record of ${s ? s.name : 'the session'}, as it is on disk.`, wide: true,
       body: !t ? '<p class="muted">Reading the file…</p>' : t.error ? `<div class="muted">${K.err(t.error)}</div>` : `<pre class="console tall">${esc(t.text || '')}</pre>${t.truncated ? `<p class="small muted">Only the ${name === 'session.log' ? 'end' : 'start'} of the file is shown.</p>` : ''}`,
       left: s ? [`<a class="key" href="${esc(K.fileUrl(s, name, true))}" download>Download the file</a>`] : [], right: [cancel('Close')]}; };
+  D['launch-text'] = (arg) => { const [id, name] = String(arg).split(/\|(.*)/), s = K.session(id), t = s && K.need(`/api/manage/launch-text?project=${encodeURIComponent(proj.id)}&run=${encodeURIComponent(s.launch)}&name=${encodeURIComponent(name)}`);
+    return {waits: true, title: name, what: `What the dashboard kept of ${s ? s.name : 'the launch'}, as it is on disk.`, wide: true,
+      body: !t ? '<p class="muted">Reading the file…</p>' : t.error ? `<div class="muted">${K.err(t.error)}</div>` : `<pre class="console tall" tabindex="0">${esc(t.text || '')}</pre>${t.truncated ? `<p class="small muted">Only the ${t.tail ? 'end' : 'start'} of the file is shown (${K.size(t.size)} in all).</p>` : ''}`,
+      right: [cancel('Close')]}; };
   D['rig-rename'] = (name) => { const r = K.rig(name);
     const f = form('ren', [{title: '', cols: 1, fields: [{path: 'name', label: 'New name', type: 'text', mono: true, required: true, free: true, pattern: '^[a-z0-9][a-z0-9_-]*$', rule: 'Lower-case letters, digits, “-” and “_”, starting with a letter or digit.', check: (v) => (v !== r.name && K.rigs.some((x) => x.name === v) ? `A rig config named “${v}” is already on this machine.` : '')}]}], {name: r.name});
     return simple(f, {title: `Rename the rig config “${r.name}”`, what: 'Changes the name the rig config is listed and chosen by; its file and history move with it.', small: true, right: [cancel()], primary: done('Rename', 'Rig config renamed', 'primary', 'rig-rename', r.id)}); };
