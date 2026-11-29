@@ -41,11 +41,35 @@
     <div class="well stack tight" data-when="mode=movie"><div class="label">Movie options ${K.illus('Illustrative values')}</div><div class="grid2">${f('Trials to record', '<input class="num" type="number" name="movie-n" value="3">')}${f('Frame rate', '<input class="num" type="number" name="movie-fps" value="60">')}</div></div>
     ${f('Extra run.py arguments', `<input class="mono" data-bind="extra" name="extra" autocomplete="off" spellcheck="false" placeholder="--flag value…" value="${esc(S().extra)}">`)}</div>`;
   /* The duration estimate as POST /api/estimate answered it (the shell asks; S4.est holds the answer). */
+  /* What the answer says beyond its headline, as v3.10.0's estimate listed it: one trial, measurements, conditions, what is not included, and the basis. */
+  B.estimateParts = (e) => { const sec = (x) => { const r = Math.round(x * 100) / 100; return `${r}`; }, plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`, out = [], c = e.counts, per = e.per_trial, pc = c && c.per_condition;
+    const span = (x) => { if (x.expected_s != null && x.min_s === x.max_s) return `${sec(x.min_s)} s`; const range = `${sec(x.min_s)}–${x.max_s == null ? 'no limit' : sec(x.max_s)} s`;
+      return x.expected_s != null ? `${sec(x.expected_s)} s (${range})` : x.kind === 'wait' ? `${x.min_s > 0 ? `${sec(x.min_s)}–` : 'up to '}${sec(x.max_s)} s, waiting on the subject` : range; };
+    const trials = (c) => (c.trials_max === c.trials ? plural(c.trials, 'trial') : c.trials_max == null ? `${c.trials}+ trials` : `${c.trials}–${c.trials_max} trials`);
+    if (e.reason && e.status !== 'ok') out.push(['Why', [e.reason]]);
+    if (per && per.spans) out.push(['One trial', per.spans.map((x) => `${x.label}: ${span(x)}${x.basis ? ` — ${x.basis}` : ''}`)]);
+    else if (per) out.push(['One trial', [`${sec(per.min_s)}–${per.max_s == null ? 'no limit' : sec(per.max_s)} s, by condition`]]);
+    if (e.jobs) out.push(['Measurements', e.jobs.map((j) => `${j.title}: ${j.note || (j.timed_s == null ? 'not declared' : `${sec(j.timed_s)} s timed`)}${j.operator ? `; ${j.operator}` : ''}`)]);
+    if (pc) { const l = [];
+      if (c.kind === 'planned') { (pc.groups || []).forEach((g) => l.push(`${plural(g.conditions, 'condition')} × ${plural(g.trials, 'trial')}`)); (pc.rows || []).forEach((r) => l.push(`${r.label}: ${plural(r.trials, 'trial')}`)); const more = (pc.rows_total || 0) - (pc.rows || []).length; if (more > 0) l.push(`… and ${plural(more, 'more condition')}`); }
+      else { const t = pc.per_estimator; l.push(t && pc.estimators ? `${plural(pc.estimators, 'estimator')} (${pc.decided_by}), ${t.max == null ? `at least ${t.min}` : t.min === t.max ? `${t.min}` : `${t.min}–${t.max}`} trials each` : `Which conditions run, and how many trials of each, is decided by ${pc.decided_by} as the session runs`); }
+      if (l.length) out.push(['Conditions', l]); }
+    if (c && c.kind === 'adaptive') out.push(['Trials', [`${trials(c)}, set by the stopping rule`]]);
+    if ((e.manual || []).length) out.push(['Not included: up to a person', e.manual]);
+    if ((e.excluded || []).length) out.push(['Not included', e.excluded]);
+    const basis = [].concat((e.basis && e.basis.refresh) || [], e.basis && e.basis.params ? `params: ${e.basis.params}` : [], ((e.basis && e.basis.reductions) || []).map((r) => `reduced for this mode: ${r}`), e.assumptions || []);
+    if (basis.length) out.push(['Basis', basis]);
+    let counts = '';
+    if (c && c.trials != null) { counts = trials(c); const n = c.conditions, g = (pc && pc.groups) || [];
+      const each = !pc ? '' : c.kind === 'planned' ? (!g.length || !n ? '' : g.length === 1 ? `${plural(n, 'condition')} × ${plural(g[0].trials, 'trial')}` : `${plural(n, 'condition')}, ${g[g.length - 1].trials}–${g[0].trials} trials each`) : ((d) => (n ? `${plural(n, 'condition')}, ${d}` : d))(`trials decided by ${pc.decided_by || 'the stopping rule'}`);
+      if (each) counts = c.kind === 'planned' ? `${each} = ${counts}` : `${counts} · ${each}`; if (c.blocks) counts += ` · ${plural(c.blocks, 'block')}`; }
+    return {counts, parts: out}; };
+  /* The duration estimate as POST /api/estimate answered it (the shell asks; S4.est holds the answer). */
   B.estimate = () => { const st = (window.S4 && window.S4.est) || {}, e = st.answer;
     if (!e) return `<p class="muted">${st.pending ? 'Estimating…' : esc(st.error || 'No estimate yet: the form does not describe a launch that can be estimated.')}</p>`;
-    const c = e.counts || {}, spans = (e.per_trial && e.per_trial.spans) || [], notes = (e.assumptions || []).concat((e.basis && e.basis.reductions) || []);
-    return `<div class="stack tight"><div class="row"><span class="label">Estimated duration</span><span class="num est-big">${esc(e.headline || '')}</span></div>${e.reason ? `<p class="small muted">${esc(e.reason)}</p>` : ''}<p class="small muted">${c.trials != null ? `${c.trials} trials in ${c.conditions} ${c.conditions === 1 ? 'condition' : 'conditions'}${c.blocks ? `, ${c.blocks} ${c.blocks === 1 ? 'block' : 'blocks'}` : ''}. ` : ''}${esc((e.basis && e.basis.refresh) || '')}${e.basis && e.basis.refresh ? '.' : ''}</p>
-    ${spans.length || notes.length || (e.excluded || []).length ? `<details class="fold"><summary>What a trial is made of</summary>${spans.length ? `<div class="tablewrap"><table class="tbl"><thead><tr><th>Span</th><th class="num">Min</th><th class="num">Max</th></tr></thead><tbody>${spans.map((x) => `<tr><td>${esc(x.label)}</td><td class="num">${esc(x.min_s)} s</td><td class="num">${esc(x.max_s)} s</td></tr>`).join('')}</tbody></table></div>` : ''}${notes.map((x) => `<p class="small muted">${esc(x)}</p>`).join('')}${(e.excluded || []).length ? `<p class="small muted">Not counted: ${e.excluded.map(esc).join('; ')}.</p>` : ''}</details>` : ''}</div>`; };
+    const d = B.estimateParts(e);
+    return `<div class="stack tight"><div class="row"><span class="label">Estimated session duration</span><span class="num est-big">${esc(e.headline || '')}</span></div>${d.counts || e.plus ? `<p class="small muted" data-est-counts>${esc([d.counts, e.plus].filter(Boolean).join(' · '))}</p>` : ''}
+    ${d.parts.length ? `<details class="fold" data-est-how${e.status && e.status !== 'ok' ? ' open' : ''}><summary>How this is worked out</summary>${d.parts.map(([h, l]) => `<div class="label">${esc(h)}</div><ul class="plain small">${l.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`).join('')}</details>` : ''}</div>`; };
   B.checks = () => { const same = proj.alhazen_version === fx.system.alhazen, r = K.rig(S().rig), ok = (v) => (v ? 'live' : 'bad');
     return `<div class="stack tight">
     <div class="lampline"><span class="lamp ${ok(proj.available)}" aria-hidden="true"></span><span><b>Environment</b> · ${proj.available ? 'Ready' : 'Not ready'}</span><span class="reading mono">${esc(proj.python || 'no interpreter found')}${proj.python_version ? ` · Python ${esc(String(proj.python_version).split(' ')[0])}` : ''}</span></div>

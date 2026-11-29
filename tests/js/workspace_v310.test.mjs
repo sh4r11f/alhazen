@@ -189,3 +189,18 @@ test('the account page says the connection in a word and what each kept thing is
   assert.ok(html.includes('nas (SFTP · nas.lab) · default')); assert.ok(html.includes('Anthropic (m1) · default'));
   assert.ok(html.includes('3 (1 public, 2 shared with people)')); assert.ok(html.includes('This platform keeps no GitHub tokens.'));
 });
+
+test('the estimate says how it is worked out: one trial, conditions, what is not included, the basis', async () => {
+  const t = await load();
+  const d = t.page.B.estimateParts({status: 'partial', reason: 'One span has no limit', headline: '12 min', plus: 'plus calibration',
+    per_trial: {spans: [{label: 'Fixation', min_s: 0.5, max_s: 0.5, expected_s: 0.5, basis: 'fixed'}, {label: 'Response', min_s: 0, max_s: 2, expected_s: null, kind: 'wait'}]},
+    counts: {kind: 'planned', trials: 576, trials_max: 576, conditions: 72, blocks: 8, per_condition: {groups: [{conditions: 72, trials: 8}], rows: [{label: 'left, 10%', trials: 8}], rows_total: 72}},
+    manual: ['Calibration'], excluded: ['Breaks'], basis: {refresh: '60 Hz', params: 'task.yaml', reductions: ['2 trials per condition']}, assumptions: ['No repeats']});
+  assert.equal(d.counts, '72 conditions × 8 trials = 576 trials · 8 blocks');
+  assert.deepEqual(d.parts, [['Why', ['One span has no limit']], ['One trial', ['Fixation: 0.5 s — fixed', 'Response: up to 2 s, waiting on the subject']],
+    ['Conditions', ['72 conditions × 8 trials', 'left, 10%: 8 trials', '… and 71 more conditions']], ['Not included: up to a person', ['Calibration']], ['Not included', ['Breaks']],
+    ['Basis', ['60 Hz', 'params: task.yaml', 'reduced for this mode: 2 trials per condition', 'No repeats']]]);
+  const a = t.page.B.estimateParts({status: 'ok', counts: {kind: 'adaptive', trials: 40, trials_max: null, conditions: 6, per_condition: {decided_by: 'the staircase'}}});
+  assert.equal(a.counts, '40+ trials · 6 conditions, trials decided by the staircase');
+  assert.deepEqual(a.parts.map((x) => x[0]), ['Conditions', 'Trials']);
+});
