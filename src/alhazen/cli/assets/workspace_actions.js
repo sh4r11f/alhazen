@@ -149,7 +149,7 @@
     'library-refresh': async () => { await api('/api/library/refresh', {}); await again('library'); },
     /* A platform that does not answer is said in a sentence; what the system said of it (a resolver's or a socket's error) is kept under Details. The typed address stays. */
     'library-connect': async (el, c) => {
-      try { await api('/api/library/connect', {url: c.values.url, token: c.values.token, label: ''}); }
+      try { await api('/api/library/connect', {url: c.values.url, token: c.values.token, label: String(c.values.label || '').trim()}); }
       catch (e) { const m = /cannot be reached: ([\s\S]+)$/.exec(e.message || ''); if (!m) throw e;
         throw Object.assign(new Error(`The platform at ${c.values.url} cannot be reached. Check the address and that this machine is online.`), {detail: m[1]}); }
       await again('library', 'account', 'ai', 'servers'); },
