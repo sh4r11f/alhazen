@@ -320,7 +320,7 @@
     for (const r of rows) {
       const d = r.dataset;
       const ok = (!f.mode || d.mode === f.mode) && (!f.subject || d.subject === f.subject) && (!f.failed || d.status === 'failed') && (!f.notup || d.upload === 'no')
-        && (!f.kind || d.kind === f.kind) && (!f.archived ? d.archived !== 'yes' : true) && (!f.q || r.textContent.toLowerCase().includes(String(f.q).toLowerCase()));
+        && (!f.root || d.root === f.root) && (!f.version || d.version === f.version) && (!f.task || d.task === f.task) && (!f.kind || d.kind === f.kind) && (!f.archived ? d.archived !== 'yes' : true) && (!f.q || r.textContent.toLowerCase().includes(String(f.q).toLowerCase()));
       r.hidden = !ok; if (ok) shown++;
     }
     if (f.sort) { const [key, dir] = f.sort.split(':'); const parent = rows[0] && rows[0].parentNode; rows.sort((a, b) => (key === 'trials' ? a.dataset.trials - b.dataset.trials : a.dataset[key].localeCompare(b.dataset[key])) * (dir === 'desc' ? -1 : 1)).forEach((r) => parent.append(r)); }

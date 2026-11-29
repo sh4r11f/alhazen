@@ -101,6 +101,10 @@
     'csv-copy': async (el) => { (K.csvImport = K.csvImport || {})[el.dataset.arg] = {copy: true}; K.drop('/api/manage/csv-plan'); K.open('import-csv', el.dataset.arg); },
     'csv-again': async (el) => { delete (K.csvImport || {})[el.dataset.arg]; K.open('import-csv', el.dataset.arg); },
     /* One table of the chosen sessions, joined: the rows the backend reads, written as CSV here. */
+    /* The pooled table as it is in the page: every loaded row, in the order and under the filter shown. */
+    'pool-csv': async () => { const t = K.pool5 && K.pool5.table; if (!t || !t.rows.length) throw new Error('Load a table first.'); const cell = (x) => (/[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x);
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([[t.columns.map(cell).join(',')].concat(t.rows.map((r) => r.map(cell).join(','))).join('\n') + '\n'], {type: 'text/csv'}));
+      a.download = `${proj.slug || proj.name}_${K.pool5.kind}_pooled.csv`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); },
     'pool-download': async (el, c) => { const v = c.values, list = K.sessions.filter((s) => s.hasData && (v.sessions || []).includes(s.id)); if (!list.length) throw new Error('Choose at least one session.');
       const cols = [], rows = [];
       for (const g of selection(list.map((s) => ({root: s.root, id: s.dataId})))) { const t = await api(`/api/data/table?project=${encodeURIComponent(pid())}&root=${encodeURIComponent(g.root)}&runs=${encodeURIComponent(g.runs.join(','))}&kind=${encodeURIComponent(v.kind)}`);

@@ -221,3 +221,12 @@ td.act5::before { content: none !important; }
 .pairs5-rows { display: grid; gap: 6px; width: 100%; }
 .pairs5-rows:empty { display: none; }
 .pairs5-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 8px; align-items: center; }
+/* Data: the pooled table scrolls in its own frame under headers that stay; a header is the key that sorts its column. */
+.pool5-wrap { max-height: 520px; overflow: auto; }
+.pool5-table th { position: sticky; top: 0; background: var(--surface); z-index: 1; padding: 0; }
+.pool5-table td { white-space: nowrap; font: 13px/1.4 var(--mono); }
+.sort5 { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 8px 12px; cursor: pointer; font: inherit; color: inherit; white-space: nowrap; }
+.sort5:hover { color: var(--ink); }
+.sort5:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 6px; }
+th.num .sort5 { text-align: right; }
+.tbl td.chk5 { width: 1%; padding-right: 0; }
