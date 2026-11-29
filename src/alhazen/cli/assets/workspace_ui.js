@@ -305,6 +305,8 @@
   /* ---- Unsaved edits: leaving a page or a dialog that holds them asks first (Stay / Discard and leave) ---- */
   let pass = 0, settled = false;
   const dirtyDialog = () => { const d = document.getElementById('u5dialog'); if (!d || !d.open || settled) return false;
+    /* Text that cannot be read yet is not in the form's values, and is an edit all the same. */
+    const terr = d.querySelector('[data-terr]'); if (terr && !terr.hidden) return true;
     const l = window.Forms.of(d); return !!l && !!l.form.saved && JSON.stringify(l.form.values) !== JSON.stringify(l.form.saved); };
   const dirtyPage = () => [...document.querySelectorAll('main textarea, main input[type=text][data-keep]')].some((n) => !n.disabled && !n.readOnly && n.value !== n.defaultValue);
   /* A session's notes typed and not saved are kept through a redraw: still unsaved. */
