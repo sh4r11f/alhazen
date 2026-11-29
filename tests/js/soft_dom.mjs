@@ -145,6 +145,9 @@ export class Element {
   get form() { return this.closest('form'); }
   get labels() { return []; }
   /* form state */
+  /* What the markup gave the field, whatever was typed since. */
+  get defaultValue() { return this.localName === 'textarea' ? this.textContent : (this.attrs.get('value') ?? ''); }
+  set defaultValue(v) { if (this.localName === 'textarea') { const typed = this.value; this.textContent = String(v ?? ''); this._props.value = typed; } else this.attrs.set('value', String(v ?? '')); }
   get value() {
     if (this.localName === 'select') { const o = this.options.find((x) => x.selected) || this.options[0]; return o ? o.value : ''; }
     if ('value' in this._props) return this._props.value;

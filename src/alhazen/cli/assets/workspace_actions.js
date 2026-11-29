@@ -83,7 +83,7 @@
     unregister: async () => { await api('/api/projects/remove', {id: pid()}); Boot.open(''); },
     archive: async () => { await api('/api/manage/archive', {project: pid(), archived: true}); await again('experiments'); },
     restore: async (el) => { await api('/api/manage/archive', {project: el.dataset.arg || pid(), archived: false}); await again('experiments'); },
-    'meta-save': async (el) => { const box = el.closest('form, .stack, section') || document, g = (n) => (box.querySelector(`[name="${n}"]`) || {}).value || ''; await api('/api/manage/meta', {project: pid(), fields: {description: g('exp-desc'), notes: g('exp-notes')}}); await again('experiments'); },
+    'meta-save': async (el) => { const box = el.closest('form, .stack, section') || document, g = (n) => (box.querySelector(`[name="${n}"]`) || {}).value || ''; await api('/api/manage/meta', {project: pid(), fields: {description: g('exp-desc'), notes: g('exp-notes')}}); /* Saved: what is in the boxes is no longer an unsaved edit. */ box.querySelectorAll('textarea').forEach((t) => { t.defaultValue = t.value; }); await again('experiments'); },
     /* ---- People ---- */
     'subject-save': async (el, c) => { const v = c.values, old = subj(el.dataset.arg), prev = old || {};
       const fields = {code: v.code, initials: nul(v.initials), age: v.age == null ? null : String(v.age), sex: nul(v.sex), notes: nul(v.notes), extra: v.extra || prev.extra || []};

@@ -307,21 +307,25 @@
   const dirtyDialog = () => { const d = document.getElementById('u5dialog'); if (!d || !d.open || settled) return false;
     const l = window.Forms.of(d); return !!l && !!l.form.saved && JSON.stringify(l.form.values) !== JSON.stringify(l.form.saved); };
   const dirtyPage = () => [...document.querySelectorAll('main textarea, main input[type=text][data-keep]')].some((n) => !n.disabled && !n.readOnly && n.value !== n.defaultValue);
-  U.dirty = () => dirtyDialog() || dirtyPage();
+  /* A session's notes typed and not saved are kept through a redraw: still unsaved. */
+  const drafts = () => (window.K && window.K.noteDrafts) || {};
+  U.dirty = () => dirtyDialog() || dirtyPage() || Object.keys(drafts()).length > 0;
   /* The dialog's edits were saved or used: closing it now asks nothing. */
   U.settle = () => { settled = true; };
   const unask = () => document.querySelectorAll('.leave5').forEach((n) => n.remove());
   const ask = (inDialog, leave, stay) => { unask();
     const bar = document.createElement('div'); bar.className = 'leave5'; bar.setAttribute('role', 'alertdialog'); bar.setAttribute('aria-label', 'Unsaved changes');
     bar.innerHTML = `<span>You have unsaved changes ${inDialog ? 'in this dialog' : 'on this page'}.</span><button type="button" data-leave="stay">Stay</button><button type="button" class="danger" data-leave="go">Discard and leave</button>`;
-    bar.addEventListener('click', (e) => { const b = e.target.closest('[data-leave]'); if (!b) return; e.stopPropagation(); bar.remove(); if (b.dataset.leave === 'go') { pass = Date.now(); leave(); } else if (stay) stay(); });
+    bar.addEventListener('click', (e) => { const b = e.target.closest('[data-leave]'); if (!b) return; e.stopPropagation(); bar.remove(); if (b.dataset.leave === 'go') { pass = Date.now(); if (!inDialog) { const d = drafts(); Object.keys(d).forEach((k) => delete d[k]); } leave(); } else if (stay) stay(); });
     const d = document.getElementById('u5dialog'), host = inDialog && d ? d.querySelector('.d5-foot') : document.querySelector('main');
     if (!host) { leave(); return; } if (inDialog) host.before(bar); else host.prepend(bar);
     bar.querySelector('[data-leave=stay]').focus(); };
   const passing = () => Date.now() - pass < 1500;
+  /* The page an address names, without what it selects on that page. */
+  const pageOf = (hash) => hash.split('?')[0];
   /* A link to another page, pressed over unsaved edits: asked before the address changes; "Discard and leave" presses it again. */
   window.addEventListener('click', (e) => {
-    const a = e.target.closest && e.target.closest('a[href^="#/"]'); if (!a || passing() || e.defaultPrevented || !dirtyPage() || (!a.dataset.act && U.clean(a.getAttribute('href')) === U.clean(location.hash))) return;
+    const a = e.target.closest && e.target.closest('a[href^="#/"]'); if (!a || passing() || e.defaultPrevented || !(dirtyPage() || Object.keys(drafts()).length) || pageOf(a.getAttribute('href')) === pageOf(location.hash)) return;
     if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault(); e.stopPropagation(); ask(false, () => a.click(), () => a.focus());
   }, true);
@@ -330,7 +334,8 @@
     if (!e.oldURL || !e.newURL || passing()) return;
     const h = (u) => { const i = u.indexOf('#'); return i < 0 ? '' : u.slice(i); }, was = h(e.oldURL), to = h(e.newURL);
     if (U.clean(was) === U.clean(to) || !document.querySelector('main') || /[#&]token=/.test(to) || !U.dirty()) return;
-    e.stopImmediatePropagation(); const inDialog = dirtyDialog();
+    const inDialog = dirtyDialog(); if (!inDialog && pageOf(was) === pageOf(to)) return;
+    e.stopImmediatePropagation();
     try { history.replaceState(null, '', location.pathname + location.search + was); } catch { return; }
     ask(inDialog, () => { settled = true; location.hash = to; });
   }, true);
