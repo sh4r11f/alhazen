@@ -748,7 +748,7 @@ class DataView:
 
         folder = _run_folder(self._root(project_id, root_id).path, run_id)
         try:
-            state = saved_state(path_inside(folder, SAVED_PAGES[0]).read_text("utf-8"))
+            state = saved_state(path_inside(folder, SAVED_PAGES[0]).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             state = None
         if state is None:
@@ -800,7 +800,7 @@ class DataView:
 
                 try:
                     readable = saved_page(
-                        self.page(link["url"].rsplit("/", 1)[1]).read_text("utf-8")
+                        self.page(link["url"].rsplit("/", 1)[1]).read_text(encoding="utf-8")
                     )
                 except (OSError, ValueError):
                     readable = None

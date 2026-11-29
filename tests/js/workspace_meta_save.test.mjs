@@ -1,0 +1,28 @@
+/* General, About this experiment: what is typed is what is saved, and what a reload reads back. */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {loadWorkspace, answersFrom, fixture} from './load_workspace.mjs';
+
+test('About this experiment: type, Save, reload, read back the description and the notes', async () => {
+  const fx = fixture('current'), proj = fx.experiments.projects[0], posts = [];
+  /* The launcher keeps what it is sent, as workspace.update_meta does. */
+  const answer = answersFrom(fx, (path, body) => {
+    if (body === undefined) throw Object.assign(new Error('Not found'), {status: 404});
+    posts.push({path, body});
+    if (path === '/api/manage/meta') proj.meta = Object.assign({}, proj.meta, body.fields);
+    return {ok: true};
+  });
+  const page = await loadWorkspace({answer});
+  await page.go('#/general');
+  const box = (n) => page.document.querySelector(`[name="${n}"]`);
+  box('exp-desc').value = 'Dot probe, attention bias';
+  box('exp-notes').value = 'Rig 2 only.\nSecond line.';
+  await page.act(page.document.querySelector('[data-do="meta-save"]'));
+  const sent = posts.find((x) => x.path === '/api/manage/meta');
+  assert.deepEqual(sent.body.fields, {description: 'Dot probe, attention bias', notes: 'Rig 2 only.\nSecond line.'});
+  const again = await loadWorkspace({answer});
+  await again.go('#/general');
+  const read = (n) => again.document.querySelector(`[name="${n}"]`).value;
+  assert.equal(read('exp-desc'), 'Dot probe, attention bias');
+  assert.equal(read('exp-notes'), 'Rig 2 only.\nSecond line.');
+});
