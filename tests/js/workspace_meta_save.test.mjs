@@ -6,12 +6,14 @@ import {loadWorkspace, answersFrom, fixture} from './load_workspace.mjs';
 test('About this experiment: type, Save, reload, read back the description and the notes', async () => {
   const fx = fixture('current'), posts = [];
   /* The launcher keeps what it is sent, as workspace.update_meta does. */
-  const answer = answersFrom(fx, (path, body) => {
+  /* Each answer is a fresh copy, as an answer over HTTP is. */
+  const table = answersFrom(fx, (path, body) => {
     if (body === undefined) throw Object.assign(new Error('Not found'), {status: 404});
     posts.push({path, body});
     if (path === '/api/manage/meta') { const p = fx.experiments.projects.find((x) => x.id === body.project); p.meta = Object.assign({}, p.meta, body.fields); }
     return {ok: true};
   });
+  const answer = (path, body) => structuredClone(table(path, body));
   const page = await loadWorkspace({answer});
   await page.go('#/general');
   const box = (n) => page.document.querySelector(`[name="${n}"]`);
