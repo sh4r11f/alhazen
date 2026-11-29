@@ -320,3 +320,19 @@ test('text in a config editor that cannot be read yet is an unsaved edit: closin
   t.page.close();
   assert.ok(t.page.dialog(), 'still open'); assert.ok(t.$('#u5dialog .leave5'), 'and it asks');
 });
+
+test('text typed on a page is kept, with what is unsaved in a dialog, when the page is drawn again as its data arrives', async () => {
+  const t = await load(); await t.page.go('#/general');
+  const box = t.$('[name="exp-desc"]'); box.value = 'typed straight after load';
+  t.page.K.rerender(true); await t.page.settle();
+  const now = t.$('[name="exp-desc"]');
+  assert.notEqual(now, box, 'the page was drawn again');
+  assert.equal(now.value, 'typed straight after load'); assert.notEqual(now.value, now.defaultValue, 'and it is still unsaved');
+  assert.equal(t.$('[name="exp-notes"]').value, t.$('[name="exp-notes"]').defaultValue, 'a box nothing was typed in is as saved');
+  await t.page.open('subject');
+  const live = t.page.window.Forms.of(t.$('#u5dialog')); live.form.values.code = 'zz9';
+  t.page.K.rerender(true); await t.page.settle();
+  assert.equal(t.page.window.Forms.of(t.$('#u5dialog')).form, live.form, 'the dialog was left as it stood');
+  assert.equal(live.form.values.code, 'zz9');
+  assert.equal(t.$('[name="exp-desc"]').value, 'typed straight after load', 'and the page behind it kept its text');
+});

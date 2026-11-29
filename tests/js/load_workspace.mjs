@@ -69,7 +69,7 @@ export async function loadWorkspace({answer, hash = '#/setup', project = ''} = {
     getComputedStyle: () => new Proxy({}, {get: (t, k) => (k === 'getPropertyValue' ? () => '' : '')}),
     addEventListener: (t, f) => { (listeners[t] = listeners[t] || []).push(f); }, removeEventListener: (t, f) => { listeners[t] = (listeners[t] || []).filter((x) => x !== f); }, dispatchEvent: (e) => { fire(e.type, e); return true; },
     scrollTo() {}, open: () => null, confirm: () => true, alert() {}, getSelection: () => ({removeAllRanges() {}, addRange() {}}),
-    Event: class { constructor(type, init) { Object.assign(this, {type}, init); } }, HashChangeEvent: class { constructor(type, init) { Object.assign(this, {type, oldURL: location.href, newURL: location.href}, init); } }, CustomEvent: class { constructor(type, init) { Object.assign(this, {type}, init); } },
+    Event: class { constructor(type, init) { Object.assign(this, {type}, init); } }, HashChangeEvent: class { constructor(type, init) { Object.assign(this, {type, oldURL: '', newURL: ''}, init); } }, CustomEvent: class { constructor(type, init) { Object.assign(this, {type}, init); } },
     EventSource: class { close() {} addEventListener() {} }, FileReader: class { readAsText() {} }, Image: class {}, HTMLElement: class {}, Node: {ELEMENT_NODE: 1, TEXT_NODE: 3},
   };
   window.window = window; window.self = window; window.globalThis = window; window.top = window;

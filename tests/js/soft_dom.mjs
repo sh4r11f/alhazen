@@ -225,7 +225,7 @@ export class Element {
   getBoundingClientRect() { return {x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0}; }
   getClientRects() { return []; }
   showModal() { this.attrs.set('open', ''); } show() { this.attrs.set('open', ''); }
-  close() { if (!this.attrs.has('open')) return; this.attrs.delete('open'); for (const f of this.listeners.close || []) f({type: 'close', target: this}); }
+  close() { if (!this.attrs.has('open')) return; this.attrs.delete('open'); /* As in a browser, the close event comes after the script that closed it has run on. */ queueMicrotask(() => { for (const f of this.listeners.close || []) f({type: 'close', target: this}); }); }
   showPopover() {} hidePopover() {}
   getContext() { throw new Error('soft_dom: no canvas'); }
 }

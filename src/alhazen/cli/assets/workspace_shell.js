@@ -62,7 +62,12 @@
   };
   const hashNow = () => (cfg.ui ? cfg.ui.clean(location.hash) : location.hash);
   /* Drawing the same page again is not a move to another: the page keeps its place. */
-  const rerender = () => { K._nav = false; window.dispatchEvent(new HashChangeEvent('hashchange')); };
+  /* What was typed and not saved is not lost to a redraw: the page's own text boxes get it back, with the caret, and a redraw
+   * nobody asked for (bg: something read arrived, a run ended) leaves a dialog that holds edits as it is (U.close). */
+  const TYPED = 'main textarea[name], main input[type=text][data-keep][name]';
+  const typed = () => { const seen = {}; return [...document.querySelectorAll(TYPED)].map((n) => { const i = (seen[n.name] = (seen[n.name] || 0) + 1) - 1; return n.disabled || n.readOnly || n.value === n.defaultValue ? null : {name: n.name, i, value: n.value, focus: n === document.activeElement, a: n.selectionStart, b: n.selectionEnd, top: n.scrollTop}; }).filter(Boolean); };
+  const retype = (was) => { for (const t of was) { const n = [...document.querySelectorAll(TYPED)].filter((x) => x.name === t.name)[t.i]; if (!n || n.disabled || n.readOnly || n.value !== n.defaultValue) continue; n.value = t.value; n.scrollTop = t.top; if (t.focus && !document.querySelector('dialog[open]')) { n.focus({preventScroll: true}); try { n.setSelectionRange(t.a, t.b); } catch { /* not a text control */ } } } };
+  const rerender = (bg) => { K._nav = false; const was = typed(); K._bg = bg === true; try { window.dispatchEvent(new HashChangeEvent('hashchange')); } finally { K._bg = false; } retype(was); };
   const replaceHash = (href) => { if (location.hash === href) rerender(); else location.replace(href); };
   const quiet = (href) => { try { history.replaceState(null, '', href); } catch { /* file:// in some browsers */ } const p = parse(); ctx.q = p.q; if (onRun(ctx.p0) && run.state !== 'ready') run.href = hashNow(); };
   const mmss = (s) => { s = Math.max(0, Math.floor(s)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
@@ -456,7 +461,7 @@
     /* A run of this experiment has ended: the form's session number moves on, as it would after a reload (unless it was changed meanwhile). */
     const ended = was && was !== act ? K.sessions.find((x) => x.launch === was) : null;
     if (ended) { const next = window.Gate.nextSession(S().sessionNo, ended.ses); if (next !== String(S().sessionNo)) { K.setup.sessionNo = next; K.store.set('setup.' + proj.id, K.setup); } }
-    rerender();
+    rerender(true);
   }
   S4.refreshRuns = refreshRuns;
   function onDone() { refreshRuns(true); }

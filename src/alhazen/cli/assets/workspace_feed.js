@@ -132,7 +132,7 @@
       mine.asking = false;
       if (!r || !r.available) return;
       mine.report = r; draw();
-      if (document.querySelector('[data-setup-ended]') && K.rerender) K.rerender();
+      if (document.querySelector('[data-setup-ended]') && K.rerender) K.rerender(true);
     }, () => { mine.asking = false; });
     return null;
   };
