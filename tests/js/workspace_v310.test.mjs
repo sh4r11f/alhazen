@@ -197,10 +197,19 @@ test('the estimate says how it is worked out: one trial, conditions, what is not
     counts: {kind: 'planned', trials: 576, trials_max: 576, conditions: 72, blocks: 8, per_condition: {groups: [{conditions: 72, trials: 8}], rows: [{label: 'left, 10%', trials: 8}], rows_total: 72}},
     manual: ['Calibration'], excluded: ['Breaks'], basis: {refresh: '60 Hz', params: 'task.yaml', reductions: ['2 trials per condition']}, assumptions: ['No repeats']});
   assert.equal(d.counts, '72 conditions × 8 trials = 576 trials · 8 blocks');
-  assert.deepEqual(d.parts, [['Why', ['One span has no limit']], ['One trial', ['Fixation: 0.5 s — fixed', 'Response: up to 2 s, waiting on the subject']],
+  assert.deepEqual(JSON.parse(JSON.stringify(d.parts)), [['Why', ['One span has no limit']], ['One trial', ['Fixation: 0.5 s — fixed', 'Response: up to 2 s, waiting on the subject']],
     ['Conditions', ['72 conditions × 8 trials', 'left, 10%: 8 trials', '… and 71 more conditions']], ['Not included: up to a person', ['Calibration']], ['Not included', ['Breaks']],
     ['Basis', ['60 Hz', 'params: task.yaml', 'reduced for this mode: 2 trials per condition', 'No repeats']]]);
   const a = t.page.B.estimateParts({status: 'ok', counts: {kind: 'adaptive', trials: 40, trials_max: null, conditions: 6, per_condition: {decided_by: 'the staircase'}}});
   assert.equal(a.counts, '40+ trials · 6 conditions, trials decided by the staircase');
-  assert.deepEqual(a.parts.map((x) => x[0]), ['Conditions', 'Trials']);
+  assert.equal(a.parts.map((x) => x[0]).join(), 'Conditions,Trials');
+});
+
+test('the sync with the platform is said in a sentence, and each config says its own state', async () => {
+  const t = await load((fx) => { fx.rig_configs.sync = {connected: true, state: 'offline', platform: 'lab.example', error: 'timed out'}; fx.rig_configs.configs[0].sync = {state: 'pending'}; fx.servers.sync = {connected: true, state: 'unsupported', platform: 'Mana'}; });
+  await t.page.go('#/settings/rigs');
+  assert.equal(t.$('[data-syncline]').textContent, 'The platform (lab.example) could not be reached: timed out. Changes are kept here and sent at the next sync.');
+  assert.equal(t.$('[data-syncword]').textContent, 'Waiting for this machine (a platform edit)');
+  await t.page.go('#/settings/servers');
+  assert.ok(t.$('[data-syncline]').textContent.startsWith('Mana keeps no upload servers. '));
 });
