@@ -118,5 +118,5 @@ test('The session record lists what the dashboard kept of the launch, each reada
   assert.deepEqual(keys.map((k) => k.textContent), ['console.log', 'launch.json', 'run.json', 'rig.yaml']);
   await page.open('launch-text', keys[2].dataset.arg); await page.settle();
   assert.match(asked[0], new RegExp(`run=${d.launch}&name=run.json`));
-  assert.ok(page.dialog().includes('{&quot;id&quot;: &quot;f7&quot;}'));
+  assert.ok(page.dialog().includes('{\n  &quot;id&quot;: &quot;f7&quot;\n}'));
 });

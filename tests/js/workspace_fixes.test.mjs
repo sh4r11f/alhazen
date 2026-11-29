@@ -14,7 +14,7 @@ test('Removing a rig config or a server asks in the page, never with the browser
   fx.servers.servers = [{id: 'srv1', name: 'lab-nas', protocol: 'sftp', host: 'nas', path: '/data'}];
   const page = await loadWorkspace({answer: answersFrom(fx, (path, body) => { if (body !== undefined && /remove|delete/.test(path)) posts.push(path); return none(path, body); })});
   page.window.confirm = () => { throw new Error('the browser’s own confirmation was used'); };
-  const rig = fx.rig_configs.configs[0];
+  const rig = fx.rig_configs.configs[0]; rig.default = false; fx.rig_configs.default = null;
   await page.open('rig-remove', rig.id);
   assert.ok(page.dialog().includes(`Remove the rig config ${rig.name}?`));
   assert.deepEqual(posts, [], 'nothing is removed before the answer');

@@ -213,3 +213,23 @@ test('the sync with the platform is said in a sentence, and each config says its
   await t.page.go('#/settings/servers');
   assert.ok(t.$('[data-syncline]').textContent.startsWith('Mana keeps no upload servers. '));
 });
+
+test('a .json record is shown indented, and one that is not valid JSON is shown as written and said to be', async () => {
+  const t = await load();
+  assert.ok(t.page.B.fileText('run.json', {text: '{"a":1}'}).includes('{\n  &quot;a&quot;: 1\n}'));
+  const bad = t.page.B.fileText('run.json', {text: '{"a":'});
+  assert.ok(bad.includes('{&quot;a&quot;:</pre>')); assert.ok(bad.includes('run.json is not valid JSON ('));
+  assert.ok(!t.page.B.fileText('rig.yaml', {text: '{"a":'}).includes('data-broken'));
+});
+
+test('the default rig config is not offered for removal, a waiting platform version is said, and CSV copies left behind can be written again', async () => {
+  const t = await load((fx) => { fx.rig_configs.configs[0].sync = {state: 'pending'}; fx.subjects.export = {pending: true, revision: 5, exported_revision: 3, error: 'disk full'}; });
+  const d = t.page.window.FX.rig_configs.configs.find((c) => c.default);
+  await t.page.open('rig-remove', d.id);
+  assert.ok(t.$('#u5dialog').textContent.includes('The default config cannot be removed: make another one the default first.'));
+  t.page.close(); await t.page.go('#/settings/rigs');
+  assert.ok(t.$('[data-rignote]').textContent.startsWith('The platform has a newer version of this config'));
+  await t.page.go('#/general');
+  const b = t.$('[data-export-behind]'); assert.ok(b.textContent.includes('the CSV copies are behind (revision 3 of 5): disk full'));
+  assert.equal(b.querySelector('[data-do="people-export"]').textContent, 'Write CSV copies again');
+});
