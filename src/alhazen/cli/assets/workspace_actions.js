@@ -152,7 +152,9 @@
     'upload-all': async (el) => { upBegin(el, K.sessions.filter((s) => s.hasData && !s.upload)); },
     'upload-cancel': async () => { await api('/api/upload/cancel', {}); K.drop('/api/upload/'); await again(); },
     /* ---- Library and account ---- */
-    'library-refresh': async () => { await api('/api/library/refresh', {}); await again('library'); },
+    'library-refresh': async () => { await api('/api/library/refresh', {}); K.drop('/api/library/upload'); await again('library'); },
+    /* What an upload would send is read each time it is asked for: the folder may have changed since. */
+    'library-upload-open': async () => { K.drop('/api/library/upload'); K.open('library-upload'); },
     /* A platform that does not answer is said in a sentence; what the system said of it (a resolver's or a socket's error) is kept under Details. The typed address stays. */
     'library-connect': async (el, c) => {
       try { await api('/api/library/connect', {url: c.values.url, token: c.values.token, label: String(c.values.label || '').trim()}); }
