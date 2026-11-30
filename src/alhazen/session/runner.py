@@ -1034,6 +1034,41 @@ class SessionRunner:
     # The inter-trial interval
     # ------------------------------------------------------------------
 
+    def _validation_columns(self) -> dict[str, Any]:
+        """The validation in force as a trial starts, for its row: whether
+        it passed, when it ran (session clock) and its errors. A validation
+        changes only between trials (a pause, a block break), so the one
+        held at the start is the trial's. Nothing for a session with no eye
+        tracker. Never raises: a row's bookkeeping does not stop a trial.
+        """
+        if self._eyetracker is None:
+            return {}
+        try:
+            validation = self._eyetracker.validation
+            if validation is None:
+                status, t, mean, worst = "none", None, None, None
+            else:
+                status = (
+                    "fault"
+                    if validation.fault
+                    else "aborted"
+                    if validation.aborted
+                    else "passed"
+                    if validation.accepted
+                    else "failed"
+                )
+                t = validation.t
+                mean, worst = validation.mean_error_deg, validation.max_error_deg
+        except Exception:
+            log.exception("trial %d: reading the validation in force failed", self._trial_index)
+            status, t, mean, worst = "unknown", None, None, None
+        return {
+            "validation_status": status,
+            "validation_t": t,
+            "validation_mean_error_deg": mean,
+            "validation_max_error_deg": worst,
+        }
+
     def _record_iti(self, ctx: TrialContext, result: TrialResult) -> None:
         """Put the trial's inter-trial interval on its row, before the row is
         written: the gap that came before it, as measured, and the one asked
@@ -1196,6 +1231,9 @@ class SessionRunner:
             # On the row, not only in the folder name, because rows travel:
             # into the database, into a table concatenated across runs.
             "experiment_version": self._identity.experiment.version,
+            # The validation this trial's gaze is read under (core/trial.py
+            # TRIAL_RECORD_COLUMNS); only on a session with an eye tracker.
+            **self._validation_columns(),
             # Who the subject was (core/trial.py TRIAL_RECORD_COLUMNS); only
             # when the params say, so a run of undeclared params writes the
             # same columns it always did.

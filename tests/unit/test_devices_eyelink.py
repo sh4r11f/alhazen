@@ -983,3 +983,67 @@ class TestMonocular:
     def test_a_recording_on_any_other_eye_is_refused(self, host_pylink, host_eye):
         with pytest.raises(TrackerError, match="monocular on the right eye"):
             self._start(host_pylink, host_eye)
+
+
+class TestHostCalibrationAndValidationAreSeparate:
+    """The Host PC keeps one result: its last procedure's. A validation run
+    after the fit used to overwrite the fit's, so a poor validation read as
+    a failed calibration (review 2.1, B1-07)."""
+
+    CALIBRATE, VALIDATE, MENU = 11, 12, 3
+
+    def host(self, fake_pylink, fake_psychopy, steps):
+        """A setup screen that walks ``steps``: (mode, code, message), the
+        result being what the Host PC holds once that mode is left."""
+        tracker, connection, _ = configured(fake_pylink)
+        connection.mode = self.MENU
+        connection.getTrackerMode = lambda: connection.mode
+
+        def setup():
+            for mode, code, message in steps:
+                connection.mode = mode
+                tracker.watch_host_setup()
+                connection.result_code, connection.result_message = code, message
+                connection.mode = self.MENU
+                tracker.watch_host_setup()
+
+        connection.doTrackerSetup = setup
+        fake_psychopy.keys.append("space")
+        return tracker
+
+    def test_a_poor_host_validation_is_not_a_failed_fit(self, fake_pylink, fake_psychopy):
+        tracker = self.host(
+            fake_pylink,
+            fake_psychopy,
+            [(self.CALIBRATE, OK_RESULT, "GOOD"), (self.VALIDATE, 1, "POOR ERROR 1.9 avg.")],
+        )
+        result = tracker.calibrate()
+        assert result.ok is True
+        assert result.host_calibration.ok is True
+        assert result.host_calibration.message == "GOOD"
+        assert result.host_validation.ok is False
+        assert result.host_validation.message == "POOR ERROR 1.9 avg."
+        assert "Host validation" in result.note
+
+    def test_a_failed_fit_is_still_a_failed_fit(self, fake_pylink, fake_psychopy):
+        tracker = self.host(fake_pylink, fake_psychopy, [(self.CALIBRATE, -1, "POOR")])
+        result = tracker.calibrate()
+        assert result.ok is False and result.host_validation is None
+
+    def test_a_validation_alone_is_not_a_new_calibration(self, fake_pylink, fake_psychopy):
+        tracker = self.host(fake_pylink, fake_psychopy, [(self.VALIDATE, OK_RESULT, "GOOD")])
+        result = tracker.calibrate()
+        assert result.ok is None and not result.aborted
+        assert result.host_calibration is None and result.host_validation.ok is True
+        assert "no calibration was run" in result.note
+
+    def test_without_the_mode_a_result_that_names_validation_is_not_the_fits(
+        self, fake_pylink, fake_psychopy
+    ):
+        tracker, connection, _ = configured(fake_pylink)
+        connection.result_code = 1
+        connection.result_message = "VALIDATION HV9 R RIGHT POOR ERROR 1.9 avg. 3.2 max"
+        fake_psychopy.keys.append("space")
+        result = tracker.calibrate()
+        assert result.ok is None
+        assert result.host_validation.ok is False

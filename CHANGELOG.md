@@ -30,6 +30,34 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Changed
 
+- Calibration reuse and acceptance (scientific review 2.1). See
+  "Validation" and "Reusing a calibration" in docs/eye-tracker.md. Not yet
+  checked on an EyeLink or a TRACKPixx3.
+  - No change in the validation pass rule; the limits are now recorded.
+    Every VALIDATION event carries `mean_threshold_deg`,
+    `worst_threshold_deg` and `limit_rule`
+    (`accuracy_max_deg/accuracy_worst_max_deg`, or `default 2x`), and the
+    ledger keeps them under `accuracy_limits`. A lab that wants no target
+    over the limit sets `accuracy_worst_max_deg` equal to
+    `accuracy_max_deg` (finding B1-07); that is not the default.
+  - Reuse at the request before trial 1 is offered only for the same
+    `eye`, `monocular`, `species`, `tracking_mode`, `device_id` and
+    reported tracker version, besides the subject and setup. What neither
+    side states is listed beside the request. `tracking_mode` and
+    `device_id` are new free-text rig keys; `calibration_reuse_max_age_h`
+    (none by default) refuses an older record. Ledger records written
+    before this still read and are not offered for reuse.
+  - R now runs a validation before trials (`validate_reused_calibration`,
+    on by default). One that does not pass holds trials until the operator
+    calibrates or accepts it with A, recorded as `reused previous without a
+    passed validation`. CALIBRATION_CHOICE carries the reuse's `validation`.
+  - EyeLink: the Host PC's calibration and validation results are read
+    apart (`host_calibration`, `host_validation` on the CALIBRATION event
+    and in the ledger). A poor Host validation no longer reads as a failed
+    calibration.
+  - Trial rows of a session with an eye tracker gain `validation_status`,
+    `validation_t`, `validation_mean_error_deg` and
+    `validation_max_error_deg`: the validation in force as the trial began.
 - Frame and trial timing (scientific review 1.5). See "Frame and trial
   timing" in docs/architecture.md (§2.4). Not yet checked with a photodiode.
   - A trial's first timed phase counts from its own first flip and lasts

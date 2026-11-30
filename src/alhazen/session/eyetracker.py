@@ -225,7 +225,9 @@ def failed_validation_record(validation: ValidationResult) -> dict[str, Any]:
         "mean_error_deg": validation.mean_error_deg,
         "max_error_deg": validation.max_error_deg,
         "threshold_deg": validation.threshold_deg,
+        "mean_threshold_deg": validation.threshold_deg,
         "worst_threshold_deg": validation.worst_limit_deg,
+        "limit_rule": validation.limit_rule or None,
         "n_missed": validation.n_missed,
         "n_targets": len(validation.targets),
         "aborted": validation.aborted,
@@ -467,6 +469,17 @@ class EyeTrackerMonitor:
                 # session that keeps no ledger or a calibration that did not
                 # take, so those events are what they always were.
                 **({"ledger": ledger} if ledger is not None else {}),
+                # What the tracker's own host said of its calibration and of
+                # its validation, apart (EyeLink); absent for a tracker with
+                # no such host, so those events are what they always were.
+                **{
+                    name: said.as_dict()
+                    for name, said in (
+                        ("host_calibration", result.host_calibration),
+                        ("host_validation", result.host_validation),
+                    )
+                    if said is not None
+                },
                 # Each target's fitted gaze and error per eye, when the tracker
                 # can compute them (the TRACKPixx3); empty otherwise.
                 "targets": [

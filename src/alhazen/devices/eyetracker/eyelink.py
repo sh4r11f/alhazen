@@ -29,6 +29,7 @@ from alhazen.devices.eyetracker.protocol import (
     CalibrationResult,
     CameraFrame,
     GazeSample,
+    HostOutcome,
     HostShape,
     ProgressHook,
 )
@@ -49,6 +50,11 @@ MISSING_DATA = -32768
 OK_RESULT = 0
 ABORT_RESULT = 27
 NO_REPLY = 1000
+# The Host PC's mode while it runs its calibration and its validation
+# (eyelink.h EL_CALIBRATE_MODE, EL_VALIDATE_MODE), for a pylink that does not
+# name them.
+EL_CALIBRATE_MODE = 11
+EL_VALIDATE_MODE = 12
 
 # What pylink's isRecording() answers (the C API's check_recording(), which
 # SR Research's own examples call to notice a tracker that stopped): TRIAL_OK
@@ -155,6 +161,10 @@ class EyeLinkTracker:
         # ``calibration_rng`` is the session seed's calibration_target stream,
         # read only by a random picture order.
         self._targets = CalibrationTargets(cfg.calibration_target, calibration_rng)
+        # The Host PC's procedures seen during the setup screen, in order,
+        # each with its own result, and the one it is in now.
+        self._host_phases: list[tuple[str, HostOutcome]] = []
+        self._host_phase: str | None = None
         # None is legitimate: check-rig constructs this class to exercise the
         # real connect()/shutdown() path without opening a subject window.
         # Only configure() (calibration graphics) reads the window.
@@ -327,6 +337,7 @@ class EyeLinkTracker:
             targets=self._targets,
             now=clock.now,
             camera_sink=self._camera_image_arrived,
+            on_poll=self.watch_host_setup,
         )
         self._pylink.openGraphicsEx(graphics)
         if not self._cfg.calibration_target.is_default:
@@ -457,6 +468,8 @@ class EyeLinkTracker:
         # the Host PC's validation and drift check on its setup screen are
         # drawn through the same graphics, so theirs are recorded too.
         self._targets.begin_procedure()
+        self._host_phases = []
+        self._host_phase = None
         if not self._show_guide(event):
             note = "skipped at the guide; the tracker keeps its previous calibration"
             log.warning("EyeLink calibration %s", note)
@@ -472,7 +485,93 @@ class EyeLinkTracker:
             log.warning("EyeLink calibration aborted by the experimenter: %s", e)
             self._tracker.exitCalibration()
             return self._result(None, f"aborted on the Host PC ({e})", aborted=True)
+        self._close_host_phase()
         return self._host_result()
+
+    def watch_host_setup(self) -> None:
+        """Note which procedure the Host PC is running, and read each one's
+        result as it ends. Called from pylink's callbacks while the setup
+        screen is up (calibration.py ``on_poll``).
+
+        The Host PC keeps ONE result, its last procedure's. Read only after
+        the setup screen closes, a validation run after the fit has replaced
+        the fit's, and a poor validation read as a calibration that failed.
+        Never raises: this runs inside pylink's own loop, with a subject at
+        the screen.
+        """
+        try:
+            mode = int(self._tracker.getTrackerMode())
+        except Exception:  # noqa: BLE001 - a status read must not stop a calibration
+            return
+        pylink = self._pylink
+        phase = {
+            getattr(pylink, "EL_CALIBRATE_MODE", EL_CALIBRATE_MODE): "calibration",
+            getattr(pylink, "EL_VALIDATE_MODE", EL_VALIDATE_MODE): "validation",
+        }.get(mode)
+        if phase == self._host_phase:
+            return
+        self._close_host_phase()
+        self._host_phase = phase
+
+    def _close_host_phase(self) -> None:
+        """The procedure the Host PC was in has ended: keep what it says of it."""
+        phase, self._host_phase = self._host_phase, None
+        if phase is None:
+            return
+        try:
+            outcome = self._host_outcome()
+        except Exception as e:  # noqa: BLE001 - see watch_host_setup
+            log.warning("EyeLink reported no result for its %s: %s", phase, e)
+            outcome = HostOutcome(None, None, "the tracker did not report a result")
+        log.info("EyeLink Host PC %s: %s", phase, outcome.describe())
+        self._host_phases.append((phase, outcome))
+
+    def _host_outcome(self) -> HostOutcome:
+        """The Host PC's result code and message now, as one procedure's."""
+        pylink = self._pylink
+        code = int(self._tracker.getCalibrationResult())
+        message = str(self._tracker.getCalibrationMessage()).strip()
+        if code == getattr(pylink, "NO_REPLY", NO_REPLY):
+            return HostOutcome(None, code, message)
+        if code == getattr(pylink, "ABORT_RESULT", ABORT_RESULT):
+            return HostOutcome(None, code, message, aborted=True)
+        return HostOutcome(code == getattr(pylink, "OK_RESULT", OK_RESULT), code, message)
+
+    def _watched_result(self) -> CalibrationResult | None:
+        """The result from the procedures seen on the setup screen, or None
+        when none was seen (a pylink that does not report the Host PC's
+        mode): the caller then reads the one result the Host PC holds."""
+        if not self._host_phases:
+            return None
+        fit = validation = None
+        for phase, outcome in self._host_phases:
+            if phase == "calibration":
+                # A new fit: a validation before it measured another model.
+                fit, validation = outcome, None
+            else:
+                validation = outcome
+        checked = f"; Host validation: {validation.describe()}" if validation is not None else ""
+        if fit is None:
+            assert validation is not None
+            note = (
+                "no calibration was run in this setup, so the tracker keeps the one it "
+                f"had; Host validation of it: {validation.describe()}"
+            )
+            log.warning("EyeLink calibration: %s", note)
+            return self._result(None, note, host_validation=validation)
+        if fit.aborted:
+            note = f"the calibration on the Host PC was aborted with ESC{checked}"
+            log.warning("EyeLink calibration: %s", note)
+            return self._result(
+                None, note, aborted=True, host_calibration=fit, host_validation=validation
+            )
+        note = f"Host calibration: {fit.describe()}{checked}"
+        if fit.ok is False:
+            log.error("EyeLink calibration did not succeed (%s)", note)
+            note += " — calibrate again"
+        elif validation is not None and validation.ok is False:
+            log.warning("EyeLink calibration took; its Host validation did not pass (%s)", note)
+        return self._result(fit.ok, note, host_calibration=fit, host_validation=validation)
 
     def _show_guide(self, event: Any) -> bool:
         """Wait before the Host PC's setup; True when SPACE starts it.
@@ -517,6 +616,9 @@ class EyeLinkTracker:
         The message is the Host PC's own text ("GOOD", "POOR", validation
         error statistics), passed on verbatim rather than interpreted.
         """
+        watched = self._watched_result()
+        if watched is not None:
+            return watched
         pylink = self._pylink
         try:
             code = int(self._tracker.getCalibrationResult())
@@ -525,6 +627,16 @@ class EyeLinkTracker:
             log.warning("EyeLink reported no calibration result: %s", e)
             return self._result(None, "the tracker did not report a result; check the Host PC")
         detail = f"Host PC: {message}" if message else f"Host PC result code {code}"
+        if "VALID" in message.upper():
+            # The one result the Host PC holds is its validation's: it says
+            # how the fit measured, not whether the fit took.
+            outcome = self._host_outcome()
+            note = (
+                f"the Host PC's last result is its validation's ({outcome.describe()}); "
+                "what its calibration reported is not known"
+            )
+            log.warning("EyeLink calibration: %s", note)
+            return self._result(None, note, host_validation=outcome)
         if code == getattr(pylink, "NO_REPLY", NO_REPLY):
             note = "the Host PC reports no calibration — was C pressed on its setup screen?"
             log.warning("EyeLink calibration: %s", note)
@@ -533,12 +645,33 @@ class EyeLinkTracker:
             note = f"the last calibration on the Host PC was aborted with ESC ({detail})"
             log.warning("EyeLink calibration: %s", note)
             return self._result(None, note, aborted=True)
+        fit = self._host_outcome()
         if code == getattr(pylink, "OK_RESULT", OK_RESULT):
-            return self._result(True, detail)
+            return self._result(True, detail, host_calibration=fit)
         log.error("EyeLink calibration did not succeed (%s, code %d)", detail, code)
-        return self._result(False, f"{detail} (code {code}) — calibrate again")
+        return self._result(
+            False, f"{detail} (code {code}) — calibrate again", host_calibration=fit
+        )
 
-    def _result(self, ok: bool | None, note: str, *, aborted: bool = False) -> CalibrationResult:
+    def calibration_context(self) -> dict[str, Any]:
+        """What this tracker says of itself, for matching a recorded
+        calibration to it (session/startup_calibration.py): the Host PC's
+        own version string. Its tracking mode is not read here."""
+        try:
+            return {"device": str(self._tracker.getTrackerVersionString()).strip() or None}
+        except Exception as e:  # noqa: BLE001 - not known is an answer
+            log.warning("EyeLink did not report its version: %s", e)
+            return {"device": None}
+
+    def _result(
+        self,
+        ok: bool | None,
+        note: str,
+        *,
+        aborted: bool = False,
+        host_calibration: HostOutcome | None = None,
+        host_validation: HostOutcome | None = None,
+    ) -> CalibrationResult:
         return CalibrationResult(
             ok=ok,
             layout=self._cfg.calibration_type,
@@ -550,6 +683,8 @@ class EyeLinkTracker:
             aborted=aborted,
             target_style=self._targets.style,
             shown=self._targets.shown_since_begin(),
+            host_calibration=host_calibration,
+            host_validation=host_validation,
         )
 
     def _eye_reported(self) -> str:

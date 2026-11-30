@@ -79,6 +79,9 @@ TITLE = "CALIBRATE BEFORE TRIALS"
 # CALIBRATION_CHOICE's ``choice`` for the two calibrations A accepts.
 ACCEPTED_UNKNOWN = "accepted with unknown outcome"
 ACCEPTED_UNVALIDATED = "accepted without a passed validation"
+# ... and for a reuse whose fresh validation did not pass, accepted with A.
+REUSED = "reused previous"
+REUSED_UNVALIDATED = "reused previous without a passed validation"
 # The live monitor's commands at the request, as the keys that mean the same.
 # Quit is its own: confirmed on the page, it cancels without the second ESC.
 PAGE_CANCEL = "live-monitor:quit"
@@ -101,6 +104,14 @@ COMPATIBILITY_FIELDS = (
     "width_cm",
     "distance_cm",
 )
+# What was measured, and with what: a calibration of another eye, eye mode,
+# species, tracking mode or tracker is not this session's. ``eye_setting``
+# and ``monocular`` are in every record since they were kept (3.19); a record
+# without them is from before, and is not offered. The others may be None on
+# both sides (the rig does not state it, the tracker does not report it):
+# that is said beside the request, not passed off as a match.
+STATED_FIELDS = ("eye_setting", "monocular")
+MEASUREMENT_FIELDS = (*STATED_FIELDS, "species", "tracking_mode", "device_id", "device")
 
 
 def _now() -> str:
@@ -160,6 +171,42 @@ class LedgerUnreadable(ValueError):
     """The calibration ledger's newest line is not a record."""
 
 
+def measurement_of(cfg: EyeTrackerConfig, tracker: Any = None) -> dict[str, Any]:
+    """Which eye, eye mode, species, tracking mode and tracker a calibration
+    is of: the rig file's own statements, and what the tracker reports of
+    itself where it can (``calibration_context()``, an optional capability),
+    which wins over the rig file's word for the same thing."""
+    out: dict[str, Any] = {
+        "eye_setting": cfg.eye,
+        "monocular": cfg.monocular,
+        "species": cfg.species,
+        "tracking_mode": cfg.tracking_mode,
+        "device_id": cfg.device_id,
+        "device": None,
+    }
+    context = getattr(tracker, "calibration_context", None)
+    if context is not None:
+        try:
+            reported = context()
+        except Exception:  # noqa: BLE001 - not known is an answer; the request still shows
+            log.exception("the tracker could not describe itself")
+            reported = {}
+        out.update({k: v for k, v in reported.items() if k in out and v is not None})
+    return out
+
+
+def age_h(record: dict[str, Any]) -> float | None:
+    """Hours since a ledger record was written, or None when its time
+    cannot be read."""
+    try:
+        then = datetime.fromisoformat(str(record.get("time")))
+    except ValueError:
+        return None
+    if then.tzinfo is None:
+        then = then.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - then).total_seconds() / 3600.0
+
+
 def setup_of(cfg: EyeTrackerConfig, monitor: MonitorConfig) -> dict[str, Any]:
     """The facts a calibration is only valid for."""
     return {
@@ -182,6 +229,7 @@ def ledger_entry(
     subject: str | None,
     session: int | None,
     run_dir: str | None,
+    tracker: Any = None,
 ) -> dict[str, Any]:
     """One calibration, as the ledger keeps it: setup, outcome, who, when."""
     errors = [
@@ -190,6 +238,7 @@ def ledger_entry(
     return {
         "time": _now(),
         **setup_of(cfg, monitor),
+        **measurement_of(cfg, tracker),
         "subject": subject,
         "session": session,
         "run_dir": run_dir,
@@ -201,6 +250,17 @@ def ledger_entry(
         "target_style": result.target_style,
         "mean_error_deg": sum(errors) / len(errors) if errors else None,
         "max_error_deg": max(errors) if errors else None,
+        # The limits a validation of this calibration is held to, and the
+        # rule that set the worst-target one.
+        "accuracy_limits": cfg.accuracy_limits(),
+        # A tracker whose host runs the procedures (EyeLink): what it said
+        # of its calibration and of its validation, apart.
+        "host_calibration": (
+            result.host_calibration.as_dict() if result.host_calibration is not None else None
+        ),
+        "host_validation": (
+            result.host_validation.as_dict() if result.host_validation is not None else None
+        ),
     }
 
 
@@ -213,6 +273,9 @@ class PreviousCalibration:
     record: dict[str, Any] | None  # alhazen's latest record for this rig
     reusable: bool
     reason: str  # why reuse is (not) offered, in the operator's words
+    # What could not be compared between the record and this session,
+    # because neither states it (MEASUREMENT_FIELDS).
+    unverified: tuple[str, ...] = ()
 
     def lines(self) -> list[str]:
         held = {
@@ -233,12 +296,28 @@ class PreviousCalibration:
                 if r.get("mean_error_deg") is not None
                 else "quality: not reported by this tracker"
             )
+            hours = age_h(r)
+            age = f" ({hours:.0f} h ago)" if hours is not None else ""
             out.append(
-                f"Last calibration recorded on this rig: {r.get('time', 'time unknown')}, "
+                f"Last calibration recorded on this rig: {r.get('time', 'time unknown')}{age}, "
                 f"subject {r.get('subject') or 'unknown'}, {r.get('layout')} "
                 f"{r.get('eye') or ''}, {quality}."
             )
+            if r.get("run_dir"):
+                out.append(f"Recorded in run: {r['run_dir']}.")
+            for label, key in (
+                ("Host calibration", "host_calibration"),
+                ("Host validation", "host_validation"),
+            ):
+                said = r.get(key)
+                if isinstance(said, dict):
+                    out.append(f"{label} then: {said.get('message') or said.get('code')}.")
         out.append(self.reason)
+        if self.reusable and self.unverified:
+            out.append(
+                f"Neither the record nor this session states {', '.join(self.unverified)}: "
+                "these cannot be compared."
+            )
         return out
 
     def as_dict(self) -> dict[str, Any]:
@@ -247,6 +326,7 @@ class PreviousCalibration:
             "record": self.record,
             "reusable": self.reusable,
             "reason": self.reason,
+            "unverified": list(self.unverified),
         }
 
 
@@ -259,9 +339,10 @@ def previous_calibration(
 ) -> PreviousCalibration:
     """Read what the device says and what the ledger recorded, and decide
     whether reuse may be offered. Reuse needs every one of: a recorded
-    calibration that took, for this subject, on this exact setup, as the
-    most recent one recorded on this rig; and, for a device that can say,
-    that it still holds one."""
+    calibration that took, for this subject, on this exact setup, of the
+    same eye, eye mode, species, tracking mode and tracker, no older than
+    the rig allows, as the most recent one recorded on this rig; and, for a
+    device that can say, that it still holds one."""
     state = getattr(tracker, "calibration_state", None)
     held = bool(state()) if state is not None else None
     try:
@@ -295,6 +376,25 @@ def previous_calibration(
             f"Reuse is not offered: the last recorded calibration was for another setup "
             f"({', '.join(different)} differ).",
         )
+    unstated = [k for k in STATED_FIELDS if k not in record]
+    if unstated:
+        return PreviousCalibration(
+            held,
+            record,
+            False,
+            f"Reuse is not offered: the last recorded calibration does not say which eye "
+            f"and eye mode it was of ({', '.join(unstated)}; recorded before these were kept).",
+        )
+    measurement = measurement_of(cfg, tracker)
+    different = [k for k in MEASUREMENT_FIELDS if record.get(k) != measurement[k]]
+    if different:
+        return PreviousCalibration(
+            held,
+            record,
+            False,
+            f"Reuse is not offered: the last recorded calibration was of another eye, "
+            f"species, tracking mode or tracker ({', '.join(different)} differ).",
+        )
     if record.get("ok") is not True:
         return PreviousCalibration(
             held,
@@ -302,6 +402,25 @@ def previous_calibration(
             False,
             "Reuse is not offered: the last recorded calibration did not report success.",
         )
+    limit_h = cfg.calibration_reuse_max_age_h
+    if limit_h is not None:
+        hours = age_h(record)
+        if hours is None:
+            return PreviousCalibration(
+                held,
+                record,
+                False,
+                f"Reuse is not offered: this rig reuses nothing older than {limit_h:g} h, "
+                "and the last recorded calibration's age is unknown.",
+            )
+        if hours > limit_h:
+            return PreviousCalibration(
+                held,
+                record,
+                False,
+                f"Reuse is not offered: the last recorded calibration is {hours:.0f} h old, "
+                f"older than the {limit_h:g} h this rig reuses.",
+            )
     if not subject or record.get("subject") != subject:
         return PreviousCalibration(
             held,
@@ -310,11 +429,17 @@ def previous_calibration(
             "Reuse is not offered: the last recorded calibration was for another subject.",
         )
     caveat = "" if held else " The Host PC is assumed to still hold it; alhazen cannot check."
+    then = (
+        " A validation runs first."
+        if cfg.validate_reused_calibration
+        else " No validation runs (validate_reused_calibration is off)."
+    )
     return PreviousCalibration(
         held,
         record,
         True,
-        f"R reuses it, recorded as a reuse (not a new calibration).{caveat}",
+        f"R reuses it, recorded as a reuse (not a new calibration).{then}{caveat}",
+        tuple(k for k in MEASUREMENT_FIELDS if measurement[k] is None),
     )
 
 
@@ -372,11 +497,18 @@ class StartupCalibration:
             commands["reuse_calibration"] = "the previous calibration is reused; trials start"
             keys["reuse_calibration"] = REUSE_KEY
         if accept is not None:
-            commands["accept_calibration"] = (
-                "the calibration just run is accepted with an unknown outcome; trials start"
-                if accept == ACCEPTED_UNKNOWN
-                else "the calibration just run is accepted without a passed validation, "
-                "which is recorded; trials start"
+            commands["accept_calibration"] = {
+                ACCEPTED_UNKNOWN: (
+                    "the calibration just run is accepted with an unknown outcome; trials start"
+                ),
+                REUSED_UNVALIDATED: (
+                    "the reused calibration is accepted without a passed validation, "
+                    "which is recorded; trials start"
+                ),
+            }.get(
+                accept,
+                "the calibration just run is accepted without a passed validation, "
+                "which is recorded; trials start",
             )
             keys["accept_calibration"] = ACCEPT_UNKNOWN_KEY
         commands["quit"] = "the session is cancelled; nothing more is recorded"
@@ -398,6 +530,10 @@ class StartupCalibration:
         lines += ["", "ENTER / C   calibrate now"]
         if accept == ACCEPTED_UNKNOWN:
             lines.append("A           accept the calibration just run (outcome unknown)")
+        elif accept == REUSED_UNVALIDATED:
+            lines.append(
+                "A           accept the reused calibration without a passed validation (recorded)"
+            )
         elif accept is not None:
             lines.append(
                 "A           accept the calibration without a passed validation (recorded)"
@@ -436,11 +572,26 @@ class StartupCalibration:
             return f"The calibration took, but its validation did not pass: {validation.summary()}."
         return None
 
+    def _validate_reuse(self) -> str | None:
+        """Validate the calibration the tracker holds, about to be reused.
+        None when it passed; else why it may not start trials by itself."""
+        try:
+            validation = self.monitor.validate()
+        except Exception as error:  # noqa: BLE001 - before trial 1: said, and the request stays up
+            log.exception("the validation of the reused calibration did not run")
+            return f"The validation of the reused calibration did not run ({error})."
+        if validation is None:
+            return "No validation of the reused calibration ran, so its accuracy now is unknown."
+        if validation.fault or validation.aborted or not validation.accepted:
+            return f"The validation of the reused calibration did not pass: {validation.summary()}."
+        return None
+
     def _ask(self, previous: PreviousCalibration) -> bool:
         message = ""
-        # The calibration A would accept, and as what (ACCEPTED_*); None
-        # when there is nothing to accept.
-        pending: tuple[str, CalibrationResult] | None = None
+        # The calibration A would accept, and as what (ACCEPTED_*, or
+        # REUSED_UNVALIDATED with no result: the previous one); None when
+        # there is nothing to accept.
+        pending: tuple[str, CalibrationResult | None] | None = None
         while True:
             accept = pending[0] if pending is not None else None
             self.show(TITLE, self._body(previous, message, accept))
@@ -481,7 +632,19 @@ class StartupCalibration:
             elif key == ACCEPT_UNKNOWN_KEY and pending is not None:
                 return self._chosen(pending[0], previous, pending[1])
             elif key == REUSE_KEY and previous.reusable:
-                return self._chosen("reused previous", previous, None)
+                if not self.cfg.validate_reused_calibration:
+                    return self._chosen(REUSED, previous, None)
+                # A model fitted in another run: measured on this subject,
+                # now, before a trial is run on it.
+                failed = self._validate_reuse()
+                self.poll_keys()
+                if failed is None:
+                    return self._chosen(REUSED, previous, None)
+                message = (
+                    f"{failed} Calibrate now, or A to go on with the reused calibration "
+                    "as it is (recorded with the validation's numbers)."
+                )
+                pending = (REUSED_UNVALIDATED, None)
             elif key in CANCEL_KEYS and self.confirm_quit is not None and not self.confirm_quit():
                 continue  # not confirmed: the request is drawn again
             elif key in CANCEL_KEYS or key == PAGE_CANCEL:
@@ -511,13 +674,21 @@ class StartupCalibration:
                 log.warning("calibration before trial 1 accepted by the operator: %s", reason)
             if reason is not None and validation is not None:
                 payload["on_failed_validation"] = failed_validation_record(validation)
-        elif choice == "reused previous":
-            # The monitor keeps a validation only for the model the tracker
-            # holds now (a new fit clears it), so one that did not pass is
-            # about the very calibration being reused: the one just run,
-            # which is on the ledger from the moment it took. Reusing it is
-            # the same override as accepting it, and is recorded as one.
+        elif choice in (REUSED, REUSED_UNVALIDATED):
+            # The validation the reuse goes on under: the fresh one just run
+            # (validate_reused_calibration), or None where the rig runs
+            # none. The monitor keeps a validation only for the model the
+            # tracker holds now (a new fit clears it), so whatever it holds
+            # is about the very calibration being reused. One that did not
+            # pass makes the reuse an override, recorded as one.
             validation = getattr(self.monitor, "validation", None)
+            payload["validation"] = (
+                failed_validation_record(validation) | {"accepted": validation.accepted}
+                if validation is not None
+                else None
+            )
+            if choice == REUSED_UNVALIDATED and validation is None:
+                payload["reason"] = "No validation of the reused calibration ran."
             if validation is not None and (
                 validation.fault or validation.aborted or not validation.accepted
             ):

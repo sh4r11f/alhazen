@@ -993,6 +993,15 @@ class TestThePassRule:
         assert not result.accepted
         assert "(limit 1°)" in result.summary()
 
+    def test_the_stricter_rule_is_the_worst_limit_set_to_the_mean_limit(self):
+        # Finding B1-07's option: accuracy_worst_max_deg equal to accuracy_max_deg.
+        cfg = EyeTrackerConfig(
+            backend="mouse_sim", accuracy_max_deg=1.0, accuracy_worst_max_deg=1.0
+        )
+        result = self.result([0.3, 0.3, 0.3, 0.3, 1.5], worst_limit=cfg.accuracy_worst_limit_deg)
+        assert not result.accepted
+        assert "(limit 1°)" in result.summary()
+
     def test_the_rig_default_is_twice_the_mean_limit(self):
         cfg = EyeTrackerConfig(backend="mouse_sim", accuracy_max_deg=0.5)
         assert cfg.accuracy_worst_limit_deg == 1.0

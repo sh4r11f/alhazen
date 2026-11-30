@@ -905,13 +905,34 @@ class EyeTrackerConfig(Model):
     # measured against them, and the errors reported on the live monitor. Off
     # only for a rig that validates some other way.
     validate_after_calibration: bool = True
+    # Run a validation when the operator reuses the previous calibration at
+    # the request before trial 1, and hold trials until it passes or the
+    # operator accepts it as it is (recorded). A reused model was fitted in
+    # another run: whether it still measures this subject, seated now, is
+    # what the validation answers. Off only for a rig that validates a
+    # reuse some other way; the reuse is then recorded with no validation.
+    validate_reused_calibration: bool = True
+    # A calibration older than this many hours is not offered for reuse.
+    # None (the default) sets no limit: the age is shown beside the request
+    # and the operator decides.
+    calibration_reuse_max_age_h: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    # Which physical tracker this is (a serial number, an asset label) and
+    # how it tracks (say "pupil-CR, 1000 Hz"), as the lab names them. Free
+    # text, compared exactly: a calibration recorded under another value of
+    # either is not offered for reuse. None: not stated, and the request
+    # says it could not be compared.
+    device_id: str | None = None
+    tracking_mode: str | None = None
     # A validation passes when its MEAN target error is at most
     # ``accuracy_max_deg`` degrees of visual angle and its WORST target is at
     # most ``accuracy_worst_max_deg`` — twice the mean limit when left out.
     # VPixx calls a calibration under 1 deg good; the worst target still has
     # a limit, because one corner the model gets wrong is one region of the
     # screen the whole session gets wrong. Until 3.17 the worst target was
-    # held to ``accuracy_max_deg`` itself.
+    # held to ``accuracy_max_deg`` itself; a rig that wants that rule sets
+    # ``accuracy_worst_max_deg`` equal to ``accuracy_max_deg``. The limits
+    # in force and where they came from go on every VALIDATION event and
+    # calibration ledger record (``accuracy_limits``).
     accuracy_max_deg: float = 1.0
     accuracy_worst_max_deg: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     # What a validation or drift-correction target needs before it counts as
@@ -1079,6 +1100,21 @@ class EyeTrackerConfig(Model):
         if self.accuracy_worst_max_deg is not None:
             return self.accuracy_worst_max_deg
         return 2.0 * self.accuracy_max_deg
+
+    @property
+    def accuracy_limit_rule(self) -> str:
+        """Where the worst-target limit came from, for the record."""
+        if self.accuracy_worst_max_deg is not None:
+            return "accuracy_max_deg/accuracy_worst_max_deg"
+        return "default 2x"
+
+    def accuracy_limits(self) -> dict[str, Any]:
+        """The limits a validation on this rig is held to, as recorded."""
+        return {
+            "mean_threshold_deg": self.accuracy_max_deg,
+            "worst_threshold_deg": self.accuracy_worst_limit_deg,
+            "limit_rule": self.accuracy_limit_rule,
+        }
 
     @property
     def sample_gap_limit_s(self) -> float:

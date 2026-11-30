@@ -80,6 +80,7 @@ class Monitor:
         self.validations = list(validations)
         self.validation = None
         self.calls = 0
+        self.validated = 0
         self.device = device
         self.ledger = ledger
         self.cfg = cfg
@@ -97,6 +98,12 @@ class Monitor:
                 ledger_entry(outcome, self.cfg, MONITOR, subject="s01", session=2, run_dir="run")
             )
         return outcome
+
+    def validate(self):
+        """EyeTrackerMonitor.validate(): of the model the tracker holds now."""
+        self.validated += 1
+        self.validation = self.validations.pop(0) if self.validations else validation()
+        return self.validation
 
 
 def cfg_validates(cfg):
@@ -318,17 +325,20 @@ class TestAGoodCalibrationStillHasToValidate:
 
     def test_reusing_it_instead_is_recorded_with_the_numbers_too(self, tmp_path):
         # The fit is on the ledger from the moment it took, so after its
-        # validation fails R offers that same fit: the same override as A.
+        # validation fails R offers that same fit. R validates it again;
+        # failing again, going on under it is the same override as A.
         request, monitor, _, events, _ = make(
             tmp_path,
-            ["return", "r"],
+            ["return", "r", "a"],
             results=[result()],
-            validations=[self.FAILED],
+            validations=[self.FAILED, self.FAILED],
             record=good_record(),
         )
         assert request.request() is True
+        assert monitor.validated == 1
         payload = events[0][1]
-        assert payload["choice"] == "reused previous" and len(events) == 1
+        assert payload["choice"] == "reused previous without a passed validation"
+        assert len(events) == 1
         assert "whose validation did not pass" in payload["reason"]
         assert payload["on_failed_validation"]["mean_error_deg"] == pytest.approx(20.0)
         json.dumps(payload)

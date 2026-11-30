@@ -269,6 +269,7 @@ def make_calibration_graphics(
     targets: CalibrationTargets | None = None,
     now: Callable[[], float] = time.monotonic,
     camera_sink: Callable[[np.ndarray, str | None], None] | None = None,
+    on_poll: Callable[[], None] | None = None,
 ) -> Any:
     """Build the object pylink calibrates through, for this window.
 
@@ -293,11 +294,21 @@ def make_calibration_graphics(
     (``grey_camera_image``) with the Host PC's caption for it (None until one
     came) — the EyeLink backend hands it to the live
     monitor's camera view — and the subject's screen stays empty meanwhile.
+
+    ``on_poll`` is called from the callbacks pylink makes while the setup
+    screen is up (the key poll, a target drawn, the display cleared): the
+    only moments this side runs while ``doTrackerSetup()`` blocks. The
+    EyeLink backend watches the Host PC's mode there, to tell its
+    calibration from its validation. It must not raise.
     """
     import pylink
     from psychopy import event, visual
 
     drawn = targets if targets is not None else CalibrationTargets(CalibrationTargetConfig())
+
+    def poll() -> None:
+        if on_poll is not None:
+            on_poll()
 
     class AlhazenCalibrationGraphics(pylink.EyeLinkCustomDisplay):
         """Adapter: pylink's callbacks in, this window's drawing out."""
@@ -331,14 +342,17 @@ def make_calibration_graphics(
         # pulsating one is never redrawn over what comes next (the camera
         # image, the next target, the session).
         def setup_cal_display(self) -> None:
+            poll()
             self._target.hide()
             self._window.flip()
 
         def clear_cal_display(self) -> None:
+            poll()
             self._target.hide()
             self._window.flip()
 
         def exit_cal_display(self) -> None:
+            poll()
             self._target.hide()
             self._window.flip()
 
@@ -353,6 +367,7 @@ def make_calibration_graphics(
             # pylink gives the target in screen px; the window draws centered.
             # A new position is a new target (the next picture, a fresh pulse);
             # the same one again while it is up stays the same target.
+            poll()
             self._target.show(self._screen.screen_to_centered(x, y))
             self._target.draw()
             self._window.flip()
@@ -418,6 +433,7 @@ def make_calibration_graphics(
             # pylink polls this continuously while a target is up, so this is
             # where a pulsating target gets its next frame; the flip paces the
             # poll to the display. A still target is not redrawn here.
+            poll()
             if self._target.animated:
                 self._target.draw()
                 self._window.flip()

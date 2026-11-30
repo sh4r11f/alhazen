@@ -1200,6 +1200,7 @@ def build_session(
                         subject=subject,
                         session=session,
                         run_dir=str(paths.run_dir),
+                        tracker=tracker,
                     )
                 )
 

@@ -53,6 +53,7 @@ from alhazen.core.trial import (
 from alhazen.data import manifest
 from alhazen.data.paths import SessionPaths
 from alhazen.devices import recording
+from alhazen.devices.eyetracker.protocol import GazeSample
 from alhazen.devices.reward import SimulatedReward
 from alhazen.live_monitor.runtime import SAVED_PAGE, SAVED_STATE
 from alhazen.scenes import model
@@ -65,6 +66,8 @@ from support import (
     COMPLETED,
     FRAME_S,
     EngineHarness,
+    FakeClock,
+    FreshScriptedTracker,
     RequestRewardOnFrames,
     RunForFrames,
     SessionHarness,
@@ -301,6 +304,19 @@ class TestTrialRecordColumns:
         harness.runner.run()
         return harness.recorder.trials[0]
 
+    def tracked_record(self, tmp_path) -> dict:
+        """A row from a session with an eye tracker: the validation in force."""
+        clock = FakeClock()
+        harness = SessionHarness(
+            tmp_path / "tracked",
+            clock=clock,
+            tracker=FreshScriptedTracker([(0.0, GazeSample(gx=960.0, gy=540.0, t=0.0))], clock),
+            n_trials=1,
+            build_trial=lambda setup: TrialPlan(phases=[RunForFrames(1, COMPLETED)]),
+        )
+        harness.runner.run()
+        return harness.recorder.trials[0]
+
     def written(self, tmp_path) -> set[str]:
         written: set[str] = set()
         for record in self.engine_records():
@@ -308,6 +324,7 @@ class TestTrialRecordColumns:
         written |= self.produced(self.session_record(tmp_path))
         written |= self.produced(self.mid_trial_record(tmp_path))
         written |= self.produced(self.subject_record(tmp_path))
+        written |= self.produced(self.tracked_record(tmp_path))
         return written
 
     def test_every_declared_column_is_actually_written(self, tmp_path):

@@ -195,6 +195,36 @@ class TargetShown:
 
 
 @dataclass(frozen=True)
+class HostOutcome:
+    """What a tracker's own host said about ONE procedure it ran: its
+    calibration (the fit) or its validation (the fit measured again). Kept
+    apart, because they answer different questions: a poor validation is
+    not a fit that failed."""
+
+    ok: bool | None  # None: aborted, or the host did not say
+    code: int | None  # the host's result code, None when it gave none
+    message: str = ""  # the host's own text, verbatim
+    aborted: bool = False
+
+    def describe(self) -> str:
+        said = self.message or (f"result code {self.code}" if self.code is not None else "")
+        verdict = (
+            "aborted"
+            if self.aborted
+            else {True: "good", False: "NOT good", None: "result unknown"}[self.ok]
+        )
+        return f"{verdict} ({said})" if said else verdict
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "code": self.code,
+            "message": self.message,
+            "aborted": self.aborted,
+        }
+
+
+@dataclass(frozen=True)
 class CalibrationResult:
     """What a backend can say about the calibration it just ran.
 
@@ -224,6 +254,11 @@ class CalibrationResult:
     # that draws none (the stand-ins).
     target_style: str = ""
     shown: tuple[TargetShown, ...] = ()
+    # For a tracker whose host runs the procedures (the EyeLink's Host PC):
+    # what it said of its calibration and of its validation, each on its
+    # own. ``ok`` is the calibration's. None: not run, or not such a tracker.
+    host_calibration: HostOutcome | None = None
+    host_validation: HostOutcome | None = None
 
     @property
     def verdict(self) -> str:

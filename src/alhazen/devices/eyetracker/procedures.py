@@ -208,6 +208,10 @@ class ValidationResult:
     # the worst is held to ``threshold_deg`` itself, the rule until 3.17 and
     # still the one for a result built without it.
     worst_threshold_deg: float | None = None
+    # Where the worst limit came from (EyeTrackerConfig.accuracy_limit_rule):
+    # "accuracy_max_deg/accuracy_worst_max_deg" or "default 2x". Empty for a
+    # result built without it.
+    limit_rule: str = ""
     # What the tracker fault was, when one stopped the walk (the stream
     # stalled, the recording died); such a result is also ``aborted``: what
     # was measured is kept, and there is no verdict.
@@ -286,8 +290,13 @@ class ValidationResult:
             "aborted": self.aborted,
             "fault": self.fault or None,
             "advance": self.advance,
+            # The limits this validation was held to and the rule that set
+            # the worst one; threshold_deg is the mean limit, kept under its
+            # old name beside mean_threshold_deg.
             "threshold_deg": self.threshold_deg,
+            "mean_threshold_deg": self.threshold_deg,
             "worst_threshold_deg": self.worst_limit_deg,
+            "limit_rule": self.limit_rule or None,
             "mean_error_deg": self.mean_error_deg,
             "max_error_deg": self.max_error_deg,
             "n_targets": len(self.targets),
@@ -940,6 +949,7 @@ def validate(
         target_style=style,
         shown=shown,
         worst_threshold_deg=cfg.accuracy_worst_limit_deg,
+        limit_rule=cfg.accuracy_limit_rule,
         fault=fault,
     )
     if fault:

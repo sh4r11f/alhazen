@@ -218,6 +218,17 @@ TRIAL_RECORD_COLUMNS: tuple[str, ...] = (
     # Present only when recording one of the times above failed during the
     # trial: how many did. The trial ran on; the log has the traceback.
     "n_timing_record_errors",
+    # The eye-tracker validation in force as the trial started, written by
+    # the runner on every trial of a session with an eye tracker (absent
+    # otherwise): "passed", "failed", "aborted" (stopped with ESC, no
+    # verdict), "fault" (a tracker fault stopped it), "none" (no validation
+    # of the calibration in use has run) or "unknown" (it could not be read;
+    # the log says why). validation_t is when it finished on the session
+    # clock; the errors are its mean and worst target, in degrees.
+    "validation_status",
+    "validation_t",
+    "validation_mean_error_deg",
+    "validation_max_error_deg",
     "outcome_before_frame_qa",
     "frame_qa_reason",
     "rewarded",

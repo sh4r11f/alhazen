@@ -234,6 +234,44 @@ left out) and no target was missed. The worst target keeps a limit because
 one corner the model gets wrong is one region of the screen the whole
 session gets wrong. Each target's gaze is the median of its sample window.
 
+Every VALIDATION event says which limits it was held to:
+`mean_threshold_deg`, `worst_threshold_deg` and `limit_rule`, which is
+`accuracy_max_deg/accuracy_worst_max_deg` when the rig file states the worst
+limit and `default 2x` when it does not. The calibration ledger keeps the
+same three under `accuracy_limits`.
+
+**A stricter worst-target rule (scientific review, finding B1-07).** The
+default lets one target be up to twice the mean limit. A lab that wants no
+target over the limit, whatever the mean, sets `accuracy_worst_max_deg`
+equal to `accuracy_max_deg`; that was the rule until 3.17. alhazen does not
+pick it: which rule a study needs is the lab's decision, and the record
+says which one each validation passed under.
+
+Every trial row of a session with an eye tracker says which validation its
+gaze was read under: `validation_status` (`passed`, `failed`, `aborted`,
+`fault`, `none`, or `unknown` when it could not be read), `validation_t`
+(session clock) and `validation_mean_error_deg` / `validation_max_error_deg`.
+
+**Reusing a calibration.** The request before trial 1 offers R only when
+this rig's newest ledger record took, is for this subject and setup, and is
+of the same `eye`, `monocular`, `species`, `tracking_mode`, `device_id` and
+tracker version (the EyeLink reports its own; `tracking_mode` and
+`device_id` are what the rig file states, free text). What neither side
+states is listed beside the request as not comparable.
+`calibration_reuse_max_age_h` refuses an older record; left out, the age is
+shown and the operator decides. A record from before these were kept is not
+offered. R then runs a validation (`validate_reused_calibration`); if it
+does not pass, trials wait for a new calibration or for A, which records
+`reused previous without a passed validation` with the numbers.
+
+**EyeLink Host results.** The Host PC keeps one result, its last
+procedure's. alhazen reads it as each procedure ends, so the CALIBRATION
+event and the ledger carry `host_calibration` and `host_validation` apart,
+and `ok` is the calibration's: a poor Host validation is not a failed fit.
+A setup screen where only a validation was run reports the calibration as
+unknown. Where pylink does not report the Host PC's mode, a last result
+whose message names a validation is likewise not taken as the fit's.
+
 **Only new samples are measurements.** The walk reads the tracker's newest
 sample once per display frame, and a read is not proof that a sample
 arrived: a link that stalled goes on handing back its last position. Each
@@ -1224,6 +1262,10 @@ devices:
     validate_after_calibration: true
     accuracy_max_deg: 1.0          # mean target error a validation may have
     accuracy_worst_max_deg: 2.0    # worst target error; left out: twice accuracy_max_deg
+    validate_reused_calibration: true   # R at the request before trial 1 validates first
+    calibration_reuse_max_age_h: 12     # left out: no age limit on a reused calibration
+    device_id: tracker-1           # which tracker, free text; left out: not compared
+    tracking_mode: pupil-CR 1000 Hz     # how it tracks, free text; left out: not compared
     validation_min_unique_samples: 5    # new samples a validation or drift target needs
     validation_min_valid_fraction: 0.8  # ...and the share of its window holding a position
     drift_max_deg: 3.0             # largest offset a drift correction will apply
