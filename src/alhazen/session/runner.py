@@ -58,7 +58,9 @@ from alhazen.core.commands import Command, CommandSource
 from alhazen.core.engine import QuitRequested, TrialEngine, TrialResult
 from alhazen.core.events import Event, EventBus
 from alhazen.core.trial import (
+    CANCELLED_BY_LINE_FAULT,
     FAULT_DROPPED_FRAMES,
+    FAULT_REWARD_LINE,
     FAULT_TRACKER_STOPPED,
     NO_FAULT,
     PAUSED,
@@ -74,13 +76,13 @@ from alhazen.data.percents import threshold_percent
 from alhazen.devices.eyetracker import EyeTracker, HostShape
 from alhazen.devices.eyetracker.protocol import CameraFrame
 from alhazen.devices.recording import RecordingSystem
-from alhazen.devices.reward import RewardDispenser
+from alhazen.devices.reward import RewardDispenser, RewardFaultLatch
 from alhazen.devices.spikes import SpikeSource
 from alhazen.devices.sync import SyncOutput
 from alhazen.display.backend import DisplayBackend
 from alhazen.display.frames import FrameMonitor
 from alhazen.display.screen import Screen
-from alhazen.errors import ConfigError, RewardUncertainError, SessionError
+from alhazen.errors import ConfigError, RewardLatchedError, RewardUncertainError, SessionError
 from alhazen.live_monitor.controls import status_refusal
 from alhazen.live_monitor.juice import JuiceLedger, juice_totals, ul_by_width
 from alhazen.live_monitor.panels import frame_intervals_panel
@@ -216,7 +218,22 @@ _FAULT_CAUSES = {
     FAULT_TRACKER_STOPPED: (
         "the eye tracker stopped recording before the trial's outcome was decided"
     ),
+    FAULT_REWARD_LINE: (
+        "the reward line faulted after a delivery may have started, and rewards are stopped"
+    ),
 }
+
+# The pause a latched reward queue raises, on the rig's screen and the live
+# monitor: what happened, and the one thing that lets the session go on.
+REWARD_LINE_FAULT_HEADING = (
+    "REWARD LINE FAULTED — rewards are stopped. Inspect the valve and line, then "
+    "press R (Reward) to reset the fault"
+)
+
+# Why a session that ended on a latched reward queue stopped (session.json's
+# status): it did not reach its scheduler's finish, whoever ended it.
+REWARD_FAULT_UNATTENDED = "reward line faulted; session ended unattended"
+REWARD_FAULT_QUIT = "operator quit at the reward-fault pause"
 
 
 class SessionRunner:
@@ -383,6 +400,15 @@ class SessionRunner:
         # their *lifecycle* — per-trial recording segments and teardown.
         self._tracker = tracker
         self._reward = reward
+        # The reward queue's fault latch, when the dispenser has one (the
+        # builder's QueuedReward): set by a delivery that failed after it may
+        # have started, cleared only by the operator from the pause menu.
+        self._reward_latch: RewardFaultLatch | None = (
+            reward if isinstance(reward, RewardFaultLatch) else None
+        )
+        # The latched fault already recorded as REWARD_FAULT_LATCHED, so each
+        # latch gets the event once however many times it is looked at.
+        self._reward_fault_reported: str | None = None
         # µL per pulse for each width the rig's reward calibration measured on
         # this session's line and voltage (live_monitor/juice.py): what the
         # juice panel and session.json's reward.delivered count volumes in.
@@ -513,6 +539,8 @@ class SessionRunner:
             emit_session_event=self._emit_session_event,
             on_session_command=self.on_session_command,
             operator=self._operator,
+            reward_latch=self._reward_latch,
+            note_reward_fault=self._note_reward_fault,
             confirm_quit=(
                 (lambda: confirmation.ask("the pause menu"))
                 if (confirmation := quit_confirmation) is not None
@@ -716,6 +744,15 @@ class SessionRunner:
                 # manual reward, a calibration) is on the disk before the
                 # next trial starts.
                 self._commit_journal()
+                # No trial starts while the reward queue is latched: the
+                # pause comes back until the operator resets the fault or
+                # ends the session. Before next(), so no condition is taken
+                # from the plan for a trial that will not run.
+                if not self._hold_for_reward_fault():
+                    # The latch, the pause and a reset or quit are on the
+                    # disk too.
+                    self._commit_journal()
+                    break
                 condition = self._source.next()
                 if condition is None:
                     break  # the scheduler's definition of "session done"
@@ -726,6 +763,13 @@ class SessionRunner:
                 pending = take_break() if take_break is not None else None
                 if pending is not None and not self._block_break(*pending):
                     self._stop_reason = "operator quit at a block break"
+                    break
+                # A manual reward given at the break may have latched the
+                # queue after the hold above: held again, so the block's
+                # first trial is not started only for its health check to
+                # end it.
+                if pending is not None and not self._hold_for_reward_fault():
+                    self._commit_journal()
                     break
                 if pending is not None:
                     # The break's own events (a validation, its pause and
@@ -829,6 +873,13 @@ class SessionRunner:
                 # and it is recorded below before a human looks at the pump.
                 if ctx.record.get("n_mid_trial_reward_failures", 0) > 0:
                     reward_failed = True
+                # The reward queue latched during this trial (a mid-trial drop
+                # or the pay above failed after it may have started): flagged
+                # on the row as a system fault before the row is written, and
+                # the pause below is the reward line's own.
+                reward_line_fault = self._note_reward_fault(ctx.record)
+                if reward_line_fault is not None:
+                    reward_failed = True
 
                 record = result.record
                 if outcome.name != PAUSED.name:
@@ -884,9 +935,13 @@ class SessionRunner:
                     # after the fact must never discard a trial the subject
                     # actually completed.
                     fault = "REWARD FAILURE — check the pump" if reward_failed else None
+                    if reward_line_fault is not None:
+                        fault = REWARD_LINE_FAULT_HEADING
                     if not self._pauses.handle(result.record, fault=fault):
                         self._stop_reason = (
-                            f"operator quit at the pause after trial {self._trial_index}"
+                            REWARD_FAULT_QUIT
+                            if reward_line_fault is not None
+                            else f"operator quit at the pause after trial {self._trial_index}"
                         )
                         break
                     continue  # the pause menu already gave all the time needed; skip ITI
@@ -1120,11 +1175,30 @@ class SessionRunner:
         assert self._manual_reward is not None
         try:
             self._manual_reward()
+        except RewardLatchedError as e:
+            self._emit_session_event(
+                "REWARD_CANCELLED",
+                {
+                    "manual": True,
+                    **self._manual_reward_payload,
+                    "cancelled_by": CANCELLED_BY_LINE_FAULT,
+                },
+            )
+            return (
+                "refused",
+                f"the reward was refused: {e}",
+                "Reward refused — the reward line faulted.",
+            )
         except Exception as e:
             log.exception("manual reward failed during an eye-tracker procedure")
             self._emit_session_event(
                 "REWARD_FAILED",
-                {"manual": True, "error": str(e), "uncertain": isinstance(e, RewardUncertainError)},
+                {
+                    "manual": True,
+                    **self._manual_reward_payload,
+                    "error": str(e),
+                    "uncertain": isinstance(e, RewardUncertainError),
+                },
             )
             return "failed", f"the reward failed: {e}", "Manual reward failed — check the pump."
         self._emit_session_event("REWARD", {"manual": True, **self._manual_reward_payload})
@@ -1362,6 +1436,62 @@ class SessionRunner:
             fault,
         )
 
+    def _note_reward_fault(self, record: dict[str, Any] | None = None) -> str | None:
+        """The fault the reward queue is latched on, or None; recorded the
+        first time it is seen.
+
+        Recording is the REWARD_FAULT_LATCHED event, once per latch, and —
+        given a trial's ``record`` — the row's ``fault`` /``fault_detail``,
+        unless the row already names a fault (the health check's abort wrote
+        this same one; frame QA's or the tracker's stays). The outcome is
+        left alone: a trial whose pay faulted after its response is still
+        the subject's trial, flagged as the closing-phase flag is.
+        """
+        latch = self._reward_latch
+        fault = latch.fault if latch is not None else None
+        if fault is None:
+            self._reward_fault_reported = None
+            return None
+        if record is not None and record.get("fault", NO_FAULT) in (None, "", NO_FAULT):
+            record["fault"] = FAULT_REWARD_LINE
+            record["fault_detail"] = fault
+        if self._reward_fault_reported != fault:
+            self._reward_fault_reported = fault
+            log.error(
+                "REWARD LINE FAULTED on trial %d: every further reward is refused and the "
+                "session pauses until the operator resets the fault. %s",
+                self._trial_index,
+                fault,
+            )
+            self._emit_session_event("REWARD_FAULT_LATCHED", {"fault": fault})
+        return fault
+
+    def _hold_for_reward_fault(self) -> bool:
+        """Keep the session at the pause screen while the reward queue is
+        latched. True once it is clear; False when the session ends here
+        instead, with ``_stop_reason`` saying which way: session.json then
+        says stopped, never complete.
+
+        A resume that leaves the fault in place brings the pause back: no
+        trial runs on a line whose state is unknown. A run nobody attends
+        (no pause strategy: a simulation, a dry run) has nobody to reset it
+        and its pauses resume by themselves, so it ends here, the way a quit
+        does: the trials so far are saved by the ordinary teardown, and no
+        further trial runs unrewarded.
+        """
+        while self._note_reward_fault() is not None:
+            if not self._on_pause_attended:
+                log.error(
+                    "the reward line faulted and nobody is at the rig to inspect it and "
+                    "reset the fault: the session ends here, with the trials so far saved"
+                )
+                self._stop_reason = REWARD_FAULT_UNATTENDED
+                return False
+            if not self._pauses.handle({}, fault=REWARD_LINE_FAULT_HEADING):
+                self._stop_reason = REWARD_FAULT_QUIT
+                return False
+        return True
+
     def _pay_procedure_target(
         self, procedure: Literal["calibration", "validation"], target_index: int
     ) -> None:
@@ -1378,6 +1508,17 @@ class SessionRunner:
         }
         try:
             self._reward.deliver(pulses)
+        except RewardLatchedError as refused:
+            # Refused by the latched reward queue: nothing was delivered and
+            # the hardware was not asked. Recorded as cancelled, and the
+            # procedure unwinds as it does for a pump failure.
+            self._emit_session_event(
+                "REWARD_CANCELLED", {**payload, "cancelled_by": CANCELLED_BY_LINE_FAULT}
+            )
+            raise SessionError(
+                f"Reward refused during {procedure} target {target_index}: the reward line "
+                "faulted. Inspect the valve and the line before starting another session."
+            ) from refused
         except Exception as error:
             log.exception("reward failed for %s target %d", procedure, target_index)
             self._emit_session_event(

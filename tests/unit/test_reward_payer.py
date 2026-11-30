@@ -12,6 +12,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from alhazen.config.models import RewardPulses
 from alhazen.core.trial import (
     ABORTED,
@@ -21,7 +23,7 @@ from alhazen.core.trial import (
     PAUSED,
     Outcome,
 )
-from alhazen.errors import RewardUncertainError
+from alhazen.errors import RewardLatchedError, RewardUncertainError
 from alhazen.session.reward_payer import RewardPayer
 from alhazen.task.reward_policy import RewardPolicy
 from alhazen.testing import FakeClock, FakeDisplay, ScriptedReward
@@ -125,6 +127,8 @@ class TestAPumpFailure:
                     "outcome": "CORRECT",
                     "error": "RewardError: scripted failure on delivery 1",
                     "uncertain": False,
+                    # What was commanded, so an uncertain volume can be accounted.
+                    "pulses": PAID.model_dump(mode="json"),
                 },
             )
         ]
@@ -149,10 +153,60 @@ class TestAPumpFailure:
                     "outcome": "CORRECT",
                     "error": "RewardUncertainError: train started, then the link failed",
                     "uncertain": True,
+                    # What was commanded, so an uncertain volume can be accounted.
+                    "pulses": PAID.model_dump(mode="json"),
                 },
             )
         ]
         assert payer.display.message_calls[-1][0] == "REWARD UNCERTAIN — check the pump"
+
+    def test_an_interrupted_pay_is_on_record_as_uncertain_before_the_interrupt(self):
+        # Ctrl-C while the pay waits on the reward worker: the worker still
+        # finishes the train, so the pay must not go unrecorded.
+        class Interrupted:
+            def deliver(self, pulses: RewardPulses) -> None:
+                raise KeyboardInterrupt
+
+            def close(self) -> None:
+                return
+
+        payer = Payer(RewardPolicy(by_outcome={"CORRECT": PAID}), Interrupted())
+        with pytest.raises(KeyboardInterrupt):
+            payer.deliver(CORRECT)
+        assert payer.ctx.record["rewarded"] is None
+        assert payer.events == [
+            (
+                "REWARD_FAILED",
+                {
+                    "outcome": "CORRECT",
+                    "error": "interrupted during delivery (KeyboardInterrupt)",
+                    "uncertain": True,
+                    "pulses": PAID.model_dump(mode="json"),
+                },
+            )
+        ]
+
+    def test_a_pay_the_latched_queue_refused_is_cancelled_not_a_pump_failure(self):
+        class Latched:
+            def deliver(self, pulses: RewardPulses) -> None:
+                raise RewardLatchedError("cancelled: reward line faulted")
+
+            def close(self) -> None:
+                return
+
+        payer = Payer(RewardPolicy(by_outcome={"CORRECT": PAID}), Latched())
+        assert payer.deliver(CORRECT) is True  # still a pause
+        assert payer.ctx.record["rewarded"] is False  # the hardware was never asked
+        assert payer.events == [
+            (
+                "REWARD_CANCELLED",
+                {
+                    "outcome": "CORRECT",
+                    "pulses": PAID.model_dump(mode="json"),
+                    "cancelled_by": "reward line faulted",
+                },
+            )
+        ]
 
     def test_an_uncertain_delivery_keeps_a_drop_that_arrived(self):
         class Uncertain:

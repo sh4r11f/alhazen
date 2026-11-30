@@ -124,6 +124,55 @@ def deliveries(events: Iterable[Mapping[str, Any]]) -> tuple[list[dict[str, Any]
     return found, failed
 
 
+def uncertain_deliveries(events: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Every delivery that failed after its train may have started
+    (REWARD_FAILED with ``uncertain``), with the train that was commanded.
+
+    Some, all or none of each may have reached the subject, so it is in no
+    delivered total; it is what makes that total a lower bound. ``n_pulses``
+    and ``pulse_ms`` are None for an event written before the payload carried
+    the commanded train.
+    """
+    found: list[dict[str, Any]] = []
+    for event in events:
+        if event.get("event") != "REWARD_FAILED":
+            continue
+        payload = _payload(event)
+        if not payload.get("uncertain"):
+            continue
+        pulses = payload.get("pulses") or {}
+        n = pulses.get("n_pulses")
+        width = pulses.get("pulse_ms")
+        found.append(
+            {
+                "trial_index": _trial(event),
+                "n_pulses": int(n) if isinstance(n, (int, float)) else None,
+                "pulse_ms": int(width) if isinstance(width, (int, float)) else None,
+            }
+        )
+    return found
+
+
+def _uncertain_tally(
+    uncertain: list[dict[str, Any]], ul: Mapping[int, float] | None
+) -> dict[str, Any]:
+    """The commanded amount of the uncertain deliveries: the most that may
+    have been delivered on top of the known total. ``volume_ul`` is null when
+    any of them has no commanded train on record or an unmeasured width."""
+    known = all(d["n_pulses"] is not None and d["pulse_ms"] is not None for d in uncertain)
+    measured = known and bool(ul) and all(d["pulse_ms"] in (ul or {}) for d in uncertain)
+    return {
+        "deliveries": len(uncertain),
+        "pulses": sum(d["n_pulses"] for d in uncertain) if known else None,
+        "open_ms": sum(d["n_pulses"] * d["pulse_ms"] for d in uncertain) if known else None,
+        "volume_ul": (
+            round(sum(d["n_pulses"] * (ul or {})[d["pulse_ms"]] for d in uncertain), 3)
+            if measured
+            else None
+        ),
+    }
+
+
 def _unit(found: list[dict[str, Any]], ul: Mapping[int, float] | None) -> str:
     """µL when every delivery's width was measured; pulses otherwise."""
     if found and ul and all(d["pulse_ms"] in ul and d["n_pulses"] is not None for d in found):
@@ -150,8 +199,17 @@ def juice_totals(
     ``volume_ul`` is null unless every delivery's width was measured
     (``unit`` says which); ``pulses`` and ``open_ms`` are always the train's
     own numbers. ``ul_per_pulse`` is the calibration the volumes used.
+
+    The totals count only deliveries that completed. ``uncertain`` is the
+    deliveries that failed after their train may have started — their count
+    and commanded amount, none of it in the totals — and ``lower_bound`` is
+    true when there is one: the totals are then the least the subject can
+    have received, not what it received. These are commanded amounts, never
+    a measurement of intake.
     """
+    events = list(events)
     found, failed = deliveries(events)
+    uncertain = uncertain_deliveries(events)
     unit = _unit(found, ul)
 
     def tally(items: list[dict[str, Any]]) -> dict[str, Any]:
@@ -172,6 +230,8 @@ def juice_totals(
             {d["trial_index"] for d in found if d["kind"] in ("outcome", "fault", "mid_trial")}
         ),
         "failed": len(failed),
+        "lower_bound": bool(uncertain),
+        "uncertain": _uncertain_tally(uncertain, ul),
         "by_kind": {kind: tally([d for d in found if d["kind"] == kind]) for kind in KINDS},
         "ul_per_pulse": {str(k): v for k, v in sorted((ul or {}).items())} or None,
     }
@@ -199,6 +259,9 @@ class JuiceLedger:
         self._volume = 0.0
         self._paid: set[int] = set()
         self._failed: list[int] = []
+        # Failed after the train may have started: in no total, and what
+        # makes the totals a lower bound (uncertain_deliveries).
+        self._uncertain: list[dict[str, Any]] = []
         self._last = 0
         self._per_trial: dict[int, dict[str, float]] = {}
         self._per_trial_ul: dict[int, dict[str, float]] = {}
@@ -209,6 +272,7 @@ class JuiceLedger:
         self._last = max(self._last, max((_trial(e) for e in events), default=0))
         found, failed = deliveries(events)
         self._failed.extend(failed)
+        self._uncertain.extend(uncertain_deliveries(events))
         for delivery in found:
             trial, kind = delivery["trial_index"], delivery["kind"]
             n, width = delivery["n_pulses"], delivery["pulse_ms"]
@@ -237,6 +301,7 @@ class JuiceLedger:
                 "open_ms": self._open_ms,
                 "trials_paid": len(self._paid),
                 "by_kind": {k: {"deliveries": n} for k, n in self._counts.items()},
+                "uncertain": _uncertain_tally(self._uncertain, self._ul),
             },
         )
 
@@ -262,12 +327,15 @@ def _juice_payload(
     if last > cumulative[-1][0]:
         cumulative.append([last, round(running, 3)])
     word = UL if unit == UL else "pulses"
+    # An uncertain delivery may have reached the subject in part or whole, so
+    # the total is then the least that was delivered, and says so.
+    uncertain = totals.get("uncertain") or {"deliveries": 0}
+    at_least = "≥ " if uncertain["deliveries"] else ""
     stats = [
         {
-            "label": "total",
-            "value": (
-                f"{totals['volume_ul']:,.1f} µL" if unit == UL else f"{totals['pulses']:,} pulses"
-            ),
+            "label": "total (lower bound)" if uncertain["deliveries"] else "total",
+            "value": at_least
+            + (f"{totals['volume_ul']:,.1f} µL" if unit == UL else f"{totals['pulses']:,} pulses"),
         },
         {"label": "valve open", "value": f"{totals['open_ms'] / 1000:,.1f} s"},
         {"label": "trials paid", "value": f"{totals['trials_paid']:,}"},
@@ -287,6 +355,20 @@ def _juice_payload(
         )
     if failed:
         stats.append({"label": "failed", "value": f"{len(failed):,}", "status": "critical"})
+    if uncertain["deliveries"]:
+        if unit == UL and uncertain.get("volume_ul") is not None:
+            commanded = f"{uncertain['volume_ul']:,.1f} µL commanded, amount unknown"
+        elif uncertain.get("pulses") is not None:
+            commanded = f"{uncertain['pulses']:,} pulses commanded, amount unknown"
+        else:
+            commanded = "amount unknown"
+        stats.append(
+            {
+                "label": "uncertain",
+                "value": f"{uncertain['deliveries']:,} ({commanded})",
+                "status": "critical",
+            }
+        )
     payload: dict[str, Any] = {
         "form": "juice",
         "unit": unit,

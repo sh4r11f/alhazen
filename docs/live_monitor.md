@@ -440,6 +440,14 @@ deliveries, mid-trial drops (each once, when its `REWARD_DELIVERED` arrives),
 fault rewards (a `REWARD` carrying `fault`, paid on a trial the eye tracker
 cut short — see "System faults" in [architecture.md](architecture.md)),
 unrewarded completions (`NO_REWARD`) and hardware failures (`REWARD_FAILED`).
+A failure marked `"uncertain": true` may have delivered some or all of its
+train: the juice panel then shows its total as a lower bound ("≥") beside the
+count and commanded amount of the uncertain deliveries, and `session.json`'s
+`reward.delivered` carries `lower_bound: true` and an `uncertain` block
+(`deliveries`, `pulses`, `open_ms`, `volume_ul`) that is in no total. These
+are commanded amounts, not measured intake, and the uncertain amount is not
+an upper bound: a valve left open by the fault can pass more than was
+commanded.
 
 `scatter` and `vectors` are two questions about the same endpoints. `scatter`
 plots them where they landed, with the targets marked, and answers *did it hit

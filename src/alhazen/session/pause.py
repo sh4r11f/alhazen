@@ -211,6 +211,13 @@ IN_TRIAL_COMMANDS = (
 )
 
 
+# The reward row while the reward queue is latched (QueuedReward.latched).
+REWARD_FAULT_RESET_ROW = (
+    "RESET the reward fault — only after inspecting the valve and line "
+    "(delivers nothing; R again then delivers one reward)"
+)
+
+
 def build_pause_menu(
     *,
     has_tracker: bool = False,
@@ -223,6 +230,7 @@ def build_pause_menu(
     keymap: dict[str, Command] | None = None,
     resumes_in_s: float | None = None,
     resume_validates: bool = False,
+    reward_fault: bool = False,
 ) -> PauseMenu:
     """The menu for THIS session — only the controls it actually has.
 
@@ -243,6 +251,8 @@ def build_pause_menu(
     ``resume_validates`` is a pause whose resume validates the eye tracker's
     calibration first (a block break under ``validate_after_break``), and
     its SPACE row says so; it needs a tracker to validate.
+    ``reward_fault`` is a pause while the reward queue is latched: the
+    reward row is then the operator's reset, and says so.
     """
     if resume_validates and not has_tracker:
         raise ValueError("a pause can validate before resuming only with an eye tracker wired")
@@ -265,7 +275,11 @@ def build_pause_menu(
             MenuItem("D", "drift-correct the eye tracker", "drift_correct"),
         ]
     if has_reward:
-        now.append(MenuItem("R", "deliver one reward", "manual_reward"))
+        # While the reward queue is latched by an uncertain fault, this row
+        # is the operator's reset and delivers nothing; once reset it is the
+        # manual reward again (session/pause_control.py).
+        reward_label = REWARD_FAULT_RESET_ROW if reward_fault else "deliver one reward"
+        now.append(MenuItem("R", reward_label, "manual_reward"))
     if has_training:
         now += [
             MenuItem("]", "move up a training stage", "promote_stage"),

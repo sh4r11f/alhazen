@@ -548,6 +548,8 @@ class TestATrackerStoppedTrial:
             "fault": "tracker_stopped",
             "error": "RewardError: solenoid did not open",
             "uncertain": False,
+            # What was commanded, so an uncertain volume can be accounted.
+            "pulses": FAULT_PAY.model_dump(mode="json"),
         }
         assert events_of(harness, 1, "REWARD") == []
         assert rows(harness)[0]["rewarded"] == "False"

@@ -46,9 +46,11 @@ from typing import Any
 
 from alhazen.core.clock import Clock
 from alhazen.core.commands import Command, CommandSource
+from alhazen.core.trial import CANCELLED_BY_LINE_FAULT
 from alhazen.devices.eyetracker.procedures import Advance, ValidationResult
+from alhazen.devices.reward import RewardFaultLatch
 from alhazen.display.backend import DisplayBackend
-from alhazen.errors import RewardUncertainError
+from alhazen.errors import RewardLatchedError, RewardUncertainError
 from alhazen.live_monitor.runtime import LiveMonitorCommand, LiveMonitorController
 from alhazen.session.eyetracker import EyeTrackerMonitor
 from alhazen.session.operator_commands import OperatorCommands, Result
@@ -163,6 +165,8 @@ class PauseController:
         on_session_command: Callable[[Command], None],
         operator: OperatorCommands | None = None,
         confirm_quit: Callable[[], bool] | None = None,
+        reward_latch: RewardFaultLatch | None = None,
+        note_reward_fault: Callable[[], object] | None = None,
     ) -> None:
         """``on_pause`` is the blocking keyboard strategy, None for an
         unattended run. ``rest_resume_after_s`` is how long a rest waits for
@@ -176,7 +180,14 @@ class PauseController:
         to be confirmed (session/pause.py ``QuitConfirmation``) before the
         pause ends in a quit; the live monitor's Quit is confirmed on the
         page and is not asked again. None: a quit key quits at once (the
-        keyboard strategy ``on_pause`` asks it itself, run_pause_menu)."""
+        keyboard strategy ``on_pause`` asks it itself, run_pause_menu).
+        ``reward_latch`` is the session's reward queue when it can latch on
+        an uncertain fault: while it is latched, the menu's reward row is the
+        operator's reset (``_manual_reward_while_paused``).
+        ``note_reward_fault`` is the runner's record of a latch
+        (REWARD_FAULT_LATCHED, once per latch): called when a reward given
+        from this menu latches the queue, and before a reset, so a latch set
+        and reset inside one pause is still on record."""
         if live_monitor is not None and operator is None:
             raise ValueError("a live monitor's pauses need its OperatorCommands to read clicks")
         self._display = display
@@ -196,6 +207,12 @@ class PauseController:
         self._on_session_command = on_session_command
         self._operator = operator
         self._confirm_quit = confirm_quit
+        self._reward_latch = reward_latch
+        self._note_reward_fault = note_reward_fault
+        # Whether the menu last built offers the reward row as the fault
+        # reset. The row acts as what it said: a latch set since the menu was
+        # drawn is never reset by a press that asked for a reward.
+        self._menu_offers_reset = False
 
     def _pause_menu(
         self,
@@ -214,6 +231,7 @@ class PauseController:
         owed validation, if it has one: while it is owed, the SPACE row says
         that resuming validates first.
         """
+        self._menu_offers_reset = self._reward_latch is not None and self._reward_latch.latched
         return build_pause_menu(
             has_tracker=self._eyetracker is not None,
             has_reward=self._manual_reward is not None,
@@ -224,6 +242,7 @@ class PauseController:
             resumes_in_s=resumes_in_s,
             warning=warning,
             resume_validates=_owes_validation(due),
+            reward_fault=self._menu_offers_reset,
         )
 
     def _show_pause_menu(self, menu: PauseMenu) -> None:
@@ -372,6 +391,10 @@ class PauseController:
                 menu = self._menu_after_procedure("validate", fault=fault, rest=rest, due=due)
                 continue
             self._apply_pause_action(action)
+            if action == "manual_reward":
+                # The reward row says what it does next: a reward again after
+                # a reset, the reset after a reward that latched the queue.
+                menu = self._pause_menu(fault=fault, rest=rest, due=due)
             # The menu is rebuilt after every procedure, not only after one
             # that failed. A procedure that failed becomes the heading of the
             # menu that comes back, on the screen the experimenter is actually
@@ -731,6 +754,10 @@ class PauseController:
                     # failure put up comes back down when a later procedure
                     # succeeds, and the pause's own heading returns with it.
                     menu = self._menu_after_procedure(procedure, fault=fault, rest=rest, due=due)
+                elif action == "manual_reward":
+                    # The reward row says what it does next: a reward again
+                    # after a reset, the reset after a reward that latched.
+                    menu = self._pause_menu(fault=fault, rest=rest, due=due)
                 self._show_pause_menu(menu)
                 if procedure in PROCEDURE_ACTIONS:
                     # A procedure runs for seconds to minutes, and the browser
@@ -774,20 +801,86 @@ class PauseController:
 
     def _manual_reward_while_paused(self) -> tuple[Result, str]:
         """The R row: deliver one reward, publish the outcome, and return it
-        as (result, note) for the acknowledgement of a browser click."""
+        as (result, note) for the acknowledgement of a browser click.
+
+        While the reward queue is latched by an uncertain fault this is the
+        operator's reset instead: it clears the latch, records
+        REWARD_FAULT_RESET with the fault that had set it, and delivers
+        nothing. The next press is a manual reward again."""
         if self._manual_reward is None:
             self._publish("paused", "No reward device is configured.")
             return "refused", "this session has no reward line"
+        latch = self._reward_latch
+        fault = latch.fault if latch is not None else None
+        # Only when the row on screen said so: a latch set since the menu was
+        # drawn is refused below instead, and the menu redrawn as the reset.
+        if latch is not None and fault is not None and self._menu_offers_reset:
+            if self._note_reward_fault is not None:
+                self._note_reward_fault()  # the latch, on record before its reset
+            latch.reset_fault()
+            log.warning(
+                "the operator reset the reward fault from the pause menu; rewards are "
+                "accepted again. It was: %s",
+                fault,
+            )
+            self._emit_session_event("REWARD_FAULT_RESET", {"fault": fault})
+            self._publish(
+                "paused", "Reward fault reset — no reward was delivered. Rewards are enabled."
+            )
+            return "applied", "reward fault reset; no reward was delivered"
         try:
             self._manual_reward()
+        except RewardLatchedError as e:
+            # Latched between the check above and the delivery (the worker
+            # was still finishing the train that faulted).
+            self._emit_session_event(
+                "REWARD_CANCELLED",
+                {
+                    "manual": True,
+                    **self._manual_reward_payload,
+                    "cancelled_by": CANCELLED_BY_LINE_FAULT,
+                },
+            )
+            if self._note_reward_fault is not None:
+                self._note_reward_fault()
+            self._publish(
+                "paused",
+                "Reward refused — the reward line faulted. Inspect the valve and line; "
+                "Reward is now the reset.",
+            )
+            return "refused", f"the reward was refused: {e}"
         except Exception as e:
             log.exception("manual reward failed while paused")
             self._emit_session_event(
                 "REWARD_FAILED",
-                {"manual": True, "error": str(e), "uncertain": isinstance(e, RewardUncertainError)},
+                {
+                    "manual": True,
+                    **self._manual_reward_payload,
+                    "error": str(e),
+                    "uncertain": isinstance(e, RewardUncertainError),
+                },
             )
+            if self._note_reward_fault is not None:
+                # A failure after the train may have started latched the
+                # queue: on record now, whatever this pause does next.
+                self._note_reward_fault()
             self._publish("paused", "Manual reward failed — check the pump.")
             return "failed", f"the reward failed: {e}"
+        except BaseException as e:
+            # Interrupted (Ctrl-C) with the reward in line or on the valve:
+            # the reward worker finishes the train, so what was delivered is
+            # unknown here. On record as uncertain before the interrupt goes
+            # on up.
+            self._emit_session_event(
+                "REWARD_FAILED",
+                {
+                    "manual": True,
+                    **self._manual_reward_payload,
+                    "error": f"interrupted during delivery ({type(e).__name__})",
+                    "uncertain": True,
+                },
+            )
+            raise
         self._emit_session_event("REWARD", {"manual": True, **self._manual_reward_payload})
         self._publish("paused", "Manual reward delivered.")
         return "applied", "one reward delivered"

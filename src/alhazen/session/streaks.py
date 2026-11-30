@@ -37,6 +37,7 @@ from typing import Any
 from alhazen.core.trial import (
     DROPPED_FRAMES,
     FAULT_DROPPED_FRAMES,
+    FAULT_REWARD_LINE,
     FAULT_TRACKER_STOPPED,
     NO_FAULT,
     PAUSED,
@@ -69,7 +70,10 @@ def device_fault(record: dict[str, Any]) -> str | None:
     first two is a device's.
     """
     fault = record.get("fault", NO_FAULT)
-    if fault in (None, "", NO_FAULT, FAULT_DROPPED_FRAMES):
+    # The reward line's fault is a device's too, but it has its own pause,
+    # raised on the trial it happens on (session/runner.py); it never waits
+    # for a streak, and must not leave a count behind for the tracker's.
+    if fault in (None, "", NO_FAULT, FAULT_DROPPED_FRAMES, FAULT_REWARD_LINE):
         return None
     return str(fault)
 

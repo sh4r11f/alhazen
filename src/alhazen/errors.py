@@ -59,7 +59,24 @@ class RewardUncertainError(RewardError):
     """A reward delivery whose outcome on the line is unknown: a train was
     started (or the gate could not be confirmed at rest) and then something
     failed, so some, all or none of it may have reached the pump. Never
-    retried; recorded as uncertain, never as "nothing delivered"."""
+    retried; recorded as uncertain, never as "nothing delivered".
+
+    ``safe_write_succeeded`` says what became of the backend's attempt to
+    force the line inactive afterwards: True or False when one was made
+    (NidaqReward's 0 V write), None when the backend made none or reports its
+    own readback in the message."""
+
+    def __init__(self, *args: object, safe_write_succeeded: bool | None = None) -> None:
+        super().__init__(*args)
+        self.safe_write_succeeded = safe_write_succeeded
+
+
+class RewardLatchedError(RewardError):
+    """A reward was refused without touching the hardware, because an earlier
+    delivery left the line in an uncertain state and the reward queue is
+    latched (devices/reward.py, ``QueuedReward``) until the operator resets
+    it. Definitely not delivered: recorded as cancelled, never as a pump
+    failure."""
 
 
 class RewardRequestError(AlhazenError):

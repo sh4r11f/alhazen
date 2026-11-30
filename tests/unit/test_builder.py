@@ -351,7 +351,9 @@ class TestDeviceOverrides:
             reward=reward,
             rig_reward=RewardHwConfig(backend="simulated"),
         )
-        assert runner._reward is reward
+        # Behind the reward queue, whose fault latch covers every delivery.
+        assert runner._reward.dispenser is reward
+        runner._reward.close()
 
 
 def refusing_scheduler(params, rng):

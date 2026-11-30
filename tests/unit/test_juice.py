@@ -199,7 +199,9 @@ class TestIncrementalLedger:
         for item in EVENTS:
             ledger.update([item])
             ledger.payload()
-        assert parsed == [e for e in EVENTS if e["event"] in ("REWARD", "REWARD_DELIVERED")]
+        assert parsed == [
+            e for e in EVENTS if e["event"] in ("REWARD", "REWARD_DELIVERED", "REWARD_FAILED")
+        ]
 
 
 @pytest.mark.usefixtures("bench_rig")

@@ -28,7 +28,7 @@ from alhazen.data.journal import (
 from alhazen.data.manifest import verify_manifest
 from alhazen.devices.reward import RewardPulses
 from alhazen.display.frames import FrameRecord
-from alhazen.errors import DataError
+from alhazen.errors import DataError, RewardUncertainError
 from alhazen.session.recorder import DataRecorder, ordered_trial_columns
 from alhazen.session.recover import recover_run
 from alhazen.testing import ScriptedCommands, ScriptedReward
@@ -191,7 +191,17 @@ class TestRewardEvents:
         written = read_journal(journal_path).events
         assert [e["event"] for e in written] == ["REWARD"]
 
-    @pytest.mark.parametrize("name", ["REWARD", "REWARD_DELIVERED", "REWARD_FAILED"])
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "REWARD",
+            "REWARD_DELIVERED",
+            "REWARD_FAILED",
+            # That rewards were stopped, and that the operator reset them.
+            "REWARD_FAULT_LATCHED",
+            "REWARD_FAULT_RESET",
+        ],
+    )
     def test_every_reward_event_is_written_at_once_even_inside_a_trial(self, tmp_path, name):
         journal_path = tmp_path / "run_journal.jsonl"
         journal = RunJournal(journal_path)
@@ -273,6 +283,45 @@ class TestATruncatedJournal:
         assert verify_manifest(harness.paths.run_dir, harness.paths.manifest_path) == []
         with pytest.raises(DataError):
             recover_run(harness.paths.run_dir)
+
+    def test_an_uncertain_delivery_recovers_as_a_lower_bound(self, tmp_path):
+        """C-13: a train that failed after it may have started is in the
+        journal with what was commanded, and the recovered totals say "at
+        least", with that amount beside the total and not in it."""
+
+        class UncertainOnSecond(ScriptedReward):
+            calls = 0
+
+            def deliver(self, pulses: RewardPulses) -> None:
+                self.calls += 1
+                if self.calls == 2:
+                    raise RewardUncertainError("train started, then the link failed")
+                super().deliver(pulses)
+
+        harness = SessionHarness(
+            tmp_path, n_trials=3, reward=UncertainOnSecond(), reward_policy=POLICY
+        )
+        harness.runner.run()
+        failed = [
+            e
+            for e in read_journal(harness.paths.journal_path).events
+            if e["event"] == "REWARD_FAILED"
+        ]
+        assert len(failed) == 1 and '"uncertain": true' in failed[0]["payload_json"]
+        self.crash(harness, keep_trials=len(harness.recorder.trials) - 1)
+
+        found = recover_run(harness.paths.run_dir)
+
+        delivered = card(harness.paths.run_dir)["reward"]["delivered"]
+        assert found.reward == delivered
+        assert delivered["lower_bound"] is True
+        commanded = RewardPulses()
+        assert delivered["uncertain"]["deliveries"] == 1
+        assert delivered["uncertain"]["pulses"] == commanded.n_pulses
+        # Outside the total: only the trains known to have been delivered.
+        known = len(harness.reward.deliveries)
+        assert delivered["deliveries"] == known
+        assert delivered["pulses"] == known * commanded.n_pulses
 
     def test_the_reader_points_at_recovery(self, tmp_path):
         from alhazen.analysis.io.session import load_run

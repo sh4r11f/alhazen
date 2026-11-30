@@ -84,6 +84,45 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Fixed
 
+- Reward hardware faults are made safe and stop further rewards (audit C-04,
+  E-14, C-05, and the labelling part of C-13). An animal-welfare fix.
+  - `NidaqReward.deliver` commands 0 V in a fresh task after any exception,
+    interrupts included, and logs the outcome. A fault once the train may
+    have started raises `RewardUncertainError` (with
+    `safe_write_succeeded`) instead of `RewardError`; a fault before it stays
+    `RewardError`. `close()` forces the line to 0 V once instead of doing
+    nothing.
+  - Every session's dispenser is now behind `QueuedReward`, which latches on
+    a `RewardUncertainError` from any backend: waiting deliveries are
+    cancelled (`REWARD_CANCELLED`, `cancelled_by: "reward line faulted"`),
+    new ones are refused without touching the hardware
+    (`RewardLatchedError`), and `latched` / `fault` report it. Only the
+    operator's reset clears it: `reset_fault()`, reached from the pause
+    menu's reward row while the latch is set, recorded as
+    `REWARD_FAULT_RESET`.
+  - The session pauses at once ("REWARD LINE FAULTED") and holds there until
+    the reset; the trial row is written first with
+    `fault: reward_line_faulted`, a system fault rather than a subject
+    outcome. An unattended run ends with its data saved. New events:
+    `REWARD_FAULT_LATCHED`, `REWARD_FAULT_RESET`, both written to the run
+    journal as they happen. A session that ends on the latch (unattended, or
+    the operator quitting at the reward-fault pause) is `stopped` in
+    `session.json` with that reason, never `complete`. The pause menu's
+    reward row acts as it reads (it is redrawn after every press), a latch
+    set and reset inside one pause is recorded in that order, and a block
+    break holds for the latch before the next block's first trial.
+  - A manual reward that fails after it may have started, and a pay or
+    manual reward interrupted (Ctrl-C) while the worker still plays it, are
+    recorded as `REWARD_FAILED` with `uncertain: true` before the error
+    goes on up.
+  - `REWARD_FAILED` carries the commanded `pulses`. `session.json`'s
+    `reward.delivered` gains `lower_bound` and `uncertain` (count and
+    commanded amount of uncertain deliveries, in no total), and the juice
+    panel shows the total as "≥" when a delivery is uncertain. `alhazen
+    recover` rebuilds the same qualified totals from the journal.
+  - This is software only. A killed process, USB loss or power loss runs
+    none of it: the valve driver still needs a hardware cut-off (watchdog or
+    interlock).
 - Clearing TRACKPixx3 species removes the setting in both rig editors. The
   Experiment Platform checks rig field types and choices before saving and
   removes incompatible settings when changing device backends.

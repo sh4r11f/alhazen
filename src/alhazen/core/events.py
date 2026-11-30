@@ -42,7 +42,19 @@ RESERVED_EVENTS = frozenset(
         # {pulses, reason, frame} and cancelled_by: "manual". Its own end
         # event, never a REWARD_FAILED: the pump did not fail, and
         # REWARD_FAILED sends the session to the pump-failure pause.
+        # Also any reward the latched queue refused or cancelled after an
+        # uncertain fault (cancelled_by: "reward line faulted"): a mid-trial
+        # drop, an end-of-trial pay, a manual or calibration-target reward.
+        # The hardware was never asked for it.
         "REWARD_CANCELLED",
+        # The reward queue latched: a delivery failed after it may have
+        # started, so the line's state is unknown and every further reward is
+        # refused (devices/reward.py, QueuedReward.latched). Emitted once per
+        # latch, when the session first sees it, with the fault in words.
+        "REWARD_FAULT_LATCHED",
+        # The operator reset that latch from the pause menu, after inspecting
+        # the valve and the line. Carries the fault that had set it.
+        "REWARD_FAULT_RESET",
         "PAUSED",
         "RESUMED",
         # A curriculum moved the subject between stages. Reserved rather than

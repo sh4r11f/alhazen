@@ -12,7 +12,7 @@ from alhazen.core.trial import HealthFault, InputFrame, PhaseAction
 from alhazen.devices.eyetracker import TrackerMessageSubscriber
 from alhazen.devices.reward import SimulatedReward
 from alhazen.devices.sync import make_sync_subscriber
-from alhazen.errors import FrameQAError
+from alhazen.errors import FrameQAError, RewardUncertainError
 from alhazen.testing import FakeClock, ScriptedCommands, ScriptedInputs
 from support import (
     COMPLETED,
@@ -339,6 +339,25 @@ class TestCommands:
         assert reward.deliveries == [RewardPulses(n_pulses=1, pulse_ms=100)]
         (event,) = events_named(harness, "REWARD")
         assert event.payload == {"manual": True}
+
+    def test_an_uncertain_manual_reward_is_on_record_before_it_is_raised(self):
+        # A train that failed after it may have started is never left out of
+        # the fluid record: REWARD_FAILED, uncertain, then the failure itself.
+        def faults() -> None:
+            raise RewardUncertainError("train started, then the link failed")
+
+        harness = EngineHarness(
+            commands=ScriptedCommands([[Command.MANUAL_REWARD]]), on_manual_reward=faults
+        )
+        with pytest.raises(RewardUncertainError):
+            harness.engine.run_trial(harness.ctx(), [RunForFrames(1, COMPLETED)])
+        (failed,) = events_named(harness, "REWARD_FAILED")
+        assert failed.payload == {
+            "manual": True,
+            "error": "train started, then the link failed",
+            "uncertain": True,
+        }
+        assert events_named(harness, "REWARD") == []
 
     def test_no_reward_hook_still_records_the_event(self):
         # A rig with no reward line: the experimenter's key still leaves its

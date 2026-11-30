@@ -143,7 +143,11 @@ class FakeDaq:
     """Every analog-output task the code under test opened, in order."""
 
     def __init__(self) -> None:
+        # Reward trains, one task each. The on-demand 0 V safe writes
+        # (NidaqReward.close, and after a fault) are kept apart in `zeroed`,
+        # so `tasks` still counts deliveries.
         self.tasks: list[FakeAoTask] = []
+        self.zeroed: list[FakeAoTask] = []
 
 
 class FakeAoTask:
@@ -169,6 +173,7 @@ class FakeAoTask:
 
         self.ao_channels = _Channels()
         self.timing = _Timing()
+        self._daq = daq
         daq.tasks.append(self)
 
     def __enter__(self):
@@ -179,6 +184,10 @@ class FakeAoTask:
         return False
 
     def write(self, data, auto_start=False):
+        if isinstance(data, (int, float)):  # the on-demand safe write
+            self._daq.tasks.remove(self)
+            self._daq.zeroed.append(self)
+            data = [data]
         self.written = list(data)
         self.auto_start = auto_start
 
@@ -343,7 +352,7 @@ class TestHumanSession:
         assert runner._engine._on_manual_reward is None
         runner.run()
 
-        assert daq.tasks == []  # no NI-DAQ task was ever created
+        assert daq.tasks == [] and daq.zeroed == []  # no NI-DAQ task was ever created
         written = rows(tmp_path)
         assert [row["outcome"] for row in written] == PLAN
         assert all(row["subject_kind"] == "human" for row in written)

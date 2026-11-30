@@ -173,6 +173,10 @@ row, its events and its frame intervals are forced onto the disk before the
 next trial starts, and each reward event (`REWARD`, `REWARD_DELIVERED`,
 `REWARD_FAILED`, `REWARD_CANCELLED`, the manual ones included) is written as
 it is recorded, so the fluid record includes the trial that was in progress.
+So are `REWARD_FAULT_LATCHED` and `REWARD_FAULT_RESET`: that rewards were
+stopped by a line fault, and that the operator reset it. A recovered
+`reward.delivered` is a lower bound (`lower_bound: true`, with the `uncertain`
+block beside the total) when a delivery in the journal was uncertain.
 What is lost is that trial's row and its other events.
 
 ```bash

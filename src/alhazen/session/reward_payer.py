@@ -11,7 +11,8 @@ log uses for what a fault trial was paid. ``earned`` is the one place the
 rule lives: ``deliver`` pays it, and ``describe_fault_pay`` reports it.
 
 Interface: ``deliver(ctx, outcome, fault)`` once per trial, between trials
-(True when the hardware failed, which the caller turns into a pause);
+(True when the hardware failed or the latched reward queue refused the pay,
+which the caller turns into a pause);
 ``describe_fault_pay(result, fault, pay_failed)`` for a fault trial's log
 line; ``policy``, the attribute the runner rebinds on every stage
 transition. The device, the display and the event emitter are the runner's,
@@ -19,7 +20,7 @@ handed in; this class owns none of their lifecycles.
 
 Callers must not rely on how a delivery is attempted (one ``deliver`` call
 on the device today) nor on which events it emits beyond what the session's
-event schema promises (REWARD / NO_REWARD / REWARD_FAILED). The experimenter's
+event schema promises (REWARD / NO_REWARD / REWARD_FAILED / REWARD_CANCELLED). The experimenter's
 manual reward is not paid here: it is a pause-menu action with its own
 events, and goes through the hook the builder wires.
 """
@@ -32,10 +33,10 @@ from typing import Any
 
 from alhazen.config.models import RewardPulses
 from alhazen.core.engine import TrialResult
-from alhazen.core.trial import PAUSED, Outcome, TrialContext
+from alhazen.core.trial import CANCELLED_BY_LINE_FAULT, PAUSED, Outcome, TrialContext
 from alhazen.devices.reward import RewardDispenser
 from alhazen.display.backend import DisplayBackend
-from alhazen.errors import RewardUncertainError
+from alhazen.errors import RewardLatchedError, RewardUncertainError
 from alhazen.session.streaks import cut_short_by_device
 from alhazen.task.reward_policy import RewardPolicy
 
@@ -143,6 +144,24 @@ class RewardPayer:
             return False
         try:
             self._device.deliver(pulses)
+        except RewardLatchedError as refused:
+            # The reward queue is latched by an earlier uncertain fault and
+            # refused this pay without touching the hardware: definitely not
+            # delivered, and not a new pump failure. Its own record
+            # (REWARD_CANCELLED), with what was owed; an earlier uncertain
+            # delivery on this row keeps its empty `rewarded`.
+            log.error("trial %d: end-of-trial reward refused: %s", ctx.trial_index, refused)
+            ctx.record.setdefault("rewarded", False)
+            self._emit(
+                ctx,
+                "REWARD_CANCELLED",
+                {
+                    **paid_for,
+                    "pulses": pulses.model_dump(mode="json"),
+                    "cancelled_by": CANCELLED_BY_LINE_FAULT,
+                },
+            )
+            return True
         except Exception as error:
             log.exception("reward delivery failed on trial %d", ctx.trial_index)
             # An uncertain delivery (RewardUncertainError: a train was started,
@@ -161,12 +180,19 @@ class RewardPayer:
                     ctx.record["rewarded"] = None
             else:
                 ctx.record.setdefault("rewarded", False)
-            # error and uncertain are additive keys: an older reader of
-            # events.csv sees the payload it always did, plus two.
+            # error, uncertain and pulses are additive keys: an older reader
+            # of events.csv sees the payload it always did, plus three.
+            # pulses is what was commanded, so an uncertain delivery's
+            # possible volume can be accounted (live_monitor/juice.py).
             self._emit(
                 ctx,
                 "REWARD_FAILED",
-                {**paid_for, "error": f"{type(error).__name__}: {error}", "uncertain": uncertain},
+                {
+                    **paid_for,
+                    "error": f"{type(error).__name__}: {error}",
+                    "uncertain": uncertain,
+                    "pulses": pulses.model_dump(mode="json"),
+                },
             )
             self._display.show_message(
                 "REWARD UNCERTAIN — check the pump"
@@ -174,6 +200,25 @@ class RewardPayer:
                 else "REWARD FAILURE — check the pump"
             )
             return True
+        except BaseException as interrupted:
+            # Interrupted (Ctrl-C) while the pay was in line or on the valve:
+            # the reward worker finishes the train whatever happens on this
+            # thread, so whether and how much was delivered is unknown here.
+            # On record as uncertain, with what was commanded, before the
+            # interrupt goes on up.
+            if ctx.record.get("rewarded") is not True:
+                ctx.record["rewarded"] = None
+            self._emit(
+                ctx,
+                "REWARD_FAILED",
+                {
+                    **paid_for,
+                    "error": f"interrupted during delivery ({type(interrupted).__name__})",
+                    "uncertain": True,
+                    "pulses": pulses.model_dump(mode="json"),
+                },
+            )
+            raise
         ctx.record["rewarded"] = True
         self._emit(
             ctx,

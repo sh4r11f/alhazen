@@ -47,7 +47,13 @@ from alhazen.core.commands import CommandSource, KeyboardCommands, MergedCommand
 from alhazen.core.engine import TrialEngine
 from alhazen.core.events import EventBus, EventSchema
 from alhazen.core.rng import named_stream, resolve_seed, spawn_streams
-from alhazen.core.trial import FAULT_TRACKER_STOPPED, HealthFault, InputFrame, TrialContext
+from alhazen.core.trial import (
+    FAULT_REWARD_LINE,
+    FAULT_TRACKER_STOPPED,
+    HealthFault,
+    InputFrame,
+    TrialContext,
+)
 from alhazen.data import naming
 from alhazen.data.participants import check_participant
 from alhazen.data.paths import SessionPaths, rehearsal_root
@@ -57,7 +63,12 @@ from alhazen.devices.eyetracker.procedures import GazeCorrection
 from alhazen.devices.eyetracker.protocol import CalibrationResult
 from alhazen.devices.recording import make_recording
 from alhazen.devices.response import ResponseDevice, SubjectKeyboard
-from alhazen.devices.reward import QueuedReward, RewardDispenser, make_reward
+from alhazen.devices.reward import (
+    QueuedReward,
+    RewardDispenser,
+    RewardFaultLatch,
+    make_reward,
+)
 from alhazen.devices.spikes import SpikeSource, make_spikes
 from alhazen.devices.stand_ins import (
     device_identities,
@@ -263,6 +274,27 @@ def reward_in_pulses(
         raise ConfigError(f"task {task_name!r}: {error}") from error
 
 
+def make_reward_health_check(reward: RewardFaultLatch) -> Callable[[], HealthFault | None]:
+    """End a trial on the first frame after the reward queue latches.
+
+    A delivery that failed after it may have started leaves the valve line in
+    a state nobody knows, and the queue refuses every further reward
+    (devices/reward.py, ``QueuedReward.latched``). The session must stop for
+    the operator at once rather than run on unrewarded: the reason,
+    ``FAULT_REWARD_LINE``, lands on the row as ``abort_reason`` and ``fault``
+    — a system fault, not the subject's — with the failure's own words as
+    ``fault_detail``, and the runner then pauses until the fault is reset.
+    During the closing phase the engine flags the row without aborting.
+    Costs one lock per frame; no device call.
+    """
+
+    def check() -> HealthFault | None:
+        fault = reward.fault
+        return None if fault is None else HealthFault(FAULT_REWARD_LINE, fault)
+
+    return check
+
+
 def make_manual_reward(
     reward: RewardDispenser | None, pulses: RewardPulses
 ) -> Callable[[], None] | None:
@@ -270,7 +302,7 @@ def make_manual_reward(
     a trial and R in the pause menu (keyboard or live monitor). None when the
     rig has no dispenser.
 
-    Through a ``QueuedReward`` — a task that asks for reward mid-trial — it
+    Through a ``QueuedReward`` — every session the builder assembles — it
     overrides the queue (``QueuedReward.deliver_manual``): every drop still
     waiting is cancelled, each with its own REWARD_CANCELLED, and the manual
     reward is delivered once, as soon as the train already on the valve
@@ -1250,19 +1282,32 @@ def build_session(
                 name for name, _ in ctx.pending_flip_events
             )
 
-        # A task that asks for reward mid-trial gets its dispenser wrapped in
-        # a worker thread, and from here on EVERY delivery goes through that
-        # wrapper — the task's requests, the manual key, the end-of-trial pay
-        # — so no two ever overlap on the valve. Any other task keeps the
-        # device itself: all its deliveries already run on the session thread.
+        # Every session that opens a reward line gets its dispenser wrapped
+        # in a worker thread, and from here on EVERY delivery goes through
+        # that wrapper — a task's mid-trial requests, the manual key, the
+        # end-of-trial pay — so no two ever overlap on the valve, and so one
+        # fault latch covers them all: a delivery that fails after it may
+        # have started (RewardUncertainError, from any backend) stops every
+        # further reward until the operator resets it (QueuedReward.latched).
+        # Only a task that asks for reward mid-trial has the wrapper wired as
+        # the engine's request sink; every other delivery waits for the pump
+        # on the session thread exactly as it did on the device itself.
         #
         # The worker needs no release of its own: rebinding `reward` makes the
         # dispenser's release above (close_reward) close this wrapper instead.
         queued_reward: QueuedReward | None = None
         if mid_trial_reward:
             assert reward is not None  # refused above when the rig has none
-            queued_reward = QueuedReward(reward)
-            reward = queued_reward
+        if reward is not None:
+            if not isinstance(reward, QueuedReward):
+                reward = QueuedReward(reward)
+            if mid_trial_reward:
+                queued_reward = reward
+        health_checks: list[Callable[[], HealthFault | None]] = []
+        if tracker is not None:
+            health_checks.append(make_tracker_health_check(tracker))
+        if isinstance(reward, QueuedReward):
+            health_checks.append(make_reward_health_check(reward))
 
         manual_pulses = reward_pulses if reward_pulses is not None else RewardPulses()
         # One hook for the engine's `r` key and the runner's pause menu.
@@ -1284,7 +1329,7 @@ def build_session(
                 response=response,
                 correction=eyetracker.correction if eyetracker is not None else None,
             ),
-            health_checks=((make_tracker_health_check(tracker),) if tracker is not None else ()),
+            health_checks=tuple(health_checks),
             on_manual_reward=on_manual_reward,
             manual_reward_payload={"pulses": manual_pulses.model_dump(mode="json")},
             overlay=overlay,

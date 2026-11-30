@@ -48,7 +48,7 @@ from alhazen.config.models import (
     dac_channel_of,
     dout_bit_of,
 )
-from alhazen.core.trial import RewardCompletion, RewardRequest
+from alhazen.core.trial import CANCELLED_BY_LINE_FAULT, RewardCompletion, RewardRequest
 from alhazen.devices.vpixx import (
     HOST_DEVICE,
     PYPIXXLIB_HELP,
@@ -59,7 +59,7 @@ from alhazen.devices.vpixx import (
     pixel_mode_b,
     pypixxlib_missing_message,
 )
-from alhazen.errors import RewardError, RewardUncertainError
+from alhazen.errors import RewardError, RewardLatchedError, RewardUncertainError
 
 log = logging.getLogger(__name__)
 
@@ -69,11 +69,31 @@ log = logging.getLogger(__name__)
 SAMPLE_RATE_HZ = 1000
 
 
+# What cancelled a delivery the fault latch refused: the ``cancelled_by`` of
+# its RewardCompletion and REWARD_CANCELLED event (QueuedReward.latched).
+LINE_FAULTED = CANCELLED_BY_LINE_FAULT
+
+
 @runtime_checkable
 class RewardDispenser(Protocol):
     def deliver(self, pulses: RewardPulses) -> None: ...
 
     def close(self) -> None: ...
+
+
+@runtime_checkable
+class RewardFaultLatch(Protocol):
+    """What the session needs of a dispenser that latches on an uncertain
+    fault (``QueuedReward``): whether it is latched, why, and the operator's
+    reset."""
+
+    @property
+    def latched(self) -> bool: ...
+
+    @property
+    def fault(self) -> str | None: ...
+
+    def reset_fault(self) -> bool: ...
 
 
 def build_reward_waveform(
@@ -188,7 +208,13 @@ class SimulatedReward:
 
 
 class NidaqReward:
-    """Delivers reward as a finite buffered analog-output waveform."""
+    """Delivers reward as a finite buffered analog-output waveform.
+
+    A fault once the train may have started forces the line to 0 V in a
+    fresh task and raises RewardUncertainError; a fault before that stays
+    RewardError. ``close`` forces 0 V too. None of this runs when the process
+    is killed or the host loses power: the valve driver still needs its own
+    hardware cut-off (watchdog or interlock)."""
 
     # Real hardware, also when handed to build_session as an object (devices/stand_ins.py).
     is_stand_in = False
@@ -207,6 +233,7 @@ class NidaqReward:
                 "use reward backend 'simulated'"
             ) from e
         self._cfg = cfg
+        self._closed = False
 
     def deliver(self, pulses: RewardPulses) -> None:
         if pulses.n_pulses == 0 or pulses.pulse_ms == 0:
@@ -220,7 +247,11 @@ class NidaqReward:
         from nidaqmx.constants import AcquisitionType, VoltageUnits
 
         waveform = build_reward_waveform(self._cfg.voltage, pulses)
-        channel = f"{self._cfg.device}/{self._cfg.channel}"
+        channel = self._channel()
+        # Set just before the write that starts generation, never after it: a
+        # write that raises may already have started the train, so from that
+        # call on the line's state is unknown until it is forced to 0 V.
+        may_have_started = False
         try:
             with nidaqmx.Task() as task:
                 task.ao_channels.add_ao_voltage_chan(
@@ -231,19 +262,88 @@ class NidaqReward:
                     sample_mode=AcquisitionType.FINITE,
                     samps_per_chan=len(waveform),
                 )
+                may_have_started = True
                 task.write(waveform.tolist(), auto_start=True)
                 task.wait_until_done(timeout=10.0 + len(waveform) / SAMPLE_RATE_HZ)
                 task.stop()
-        except nidaqmx.DaqError as e:
-            # Chained so the nidaqmx traceback survives, while callers still
-            # only need one alhazen exception type to catch.
-            raise RewardError(f"reward output failed on {channel}: {e}") from e
+        except BaseException as e:  # a DAQ fault, a bug, an interrupt
+            if not may_have_started:
+                # Nothing was played, so this stays a plain failure; the line
+                # is still commanded to 0 V, best effort, on every way out.
+                self._force_zero(f"after a fault before a reward train ({type(e).__name__})")
+                if isinstance(e, nidaqmx.DaqError):
+                    # Chained so the nidaqmx traceback survives, while callers
+                    # still only need one alhazen exception type to catch.
+                    raise RewardError(f"reward output failed on {channel}: {e}") from e
+                raise
+            # The train may be on the line, in part or whole, and clearing
+            # the task (the `with` above) is not a 0 V guarantee: an analog
+            # output can hold its last value. Forced to 0 V in a fresh task,
+            # whatever was raised — an interrupt included, which is why this
+            # catches BaseException — and the delivery is reported uncertain,
+            # never as nothing delivered.
+            safe = self._force_zero(f"after a fault during a reward train ({type(e).__name__})")
+            raise RewardUncertainError(
+                f"reward output failed on {channel} after the train may have started "
+                f"({type(e).__name__}: {e}). {_zero_outcome(safe)} Some, all or none of "
+                f"{pulses} may have been delivered: inspect the valve and the line before "
+                f"resetting the reward fault.",
+                safe_write_succeeded=safe,
+            ) from e
 
     def close(self) -> None:
-        # Each delivery opens and closes its own task inside a `with`, so
-        # there is nothing held between deliveries. Defined for symmetry with
-        # NidaqSync, which does hold its tasks.
-        return
+        """Force the line to 0 V once, best effort and logged.
+
+        Each delivery opens and closes its own task inside a ``with``, so no
+        task is held between deliveries; but releasing a task does not prove
+        the valve line inactive (an analog output can hold its last value),
+        so the session's last act on the line is an explicit 0 V write.
+        """
+        if self._closed:
+            return
+        self._closed = True
+        self._force_zero("at close")
+
+    def _channel(self) -> str:
+        return f"{self._cfg.device}/{self._cfg.channel}"
+
+    def _force_zero(self, when: str) -> bool:
+        """Write 0 V to the reward channel in a fresh on-demand task; True
+        when the write returned without error. Never raises: it runs in
+        cleanup paths, where the fault being handled must not be replaced.
+
+        A returned write is the DAQ accepting the command, not a measurement
+        of the valve: only a hardware cut-off (a watchdog or interlock on the
+        valve driver) covers a killed process, a lost USB link or power loss.
+        """
+        channel = self._channel()
+        try:
+            import nidaqmx
+            from nidaqmx.constants import VoltageUnits
+
+            with nidaqmx.Task() as task:
+                task.ao_channels.add_ao_voltage_chan(
+                    channel, min_val=0.0, max_val=10.0, units=VoltageUnits.VOLTS
+                )
+                task.write(0.0, auto_start=True)
+        except BaseException as e:  # cleanup: reported, never raised over the fault
+            log.error(
+                "reward line %s: the 0 V safe write %s FAILED (%s: %s) — the valve line may "
+                "still be active; check it by hand",
+                channel,
+                when,
+                type(e).__name__,
+                e,
+            )
+            return False
+        log.info("reward line %s: forced to 0 V %s", channel, when)
+        return True
+
+
+def _zero_outcome(safe: bool) -> str:
+    if safe:
+        return "The line was then commanded to 0 V and the DAQ accepted the write."
+    return "The 0 V safe write FAILED as well: the valve line may still be active."
 
 
 # How often the reward worker asks the DATAPixx3 whether a train's schedule
@@ -1358,6 +1458,14 @@ class QueuedReward:
     reward; then the oldest of everything else — which, once a manual reward
     has emptied the queue of drops, is only what was asked for after it.
 
+    The fault latch: a delivery that ends in RewardUncertainError — from any
+    backend — leaves the line in a state nobody knows, so the queue stops.
+    Everything waiting is cancelled with an explicit completion
+    (``cancelled_by=LINE_FAULTED``), every new job is refused without
+    touching the dispenser, and ``latched`` / ``fault`` say so until the
+    operator calls ``reset_fault`` after inspecting the valve. A failure
+    before anything was played (a plain RewardError) does not latch.
+
     Threading: the worker only calls the dispenser and puts plain-data
     completions on a thread-safe queue; a cancellation is put there by the
     thread that asked for the manual reward. Neither ever touches the event
@@ -1396,6 +1504,9 @@ class QueuedReward:
         # wait_idle waits to reach zero.
         self._outstanding = 0
         self._closed = False
+        # The fault latch: the message of the uncertain delivery that set it,
+        # or None. While set, nothing reaches the dispenser (see `latched`).
+        self._fault: str | None = None
         # A daemon, so a process exiting after a crash is never held open by
         # a pump call that does not return. close() — a teardown step — is
         # what normally stops it, after the queue has been delivered.
@@ -1466,7 +1577,9 @@ class QueuedReward:
         Interrupting would save at most one train's wait. A failure is
         re-raised here, on the caller's thread. The drops it cancelled stay
         cancelled — each is already reported — and the worker carries on
-        with whatever is asked for next.
+        with whatever is asked for next, unless the failure was uncertain:
+        that latches the queue (``latched``). While it is latched this raises
+        RewardLatchedError at once and cancels nothing.
         """
         self._deliver_and_wait(pulses, manual=True)
 
@@ -1479,6 +1592,38 @@ class QueuedReward:
                 done.append(self._done.get_nowait())
             except queue.Empty:
                 return done
+
+    @property
+    def latched(self) -> bool:
+        """True from an uncertain delivery (RewardUncertainError, from any
+        backend) until ``reset_fault``: the line's state is unknown, so no
+        job reaches the dispenser. Every job that was waiting was cancelled
+        with ``cancelled_by=LINE_FAULTED``; a new mid-trial request completes
+        at once the same way, and a new synchronous delivery (the
+        end-of-trial pay, a manual reward) raises RewardLatchedError."""
+        with self._lock:
+            return self._fault is not None
+
+    @property
+    def fault(self) -> str | None:
+        """The uncertain failure that latched the queue, in words, or None."""
+        with self._lock:
+            return self._fault
+
+    def reset_fault(self) -> bool:
+        """The operator's reset, after inspecting the valve and the line:
+        clear the latch so deliveries are accepted again. True when a latch
+        was cleared. Nothing cancelled comes back, and nothing is delivered.
+
+        Called from the pause menu's reward row, which is the reset while the
+        latch is set (session/pause_control.py); the session records it as a
+        REWARD_FAULT_RESET event. Never called by the package on its own."""
+        with self._lock:
+            fault, self._fault = self._fault, None
+        if fault is None:
+            return False
+        log.warning("reward fault latch RESET by the operator; it was set by: %s", fault)
+        return True
 
     def wait_idle(self) -> None:
         """Block until nothing is queued or on the valve.
@@ -1521,7 +1666,9 @@ class QueuedReward:
                 # can only come from a path that skipped it. Their outcomes
                 # never reached events.csv; the log is the last place to say.
                 for done in unreported:
-                    if done.cancelled_by is not None:
+                    if done.cancelled_by == LINE_FAULTED:
+                        how = f"CANCELLED: {LINE_FAULTED}, never delivered"
+                    elif done.cancelled_by is not None:
                         how = f"CANCELLED by a {done.cancelled_by} reward, never delivered"
                     elif done.error is None:
                         how = "delivered"
@@ -1570,6 +1717,22 @@ class QueuedReward:
                 # the thread itself was killed. Queuing onto it would wait
                 # forever for a delivery nobody makes.
                 raise RewardError("the reward worker thread is no longer running")
+            if self._fault is not None:
+                # Latched: refused here, on the caller's thread, so the job
+                # never reaches the worker or the dispenser. A mid-trial
+                # request still gets its completion (its REWARD is, or is
+                # about to be, on record); a synchronous caller gets the
+                # refusal as its exception.
+                if job.request is None:
+                    raise RewardLatchedError(_latched_message(self._fault))
+                self._done.put(RewardCompletion(request=job.request, cancelled_by=LINE_FAULTED))
+                log.error(
+                    "mid-trial reward %r (frame %s) cancelled, never delivered: %s",
+                    job.request.reason,
+                    job.request.frame,
+                    LINE_FAULTED,
+                )
+                return 0
             if manual:
                 cancelled = self._cancel_queued_drops()
                 # Still ahead of it: the delivery on the valve, which always
@@ -1665,31 +1828,77 @@ class QueuedReward:
                 # wait_idle — between trials — would never return.
                 log.exception("reward delivery of %s failed", job.pulses)
                 error = e
+            uncertain = isinstance(error, RewardUncertainError)
             if job.request is not None:
                 # Reported BEFORE it counts as finished, so wait_idle
                 # returning guarantees the completion is already queued.
                 message = None if error is None else f"{type(error).__name__}: {error}"
                 self._done.put(
-                    RewardCompletion(
-                        request=job.request,
-                        error=message,
-                        uncertain=isinstance(error, RewardUncertainError),
-                    )
+                    RewardCompletion(request=job.request, error=message, uncertain=uncertain)
                 )
+                if uncertain:
+                    # After this job's own completion, so the record reads in
+                    # order (the failure, then what it cancelled), and before
+                    # it counts as finished, so wait_idle never returns
+                    # between the fault and the latch.
+                    self._latch(f"{type(error).__name__}: {error}")
                 self._finish_one()
             else:
                 # Counted finished BEFORE the waiting caller is released, so
                 # a request it submits next does not see this delivery as
                 # still ahead of it.
                 job.error = error
+                if uncertain:
+                    self._latch(f"{type(error).__name__}: {error}")
                 self._finish_one()
                 assert job.finished is not None
                 job.finished.set()
+
+    def _latch(self, fault: str) -> None:
+        """Set the fault latch and cancel everything waiting, in one step
+        under the lock: no job is taken, and none joins a line, in between.
+
+        Every waiting mid-trial drop is reported cancelled with
+        ``cancelled_by=LINE_FAULTED``; every waiting synchronous delivery (an
+        end-of-trial pay, a manual reward) is released with
+        RewardLatchedError. None of them reaches the dispenser. The worker
+        stays alive: it has nothing to take until ``reset_fault``.
+        """
+        with self._idle:
+            self._fault = fault
+            waiting = [*self._manual, *self._queue]
+            self._manual.clear()
+            self._queue.clear()
+            for job in waiting:
+                if job.request is not None:
+                    self._done.put(RewardCompletion(request=job.request, cancelled_by=LINE_FAULTED))
+                else:
+                    job.error = RewardLatchedError(_latched_message(fault))
+            # The job that faulted is still counted (its _finish_one follows),
+            # so this never reaches zero here.
+            self._outstanding -= len(waiting)
+        for job in waiting:
+            if job.finished is not None:
+                job.finished.set()
+        log.error(
+            "REWARD LINE FAULTED — the reward queue is latched: %d waiting delivery(ies) "
+            "cancelled, and every further reward is refused until the operator resets the "
+            "fault after inspecting the valve and the line. Cause: %s",
+            len(waiting),
+            fault,
+        )
 
     def _finish_one(self) -> None:
         with self._idle:
             self._outstanding -= 1
             self._idle.notify_all()
+
+
+def _latched_message(fault: str) -> str:
+    return (
+        f"cancelled: {LINE_FAULTED}. No reward is delivered until the operator resets the "
+        f"reward fault after inspecting the valve and the line. The fault: {fault}"
+    )
 
 
 def make_reward(cfg: RewardHwConfig) -> RewardDispenser:

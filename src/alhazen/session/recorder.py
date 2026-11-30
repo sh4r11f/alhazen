@@ -37,8 +37,19 @@ from alhazen.data.journal import ordered_trial_columns as ordered_trial_columns
 log = logging.getLogger(__name__)
 
 # Written to the journal as they are recorded rather than at the trial's end:
-# what reached the valve is the one record a crash must never take.
-_REWARD_EVENTS = frozenset({"REWARD", "REWARD_DELIVERED", "REWARD_FAILED", "REWARD_CANCELLED"})
+# what reached the valve is the one record a crash must never take. The fault
+# latch's two events with them: that rewards were stopped, and that the
+# operator reset them.
+_REWARD_EVENTS = frozenset(
+    {
+        "REWARD",
+        "REWARD_DELIVERED",
+        "REWARD_FAILED",
+        "REWARD_CANCELLED",
+        "REWARD_FAULT_LATCHED",
+        "REWARD_FAULT_RESET",
+    }
+)
 
 
 class DataRecorder:

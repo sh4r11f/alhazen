@@ -1465,13 +1465,21 @@ class TestBuild:
             build(tmp_path, BrokenScheduler(Params()), reward=device)
         assert device.closes == 1
 
-    def test_a_task_without_it_keeps_the_device_itself(self, tmp_path):
+    def test_a_task_without_it_is_wrapped_for_the_fault_latch_only(self, tmp_path):
+        # Every dispenser is behind the queue, so one fault latch covers
+        # every delivery; only a task that declares mid-trial reward has the
+        # queue wired as the engine's request sink.
         runner = build(
             tmp_path,
             Undeclared(Params()),
             rig_reward=RewardHwConfig(backend="simulated"),
         )
-        assert isinstance(runner._reward, SimulatedReward)
+        try:
+            assert isinstance(runner._reward, QueuedReward)
+            assert isinstance(runner._reward.dispenser, SimulatedReward)
+            assert runner._engine._reward_requests is None
+        finally:
+            runner._reward.close()
 
     def test_the_manual_reward_overrides_the_queue(self, tmp_path):
         # Wired by build_session itself: the engine's r key and the pause
@@ -1512,9 +1520,12 @@ class TestBuild:
         )
         assert runner._manual_reward is not None
         assert runner._engine._on_manual_reward is runner._manual_reward
-        runner._manual_reward()
-        assert isinstance(runner._reward, SimulatedReward)
-        assert runner._reward.deliveries == [RewardPulses()]
+        try:
+            runner._manual_reward()
+            assert isinstance(runner._reward.dispenser, SimulatedReward)
+            assert runner._reward.dispenser.deliveries == [RewardPulses()]
+        finally:
+            runner._reward.close()
 
     def test_a_request_from_a_task_that_did_not_declare_it_is_loud(self, tmp_path):
         runner = build(

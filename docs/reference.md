@@ -188,7 +188,7 @@ explains each.
     options:
       members: [Outcome, OutcomeSet, outcomes, PAUSED, ABORTED, DROPPED_FRAMES,
         TRIAL_RECORD_COLUMNS, NO_FAULT, FAULT_DROPPED_FRAMES, FAULT_TRACKER_STOPPED,
-        HealthFault, lost_to_fault, CircleRegion, InputFrame, PhaseAction, Phase,
+        FAULT_REWARD_LINE, HealthFault, lost_to_fault, CircleRegion, InputFrame, PhaseAction, Phase,
         TrialContext]
 
 ::: alhazen.core.events

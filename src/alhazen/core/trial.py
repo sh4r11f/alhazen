@@ -71,7 +71,7 @@ _RESERVED_OUTCOMES = {"PAUSED": PAUSED, "ABORTED": ABORTED, "DROPPED_FRAMES": DR
 # "no fault" has to be a value a reader can select on, never the absence of
 # one. The string "none" rather than an empty one for the same reason.
 #
-# Exactly two faults are recognised — the failures that are the rig's, never
+# Three faults are recognised — the failures that are the rig's, never
 # the subject's. What the session does about a trial lost to one is
 # session/runner.py's business.
 #
@@ -79,13 +79,23 @@ _RESERVED_OUTCOMES = {"PAUSED": PAUSED, "ABORTED": ABORTED, "DROPPED_FRAMES": DR
 # - FAULT_TRACKER_STOPPED: the eye tracker stopped recording. It is the
 #   reason the session's tracker health check reports
 #   (session/builder.py); the engine writes whatever reason a failed health
-#   check gives, and that check is the only one there is.
+#   check gives.
+# - FAULT_REWARD_LINE: the reward queue is latched after an uncertain
+#   delivery. The session's reward health check reports it mid-trial, and
+#   the runner flags the row of a trial whose end-of-trial pay set it.
 #
 # Which fault a row names and whether it cost the trial its measurement are
 # two questions — see lost_to_fault.
 NO_FAULT = "none"
 FAULT_DROPPED_FRAMES = "dropped_frames"
 FAULT_TRACKER_STOPPED = "tracker_stopped"
+# The reward line was left in an uncertain state by a delivery that faulted
+# after it may have started, and the reward queue is latched until the
+# operator resets it (devices/reward.py, QueuedReward.latched).
+FAULT_REWARD_LINE = "reward_line_faulted"
+# The ``cancelled_by`` of a reward the latched queue cancelled or refused
+# (RewardCompletion, and the REWARD_CANCELLED event's payload).
+CANCELLED_BY_LINE_FAULT = "reward line faulted"
 
 
 @dataclass(frozen=True)
@@ -406,9 +416,11 @@ class RewardCompletion:
     - delivered: ``error`` and ``cancelled_by`` are both None;
     - failed: ``error`` is the failure's message;
     - cancelled: ``cancelled_by`` names what cancelled it before it reached
-      the valve. Today that is only ``"manual"``: a manual reward overrode
-      the queue (devices/reward.py, ``QueuedReward.deliver_manual``). It was
-      never delivered, and it is not a failure — the pump was never asked.
+      the valve: ``"manual"``, a manual reward overrode the queue
+      (devices/reward.py, ``QueuedReward.deliver_manual``), or ``"reward
+      line faulted"``, the queue was latched by an uncertain delivery
+      (``QueuedReward.latched``). It was never delivered, and it is not a
+      failure of its own — the pump was never asked.
 
     Crosses to the session thread from the reward worker (or, for a
     cancellation, from the thread that asked for the manual reward), so it is

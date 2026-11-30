@@ -1473,6 +1473,25 @@ graph LR
   hands it to the same pause flow an end-of-trial failure takes ("REWARD
   FAILURE — check the pump"), so a human looks at the pump before the session
   carries on. A cancelled drop is not a failure and takes no such pause.
+- **An uncertain failure latches the reward queue.** A delivery that fails
+  after its train may have started (`RewardUncertainError`, from any backend;
+  `REWARD_FAILED` with `"uncertain": true` and the commanded `pulses`) leaves
+  the valve line in a state nobody knows. Every session's dispenser is behind
+  `QueuedReward`, which then latches: every delivery still waiting is
+  cancelled (`REWARD_CANCELLED` with `cancelled_by: "reward line faulted"`),
+  every new one is refused without touching the hardware, and the session
+  records `REWARD_FAULT_LATCHED`. A health check ends the running trial on
+  its next frame; the row carries `fault: reward_line_faulted` (a system
+  fault, not the subject's outcome) and is written before the pause "REWARD
+  LINE FAULTED". No trial runs until the operator, having inspected the valve
+  and line, presses the pause menu's reward row, which is the reset while the
+  latch is set (`QueuedReward.reset_fault`, recorded as
+  `REWARD_FAULT_RESET`; it delivers nothing). An unattended run has nobody to
+  reset it and ends there with its data saved. A failure before anything was
+  played (a plain `RewardError`) does not latch. The NI-DAQ backend commands
+  0 V in a fresh task after any fault and at close, but that is software: a
+  killed process, a lost USB link or a power failure runs none of it, so the
+  valve driver needs its own hardware cut-off (watchdog or interlock).
 - **A request with no flip to stamp it** — queued in a phase's `on_enter`,
   then the trial skipped or aborted before the next flip — was never
   commanded; `settle_rewards` logs it by reason at WARNING and delivers

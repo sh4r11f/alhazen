@@ -48,6 +48,7 @@ from alhazen.core.commands import Command, CommandSource, paused_only_refusal
 from alhazen.core.events import Event, EventBus, EventSchema
 from alhazen.core.trial import (
     ABORTED,
+    CANCELLED_BY_LINE_FAULT,
     DROPPED_FRAMES,
     FAULT_DROPPED_FRAMES,
     NO_FAULT,
@@ -64,6 +65,7 @@ from alhazen.core.trial import (
 )
 from alhazen.display.backend import DisplayBackend
 from alhazen.display.frames import FrameMonitor
+from alhazen.errors import RewardLatchedError, RewardUncertainError
 
 log = logging.getLogger(__name__)
 
@@ -698,7 +700,48 @@ class TrialEngine:
                 # already on the valve — so the wait is at most that train
                 # plus its own (devices/reward.py, QueuedReward.deliver_manual).
                 if self._on_manual_reward is not None:
-                    self._on_manual_reward()
+                    try:
+                        self._on_manual_reward()
+                    except RewardLatchedError as refused:
+                        # The reward queue is latched by an uncertain fault:
+                        # nothing was delivered and the hardware was not
+                        # asked. Recorded as cancelled, and the trial goes on
+                        # to this frame's health check, which ends it.
+                        log.error("manual reward refused: %s", refused)
+                        self._report_reward_completions(ctx)
+                        self._emit(
+                            ctx,
+                            "REWARD_CANCELLED",
+                            {
+                                "manual": True,
+                                **self._manual_reward_payload,
+                                "cancelled_by": CANCELLED_BY_LINE_FAULT,
+                            },
+                        )
+                        continue
+                    except BaseException as uncertain:
+                        if isinstance(uncertain, Exception) and not isinstance(
+                            uncertain, RewardUncertainError
+                        ):
+                            raise  # nothing was played: as it always has
+                        # The train may have reached the valve, in part or
+                        # whole — it failed after it may have started, or an
+                        # interrupt (Ctrl-C) left it with the reward worker:
+                        # on record with what was commanded before the
+                        # failure goes on up as it always has, so the fluid
+                        # totals never read as if nothing had flowed.
+                        self._report_reward_completions(ctx)
+                        self._emit(
+                            ctx,
+                            "REWARD_FAILED",
+                            {
+                                "manual": True,
+                                **self._manual_reward_payload,
+                                "error": str(uncertain) or type(uncertain).__name__,
+                                "uncertain": True,
+                            },
+                        )
+                        raise
                 # Those cancellations, and a drop that finished on the valve
                 # while the key waited, are reported now, before the manual
                 # REWARD: events.csv then reads in the order things happened
@@ -797,7 +840,9 @@ class TrialEngine:
         made and a pump fault is no reason to discard it; the runner hands
         the failure to the pause flow once the trial is over, exactly as it
         does an end-of-trial failure. A cancellation is not a failure, and
-        does not take that pause.
+        does not take that pause — though a drop cancelled because the reward
+        line faulted comes with the latch that does (the session's reward
+        health check ends the trial on the next frame).
         """
         if self._reward_requests is None:
             return
