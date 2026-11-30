@@ -350,7 +350,9 @@ class TestKeepDrawing:
 
         figure, fixation = stimuli["figure"], stimuli["fixation"]
         assert figure.draw_count == fixation.draw_count == 2
-        assert figure.updates == pytest.approx([FRAME_S] * 2)
+        # Its first frame on the screen is its starting state: no time has
+        # passed for it yet.
+        assert figure.updates == pytest.approx([0.0, FRAME_S])
         # Only the stimuli named are kept; the rest still go off.
         assert stimuli["mask"].draw_count == 0
 

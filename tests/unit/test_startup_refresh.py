@@ -109,3 +109,22 @@ def test_a_session_measures_exactly_once(tmp_path, monkeypatch):
     monkeypatch.setattr(SimulatedDisplay, "measure_refresh_rate", counted)
     build(tmp_path, EventSchema(())).run()
     assert calls == [30]
+
+
+def test_the_frame_period_is_timed_over_the_windows_own_flips(monkeypatch):
+    """The longer measurement (review 1.5): blank flips, each stamped when
+    flip() returned, and the window keeps the period they give."""
+    display, window = open_display(monkeypatch)
+    now = [10.0]
+    period = 1 / 119.88
+
+    def flip(clearBuffer=True):
+        now[0] += period
+
+    window.flip = flip
+    monkeypatch.setattr(pb.time, "perf_counter", lambda: now[0])
+    measured = display.measure_frame_period(240)
+    assert measured.n_intervals == 240
+    assert measured.rate_hz == pytest.approx(119.88)
+    assert measured.n_missed_refreshes == 0
+    assert window.monitorFramePeriod == pytest.approx(period)

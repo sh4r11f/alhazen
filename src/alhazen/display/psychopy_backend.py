@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from alhazen.config.models import MonitorConfig
+from alhazen.display.frames import FramePeriod, measure_frame_period
 from alhazen.display.monitors import resolve as resolve_monitor
 from alhazen.display.palette import TERMINAL_FILL, TERMINAL_GREEN, TERMINAL_TEXT
 from alhazen.display.text import reflow as reflow_text
@@ -578,6 +579,28 @@ class PsychoPyDisplay:
             "refresh rate measured at %.3f Hz in %.2f s", float(rate), time.perf_counter() - started
         )
         return float(rate)
+
+    def measure_frame_period(self, n_flips: int) -> FramePeriod:
+        """The frame period over ``n_flips`` blank flips, with its spread
+        (display/frames.py). Each flip is stamped as a trial's are: the host's
+        monotonic counter read right after ``flip()`` returns, which is when
+        the swap was done, not when the panel lit. The window then keeps this
+        period (``_adopt_frame_rate``)."""
+        self._require_open()
+        log.info("measuring the frame period over %d flips", n_flips)
+        period = measure_frame_period(self.flip, time.perf_counter, n_flips=n_flips)
+        self._adopt_frame_rate(period.rate_hz)
+        log.info(
+            "frame period %.4f ms (%.3f Hz) over %d intervals: sd %.3f ms, longest %.3f ms, "
+            "%d missed refreshes",
+            period.period_s * 1000,
+            period.rate_hz,
+            period.n_intervals,
+            period.sd_s * 1000,
+            period.max_s * 1000,
+            period.n_missed_refreshes,
+        )
+        return period
 
     def _adopt_frame_rate(self, rate_hz: float) -> None:
         """Set the window's frame bookkeeping from ``rate_hz``, as PsychoPy's

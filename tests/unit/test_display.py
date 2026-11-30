@@ -97,7 +97,7 @@ class TestFrameMonitor:
             thresholds["max_dropped_per_trial"] = budget
         if fraction is not None:
             thresholds["max_dropped_fraction"] = fraction
-        cfg = FrameQAConfig(policy=policy, tolerance=tolerance, **thresholds)
+        cfg = FrameQAConfig(policy=policy, count="late_flips", tolerance=tolerance, **thresholds)
         return FrameMonitor(cfg, refresh_rate_hz=100.0)  # expected 10 ms
 
     def test_first_flip_only_establishes_reference(self):
@@ -178,7 +178,7 @@ class TestFrameMonitor:
         """Persistently bad timing would otherwise re-serve every condition
         forever, with a subject in the chin rest watching a block that never
         ends. The Nth recycle in a row names the display and stops."""
-        cfg = FrameQAConfig(policy="recycle_trial", max_consecutive_recycles=3)
+        cfg = FrameQAConfig(policy="recycle_trial", count="late_flips", max_consecutive_recycles=3)
         monitor = FrameMonitor(cfg, refresh_rate_hz=100.0)
 
         def bad_trial(index):
@@ -192,7 +192,7 @@ class TestFrameMonitor:
             bad_trial(3)
 
     def test_one_good_trial_resets_the_consecutive_count(self):
-        cfg = FrameQAConfig(policy="recycle_trial", max_consecutive_recycles=2)
+        cfg = FrameQAConfig(policy="recycle_trial", count="late_flips", max_consecutive_recycles=2)
         monitor = FrameMonitor(cfg, refresh_rate_hz=100.0)
         for index, intervals in enumerate(([0.030], [0.010, 0.010], [0.030], [0.010]), start=1):
             monitor.start_trial(index)
@@ -222,7 +222,7 @@ class TestFrameMonitor:
         """A run of fixation breaks on a display dropping the odd frame used
         to raise FrameQAError about a display that was fine, with not one
         DROPPED_FRAMES row in the data to back the claim."""
-        cfg = FrameQAConfig(policy="recycle_trial", max_consecutive_recycles=2)
+        cfg = FrameQAConfig(policy="recycle_trial", count="late_flips", max_consecutive_recycles=2)
         monitor = FrameMonitor(cfg, refresh_rate_hz=100.0)
         for index in range(1, 11):
             monitor.start_trial(index)
@@ -233,7 +233,7 @@ class TestFrameMonitor:
     def test_a_trial_that_did_not_complete_leaves_the_count_where_it_was(self):
         """Neither a recycle nor evidence the display recovered: two real
         recycles either side of a fixation break are still two in a row."""
-        cfg = FrameQAConfig(policy="recycle_trial", max_consecutive_recycles=2)
+        cfg = FrameQAConfig(policy="recycle_trial", count="late_flips", max_consecutive_recycles=2)
         monitor = FrameMonitor(cfg, refresh_rate_hz=100.0)
 
         def bad_trial(index, completed):
@@ -262,7 +262,7 @@ class TestFrameMonitor:
         assert monitor.dropped_fraction_budget == FrameQAConfig().max_dropped_fraction
 
     def test_the_trial_that_aborted_the_run_is_still_the_one_on_record(self):
-        cfg = FrameQAConfig(policy="recycle_trial", max_consecutive_recycles=1)
+        cfg = FrameQAConfig(policy="recycle_trial", count="late_flips", max_consecutive_recycles=1)
         monitor = FrameMonitor(cfg, refresh_rate_hz=100.0)
         monitor.start_trial(4)
         monitor.note_flip(0.0)
@@ -352,7 +352,7 @@ class TestFrameQAPercentages:
         # A budget is only passed under the policy that reads it: under any
         # other the config refuses it, and the default 10% stands.
         thresholds = {} if budget is None else {"max_dropped_fraction": budget}
-        cfg = FrameQAConfig(policy=policy, **thresholds, **extra)
+        cfg = FrameQAConfig(policy=policy, count="late_flips", **thresholds, **extra)
         return FrameMonitor(cfg, refresh_rate_hz=100.0)  # 10 ms period, drop past 15 ms
 
     @staticmethod

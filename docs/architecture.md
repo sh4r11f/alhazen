@@ -544,6 +544,124 @@ Alternatives weighed, and why not:
 | "The next frame" rounding | Above: exact multiples become a coin toss on a measured refresh rate, and every jittered foreperiod moves half a frame later. |
 | A grace frame for response windows (the stimulus off at *T*, one more input read after it) | The trial ends a frame later, and when the response hands over to another phase (the landing) the target blinks off for a frame. |
 
+### 2.4 Frame and trial timing
+
+Every time below is the session clock read right after `flip()` returned:
+when the swap was done, not when the panel lit. Only a photodiode says when
+the panel changed (§7.3).
+
+**The first timed phase.** A phase counts from the flip before its first
+frame (§2.3). The trial's first phase has no flip before it: its `since` was
+the moment the trial was assembled, somewhere inside a refresh, so the same
+duration lasted N or N+1 frames depending on where that moment fell. It now
+counts from its own first flip, and lasts the same number of frames on
+every trial. The row carries that flip as `t_first_flip`.
+
+**The flip that takes a stimulus off.** A trial that ends on a drawn frame (a
+response, a fixation break) is followed by a blank flip. That flip is now
+stamped (`t_display_blank`) and is a frame interval like any other: it
+closes the last drawn frame, which frame QA did not measure before. A trial
+whose last phase ran out of time undrawn stamps the empty frame that
+replaced the stimulus.
+
+**Moving stimuli.** `draw_stimuli` hands a stimulus `ctx.frame_dt(key)`: 0
+on the first frame it is on the screen, the measured time since the last
+flip after that. A stimulus carried from one phase into the next keeps
+moving; one that left the screen for a frame starts again from its state at
+that time, with no jump. A phase that calls `stimulus.update` itself keeps
+whatever it did.
+
+**Frame QA.** A flip later than `tolerance` allows is a late flip; the
+refreshes it skipped are missed refreshes. One 100 ms stall on a 120 Hz
+panel is one late flip and eleven missed refreshes. `frame_qa.count` says
+which the budgets (`max_dropped_fraction`, `max_dropped_per_trial`) are
+counted in:
+
+| `count` | Counted | Fraction of |
+|---|---|---|
+| `missed_refreshes` (default) | refreshes that passed with no new frame | the refreshes the trial spanned |
+| `late_flips` | flips that came late, however late (what was counted before) | the trial's flip intervals |
+
+The row has both: `n_dropped_frames` (late flips, as before),
+`n_missed_refreshes` and `longest_frame_interval_s`.
+
+**The frame period.** After the short refresh check (`display.warmup_flips`),
+the display is flipped `display.refresh_measurement_flips` times (240) and
+the period is the span of that run over the refreshes it covered. A missed
+refresh in the run is counted and does not lengthen the period.
+`session.json` keeps the result under `display_timing`: `source`
+(`frame_period_measurement`, or `refresh_rate_check` when the display cannot
+time its flips or the count is 0), `refresh_rate_hz`, and `measured` with
+the period, the standard deviation, shortest, longest and median interval,
+the missed refreshes and the `time_base`. A rate outside
+`refresh_tolerance_hz` of the rig's is refused before the session, as before.
+
+**Foreperiods.** `HoldFixation(foreperiod=Foreperiod(...))` draws the hold
+from a named distribution:
+
+| `kind` | Fields | Drawn |
+|---|---|---|
+| `fixed` | `duration_s` | that duration |
+| `uniform` | `min_s`, `max_s` | uniformly between them |
+| `exponential` | `min_s`, `max_s`, `mean_s`, `at_max` | `min_s` plus an exponential with mean `mean_s`: a flat hazard up to `max_s` |
+| `list` | `values_s` | one of the values, each equally likely |
+
+`at_max` has no default, because the two answers are different experiments:
+`clip` shows `max_s` for every draw past it (the hazard is flat until
+`max_s`, where the remaining probability sits), `redraw` draws again (no
+pile at `max_s`, and a hazard that rises towards it). `duration_s` and
+`jitter_s` still work and mean what they did: fixed, or uniform within
+± `jitter_s`. The row records the draw (`hold_duration_s`), the draw in
+whole frames (`hold_duration_frames`) and what was shown
+(`hold_duration_shown_s`: first flip of the hold to the flip that ended it,
+a missed refresh included).
+
+**The inter-trial interval.** The params' `iti` is counted from the trial's
+`TRIAL_END`, so writing the row and paying the reward happen inside it and
+the gap between trials is the interval. Each row has `iti_s` (what was to be
+waited after the trial, any timeout included), `iti_error_timeout_s` and
+`iti_before_s` (the gap that came before the trial, `TRIAL_END` to
+`TRIAL_START`, as the clock measured it; absent on the first trial and after
+a pause or a break). Work between trials that outlasts the interval does not
+stop the session: the next trial starts at once, the log says so, and
+`iti_before_s` holds the gap there was. Two params fields change this:
+
+- `iti_timed_from: after_bookkeeping` starts the wait after the row is
+  written, as before this change.
+- `iti_error_timeout: {duration: {ms: 2000}, after: incorrect}` adds time
+  after an error. `after` is `incorrect` (completed, not a success),
+  `not_completed`, or `incorrect_or_not_completed`, and must be given. A
+  trial lost to the rig, skipped or paused is never an error; a trial frame
+  QA recycled is judged on the outcome it had.
+
+The interval is a wait on the host's clock, not a count of frames: the next
+trial's first flip comes at the first refresh after it.
+
+**Checking it without a rig.** `alhazen.testing.VsyncDisplay` flips on a
+refresh grid whatever moment the flip is asked for, so a test can start
+trials anywhere inside a refresh and count frames
+(`tests/unit/test_frame_and_trial_timing.py`). On a rig, the check is a
+photodiode over the patch: 200 trials of a 100 ms first phase started at
+jittered times, every interval the same number of frames. That has not been
+run.
+
+**Migrating.**
+
+- A first phase that lasted N or N+1 frames lasts N.
+- Frame-QA budgets count missed refreshes. A trial with long stalls is
+  recycled or aborted sooner than before; `frame_qa.count: late_flips`
+  restores the earlier count. The blank flip at a trial's end adds one
+  interval to `frames.csv` and to the trial's count.
+- The session's frame period comes from the 240-flip measurement, about 2 s
+  longer at startup on a 120 Hz panel.
+  `display.refresh_measurement_flips: 0` restores the short check alone.
+- A moving stimulus drawn through `draw_stimuli` is one frame of motion
+  behind where it was on every frame: its first frame shows its start.
+- The gap between trials is `iti`, where it was `iti` plus the time the
+  bookkeeping took. `iti_timed_from: after_bookkeeping` restores that.
+- Runs written before this read as they did. The new columns and
+  `display_timing` are absent from them.
+
 ## 3. Experiment-declared vocabulary
 
 The generalization at the heart of the package:

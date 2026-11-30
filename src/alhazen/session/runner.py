@@ -51,13 +51,19 @@ from typing import Any, Literal
 
 import numpy as np
 
-from alhazen.config.models import DEFAULT_MAX_CONSECUTIVE_DROPOUTS, SessionConfig
+from alhazen.config.models import (
+    DEFAULT_MAX_CONSECUTIVE_DROPOUTS,
+    ERROR_TIMEOUT_AFTER,
+    ITI_TIMED_FROM,
+    SessionConfig,
+)
 from alhazen.config.reward_calibration import load_reward_calibration
 from alhazen.core.clock import Clock
 from alhazen.core.commands import Command, CommandSource
 from alhazen.core.engine import QuitRequested, TrialEngine, TrialResult
 from alhazen.core.events import Event, EventBus
 from alhazen.core.trial import (
+    ABORTED,
     CANCELLED_BY_LINE_FAULT,
     FAULT_DROPPED_FRAMES,
     FAULT_REWARD_LINE,
@@ -254,6 +260,10 @@ class SessionRunner:
         refresh_rate_hz: float,
         task_rng: np.random.Generator,
         iti_s: float = 0.0,
+        iti_error_timeout_s: float = 0.0,
+        iti_error_timeout_after: str | None = None,
+        iti_timed_from: str = "trial_end",
+        display_timing: dict[str, Any] | None = None,
         score: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         on_pause: Callable[[PauseMenu], str] | None = None,
         eyetracker: EyeTrackerMonitor | None = None,
@@ -360,6 +370,27 @@ class SessionRunner:
         self._refresh_rate_hz = refresh_rate_hz
         self._task_rng = task_rng
         self._iti_s = iti_s
+        if iti_timed_from not in ITI_TIMED_FROM:
+            raise ValueError(
+                f"iti_timed_from must be one of {ITI_TIMED_FROM}, got {iti_timed_from!r}"
+            )
+        if iti_error_timeout_s < 0:
+            raise ValueError("iti_error_timeout_s must be >= 0")
+        if iti_error_timeout_s > 0 and iti_error_timeout_after not in ERROR_TIMEOUT_AFTER:
+            raise ValueError(
+                f"an error timeout needs iti_error_timeout_after, one of {ERROR_TIMEOUT_AFTER}: "
+                f"which trials it follows is the experiment's choice, got "
+                f"{iti_error_timeout_after!r}"
+            )
+        self._display_timing = display_timing
+        self._iti_error_timeout_s = iti_error_timeout_s
+        self._iti_error_timeout_after = iti_error_timeout_after
+        self._iti_timed_from = iti_timed_from
+        # The session-clock time the last trial ended and an inter-trial
+        # interval began, until the next trial starts and measures it; None
+        # when what came before the next trial was not an interval (the first
+        # trial, a pause, a rest).
+        self._iti_began_t: float | None = None
         # ``score`` is the experiment's derived-measure hook: task-specific
         # metrics (a saccade bias, a shift estimate) are computed here by
         # experiment code, never inside the engine.
@@ -765,6 +796,10 @@ class SessionRunner:
                 # takes it now, before this block's first trial is built.
                 take_break = getattr(self._source, "take_block_break", None)
                 pending = take_break() if take_break is not None else None
+                if pending is not None:
+                    # A break is not an inter-trial interval: the next row
+                    # carries no iti_before_s.
+                    self._iti_began_t = None
                 if pending is not None and not self._block_break(*pending):
                     self._stop_reason = "operator quit at a block break"
                     break
@@ -812,6 +847,18 @@ class SessionRunner:
                     # last drop's whole delivery. A no-op for a task that
                     # does not ask for reward mid-trial.
                     self._engine.settle_rewards(ctx)
+                    try:
+                        self._record_iti(ctx, result)
+                    except Exception:
+                        # A record of the interval, not the trial: logged,
+                        # counted on the row, and the session carries on.
+                        result.record["n_timing_record_errors"] = (
+                            result.record.get("n_timing_record_errors", 0) + 1
+                        )
+                        log.exception(
+                            "trial %d: recording the inter-trial interval failed",
+                            self._trial_index,
+                        )
                 except QuitRequested:
                     log.info("session terminated by experimenter on trial %d", self._trial_index)
                     self._stop_reason = f"operator quit during trial {self._trial_index}"
@@ -979,10 +1026,81 @@ class SessionRunner:
                         break
                     continue
 
-                if self._iti_s > 0:
-                    self._wait(self._iti_s)
+                self._wait_iti(result.record)
         finally:
             self._teardown(file_handler, snapshot_written=snapshot_written)
+
+    # ------------------------------------------------------------------
+    # The inter-trial interval
+    # ------------------------------------------------------------------
+
+    def _record_iti(self, ctx: TrialContext, result: TrialResult) -> None:
+        """Put the trial's inter-trial interval on its row, before the row is
+        written: the gap that came before it, as measured, and the one asked
+        for after it.
+
+        ``iti_before_s`` is TRIAL_END of the trial before to this trial's
+        TRIAL_START, on the session clock: everything that happened between
+        them, the wait and the bookkeeping. Absent when no interval came
+        before (the first trial, one after a pause or a rest). ``iti_s`` is
+        what will be waited after this trial, the error timeout
+        (``iti_error_timeout_s``, 0 when none applies) included. The interval
+        actually obtained after this trial is the next row's ``iti_before_s``.
+        """
+        record = result.record
+        began, self._iti_began_t = self._iti_began_t, None
+        started = record.get("t_trial_start")
+        if began is not None and started is not None:
+            record["iti_before_s"] = started - began
+        timeout = 0.0
+        if self._iti_error_timeout_s > 0 and self._is_subject_error(result):
+            timeout = self._iti_error_timeout_s
+        record["iti_error_timeout_s"] = timeout
+        record["iti_s"] = self._iti_s + timeout
+
+    def _is_subject_error(self, result: TrialResult) -> bool:
+        """Does the error timeout follow this trial? Judged on what the
+        subject did (config.models.ErrorTimeout)."""
+        outcome = result.response_outcome
+        if outcome.name in (PAUSED.name, ABORTED.name) or result.outcome.name == ABORTED.name:
+            return False
+        if result.lost_to_fault is not None and result.outcome_before_frame_qa is None:
+            return False
+        after = self._iti_error_timeout_after
+        if not outcome.completed:
+            return after in ("not_completed", "incorrect_or_not_completed")
+        return outcome.success is False and after in ("incorrect", "incorrect_or_not_completed")
+
+    def _wait_iti(self, record: dict[str, Any]) -> None:
+        """Wait the trial's inter-trial interval (its row's ``iti_s``).
+
+        Timed from the trial's end by default: the wait is what is left of
+        the interval once the row is written and the pay is done. Bookkeeping
+        that took longer than the interval is not a reason to stop a session:
+        the next trial starts at once, the log says by how much, and the
+        next row's ``iti_before_s`` holds the gap there really was.
+        """
+        planned = float(record.get("iti_s", self._iti_s))
+        ended = record.get("t_trial_end")
+        now = self._clock.now()
+        self._iti_began_t = ended if ended is not None else now
+        if planned <= 0:
+            return
+        if self._iti_timed_from == "after_bookkeeping" or ended is None:
+            self._wait(planned)
+            return
+        remaining = ended + planned - now
+        if remaining > 0:
+            self._wait(remaining)
+        else:
+            log.warning(
+                "trial %d: the work after the trial took %.0f ms, longer than its %.0f ms "
+                "inter-trial interval; the next trial starts now and its row's iti_before_s "
+                "records the gap",
+                self._trial_index,
+                (now - ended) * 1000,
+                planned * 1000,
+            )
 
     # ------------------------------------------------------------------
     # The session log's structure
@@ -1491,6 +1609,7 @@ class SessionRunner:
                 )
                 self._stop_reason = REWARD_FAULT_UNATTENDED
                 return False
+            self._iti_began_t = None
             if not self._pauses.handle({}, fault=REWARD_LINE_FAULT_HEADING):
                 self._stop_reason = REWARD_FAULT_QUIT
                 return False
@@ -2238,6 +2357,16 @@ class SessionRunner:
             "running",
             started=utc_now(),
             journal=self._paths.journal_path.name,
+            # Where the frame period came from and how steady it was
+            # (display/frames.py measure_display_timing), and how the
+            # inter-trial interval was timed.
+            **({"display_timing": self._display_timing} if self._display_timing else {}),
+            inter_trial_interval={
+                "iti_s": self._iti_s,
+                "timed_from": self._iti_timed_from,
+                "error_timeout_s": self._iti_error_timeout_s,
+                "error_timeout_after": self._iti_error_timeout_after,
+            },
         )
         # Both names, not only both files' contents, survive a power cut.
         sync_directory(self._paths.run_dir)

@@ -265,7 +265,8 @@ see docs/design/training-mode.md.
 
 ::: alhazen.config.models
     options:
-      members: [Model, Duration, MonitorConfig, FrameQAConfig, PhotodiodeConfig,
+      members: [Model, Duration, Foreperiod, ErrorTimeout, MonitorConfig, FrameQAConfig,
+        PhotodiodeConfig,
         DisplayConfig, LiveMonitorConfig, DatabaseConfig, SELF_DRIVEN_CALIBRATION_TYPES,
         EyeTrackerConfig, RewardHwConfig, SyncHwConfig, RewardPulses, RecordingConfig,
         SpikeSourceConfig, DevicesConfig, RigConfig, SessionInfo, SessionConfig]
@@ -302,7 +303,8 @@ see docs/design/training-mode.md.
 
 ::: alhazen.display.frames
     options:
-      members: [FrameRecord, TrialFrameSummary, FrameMonitor, FrameTimeline]
+      members: [FrameRecord, TrialFrameSummary, FrameMonitor, FrameTimeline, FramePeriod,
+        measure_frame_period, measure_display_timing]
 
 ::: alhazen.display.simulated
     options:
@@ -483,8 +485,8 @@ The public fakes an experiment package uses to test its own task.
 
 ::: alhazen.testing
     options:
-      members: [FakeClock, FakeDisplay, FakeStimulus, ScriptedCommands, ScriptedInputs,
-        EventCollector, ScriptedReward]
+      members: [FakeClock, FakeDisplay, VsyncDisplay, FakeStimulus, ScriptedCommands,
+        ScriptedInputs, EventCollector, ScriptedReward]
 
 The sorted-spike publisher is a fake of a different kind: not a device a
 session builds, but the external sorter a session *subscribes to*. See

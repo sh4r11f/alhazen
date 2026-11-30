@@ -725,6 +725,10 @@ def build_mode_session(
         curriculum=curriculum,
         seed=seed,
         iti=getattr(params, "iti", None),
+        # Read off the params by name, like ``iti``: an ErrorTimeout, and
+        # where the interval is counted from (config.models.ITI_TIMED_FROM).
+        iti_error_timeout=getattr(params, "iti_error_timeout", None),
+        iti_timed_from=getattr(params, "iti_timed_from", "trial_end"),
         windowed=windowed,
         sources=sources,
         instructions=instructions,

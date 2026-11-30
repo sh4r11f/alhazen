@@ -29,6 +29,7 @@ import math
 from collections.abc import Callable
 from typing import Any
 
+from alhazen.config.models import Foreperiod, whole_frames
 from alhazen.core.trial import CircleRegion, Outcome, PhaseAction, TrialContext
 from alhazen.task.phases._draw import draw_stimuli
 from alhazen.task.phases._record import column_name, column_prefix, record_once
@@ -406,12 +407,13 @@ class HoldFixation:
         self,
         fixation_key: str = "fixation",
         region: str = "fixation",
-        duration_s: float = 0.5,
-        jitter_s: float = 0.0,
+        duration_s: float | None = None,
+        jitter_s: float | None = None,
         on_break: Outcome | None = None,
         concurrent: list[str] | None = None,
         onset_event: str | None = None,
         *,
+        foreperiod: Foreperiod | None = None,
         duration_record_key: str = "hold_duration_s",
         missing_grace_s: float | None = None,
         on_track_lost: Outcome | None = None,
@@ -426,23 +428,43 @@ class HoldFixation:
             if on_track_lost is None
             else _outcome("HoldFixation", "on_track_lost", on_track_lost)
         )
-        if jitter_s < 0:
-            raise ValueError("jitter_s must be >= 0")
-        if jitter_s > duration_s:
-            # The draw is uniform on duration ± jitter, so part of it would
-            # be below zero: those trials would have no foreperiod at all,
-            # and ctx.time_up refuses a negative duration mid-session. Caught
-            # here, where the numbers are written, rather than on whichever
-            # trial first draws one.
-            raise ValueError(
-                f"HoldFixation draws its duration from duration_s ± jitter_s, and jitter_s="
-                f"{jitter_s} is larger than duration_s={duration_s}: some trials would draw a "
-                f"negative hold. Make jitter_s <= duration_s"
+        if foreperiod is not None:
+            if duration_s is not None or jitter_s is not None:
+                raise ValueError(
+                    "HoldFixation takes its duration from foreperiod, or from duration_s "
+                    "(and jitter_s), not both: the two would say different things"
+                )
+            if not isinstance(foreperiod, Foreperiod):
+                raise TypeError(
+                    f"HoldFixation foreperiod must be a Foreperiod "
+                    f"(alhazen.config.models), got {foreperiod!r}"
+                )
+        else:
+            duration_s = 0.5 if duration_s is None else duration_s
+            jitter_s = 0.0 if jitter_s is None else jitter_s
+            if jitter_s < 0:
+                raise ValueError("jitter_s must be >= 0")
+            if jitter_s > duration_s:
+                # The draw is uniform on duration ± jitter, so part of it would
+                # be below zero: those trials would have no foreperiod at all,
+                # and ctx.time_up refuses a negative duration mid-session.
+                # Caught here, where the numbers are written, rather than on
+                # whichever trial first draws one.
+                raise ValueError(
+                    f"HoldFixation draws its duration from duration_s ± jitter_s, and jitter_s="
+                    f"{jitter_s} is larger than duration_s={duration_s}: some trials would draw "
+                    f"a negative hold. Make jitter_s <= duration_s"
+                )
+            # The same draw as before foreperiod existed: one rng.uniform over
+            # duration ± jitter, and none at all without jitter.
+            foreperiod = (
+                Foreperiod(kind="uniform", min_s=duration_s - jitter_s, max_s=duration_s + jitter_s)
+                if jitter_s > 0
+                else Foreperiod(kind="fixed", duration_s=duration_s)
             )
+        self.foreperiod = foreperiod
         self._fixation_key = fixation_key
         self._region = region
-        self._duration_s = duration_s
-        self._jitter_s = jitter_s
         self._on_break = on_break
         self._concurrent = list(concurrent or [])
         self._onset_event = onset_event
@@ -456,16 +478,30 @@ class HoldFixation:
             (*_GAP_SUFFIXES, "status"),
         )
         self._gaps = _Gaps(self._prefix)
+        stem = self._duration_record_key.removesuffix("_s")
+        self._frames_key = f"{stem}_frames"
+        self._shown_key = f"{stem}_shown_s"
 
     def on_enter(self, ctx: TrialContext) -> None:
         self._t0 = ctx.clock.now()
         self._grace = _grace_s(ctx, "HoldFixation", self._missing_grace_s)
         self._gaps.start(ctx)
-        self._duration = (
-            ctx.rng.uniform(self._duration_s - self._jitter_s, self._duration_s + self._jitter_s)
-            if self._jitter_s > 0
-            else self._duration_s
-        )
+        self._duration = self.foreperiod.sample(ctx.rng)
+        # What the draw comes to on this display, and what was shown: the
+        # hold's first flip to the flip that replaced it, both read when
+        # flip() returned. Written when that second flip happens, whichever
+        # way the hold ends, so a hold that broke says how long it lasted. A
+        # hold that ended before any frame of it was flipped was shown for 0.
+        if ctx.frame_period_s is not None:
+            ctx.record[self._frames_key] = whole_frames(self._duration, ctx.frame_period_s)
+        self._shown_from: float | None = None
+        self._ended = False
+
+        def first_flip(t: float) -> None:
+            if not self._ended:
+                self._shown_from = t
+
+        ctx.on_next_flip(first_flip)
         # Through record_once, not a bare assignment: a second hold writing
         # the same column is what lost kde-vergence its foreperiod, and it
         # must not happen in silence again.
@@ -490,12 +526,14 @@ class HoldFixation:
             open_s = self._gaps.open_s
             if not (self._grace > 0 and open_s is not None and open_s <= self._grace):
                 ctx.record[status] = HOLD_TRACK_LOST
+                self._record_shown(ctx)
                 return self._on_track_lost
             # Within the grace: neither a break nor a completion.
             draw_stimuli(ctx, [self._fixation_key, *self._concurrent])
             return PhaseAction.CONTINUE
         if not ctx.regions[self._region].contains(gaze):
             ctx.record[status] = HOLD_GAZE_LEFT
+            self._record_shown(ctx)
             return self._on_break
         # Then the time, before drawing: on the frame it runs out the next
         # phase draws instead, so the hold is on screen for its duration and
@@ -503,9 +541,20 @@ class HoldFixation:
         # so the hold is verified up to the start of its last frame.
         if ctx.time_up(self._t0, self._duration):
             ctx.record[status] = HOLD_HELD
+            self._record_shown(ctx)
             return ctx.end_undrawn(PhaseAction.ADVANCE)
         draw_stimuli(ctx, [self._fixation_key, *self._concurrent])
         return PhaseAction.CONTINUE
+
+    def _record_shown(self, ctx: TrialContext) -> None:
+        """Record, at the next flip, how long the hold was on screen."""
+        self._ended = True
+        shown_from = self._shown_from
+
+        def replaced(t: float) -> None:
+            ctx.record[self._shown_key] = 0.0 if shown_from is None else t - shown_from
+
+        ctx.on_next_flip(replaced)
 
 
 class StimulusResponse:

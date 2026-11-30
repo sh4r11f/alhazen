@@ -35,6 +35,7 @@ from alhazen.config.loader import build_session_config, load_rig
 from alhazen.config.models import (
     DEFAULT_MAX_CONSECUTIVE_DROPOUTS,
     Duration,
+    ErrorTimeout,
     EyeTrackerConfig,
     RewardPulses,
     RigConfig,
@@ -78,7 +79,7 @@ from alhazen.devices.stand_ins import (
 )
 from alhazen.devices.sync import SyncOutput, make_sync, make_sync_subscriber
 from alhazen.display.backend import DisplayBackend
-from alhazen.display.frames import FrameMonitor
+from alhazen.display.frames import FrameMonitor, measure_display_timing
 from alhazen.display.psychopy_backend import PsychoPyDisplay
 from alhazen.display.screen import Screen
 from alhazen.display.simulated import SimulatedDisplay
@@ -372,6 +373,17 @@ def _release_on_abort(what: str, release: Callable[..., object], *args: object) 
         log.exception("could not %s while aborting the build", what)
 
 
+def _iti_error_timeout(value: Any, refresh_hz: float) -> dict[str, Any]:
+    """The runner's two error-timeout arguments from the params' field."""
+    if value is None:
+        return {}
+    timeout = value if isinstance(value, ErrorTimeout) else ErrorTimeout.model_validate(value)
+    return {
+        "iti_error_timeout_s": timeout.duration.seconds(refresh_hz),
+        "iti_error_timeout_after": timeout.after,
+    }
+
+
 def build_session(
     *,
     rig: RigConfig | str | Path,
@@ -386,6 +398,8 @@ def build_session(
     make_source: MakeSource | None = None,
     seed: int | None = None,
     iti: Duration | None = None,
+    iti_error_timeout: ErrorTimeout | None = None,
+    iti_timed_from: str = "trial_end",
     max_consecutive_failures: int | None = None,
     rest_resume_after_s: float | None = None,
     score: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
@@ -969,9 +983,15 @@ def build_session(
 
         # Frame math runs on the MEASURED rate; a measured rate that disagrees
         # with the rig config's nominal one is a loud error (config.models).
-        measured = display.measure_refresh_rate(rig_cfg.display.warmup_flips)
-        refresh_hz = resolve_refresh(
-            rig_cfg.monitor.refresh_rate_hz, measured, rig_cfg.display.refresh_tolerance_hz
+        # The short check first, then the longer measurement whose period the
+        # session uses and whose spread session.json keeps (display/frames.py).
+        refresh_hz, display_timing = measure_display_timing(
+            display,
+            nominal_hz=rig_cfg.monitor.refresh_rate_hz,
+            tolerance_hz=rig_cfg.display.refresh_tolerance_hz,
+            check_flips=rig_cfg.display.warmup_flips,
+            n_flips=rig_cfg.display.refresh_measurement_flips,
+            resolve=resolve_refresh,
         )
 
         screen = Screen.from_monitor(rig_cfg.monitor)
@@ -1400,6 +1420,12 @@ def build_session(
             refresh_rate_hz=refresh_hz,
             task_rng=streams["task"],
             iti_s=iti.seconds(refresh_hz) if iti is not None else 0.0,
+            display_timing=display_timing,
+            # A params field typed loosely (a mapping) is read as an
+            # ErrorTimeout here, and refused here if it is not one: before
+            # the first trial, never during the session.
+            **_iti_error_timeout(iti_error_timeout, refresh_hz),
+            iti_timed_from=iti_timed_from,
             # How the runner lets time pass: the inter-trial interval, and the
             # key polls of a rest that resumes by itself, which loop until
             # the session clock reaches a deadline. On simulated time they

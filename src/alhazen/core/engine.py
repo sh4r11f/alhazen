@@ -295,6 +295,12 @@ class TrialEngine:
                 # NaN, and NaN is what made a column mean overstate drops by
                 # a third and `astype(int)` raise on the rig's own data.
                 ctx.record["n_dropped_frames"] = 0
+                ctx.record["n_missed_refreshes"] = 0
+                ctx.record["longest_frame_interval_s"] = 0.0
+        ctx._frames_flipped = 0
+        ctx._first_flip_t = None
+        ctx._last_flip_t = None
+        ctx._stimulus_frame.clear()
         ctx.accepts_reward_requests = self._reward_requests is not None
         # The unit every timed phase counts in. Overwrites a value the caller
         # put on the context: the engine knows the display it flips, and a
@@ -389,12 +395,26 @@ class TrialEngine:
             # with the photodiode marking it. The blank below then follows,
             # as on every trial. dt is measured from now: nothing reads it
             # after the last phase.
-            self._show_frame(ctx, last_t=self._clock.now())
-
-        # Blank the display before finishing: without this flip, the last
-        # drawn frame would stay on screen through the ITI and the next
-        # trial's setup — while the record claims the trial ended.
-        self._display.flip()
+            blank_t = self._show_frame(ctx, last_t=self._clock.now())
+            # That empty frame is the one that took the stimulus off. The
+            # blank below changes nothing on the screen and is not stamped.
+            self._display.flip()
+        else:
+            # Blank the display before finishing: without this flip, the last
+            # drawn frame would stay on screen through the ITI and the next
+            # trial's setup — while the record claims the trial ended. For a
+            # trial that ended on a drawn frame (a response, a fixation
+            # break) this is the flip that takes the stimulus off, so it is
+            # stamped: read once, right after flip() returns, like every
+            # other. It closes the last drawn frame's interval for frame QA,
+            # which otherwise never measured how long that frame was shown.
+            self._display.flip()
+            blank_t = self._clock.now()
+            self._note_flip(ctx, blank_t)
+            self._run_flip_callbacks(ctx, blank_t)
+        # When flip() returned for the first frame without the trial's last
+        # stimulus frame: session clock, not panel onset.
+        ctx.record["t_display_blank"] = blank_t
 
         before_frame_qa: Outcome | None = None
         if self._frame_monitor is not None:
@@ -565,15 +585,28 @@ class TrialEngine:
         # frame QA (frames.csv), the per-frame inputs (the database's
         # frames), and every event this frame queued.
         now = self._clock.now()
-        # dt = how long the just-shown frame actually took, available to
-        # the NEXT on_frame call to advance motion by the right amount.
+        # dt = how long the frame before this one was shown, flip to flip,
+        # available to the NEXT on_frame call to advance motion by the right
+        # amount. The trial's first flip has no flip before it: the time
+        # since the phase began is the wait for a refresh, not a frame, so dt
+        # is one frame period there (when the engine knows it).
         # Floored as a divide-by-zero guard against a zero-duration flip.
-        ctx.dt = max(now - last_t, 1e-4)
+        if ctx._last_flip_t is not None:
+            ctx.dt = max(now - ctx._last_flip_t, 1e-4)
+        elif ctx.frame_period_s is not None and ctx._frames_flipped is not None:
+            ctx.dt = ctx.frame_period_s
+        else:
+            ctx.dt = max(now - last_t, 1e-4)
+        ctx._last_flip_t = now
 
-        if self._frame_monitor is not None:
-            dropped = self._frame_monitor.note_flip(now)
-            if dropped and self._frame_monitor.marks_trials:
-                ctx.record["n_dropped_frames"] = ctx.record.get("n_dropped_frames", 0) + 1
+        if ctx._first_flip_t is None:
+            # The flip the trial's first timed phase counts from (time_up).
+            ctx._first_flip_t = now
+            ctx.record["t_first_flip"] = now
+        if ctx._frames_flipped is not None:
+            ctx._frames_flipped += 1
+        self._note_flip(ctx, now)
+        self._run_flip_callbacks(ctx, now)
 
         if self._on_frame_input is not None:
             self._on_frame_input(ctx.trial_index, self._frame_index, now, ctx.inputs)
@@ -595,6 +628,44 @@ class TrialEngine:
         self._hand_over_reward_requests(ctx, frame=self._frame_index - 1, t=now)
         self._report_reward_completions(ctx)
         return now
+
+    def _run_flip_callbacks(self, ctx: TrialContext, t: float) -> None:
+        """Hand ``t`` to everything waiting on the next flip
+        (``ctx.on_next_flip``). These record a time; one that fails is
+        logged and counted on the row, and the trial carries on: a subject is
+        in place, and a missing timing column is not a reason to stop."""
+        if not ctx._flip_callbacks:
+            return
+        callbacks, ctx._flip_callbacks = ctx._flip_callbacks, []
+        for callback in callbacks:
+            try:
+                callback(t)
+            except Exception:
+                ctx.record["n_timing_record_errors"] = (
+                    ctx.record.get("n_timing_record_errors", 0) + 1
+                )
+                log.exception(
+                    "trial %d: recording a flip time failed; the trial carries on",
+                    ctx.trial_index,
+                )
+
+    def _note_flip(self, ctx: TrialContext, t: float) -> None:
+        """Give frame QA one flip's time, and keep the row's counts current:
+        late flips, refreshes missed, and the longest interval so far."""
+        monitor = self._frame_monitor
+        if monitor is None:
+            return
+        before = monitor.n_dropped
+        try:
+            # May raise FrameQAError (abort_run), after counting the flip.
+            monitor.note_flip(t)
+        finally:
+            if monitor.marks_trials:
+                ctx.record["n_dropped_frames"] = (
+                    ctx.record.get("n_dropped_frames", 0) + monitor.n_dropped - before
+                )
+                ctx.record["n_missed_refreshes"] = monitor.missed_this_trial
+                ctx.record["longest_frame_interval_s"] = monitor.worst_this_trial_s
 
     # ------------------------------------------------------------------
     # Health checks

@@ -525,12 +525,13 @@ class TestGazeInputsInTheJournal:
         build(tmp_path, EventSchema(()), tracker=tracker).run()
         contents = read_journal(find_journal(next(tmp_path.rglob("*_journal.jsonl")).parent))
 
-        # One record per frame flipped. frames.csv has one per interval, so
-        # a trial's first flip is in the gaze records only.
+        # One record per frame a phase drew. frames.csv has one per interval:
+        # a trial's first flip is in the gaze records only, and the interval
+        # the blanking flip closes has no gaze record (no phase ran on it).
         assert [r[1] for r in contents.gaze] == list(range(len(contents.gaze)))
-        assert len(contents.gaze) > len(contents.frames) > 0
+        assert len(contents.gaze) == len(contents.frames) > 0
         row = dict(zip(GAZE_COLUMNS, contents.gaze[-1], strict=True))
-        assert row["t_flip"] == contents.frames[-1][1]
+        assert row["t_flip"] == contents.frames[-2][1]
         assert (row["valid"], row["x_px"], row["y_px"]) == (True, 40.0, 0.0)
         assert (row["correction_dx_px"], row["correction_dy_px"]) == (0.0, 0.0)
         assert row["t_sample"] == 0.0

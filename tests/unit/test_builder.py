@@ -937,7 +937,10 @@ class TestTheSessionClock:
         # it is a fake.
         assert clock.now() > self.START
         for t in events + stamps + flips:
-            assert self.START <= t <= clock.now(), t
+            # The last stamp is now the clock's last move (the flip that
+            # blanks the display), so the tables' six decimals can round it
+            # up past the clock by under a microsecond.
+            assert self.START <= t <= clock.now() + 1e-6, t
             assert self.on_the_frame_lattice(t), t
         # And every frame lasted exactly one frame, which is what makes a
         # phase timed in frames span the same flips on any machine.

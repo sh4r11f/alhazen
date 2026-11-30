@@ -292,6 +292,8 @@ class SessionHarness:
         pause_menu_reward: bool = False,
         max_consecutive_failures: int | None = None,
         max_consecutive_dropouts: int | None = DEFAULT_MAX_CONSECUTIVE_DROPOUTS,
+        iti_s: float = 0.0,
+        runner_kwargs: dict | None = None,
         rest_resume_after_s: float | None = None,
         frame_qa: FrameQAConfig | None = None,
         identity: RunIdentity | None = None,
@@ -462,6 +464,8 @@ class SessionHarness:
         def default_build_trial(setup):
             return TrialPlan(phases=[RunForFrames(2, COMPLETED, emit_on_enter="FIX_ON")])
 
+        # Every wait the runner asked for, in order (the ITI among them).
+        self.waits: list[float] = []
         self.runner = SessionRunner(
             cfg=self.cfg,
             paths=self.paths,
@@ -477,9 +481,9 @@ class SessionHarness:
             commands=self.commands,
             refresh_rate_hz=1 / FRAME_S,
             task_rng=np.random.default_rng(1),
-            iti_s=0.0,
+            iti_s=iti_s,
             score=score,
-            wait=lambda s: self.clock.advance(s),
+            wait=lambda s: (self.waits.append(s), self.clock.advance(s))[0],
             on_pause=on_pause,
             tracker=tracker,
             reward=session_reward,
@@ -502,4 +506,5 @@ class SessionHarness:
             identity=identity if identity is not None else RunIdentity(experiment=TEST_EXPERIMENT),
             operator_commands=self.operator,
             quit_confirmation=quit_confirmation,
+            **(runner_kwargs or {}),
         )

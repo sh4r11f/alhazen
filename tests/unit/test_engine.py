@@ -524,7 +524,9 @@ class TestFrameQAIntegration:
             assert result.record["n_dropped_frames"] == 0
 
     def _run_with_drops(self, n_frames, drop_frames, outcome, **cfg):
-        harness = EngineHarness(frame_qa=FrameQAConfig(policy="recycle_trial", **cfg))
+        harness = EngineHarness(
+            frame_qa=FrameQAConfig(policy="recycle_trial", count="late_flips", **cfg)
+        )
 
         class DropSome(RunForFrames):
             def on_frame(self, ctx):
@@ -538,14 +540,15 @@ class TestFrameQAIntegration:
         """The trial finishes, but its measurement is not one: the outcome
         becomes DROPPED_FRAMES (completed=False, so the scheduler re-serves
         the condition) and what it would have been stays on the row."""
-        result, harness = self._run_with_drops(9, {1, 2, 3}, COMPLETED, max_dropped_fraction=0.2)
+        result, harness = self._run_with_drops(8, {1, 2, 3}, COMPLETED, max_dropped_fraction=0.2)
         assert result.outcome.name == "DROPPED_FRAMES"
         assert result.outcome.completed is False
         assert result.record["outcome"] == "DROPPED_FRAMES"
         assert result.record["completed"] is False
         assert result.record["outcome_before_frame_qa"] == "COMPLETED"
         assert result.record["n_dropped_frames"] == 3
-        # Ten flips are nine measured intervals: the first only sets the reference.
+        # Ten flips, the one that blanks the display included, are nine
+        # measured intervals: the first only sets the reference.
         assert "3 of 9 frames dropped (33.3%)" in result.record["frame_qa_reason"]
         (end,) = events_named(harness, "TRIAL_END")
         assert end.payload == {"outcome": "DROPPED_FRAMES", "completed": False}
@@ -555,7 +558,7 @@ class TestFrameQAIntegration:
         say "(10.0%), over the 10% budget": a trial apparently recycled for
         sitting exactly on its budget."""
         result, _ = self._run_with_drops(
-            209, set(range(1, 22)), COMPLETED, max_dropped_fraction=0.1
+            208, set(range(1, 22)), COMPLETED, max_dropped_fraction=0.1
         )
         assert result.record["n_dropped_frames"] == 21
         assert result.record["frame_qa_reason"] == (
@@ -567,7 +570,7 @@ class TestFrameQAIntegration:
         the subject's response ended as — the object, because NO_REWARD turns
         on its `completed` flag and the runner has no outcome set to look a
         name up in."""
-        result, _ = self._run_with_drops(9, {1, 2, 3}, COMPLETED, max_dropped_fraction=0.2)
+        result, _ = self._run_with_drops(8, {1, 2, 3}, COMPLETED, max_dropped_fraction=0.2)
         assert result.outcome.name == "DROPPED_FRAMES"
         assert result.outcome_before_frame_qa is COMPLETED
         assert result.response_outcome is COMPLETED
@@ -596,7 +599,9 @@ class TestFrameQAIntegration:
         never touches it, so nothing downstream may read it as anything else."""
         harness = EngineHarness(
             commands=ScriptedCommands([[], [Command.PAUSE]]),
-            frame_qa=FrameQAConfig(policy="recycle_trial", max_dropped_fraction=0.1),
+            frame_qa=FrameQAConfig(
+                policy="recycle_trial", count="late_flips", max_dropped_fraction=0.1
+            ),
         )
 
         class AlwaysSlow(RunForFrames):

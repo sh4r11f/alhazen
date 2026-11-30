@@ -194,6 +194,30 @@ TRIAL_RECORD_COLUMNS: tuple[str, ...] = (
     "success",
     "abort_reason",
     "n_dropped_frames",
+    # Beside n_dropped_frames (flips later than the tolerance), under the
+    # same policies: the refreshes that passed with no new frame, and the
+    # longest flip-to-flip interval of the trial in seconds. One stall of
+    # five frames is one dropped frame and four missed refreshes.
+    "n_missed_refreshes",
+    "longest_frame_interval_s",
+    # Session-clock times read right after flip() returned (never panel
+    # onset): the trial's first flip, and the first flip that no longer drew
+    # the trial's last stimulus frame.
+    # Not listed, like every event's t_<event> mirror: t_first_flip and
+    # t_display_blank, the session clock when flip() returned for the trial's
+    # first frame and for the first frame without its last stimulus frame.
+    # The inter-trial interval, written by the runner. iti_s: what was to be
+    # waited after this trial, counted from its TRIAL_END, the error timeout
+    # (iti_error_timeout_s, 0 when none applied) included. iti_before_s: the
+    # gap that came before this trial as the session clock measured it,
+    # TRIAL_END to TRIAL_START; absent on a trial no interval preceded (the
+    # first, one after a pause or a rest).
+    "iti_s",
+    "iti_error_timeout_s",
+    "iti_before_s",
+    # Present only when recording one of the times above failed during the
+    # trial: how many did. The trial ran on; the log has the traceback.
+    "n_timing_record_errors",
     "outcome_before_frame_qa",
     "frame_qa_reason",
     "rewarded",
@@ -509,6 +533,41 @@ class TrialContext:
     # changing what on_frame returns. Not part of the constructor, and not
     # for phases to touch except through end_undrawn.
     _undrawn_then: Any = field(default=None, init=False, repr=False, compare=False)
+    # Set by the engine, never by a phase. ``_frames_flipped`` is how many of
+    # this trial's frames have been flipped, None on a context no engine is
+    # running (a phase stepped by hand). ``_first_flip_t`` is the time the
+    # trial's first flip returned, None until it has. time_up counts the
+    # trial's first timed phase from that flip; frame_dt gives a stimulus
+    # zero on the first frame it is drawn on.
+    _frames_flipped: int | None = field(default=None, init=False, repr=False, compare=False)
+    _first_flip_t: float | None = field(default=None, init=False, repr=False, compare=False)
+    _last_flip_t: float | None = field(default=None, init=False, repr=False, compare=False)
+    _flip_callbacks: list[Callable[[float], None]] = field(
+        default_factory=list, init=False, repr=False, compare=False
+    )
+    _stimulus_frame: dict[str, int] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+
+    def frame_dt(self, key: str) -> float:
+        """How far to advance stimulus ``key`` before drawing it on this
+        frame: 0 on the first frame it is drawn on, so what the first flip
+        shows is its starting state, and ``dt`` (the measured length of the
+        frame before) on each frame that directly follows one it was drawn on.
+
+        A stimulus that was off the screen for a frame or more is not advanced
+        across the gap. Call it once per frame per stimulus, just before
+        ``update``; ``task.phases._draw.draw_stimuli`` does. On a context no
+        engine is running it returns ``dt``, as phases stepped by hand always
+        got.
+        """
+        frame = self._frames_flipped
+        if frame is None:
+            return self.dt
+        last = self._stimulus_frame.get(key)
+        self._stimulus_frame[key] = frame
+        return self.dt if last is not None and last == frame - 1 else 0.0
+
     # Where ctx.publish_value sends a live value: set by the session runner
     # when a live monitor takes them (live_monitor/trial_state.py), None
     # otherwise, and then publish_value does nothing. A plain callable, so the
@@ -535,6 +594,11 @@ class TrialContext:
         ``return ctx.end_undrawn(then)``: the phase is then on screen for
         exactly ``duration_s``, rounded to the nearest frame (half a frame
         up), and not one frame longer.
+
+        A duration that starts before the trial's first flip (the first
+        timed phase of a trial) is counted from that flip, not from ``since``:
+        the trial begins at an arbitrary moment in the refresh cycle, and the
+        wait for the first refresh is not time on screen.
 
         ``since`` is a time on this context's clock: the moment the timed
         thing could first be drawn. For a phase timing itself, that is
@@ -581,7 +645,8 @@ class TrialContext:
                 f"time_up was asked about a duration of {duration_s!r} s; a duration is a "
                 f"finite number of seconds >= 0"
             )
-        elapsed = self.clock.now() - since
+        now = self.clock.now()
+        elapsed = now - since
         if elapsed < 0:
             raise ValueError(
                 f"time_up was given since={since!r}, which is {-elapsed:.6f} s after now on this "
@@ -592,7 +657,23 @@ class TrialContext:
         # late — a real clock's jitter, a measured rate a hair off nominal —
         # still counts as the frame it is, and only a flip more than half a
         # frame late counts as two.
-        frames_shown = math.floor(elapsed / period + 0.5)
+        if self._frames_flipped is not None and (
+            self._first_flip_t is None or since < self._first_flip_t
+        ):
+            # A duration that started before the trial's first flip: the
+            # first timed phase, whose on_enter ran at whatever moment in the
+            # refresh cycle the trial began. The time from then to the first
+            # flip is anything from nothing to a whole frame (longer, when
+            # the first frame is slow to draw), so counting from ``since``
+            # showed the phase N frames on some trials and N+1 on others. Its
+            # frames are counted from the first flip instead: none before it,
+            # and one more for every frame period after it.
+            if self._first_flip_t is None:
+                frames_shown = 0
+            else:
+                frames_shown = 1 + math.floor((now - self._first_flip_t) / period + 0.5)
+        else:
+            frames_shown = math.floor(elapsed / period + 0.5)
         return frames_shown >= whole_frames(duration_s, period)
 
     def end_undrawn(self, then: str | Outcome) -> str | Outcome:
@@ -621,6 +702,18 @@ class TrialContext:
             )
         self._undrawn_then = then
         return then
+
+    def on_next_flip(self, callback: Callable[[float], None]) -> None:
+        """Have ``callback(t)`` called once, right after the next flip, with
+        that flip's time: the session clock read when ``flip()`` returned,
+        the stamp every event of that flip carries. For a phase that records
+        a time rather than emitting an event, such as how long it was on
+        screen (first flip to the flip that replaced it). A frame that ends
+        undrawn is not flipped, so the callback waits for the flip of
+        whatever is drawn on it next. Called after frame QA and before the
+        frame's events are emitted; it must only compute and write to
+        ``ctx.record``."""
+        self._flip_callbacks.append(callback)
 
     def emit_on_flip(self, name: str, payload: dict | None = None) -> None:
         """Queue an event to be emitted right after the next flip, stamped

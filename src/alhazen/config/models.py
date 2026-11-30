@@ -117,6 +117,168 @@ class Duration(Model):
         return whole_frames(self.ms / 1000.0, 1.0 / refresh_rate_hz)
 
 
+class Foreperiod(Model):
+    """How long a wait before an event lasts, trial by trial: one value, or a
+    draw from a stated distribution. All in seconds; the phase that uses it
+    shows the draw to the nearest whole frame and records both the draw and
+    what was shown (``task.phases.HoldFixation``).
+
+    - ``fixed``: ``duration_s`` on every trial.
+    - ``uniform``: uniform on ``[min_s, max_s]``. The chance the event comes
+      in the next moment, given that it has not yet, rises through the wait.
+    - ``exponential``: ``min_s`` plus an exponential with time constant
+      ``mean_s``, never longer than ``max_s``. Below ``max_s`` the hazard is
+      flat at ``1 / mean_s``: having waited tells the subject nothing about
+      when the event will come. ``at_max`` says what happens to the draws the
+      exponential puts past ``max_s``, and has no default because the two are
+      different designs: ``"clip"`` shows them at ``max_s`` (the hazard stays
+      exactly flat below ``max_s``, and a fraction ``exp(-(max_s - min_s) /
+      mean_s)`` of trials last exactly ``max_s``); ``"redraw"`` renormalises
+      the distribution on ``[min_s, max_s]`` (no pile at ``max_s``, and the
+      hazard rises as ``max_s`` nears; nearly flat only while ``max_s - min_s``
+      is several ``mean_s``). ``mean_s`` is the exponential's own mean, not
+      the mean of what is shown: ``expected_s()`` gives that.
+    - ``list``: one of ``values_s``, each equally likely, drawn independently
+      on every trial (with replacement). A value listed twice is twice as
+      likely.
+    """
+
+    kind: Literal["fixed", "uniform", "exponential", "list"]
+    duration_s: float | None = Field(default=None, allow_inf_nan=False)
+    min_s: float | None = Field(default=None, allow_inf_nan=False)
+    max_s: float | None = Field(default=None, allow_inf_nan=False)
+    mean_s: float | None = Field(default=None, allow_inf_nan=False)
+    at_max: Literal["clip", "redraw"] | None = None
+    values_s: tuple[float, ...] | None = None
+
+    @model_validator(mode="after")
+    def _says_what_it_is(self) -> Foreperiod:
+        needs = {
+            "fixed": {"duration_s"},
+            "uniform": {"min_s", "max_s"},
+            "exponential": {"min_s", "max_s", "mean_s", "at_max"},
+            "list": {"values_s"},
+        }[self.kind]
+        every = ("duration_s", "min_s", "max_s", "mean_s", "at_max", "values_s")
+        given = {name for name in every if getattr(self, name) is not None}
+        if given != needs:
+            missing, extra = sorted(needs - given), sorted(given - needs)
+            parts = [f"needs {', '.join(missing)}"] if missing else []
+            if extra:
+                parts.append(f"does not read {', '.join(extra)}")
+            raise ValueError(f"a {self.kind} foreperiod {' and '.join(parts)}")
+        if self.kind == "fixed" and self.duration_s < 0:  # type: ignore[operator]
+            raise ValueError("duration_s must be >= 0")
+        if self.kind in ("uniform", "exponential"):
+            assert self.min_s is not None and self.max_s is not None
+            if self.min_s < 0:
+                raise ValueError("min_s must be >= 0")
+            if self.max_s < self.min_s:
+                raise ValueError(f"max_s {self.max_s} is below min_s {self.min_s}")
+        if self.kind == "exponential":
+            assert self.mean_s is not None and self.max_s is not None and self.min_s is not None
+            if self.mean_s <= 0:
+                raise ValueError("mean_s must be > 0")
+            if self.max_s <= self.min_s:
+                raise ValueError("an exponential foreperiod needs max_s above min_s")
+        if self.kind == "list":
+            assert self.values_s is not None
+            if not self.values_s:
+                raise ValueError("values_s must hold at least one duration")
+            if any(not (math.isfinite(v) and v >= 0) for v in self.values_s):
+                raise ValueError("values_s must be finite durations >= 0")
+        return self
+
+    def sample(self, rng: Any) -> float:
+        """One trial's foreperiod in seconds, drawn from ``rng`` (a NumPy
+        Generator). ``fixed`` draws nothing."""
+        if self.kind == "fixed":
+            assert self.duration_s is not None
+            return float(self.duration_s)
+        if self.kind == "list":
+            assert self.values_s is not None
+            return float(self.values_s[int(rng.integers(len(self.values_s)))])
+        assert self.min_s is not None and self.max_s is not None
+        if self.kind == "uniform":
+            if self.max_s == self.min_s:
+                return float(self.min_s)
+            return float(rng.uniform(self.min_s, self.max_s))
+        assert self.mean_s is not None
+        span = self.max_s - self.min_s
+        if self.at_max == "clip":
+            return float(self.min_s + min(float(rng.exponential(self.mean_s)), span))
+        # Inverse CDF of the exponential renormalised on [0, span]: one
+        # uniform draw per trial, whatever the cut-off.
+        u = float(rng.uniform(0.0, 1.0))
+        cut = -math.expm1(-span / self.mean_s)
+        return float(self.min_s + min(-self.mean_s * math.log1p(-u * cut), span))
+
+    def bounds_s(self) -> tuple[float, float]:
+        """The shortest and longest value it can draw."""
+        if self.kind == "fixed":
+            assert self.duration_s is not None
+            return self.duration_s, self.duration_s
+        if self.kind == "list":
+            assert self.values_s is not None
+            return min(self.values_s), max(self.values_s)
+        assert self.min_s is not None and self.max_s is not None
+        return self.min_s, self.max_s
+
+    def expected_s(self) -> float:
+        """The mean of what it draws, before rounding to frames."""
+        if self.kind == "fixed":
+            assert self.duration_s is not None
+            return self.duration_s
+        if self.kind == "list":
+            assert self.values_s is not None
+            return sum(self.values_s) / len(self.values_s)
+        assert self.min_s is not None and self.max_s is not None
+        if self.kind == "uniform":
+            return (self.min_s + self.max_s) / 2
+        assert self.mean_s is not None
+        span = self.max_s - self.min_s
+        tail = math.exp(-span / self.mean_s)
+        if self.at_max == "clip":
+            return self.min_s + self.mean_s * (1 - tail)
+        return self.min_s + self.mean_s - span * tail / (1 - tail)
+
+
+# Where the inter-trial interval is counted from. "trial_end": the trial's
+# TRIAL_END on the session clock, so the gap between trials is the interval
+# whatever the bookkeeping after the trial took (a gap the bookkeeping
+# outlasts is waited no further, and says so in the record).
+# "after_bookkeeping": the wait starts once the row is written and the pay is
+# done, so the gap is the interval plus that work; what every session did
+# before the interval was recorded.
+ITI_TIMED_FROM: tuple[str, ...] = ("trial_end", "after_bookkeeping")
+
+# Which trials an error timeout follows. A trial the rig lost (dropped
+# frames, a tracker that stopped), one the experimenter skipped and a pause
+# never get one: none of those is the subject's error.
+ERROR_TIMEOUT_AFTER: tuple[str, ...] = ("incorrect", "not_completed", "incorrect_or_not_completed")
+
+
+class ErrorTimeout(Model):
+    """Extra time added to the inter-trial interval after an error.
+
+    ``after`` says what counts as one, and has no default: ``incorrect`` is
+    a completed trial whose outcome is not a success (a wrong answer),
+    ``not_completed`` a trial the subject did not finish (a fixation break, a
+    response that never came), ``incorrect_or_not_completed`` both. Judged on
+    what the subject did: a trial frame QA recycled is judged on the outcome
+    it had before, and a trial lost to a device fault, skipped by the
+    experimenter or paused is never an error.
+    """
+
+    duration: Duration
+    after: Literal["incorrect", "not_completed", "incorrect_or_not_completed"]
+
+    def applies(self, *, completed: bool, success: bool | None) -> bool:
+        if not completed:
+            return self.after in ("not_completed", "incorrect_or_not_completed")
+        return success is False and self.after in ("incorrect", "incorrect_or_not_completed")
+
+
 class MonitorConfig(Model):
     """One physical display: pixel grid, physical size, viewing distance."""
 
@@ -209,6 +371,16 @@ class FrameQAConfig(Model):
     # turn "a bad trial" into "a bad display" and abort the run.
     max_dropped_fraction: float = 0.10
     max_consecutive_recycles: int = 5
+    # What the two budgets above count. ``missed_refreshes``: refreshes that
+    # passed with no new frame, as a fraction of the refreshes the trial
+    # spanned, so a single stall of five frames is four. ``late_flips``: flips
+    # that came later than the tolerance, as a fraction of the trial's flips,
+    # so that stall is one; it is what both budgets counted before this key
+    # existed, kept for a rig that set its thresholds in those terms. The
+    # trial row carries both whichever is chosen (``n_missed_refreshes``,
+    # ``n_dropped_frames``) and the longest interval
+    # (``longest_frame_interval_s``).
+    count: Literal["missed_refreshes", "late_flips"] = "missed_refreshes"
 
     @model_validator(mode="after")
     def _valid(self) -> FrameQAConfig:
@@ -275,6 +447,11 @@ class DisplayConfig(Model):
     # refresh_tolerance_hz versus the monitor's nominal rate is a loud error
     # (a 240 Hz panel silently running at 60 Hz invalidates every duration).
     warmup_flips: int = 30
+    # After that short check, the frame period is measured over this many
+    # flips (2 s at 120 Hz) and that period, with its spread, is the one the
+    # session uses and session.json records (display_timing). 0 keeps the
+    # short check's rate, as every session did before; the record says which.
+    refresh_measurement_flips: int = Field(default=240, ge=0)
     refresh_tolerance_hz: float = 5.0
     # Sound a tone with trial feedback (task/phases TrialFeedback): a high
     # one for a good trial, a low one for a bad one. Off for a rig with no

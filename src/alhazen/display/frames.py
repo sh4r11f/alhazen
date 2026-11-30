@@ -24,6 +24,8 @@ milliseconds that the display will round anyway.
 from __future__ import annotations
 
 import logging
+import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -66,10 +68,194 @@ class TrialFrameSummary:
     worst_interval_s: float
     recycle: bool = False
     reason: str | None = None
+    # Refreshes that passed with no flip (see missed_refreshes), and the
+    # refreshes the trial's measured intervals spanned: n_frames + n_missed.
+    n_missed_refreshes: int = 0
+    n_refreshes: int = 0
+    # Which of the two the budgets were held against (FrameQAConfig.count).
+    count: str = "missed_refreshes"
+
+    @property
+    def n_late_flips(self) -> int:
+        """Intervals over the tolerance: what ``n_dropped`` has always held.
+        One stall of five frames is one late flip and four missed refreshes."""
+        return self.n_dropped
 
     @property
     def dropped_fraction(self) -> float:
-        return self.n_dropped / self.n_frames if self.n_frames else 0.0
+        """The fraction the budgets are held against: missed refreshes of the
+        refreshes the trial spanned, or late flips of its measured intervals
+        (``FrameQAConfig.count``)."""
+        if self.count == "late_flips":
+            return self.n_dropped / self.n_frames if self.n_frames else 0.0
+        return self.n_missed_refreshes / self.n_refreshes if self.n_refreshes else 0.0
+
+
+def refreshes_spanned(interval_s: float, period_s: float) -> int:
+    """How many refreshes a flip-to-flip interval took, to the nearest one
+    and never fewer than one: an on-time frame is 1, a flip that came one
+    refresh late is 2."""
+    return max(1, math.floor(interval_s / period_s + 0.5))
+
+
+def missed_refreshes(interval_s: float, period_s: float) -> int:
+    """Refreshes that passed during an interval without a new frame: the
+    refreshes it spanned, less the one that ended it."""
+    return refreshes_spanned(interval_s, period_s) - 1
+
+
+@dataclass(frozen=True)
+class FramePeriod:
+    """A frame period measured over a run of flips, with its spread.
+
+    ``period_s`` is the span of the run divided by the refreshes it covered,
+    so a missed refresh in the run is counted (``n_missed_refreshes``) and
+    does not lengthen the estimate, and timestamp jitter on single flips
+    averages out over the span. ``sd_s``, ``min_s`` and ``max_s`` describe
+    the single flip-to-flip intervals; ``sd_s`` is taken over the intervals
+    that spanned one refresh. All of it is the time ``flip()`` returned on the
+    session clock: the regularity of the swap, not of the panel.
+    """
+
+    period_s: float
+    n_intervals: int
+    n_missed_refreshes: int
+    sd_s: float
+    min_s: float
+    max_s: float
+    median_s: float
+
+    @property
+    def rate_hz(self) -> float:
+        return 1.0 / self.period_s
+
+    def as_dict(self, time_base: str = "session clock at flip() return") -> dict[str, Any]:
+        """As session.json records it (``display_timing.measured``).
+
+        ``time_base`` names the clock the flips were read on. Never a panel
+        onset: whichever clock, it was read when ``flip()`` returned.
+        """
+        return {
+            "rate_hz": round(self.rate_hz, 4),
+            "period_s": round(self.period_s, 9),
+            "n_intervals": self.n_intervals,
+            "n_missed_refreshes": self.n_missed_refreshes,
+            "sd_s": round(self.sd_s, 9),
+            "min_s": round(self.min_s, 9),
+            "max_s": round(self.max_s, 9),
+            "median_s": round(self.median_s, 9),
+            "time_base": time_base,
+        }
+
+
+def frame_period_from_intervals(intervals: Any) -> FramePeriod:
+    """The frame period a run of flip-to-flip intervals measures.
+
+    The median interval says which refresh the run was locked to; each
+    interval is then the whole number of those it spanned, and the period is
+    the run's span over that total. Raises ValueError for fewer than two
+    intervals or one that is not positive.
+    """
+    values = np.asarray(intervals, dtype=float)
+    if values.size < 2:
+        raise ValueError(
+            f"a frame period needs at least two flip-to-flip intervals, got {values.size}"
+        )
+    if not np.all(np.isfinite(values)) or np.any(values <= 0):
+        raise ValueError("flip-to-flip intervals must be finite and > 0")
+    median = float(np.median(values))
+    spans = np.maximum(1, np.floor(values / median + 0.5)).astype(int)
+    period = float(values.sum() / spans.sum())
+    single = values[spans == 1]
+    return FramePeriod(
+        period_s=period,
+        n_intervals=int(values.size),
+        n_missed_refreshes=int((spans - 1).sum()),
+        sd_s=float(np.std(single)) if single.size else 0.0,
+        min_s=float(values.min()),
+        max_s=float(values.max()),
+        median_s=median,
+    )
+
+
+def measure_frame_period(
+    flip: Callable[[], None],
+    now: Callable[[], float],
+    *,
+    n_flips: int,
+    warmup_flips: int = 0,
+) -> FramePeriod:
+    """Flip ``n_flips`` times after ``warmup_flips`` unmeasured ones, stamp
+    each as the engine does (the clock read right after ``flip()`` returns),
+    and return the period with its spread."""
+    if n_flips < 2:
+        raise ValueError(f"measuring a frame period takes at least 2 flips, got {n_flips}")
+    for _ in range(max(0, warmup_flips)):
+        flip()
+    flip()
+    last = now()
+    intervals = []
+    for _ in range(n_flips):
+        flip()
+        t = now()
+        intervals.append(t - last)
+        last = t
+    return frame_period_from_intervals(intervals)
+
+
+# The clock a startup measurement reads: the session clock does not exist
+# yet (it is zeroed once the window is up and measured), and is this same
+# counter with an offset.
+STARTUP_TIME_BASE = "host monotonic clock at flip() return"
+
+
+def measure_display_timing(
+    display: Any,
+    *,
+    nominal_hz: float,
+    tolerance_hz: float,
+    check_flips: int,
+    n_flips: int,
+    resolve: Callable[[float, float, float], float],
+) -> tuple[float, dict[str, Any]]:
+    """The refresh rate a session's frame math runs on, and what session.json
+    says about where it came from (``display_timing``).
+
+    First the short check every session has made (``measure_refresh_rate``
+    over ``check_flips``), which refuses a display that cannot hold a rate at
+    rest. Then, when ``n_flips`` > 0 and the display can time its own flips
+    (``measure_frame_period``), the longer measurement: its period is the
+    one used, and its spread is recorded. A display that cannot (the
+    simulated one, which paces rather than measures) keeps the short check's
+    rate and the record says so. ``resolve`` is ``config.resolve_refresh``:
+    a rate that disagrees with the rig's nominal one is refused, here, before
+    the session.
+    """
+    checked = float(display.measure_refresh_rate(check_flips))
+    record: dict[str, Any] = {"source": "refresh_rate_check", "check_rate_hz": round(checked, 4)}
+    rate = checked
+    measure = getattr(display, "measure_frame_period", None)
+    if n_flips > 0 and measure is not None:
+        period: FramePeriod = measure(n_flips)
+        rate = period.rate_hz
+        record["source"] = "frame_period_measurement"
+        record["measured"] = period.as_dict(
+            getattr(display, "frame_period_time_base", STARTUP_TIME_BASE)
+        )
+        if period.n_missed_refreshes:
+            log.warning(
+                "the display missed %d refreshes in the %d-flip frame period measurement "
+                "(longest interval %.1f ms against a %.2f ms period); the period is "
+                "unaffected, the count is in session.json",
+                period.n_missed_refreshes,
+                period.n_intervals,
+                period.max_s * 1000,
+                period.period_s * 1000,
+            )
+    refresh_hz = resolve(nominal_hz, rate, tolerance_hz)
+    record["refresh_rate_hz"] = round(refresh_hz, 4)
+    record["frame_period_s"] = round(1.0 / refresh_hz, 9)
+    return refresh_hz, record
 
 
 class FrameMonitor:
@@ -91,6 +277,7 @@ class FrameMonitor:
         self._trial_index = 0
         self._frames_this_trial = 0
         self._dropped_this_trial = 0
+        self._missed_this_trial = 0
         self._worst_this_trial = 0.0
         # Trials recycled back to back; reset by any trial that is not.
         self._consecutive_recycles = 0
@@ -128,7 +315,18 @@ class FrameMonitor:
         self._last_t = None
         self._frames_this_trial = 0
         self._dropped_this_trial = 0
+        self._missed_this_trial = 0
         self._worst_this_trial = 0.0
+
+    @property
+    def missed_this_trial(self) -> int:
+        """Refreshes missed so far in the trial being run."""
+        return self._missed_this_trial
+
+    @property
+    def worst_this_trial_s(self) -> float:
+        """The longest flip-to-flip interval so far in the trial being run."""
+        return self._worst_this_trial
 
     def note_flip(self, t: float) -> bool:
         """Record one flip; return True if that frame was dropped. Raises
@@ -146,6 +344,9 @@ class FrameMonitor:
         self._intervals.append(interval)
         self._frames_this_trial += 1
         self._worst_this_trial = max(self._worst_this_trial, interval)
+        # Counted whether or not the flip was "late" by the tolerance: the
+        # two agree at the shipped tolerance of half a frame.
+        self._missed_this_trial += missed_refreshes(interval, self._expected)
         if not dropped:
             return False
 
@@ -159,12 +360,13 @@ class FrameMonitor:
             interval * 1000,
             self._expected * 1000,
         )
-        if (
-            self._cfg.policy == "abort_run"
-            and self._dropped_this_trial > self._cfg.max_dropped_per_trial
-        ):
+        counted = (
+            self._dropped_this_trial if self._cfg.count == "late_flips" else self._missed_this_trial
+        )
+        if self._cfg.policy == "abort_run" and counted > self._cfg.max_dropped_per_trial:
+            what = "late flips" if self._cfg.count == "late_flips" else "missed refreshes"
             raise FrameQAError(
-                f"{self._dropped_this_trial} dropped frames in trial {self._trial_index} "
+                f"{counted} {what} in trial {self._trial_index} "
                 f"(budget {self._cfg.max_dropped_per_trial}, policy abort_run) — "
                 f"the frame log holds the intervals"
             )
@@ -207,7 +409,16 @@ class FrameMonitor:
         a 7.5% budget as "8%". A number that contradicts its own verdict is
         a number nobody can trust.
         """
-        n, dropped = self._frames_this_trial, self._dropped_this_trial
+        n_intervals, late = self._frames_this_trial, self._dropped_this_trial
+        missed = self._missed_this_trial
+        n_refreshes = n_intervals + missed
+        # What the budget is held against (FrameQAConfig.count): refreshes
+        # missed, of the refreshes the trial spanned; or flips that came late,
+        # of the trial's intervals, as before 3.x. One stall of five frames is
+        # four of the first and one of the second.
+        by_late = self._cfg.count == "late_flips"
+        n, dropped = (n_intervals, late) if by_late else (n_refreshes, missed)
+        said = "frames dropped" if by_late else "refreshes missed"
         # A trial with no measured interval dropped nothing, and has no
         # fraction to divide out.
         fraction = dropped / n if n else 0.0
@@ -229,7 +440,7 @@ class FrameMonitor:
             )
             if recycle:
                 reason = (
-                    f"{dropped} of {n} frames dropped ({shown_fraction}), over the "
+                    f"{dropped} of {n} {said} ({shown_fraction}), over the "
                     f"{shown_budget} budget (frame_qa.max_dropped_fraction)"
                 )
             # One line per trial that dropped anything. WARNING under every
@@ -240,10 +451,11 @@ class FrameMonitor:
             level = logging.DEBUG if self._cfg.policy == "log" else logging.WARNING
             log.log(
                 level,
-                "trial %d: %d of %d frames dropped (%s), worst %.1f ms against %.1f ms expected%s",
+                "trial %d: %d of %d %s (%s), worst %.1f ms against %.1f ms expected%s",
                 self._trial_index,
                 dropped,
                 n,
+                said,
                 shown_fraction,
                 self._worst_this_trial * 1000,
                 self._expected * 1000,
@@ -253,11 +465,14 @@ class FrameMonitor:
             self._consecutive_recycles = self._consecutive_recycles + 1 if recycle else 0
         summary = TrialFrameSummary(
             trial_index=self._trial_index,
-            n_frames=n,
-            n_dropped=dropped,
+            n_frames=n_intervals,
+            n_dropped=late,
             worst_interval_s=self._worst_this_trial,
             recycle=recycle,
             reason=reason,
+            n_missed_refreshes=missed,
+            n_refreshes=n_refreshes,
+            count=self._cfg.count,
         )
         # Stored before the check below can raise, so the trial that aborted a
         # run is still the one on record.

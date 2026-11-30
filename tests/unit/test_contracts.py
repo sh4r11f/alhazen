@@ -243,13 +243,29 @@ class TestTrialRecordColumns:
             TrialFeedback(verdict=lambda c: True, then=COMPLETED, duration_s=0.0),
         ]
         records.append(harness.engine.run_trial(ctx, phases).record)
+
+        # A flip time that could not be recorded is counted, and the trial
+        # runs on.
+        class FailsToRecord(RunForFrames):
+            def on_enter(self, ctx):
+                def fail(t):
+                    raise RuntimeError("cannot record")
+
+                ctx.on_next_flip(fail)
+
+        harness = EngineHarness()
+        records.append(
+            harness.engine.run_trial(harness.ctx(), [FailsToRecord(1, COMPLETED)]).record
+        )
         return records
 
     def session_record(self, tmp_path) -> dict:
         """A whole session's row: the runner's own columns, and a delivery."""
         harness = SessionHarness(
             tmp_path,
-            n_trials=1,
+            # Two trials: the gap before a trial (iti_before_s) is measured
+            # from the second on.
+            n_trials=2,
             reward=SimulatedReward(),
             reward_policy=RewardPolicy(
                 by_outcome={"COMPLETED": RewardPulses(n_pulses=1, pulse_ms=50)}
@@ -257,7 +273,7 @@ class TestTrialRecordColumns:
             build_trial=lambda setup: TrialPlan(phases=[RunForFrames(1, COMPLETED)]),
         )
         harness.runner.run()
-        return harness.recorder.trials[0]
+        return harness.recorder.trials[1]
 
     def mid_trial_record(self, tmp_path) -> dict:
         """A row from a task that asks for reward mid-trial: its two counts."""

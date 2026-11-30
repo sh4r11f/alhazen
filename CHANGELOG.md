@@ -30,6 +30,27 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Changed
 
+- Frame and trial timing (scientific review 1.5). See "Frame and trial
+  timing" in docs/architecture.md (§2.4). Not yet checked with a photodiode.
+  - A trial's first timed phase counts from its own first flip and lasts
+    the same number of frames on every trial. It lasted N or N+1.
+  - Frame QA's budgets count missed refreshes (`frame_qa.count`); rows gain
+    `n_missed_refreshes` and `longest_frame_interval_s`. `n_dropped_frames`
+    is still the late flips.
+  - The flip that blanks the display at a trial's end is stamped
+    (`t_display_blank`) and is a frame interval; `t_first_flip` is the
+    trial's first.
+  - The session's frame period comes from a 240-flip measurement, recorded
+    with its spread in `session.json` (`display_timing`).
+  - A stimulus drawn through `draw_stimuli` is not advanced on its first
+    frame.
+  - `iti` is counted from `TRIAL_END`. Rows gain `iti_s`,
+    `iti_error_timeout_s` and `iti_before_s`.
+  - Migration: `frame_qa.count: late_flips`,
+    `display.refresh_measurement_flips: 0` and the params'
+    `iti_timed_from: after_bookkeeping` restore the earlier behaviour. The
+    first-phase length and the zero start have no switch. Runs written
+    before this read unchanged.
 - TRACKPixx3 sample time and recording path (scientific review 1.4). See
   "TRACKPixx3 sample time and recording" in docs/eye-tracker.md. Not yet
   run on hardware.
@@ -57,6 +78,16 @@ it to the new version. `scripts/release_check.py` enforces all of that.
     before this read unchanged; the new columns are empty for them.
 
 ### Added
+
+- Foreperiod distributions, an error timeout and a vsync-locked test
+  display (scientific review 1.5).
+  - `Foreperiod` (`fixed`, `uniform`, `exponential` with an explicit
+    `at_max`, `list`) for `HoldFixation(foreperiod=...)`; the row records
+    the draw and the duration shown. `duration_s` / `jitter_s` are unchanged.
+  - `ErrorTimeout` for the params' `iti_error_timeout`: extra inter-trial
+    time after the trials its `after` names.
+  - `alhazen.testing.VsyncDisplay`: flips on a refresh grid, for tests that
+    count frames.
 
 - Saccade latency is measured offline from the recorded samples; the online
   figure is named for what it is (scientific review 1.3). See "Saccade
