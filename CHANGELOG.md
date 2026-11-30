@@ -30,6 +30,29 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Added
 
+- Key presses can be timed by the keyboard instead of the frame. A rig that
+  sets `devices.response: {backend: ptb}` reads the subject's keys through
+  PsychoPy's psychtoolbox keyboard, and `ResponseWindow` records
+  `rt_ms_keyboard` (cue flip to the press's own timestamp on the session
+  clock), `rt_ms_frame` (the frame-based figure), `rt_ms_timing`
+  (`keyboard`, `unsynchronized` or `unavailable`) and `response_key_t`.
+  `rt_ms` stays the frame-based figure unless the phase is built with
+  `rt_source="keyboard"`; a press that was not timed then leaves it empty.
+  `rt_ms_keyboard` is signed: which presses count is still decided by the
+  frame they were read on, so a key that went down just before the cue's
+  flip returned has a negative figure. `rt_ms_before_onset` says so (`True`
+  when the press is timed before the reference, `False` when timed and not
+  before, empty when not timed); nothing is clamped or dropped.
+  `devices.response.device` or `device_name` reads the subject's answers
+  from one keyboard or response box (not on Windows). `device_name` is the
+  device's whole product name, case ignored, and must match exactly one
+  attached keyboard. Without a
+  `devices.response` section keys are read as before and every press is
+  `unavailable`. The keyboard figure has not been checked against a
+  photodiode and a driven key on any rig.
+- `FEEDBACK_TONE`, a reserved event after each feedback tone that was played.
+  Its time is the session clock just before the sound backend's `play()` was
+  called (`onset: "software_request"`), not the acoustic onset.
 - TRACKPixx3 rigs can request human or non-human primate (`nhp`) species
   optimization in the rig YAML or Eye tracker settings. Leaving it unset
   preserves the device setting.
@@ -46,6 +69,10 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Changed
 
+- A `ResponseWindow` key or an `AdjustmentLoop` commit key that is also an
+  experimenter command key (`p`, `c`, `r`, `h`, `escape`, the brackets by
+  default) is refused with a `ValueError` when the trial starts. Such a
+  press ran the command and never reached the task. Bind another key.
 - `trials.csv`, `events.csv` and `frames.csv` are written under a temporary
   name and renamed into place, so a failure while writing one never leaves a
   partial table. Their contents are unchanged.

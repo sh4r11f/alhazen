@@ -75,6 +75,9 @@ class CommandSource(Protocol):
 class NullCommands:
     """No experimenter present (unattended simulated sessions, CI)."""
 
+    def reserved_keys(self) -> dict[str, Command]:
+        return {}
+
     def poll(self) -> list[Command]:
         return []
 
@@ -106,6 +109,19 @@ class KeyboardCommands:
         actually arrives from the keyboard ("ctrl+c" -> "c"); poll()
         re-applies the modifier."""
         return sorted({name.split("+")[-1] for name in self._keymap})
+
+    def reserved_keys(self) -> dict[str, Command]:
+        """The keys this source takes off the keyboard during a trial, each
+        with the command it is bound to. A modifier combination reserves its
+        bare key ("ctrl+c" reserves "c"): the poll reads the bare key
+        whether or not the modifier is held. A subject's response bound to
+        one of these would never arrive, or would arrive as the command, so
+        the engine refuses a phase that binds one (``refuse_command_keys``).
+        """
+        reserved: dict[str, Command] = {}
+        for name in sorted(self._keymap):
+            reserved.setdefault(name.split("+")[-1], self._keymap[name])
+        return reserved
 
     def _get_keys(self, names: list[str] | None) -> list[tuple[str, dict[str, bool]]]:
         """Read the queue, restricted to ``names`` (None means every key).
@@ -172,3 +188,32 @@ class MergedCommands:
 
     def poll_raw_keys(self) -> list[str]:
         return self._local.poll_raw_keys()
+
+    def reserved_keys(self) -> dict[str, Command]:
+        reserved = getattr(self._local, "reserved_keys", None)
+        return dict(reserved()) if reserved is not None else {}
+
+
+def refuse_command_keys(commands: object, phases: object) -> None:
+    """ValueError if a phase binds a response key the command source reserves.
+
+    A phase says which keys it reads through a ``response_keys`` attribute
+    (``ResponseWindow``, ``AdjustmentLoop``). A command source says which it
+    takes through ``reserved_keys()``; one without it reserves nothing. The
+    command keys are read from every keyboard, so the check holds also when
+    the subject answers on a device of their own.
+    """
+    reserved_keys = getattr(commands, "reserved_keys", None)
+    reserved = reserved_keys() if reserved_keys is not None else {}
+    if not reserved:
+        return
+    for phase in phases:  # type: ignore[attr-defined]
+        clash = sorted(set(getattr(phase, "response_keys", ())) & set(reserved))
+        if clash:
+            listed = ", ".join(f"{key!r} ({reserved[key].name})" for key in clash)
+            raise ValueError(
+                f"{type(phase).__name__} binds response key(s) that are experimenter command "
+                f"keys: {listed}. A press would run the command and never reach the task. "
+                f"Bind other keys for the response, or give the session a command keymap "
+                f"without them."
+            )

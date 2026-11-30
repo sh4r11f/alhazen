@@ -7,7 +7,12 @@ from typing import Any
 
 from alhazen.core.trial import Outcome, PhaseAction, TrialContext
 from alhazen.task.phases._draw import draw_stimuli
-from alhazen.task.phases._record import column_prefix, record_once
+from alhazen.task.phases._record import column_name, column_prefix, record_once
+
+# devices.response's words, repeated here because a phase imports no device.
+_TIMING_KEYBOARD = "keyboard"
+_TIMING_UNAVAILABLE = "unavailable"
+RT_SOURCES = ("frame", "keyboard")
 
 
 class ResponseWindow:
@@ -39,11 +44,51 @@ class ResponseWindow:
     stayed up two frames past the timeout, and a key read at the timeout
     still counted.
 
+    Two reaction times are recorded, and a word for how the second is known:
+
+    - ``<rt_record_key>_frame`` (``rt_ms_frame``): from the cue's flip to
+      the start of the frame the key was read on. It is quantized to the
+      frame and is late by up to a frame. It is what ``rt_ms`` has always
+      been.
+    - ``<rt_record_key>_keyboard`` (``rt_ms_keyboard``): from the cue's flip
+      to the press's own time on the session clock, when the response device
+      measured one (``devices.response: backend: ptb``); empty otherwise.
+      The flip time is the time ``flip()`` returned and the press time is
+      when the operating system's input queue stamped the key-down, so the
+      display's and the keyboard's own latencies are in the figure and are
+      not measured here.
+      It is signed, and recorded as measured: see ``_before_onset``.
+    - ``<rt_record_key>_before_onset`` (``rt_ms_before_onset``): ``True``
+      when the press's own time is earlier than the reference the reaction
+      time runs from, so ``rt_ms_keyboard`` is negative; ``False`` when the
+      press was timed and is not earlier; empty when it was not timed. A
+      counted press can be earlier than the reference because counting goes
+      by the frame a key was read on: a key that went down just before the
+      cue's flip returned is read after it. Nothing is dropped or clamped;
+      an analysis that wants only presses made with the cue on screen
+      filters on this column.
+    - ``<rt_record_key>_timing`` (``rt_ms_timing``): ``keyboard`` when the
+      press was timed, ``unsynchronized`` when the device stamped it but the
+      stamp could not be placed on the session clock, ``unavailable`` when
+      the device has no press times.
+    - ``<key_record_key>_t`` (``response_key_t``): the press's time on the
+      session clock, when timed.
+
+    ``rt_source`` chooses which of the two ``rt_record_key`` itself holds:
+    ``"frame"`` (the default, what ``rt_ms`` has always meant) or
+    ``"keyboard"``. With ``"keyboard"`` a press that was not timed leaves
+    ``rt_ms`` empty; it is never filled in from the frame.
+
+    Which presses count is decided by frame, as before, whatever their own
+    times say. With ``rt_source="keyboard"`` a press flagged
+    ``_before_onset`` therefore puts a negative figure in ``rt_ms``.
+
     With ``onset_event=None`` there is no cue flip to wait for: the window
     opens when the phase is entered, keys count from its first frame, and the
     reaction time runs from ``on_enter``. A key read on that first frame may
     have been pressed before the phase began, during the frame before it; a
-    task that drops the onset event has chosen that. The deadline is the
+    task that drops the onset event has chosen that; when the press was
+    timed, such a key is flagged ``_before_onset``. The deadline is the
     same either way: the phase is on screen for ``timeout_s``.
     """
 
@@ -59,11 +104,24 @@ class ResponseWindow:
         response_event: str | None = "RESPONSE",
         rt_record_key: str = "rt_ms",
         key_record_key: str = "response_key",
+        *,
+        rt_source: str = "frame",
     ) -> None:
         if not keys:
             raise ValueError("ResponseWindow needs at least one key mapped to an outcome")
         if on_timeout is None:
             raise ValueError("ResponseWindow needs an on_timeout outcome")
+        if rt_source not in RT_SOURCES:
+            raise ValueError(
+                f"ResponseWindow(rt_source={rt_source!r}) must be one of {RT_SOURCES}: which "
+                f"reaction time {rt_record_key!r} holds"
+            )
+        self._rt_source = rt_source
+        self._rt_columns = {
+            suffix: column_name("ResponseWindow", "rt_record_key", f"{rt_record_key}_{suffix}")
+            for suffix in ("frame", "keyboard", "timing", "before_onset")
+        }
+        self._key_t_column = column_name("ResponseWindow", "key_record_key", f"{key_record_key}_t")
         self._keys = dict(keys)
         self._timeout_s = timeout_s
         self._on_timeout = on_timeout
@@ -114,6 +172,12 @@ class ResponseWindow:
             return None
         return float(onset_t)
 
+    @property
+    def response_keys(self) -> tuple[str, ...]:
+        """The keys this phase reads as answers (core.commands
+        ``refuse_command_keys``)."""
+        return tuple(self._keys)
+
     def on_frame(self, ctx: TrialContext) -> str | Outcome:
         now = ctx.clock.now()
         reference_t = self._reference_time(ctx)
@@ -121,7 +185,8 @@ class ResponseWindow:
         # The poll that read them reported them for the last time, so they
         # cannot turn up on a later frame as a response either.
         if reference_t is not None:
-            for key in ctx.inputs.keys:
+            presses = ctx.inputs.presses
+            for index, key in enumerate(ctx.inputs.keys):
                 outcome = self._keys.get(key)
                 if outcome is None:
                     # A key the task did not bind is not a response. Ignored
@@ -132,7 +197,30 @@ class ResponseWindow:
                 # as it always was.
                 draw_stimuli(ctx, self._stimulus_keys)
                 ctx.record[self._key_record_key] = key
-                ctx.record[self._rt_record_key] = (now - reference_t) * 1000.0
+                rt_frame = (now - reference_t) * 1000.0
+                # This press's own time, if the device measured one. A device
+                # that reports key names only gives no presses at all.
+                press = presses[index] if index < len(presses) else None
+                press_t = getattr(press, "t", None)
+                timing = getattr(press, "timing", _TIMING_UNAVAILABLE)
+                if timing != _TIMING_KEYBOARD or press_t is None:
+                    press_t = None
+                    if timing == _TIMING_KEYBOARD:
+                        timing = _TIMING_UNAVAILABLE
+                rt_keyboard = (press_t - reference_t) * 1000.0 if press_t is not None else None
+                ctx.record[self._rt_columns["frame"]] = rt_frame
+                ctx.record[self._rt_columns["keyboard"]] = rt_keyboard
+                ctx.record[self._rt_columns["timing"]] = timing
+                # Signed, as measured: a press counted by frame can have gone
+                # down before the reference. The flag says so; nothing is
+                # clamped or dropped here.
+                ctx.record[self._rt_columns["before_onset"]] = (
+                    press_t < reference_t if press_t is not None else None
+                )
+                ctx.record[self._key_t_column] = press_t
+                ctx.record[self._rt_record_key] = (
+                    rt_frame if self._rt_source == "frame" else rt_keyboard
+                )
                 if self._response_event is not None:
                     ctx.emit_on_flip(self._response_event)
                 return outcome
@@ -214,6 +302,11 @@ class AdjustmentLoop:
     def on_enter(self, ctx: TrialContext) -> None:
         self._t0 = ctx.clock.now()
         self._turns = 0
+
+    @property
+    def response_keys(self) -> tuple[str, ...]:
+        """The key this phase reads (core.commands ``refuse_command_keys``)."""
+        return (self._commit_key,)
 
     def _record(self, ctx: TrialContext, key: str, value: Any, argument: str) -> None:
         """One of this phase's columns, never over another writer's value in

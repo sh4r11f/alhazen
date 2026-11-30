@@ -86,6 +86,11 @@ RESERVED_EVENTS = frozenset(
         # the bus so the session — never the phase, which touches no hardware
         # — can sound the beep that goes with it.
         "FEEDBACK",
+        # The feedback tone was asked for (session/feedback.py). ``t`` is the
+        # session clock just before the sound backend's play() was called:
+        # a software request time, said so in the payload (``onset``), not
+        # when the sound left the speaker. Only on a session that played one.
+        "FEEDBACK_TONE",
         # An eye-tracker setting changed during the session, from the
         # live monitor (session/eyetracker.py), with ``setting``, ``value`` and
         # ``previous`` in the payload. On the record because a setting such as

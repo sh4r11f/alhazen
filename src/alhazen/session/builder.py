@@ -62,7 +62,7 @@ from alhazen.devices.eyetracker.messages import MessageMap
 from alhazen.devices.eyetracker.procedures import GazeCorrection
 from alhazen.devices.eyetracker.protocol import CalibrationResult
 from alhazen.devices.recording import make_recording
-from alhazen.devices.response import ResponseDevice, SubjectKeyboard
+from alhazen.devices.response import ResponseDevice, make_response
 from alhazen.devices.reward import (
     QueuedReward,
     RewardDispenser,
@@ -180,6 +180,9 @@ def make_input_provider(
             keys=hands.keys if hands is not None else (),
             wheel=hands.wheel if hands is not None else 0.0,
             gaze_t=gaze_t,
+            # getattr: a response device written before presses existed
+            # returns a sample of its own without them.
+            presses=tuple(getattr(hands, "presses", ())) if hands is not None else (),
         )
 
     return provide
@@ -1085,7 +1088,7 @@ def build_session(
         # window to focus. A simulated session has nobody at the keys, and a
         # scripted test supplies its inputs directly.
         if response is None and display.kind != "simulated":
-            response = SubjectKeyboard(window=display.window)
+            response = make_response(devices.response, clock=clock, window=display.window)
         # The second check, on the devices as constructed: a device the rig
         # file named with a real backend that came out as a stand-in is one,
         # and is refused like one the rig file named (the failure path above
@@ -1217,7 +1220,7 @@ def build_session(
         # lines, because the phase that shows feedback touches no hardware;
         # it emits FEEDBACK and this is what hears it.
         if rig_cfg.display.feedback_beeps:
-            bus.subscribe(FeedbackSounder(display))
+            bus.subscribe(FeedbackSounder(display, clock=clock, emit=bus.emit))
         # After the recorder, deliberately: these two only take notes (the
         # simulated spike source reacting to a stimulus event, a live
         # analysis logging a flash), and the hardware paths and the record

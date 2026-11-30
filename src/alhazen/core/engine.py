@@ -44,7 +44,12 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from alhazen.core.clock import Clock
-from alhazen.core.commands import Command, CommandSource, paused_only_refusal
+from alhazen.core.commands import (
+    Command,
+    CommandSource,
+    paused_only_refusal,
+    refuse_command_keys,
+)
 from alhazen.core.events import Event, EventBus, EventSchema
 from alhazen.core.trial import (
     ABORTED,
@@ -273,6 +278,9 @@ class TrialEngine:
                     f"but {len(phases) - 1 - index} phase(s) follow it. Feedback is shown "
                     f"only after everything has been measured."
                 )
+        # A response key that is also an experimenter command key is refused
+        # here too, before a frame: the command poll would take the press.
+        refuse_command_keys(self._commands, phases)
 
         self._frame_index = 0
         # "none" from the start, overwritten only when a fault happens: every

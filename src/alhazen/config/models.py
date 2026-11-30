@@ -1562,6 +1562,55 @@ def backend_ignored_fields() -> dict[str, dict[str, list[str]]]:
     }
 
 
+class ResponseConfig(Model):
+    """How the subject's key presses are read.
+
+    ``event`` is the window's key queue, as before this section existed:
+    every keyboard attached, and no time for a press beyond the frame it was
+    read on. ``ptb`` reads PsychoPy's psychtoolbox keyboard, which stamps each
+    key-down, so the trial record carries a reaction time from the press's own
+    time beside the frame-based one. Opt-in: a rig with no ``response``
+    section reads keys as it always did.
+
+    ``device`` or ``device_name`` reads the subject's answers from one
+    keyboard or response box. ``device_name`` must equal the device's whole
+    product name (case is ignored) and match exactly one attached keyboard;
+    the session is refused otherwise, listing the names attached.
+    """
+
+    backend: Literal["event", "ptb"] = "event"
+    # The subject's own keyboard or response box, when it is not to be every
+    # keyboard attached: its psychtoolbox device index, or its product name
+    # (which survives a replug; the index may not). The name is the whole
+    # product name, compared without regard to case; part of a name is not a
+    # match, and a name two attached keyboards share is refused. ptb only,
+    # and not on Windows, where psychtoolbox reads all keyboards as one. The
+    # experimenter's command keys are still read from every keyboard.
+    device: int | None = None
+    device_name: str | None = None
+    # A press's timestamp is placed on the session clock by comparing the two
+    # clocks; this is the widest comparison still accepted. A press compared
+    # more loosely is recorded as "unsynchronized", with no keyboard time.
+    max_sync_uncertainty_ms: float = 0.5
+
+    @model_validator(mode="after")
+    def _device_needs_ptb(self) -> ResponseConfig:
+        if self.device is not None and self.device_name is not None:
+            raise ValueError("devices.response: give device or device_name, not both")
+        if self.backend != "ptb" and (self.device is not None or self.device_name is not None):
+            raise ValueError(
+                "devices.response: device and device_name need backend 'ptb'; the window's "
+                "key queue cannot tell keyboards apart"
+            )
+        if self.device is not None and self.device < 0:
+            raise ValueError("devices.response.device must be a device index of 0 or more")
+        if self.device_name is not None and not self.device_name.strip():
+            raise ValueError("devices.response.device_name must not be empty")
+        if not self.max_sync_uncertainty_ms > 0:
+            raise ValueError("devices.response.max_sync_uncertainty_ms must be > 0")
+        return self
+
+
 class DevicesConfig(Model):
     """Which device classes this rig has. ``None`` means "absent on this
     rig" — a display-only rig (a laptop, a psychophysics booth with no
@@ -1572,6 +1621,8 @@ class DevicesConfig(Model):
     sync: SyncHwConfig | None = None
     recording: RecordingConfig | None = None
     spikes: SpikeSourceConfig | None = None
+    # None = the window's key queue, as before (ResponseConfig).
+    response: ResponseConfig | None = None
 
     @model_validator(mode="after")
     def _datapixx_port_has_one_owner(self) -> DevicesConfig:

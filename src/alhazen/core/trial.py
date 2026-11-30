@@ -333,12 +333,18 @@ class InputFrame:
     tells a new sample from a repeat (a speed computed across a repeat is a
     false zero), and the spacing between two new samples is the real time
     between them, not the nominal frame period.
+
+    ``presses`` are the presses in ``keys``, in the same order, each with
+    what the device knows about when the key went down
+    (``devices.response.KeyPress``). Empty when the device reports key names
+    only; a phase then has the frame's time and nothing else.
     """
 
     gaze: tuple[float, float] | None = None
     keys: tuple[str, ...] = ()
     wheel: float = 0.0
     gaze_t: float | None = None
+    presses: tuple[Any, ...] = ()
 
 
 # ---------------------------------------------------------------------------
