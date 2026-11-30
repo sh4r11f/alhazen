@@ -78,7 +78,8 @@ devices: {}
   # eyetracker:
   #   backend: eyelink
   #   host_ip: 100.1.1.1
-  #   edf_host_filename: exp.EDF   # 8.3 name; the Host PC's filesystem
+  #   edf_host_filename: exp.EDF   # 8.3 name; its first two characters
+  #                                # start each session's own EDF name
   #   calibration_type: HV9
   #
   # VPixx TRACKPixx3, inside the display chassis. It has no Host PC, so

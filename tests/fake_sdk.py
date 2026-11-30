@@ -66,6 +66,38 @@ class FakeLinkSample:
         return types.SimpleNamespace(getGaze=lambda: self._gaze)
 
 
+class FakeHostDisk:
+    """The EDF files on a Host PC's disk, by name.
+
+    As on the Host PC: names that differ only by case are one file, and opening a
+    name that exists replaces the file without an error (``open_data_file``
+    cannot be told to refuse). ``replaced`` lists every name that happened
+    to, which is what a test asserts stays empty; ``received`` lists every
+    name a transfer asked for.
+    """
+
+    def __init__(self) -> None:
+        self.files: dict[str, bytes] = {}
+        self.names: dict[str, str] = {}
+        self.opened: list[str] = []
+        self.replaced: list[str] = []
+        self.received: list[str] = []
+
+    def open(self, name: str) -> None:
+        key = name.casefold()
+        if key in self.files:
+            self.replaced.append(self.names[key])
+        self.files[key] = b""
+        self.names[key] = name
+        self.opened.append(name)
+
+    def write(self, name: str, data: bytes) -> None:
+        self.files[name.casefold()] = data
+
+    def holds(self, name: str) -> bytes | None:
+        return self.files.get(name.casefold())
+
+
 class FakeEyeLinkHost:
     """``pylink.EyeLink``, simulating a Host PC that records over the link.
 
@@ -88,7 +120,16 @@ class FakeEyeLinkHost:
     - ``stop_at_s``: ``host_stop()`` by itself at that session time.
     """
 
-    def __init__(self, host_ip: str, clock: FakeClock, rate_hz: float = 1000.0) -> None:
+    def __init__(
+        self,
+        host_ip: str,
+        clock: FakeClock,
+        rate_hz: float = 1000.0,
+        disk: FakeHostDisk | None = None,
+    ) -> None:
+        # The Host PC's disk, which outlasts a link: shared by every host an
+        # installed pylink makes (install_fake_pylink).
+        self.disk = disk if disk is not None else FakeHostDisk()
         self.host_ip = host_ip
         self.clock = clock
         self.rate_hz = rate_hz
@@ -197,6 +238,7 @@ class FakeEyeLinkHost:
         if self.open_error:
             return self.open_error
         self.data_file = name
+        self.disk.open(name)
         return 0
 
     def sendCommand(self, text: str) -> int:  # noqa: N802
@@ -278,10 +320,13 @@ class FakeEyeLinkHost:
 
     def closeDataFile(self) -> int:  # noqa: N802
         self._talk()
+        if self.data_file is not None:
+            self.disk.write(self.data_file, self.edf_bytes)
         return 0
 
     def receiveDataFile(self, source: str, destination: str) -> int:  # noqa: N802
         self._talk()
+        self.disk.received.append(source)
         size = len(self.edf_bytes)
         if self.transfer == "cancelled":
             return 0
@@ -309,9 +354,10 @@ def install_fake_pylink(monkeypatch: Any, clock: FakeClock, rate_hz: float = 100
     """
     module = types.ModuleType("pylink")
     hosts: list[FakeEyeLinkHost] = []
+    disk = FakeHostDisk()
 
     def make(host_ip: str) -> FakeEyeLinkHost:
-        host = FakeEyeLinkHost(host_ip, clock, rate_hz)
+        host = FakeEyeLinkHost(host_ip, clock, rate_hz, disk)
         hosts.append(host)
         return host
 
@@ -334,7 +380,7 @@ def install_fake_pylink(monkeypatch: Any, clock: FakeClock, rate_hz: float = 100
     }.items():
         setattr(module, name, value)
     monkeypatch.setitem(sys.modules, "pylink", module)
-    return types.SimpleNamespace(module=module, hosts=hosts, clock=clock)
+    return types.SimpleNamespace(module=module, hosts=hosts, clock=clock, disk=disk)
 
 
 # ---------------------------------------------------------------------------

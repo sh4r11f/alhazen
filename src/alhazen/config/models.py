@@ -1034,7 +1034,12 @@ class EyeTrackerConfig(Model):
     # 3.0``, and a number written here means what it always did. The limit
     # in force and where it came from go on every DRIFT_CORRECTION event.
     drift_max_deg: float | None = Field(default=None, allow_inf_nan=False)
-    edf_host_filename: str = "alhazen.EDF"  # what the EyeLink Host PC saves its recording as
+    # EyeLink. The first two characters of its stem start the name of every
+    # EDF on the Host PC; the rest of that name is made anew for each connect
+    # (devices/eyetracker/host_files.py), so the name written here is itself
+    # never opened. Until that change it was the one name every session
+    # opened, which is why a file of this name is never opened again.
+    edf_host_filename: str = "alhazen.EDF"
     # EyeLink: the Host PC variables read back for the run's record of the
     # tracker's settings (session.json, ``eyetracker.reported``), in order.
     # None reads alhazen's own list (devices/eyetracker/eyelink.py
@@ -1354,10 +1359,15 @@ class EyeTrackerConfig(Model):
         # The EyeLink Host PC writes to an 8.3 filesystem: a longer or
         # non-alphanumeric name is silently rejected by the Host at
         # openDataFile() time — i.e. after the subject is already in the rig.
-        if not dot or ext.upper() != "EDF" or not stem.isalnum() or len(stem) > 8:
+        if (
+            not dot
+            or ext.upper() != "EDF"
+            or not (stem.isascii() and stem.isalnum())
+            or len(stem) > 8
+        ):
             raise ValueError(
                 f"edf_host_filename {self.edf_host_filename!r} must be 8.3 format for the "
-                f"EyeLink Host PC: at most 8 alphanumeric characters plus '.EDF'"
+                f"EyeLink Host PC: at most 8 ASCII letters or digits plus '.EDF'"
             )
 
     def _valid_viewpixx(self) -> None:

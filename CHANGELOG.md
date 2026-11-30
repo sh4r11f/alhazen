@@ -30,6 +30,28 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Changed
 
+- EyeLink: each connect opens its EDF on the Host PC under a new name
+  (follow-up to scientific review 2.3; "The EDF's name on the Host PC" in
+  docs/eye-tracker.md). Not yet checked on an EyeLink.
+  - Changed: `eyetracker.edf_host_filename` now gives only the first two
+    characters of that name (`alhazen.EDF` gives `AL` + six characters from
+    the clock + `.EDF`); the name written is never opened. Rig files need
+    no change. The EDF in the run directory is named as before, and
+    `session.json` holds the Host name
+    (`eyetracker.reported.applied.edf_host_file`).
+  - Changed: an earlier run's EDF still on the Host PC no longer refuses a
+    connect (`HostFileNotRecovered` is no longer raised). It is left as it
+    is and each connect warns with its Host name and where it belongs. One
+    record per file is kept in `<data_root>/eyelink/host-files/`; review
+    2.3's `.on-host.json` markers are still read and kept.
+  - `check-rig` opens `<PREFIX>CHK.EDF`, never a session's file, and writes
+    no record.
+  - Migration: `edf_host_filename` must be ASCII letters and digits; a
+    stem with another alphabet's letters or digits (`é`, `٣`), accepted
+    before, now fails when the rig is loaded with `edf_host_filename
+    '<name>' must be 8.3 format for the EyeLink Host PC: at most 8 ASCII
+    letters or digits plus '.EDF'`. Rename it.
+
 - Tracker settings on record (scientific review 2.4). See "Tracker settings
   on record" and "Species and the IR illuminator" in docs/eye-tracker.md.
   Not yet checked on an EyeLink or a TRACKPixx3.

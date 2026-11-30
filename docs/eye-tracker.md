@@ -1184,20 +1184,72 @@ backend's, for a person to read; select on `fault`, never on this.
   ends there, and its teardown saves everything it can still reach, as after
   any failure. An EyeLink's EDF is the exception: it is on the Host PC, and
   a dead link cannot bring it over. Teardown then raises a `TrackerError`
-  naming the file (`edf_host_filename`, `alhazen.EDF` by default) and where
+  naming the file as it is called on the Host PC and where
   it belongs in the run directory, the run is recorded as `failed` (in the
   database, the saved live monitor and session.log's last line),
-  and the link is closed all the same. Copy the file off the Host PC by hand before
-  the next session: every session opens its EDF under that same name.
-  That is enforced: an EDF that was not retrieved, or whose transfer was not
-  verified (the file missing, empty, or not the size the Host PC sent),
-  leaves a marker under the rig's data root
-  (`<data_root>/eyelink/<edf_host_filename>.on-host.json`) that says where
-  the file belongs, and every later connect on that rig (a session,
-  `check-rig`, `measure`) is refused with a `HostFileNotRecovered` error
-  until the file is at that path (which clears the marker by itself) or the
-  marker is deleted by hand. A session that died without closing its EDF
-  leaves the same marker.
+  and the link is closed all the same. Copy the file off the Host PC by hand
+  to that path. See "The EDF's name on the Host PC" below: later sessions
+  record under other names, and warn of it until it is there.
+- **The EDF's name on the Host PC.** Every connect opens its EDF under a
+  name of its own, so a recording left on the Host PC is not replaced by
+  the next session and does not stop it.
+  - *The name.* Two characters from `edf_host_filename` (the first two of
+    its stem, upper case: `AL` for the default `alhazen.EDF`) and six
+    letters and digits that count the seconds since 2020 in base 36, plus
+    `.EDF`: `AL6T2K9F.EDF`. That is within SR Research's documented limit
+    (8 letters, digits or underscores, plus the extension). The name
+    written as `edf_host_filename` is itself never opened; an existing rig
+    file needs no change. The name a session opened is logged at connect with
+    the run's EDF path, is in the run's `session.json`
+    (`eyetracker.reported.applied.edf_host_file`), is the tracker's
+    `host_file`, and is in every error about the file. The EDF's
+    name in the run directory is unchanged (`<base>.edf`).
+  - *The records.* Under the rig's data root,
+    `<data_root>/eyelink/host-files/<HOST NAME>.json`, one per EDF that is
+    on the Host PC and not yet in its run: written (state `open`, with the
+    run's EDF path) before the file is opened, rewritten (`not retrieved`,
+    with the reason and the size the Host PC reported) when a transfer
+    fails or cannot be verified, and removed when that session's own
+    transfer is verified. A session removes only its own.
+  - *An earlier EDF still there.* Each later connect logs a WARNING per
+    recorded file with its Host name and the path to copy it to (or that
+    the path is not recorded, with the record to delete once it is dealt
+    with), and carries on. Nothing is sent to the Host PC about an earlier
+    file: it is not opened, closed, fetched or deleted. Copying it to the
+    recorded path clears its record at the next session's connect, once
+    the file there passes the check a transfer has to pass: it exists, is
+    not empty and, where the Host PC reported the EDF's size, is that size
+    (the part of a file a failed transfer left is not taken for the copy).
+    Where that check cannot be made or fails (no path recorded, the path
+    unreadable, the wrong size) the record is kept and the warning says
+    why.
+  - *Markers from review 2.3*
+    (`<data_root>/eyelink/<edf_host_filename>.on-host.json`) are read where
+    they are and not rewritten: they are warned of in the same way, where
+    2.3 refused the connect with `HostFileNotRecovered` (still importable,
+    no longer raised), and are cleared by the same verified copy at the
+    recorded path, or by deleting the marker; otherwise they are kept.
+  - *`check-rig` and `measure`'s connect* open `<PREFIX>CHK.EDF` (shorter
+    than any session's name, so never one), record nothing in it, and do
+    not fetch it; each check replaces the last check's empty file. They
+    write and remove no record, and report the name opened and the files
+    still recorded (`edf_host_file`, `edf_unrecovered`).
+  - *What this cannot guarantee.* The SDK's `openDataFile()` replaces a
+    file of the same name without an error, and the documented API has no
+    call that lists the Host PC's files or asks whether one exists. So
+    alhazen never asks the Host PC: a name is known to be unused only from
+    this data root's records and this computer's clock. A name already
+    recorded, or equal to `edf_host_filename`, is skipped, ignoring case as
+    the Host PC does; a clock set back onto a recorded name moves on to the
+    next free one. Not covered: a file made by other software or by another
+    computer or data root using the same Host PC and the same two-character
+    prefix; a clock set back after the records were deleted or after the
+    earlier session's EDF was transferred but not deleted from the Host PC
+    (a transferred EDF stays on the Host PC, and its name is then free
+    again as far as alhazen knows; only a copy already in its run could be
+    replaced there); two rigs without a data root. Give rigs that share a
+    Host PC different first two characters. None of this has been run
+    against an EyeLink.
 - **A command the Host PC does not take.** Every command alhazen sends is
   checked: what `sendCommand()` returned and the Host PC's own result
   (`commandResult()`). During setup (connect, configure, the eye mode) a

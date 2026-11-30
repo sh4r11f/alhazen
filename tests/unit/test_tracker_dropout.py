@@ -370,7 +370,7 @@ class TestAnEyeLinkThatIsGone:
         database = ExperimentDatabase(tmp_path / DATABASE_FILENAME)
         harness.runner._database = database
         monkeypatch.setattr(harness.source, "summary", host.link_down)
-        with pytest.raises(TrackerError, match="'alhazen.EDF'"):
+        with pytest.raises(TrackerError, match=r"'AL\w{6}\.EDF'"):
             harness.runner.run()
 
         with database.connect() as db:

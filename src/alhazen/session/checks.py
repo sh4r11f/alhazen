@@ -274,7 +274,9 @@ def _check_eyetracker(
             )
         evidence["calibration_target"] = cfg.calibration_target.describe()
         evidence["calibration_pictures_checked"] = len(targets.pool)
-    tracker = make_tracker(cfg, None, screen, clock, data_root=Path(rig.data_root))
+    # for_check: an EyeLink opens the Host file name kept for checks, never a
+    # session's, and writes nothing under the data root.
+    tracker = make_tracker(cfg, None, screen, clock, data_root=Path(rig.data_root), for_check=True)
     started = time.perf_counter()
     try:
         tracker.connect()
@@ -290,6 +292,15 @@ def _check_eyetracker(
     # has changed, and only a written number shows it.
     evidence["connect_ms"] = round(1000.0 * (time.perf_counter() - started), 1)
     evidence["connected"] = True
+    # EyeLink: the name the check opened on the Host PC, and the EDFs earlier
+    # runs left there (reported, not touched).
+    host_file = getattr(tracker, "host_file", None)
+    if host_file is not None:
+        evidence["edf_host_file"] = host_file
+        evidence["edf_unrecovered"] = [
+            {"host_file": f.name, "destination": str(f.destination) if f.destination else None}
+            for f in getattr(tracker, "unrecovered_host_files", [])
+        ]
     released: str | None = None
     try:
         # With the link up, the one thing a connect cannot show: that a

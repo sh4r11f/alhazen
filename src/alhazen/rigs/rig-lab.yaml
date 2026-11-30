@@ -129,8 +129,10 @@ devices:
     #   eye: right
     #
     # No `edf_host_filename` either: alhazen's default, alhazen.EDF, is used
-    # until an experiment names its own (top of this file), and every
-    # experiment should — the Host PC keeps one file per name.
+    # until an experiment names its own (top of this file). Its first two
+    # characters start the name of every EDF on the Host PC; the rest is
+    # made anew for each session (docs/eye-tracker.md, "The EDF's name on
+    # the Host PC").
     calibration_type: HV9
     calibration_area: 0.6
     # The calibration target: left out, the standard disc, still. For pictures

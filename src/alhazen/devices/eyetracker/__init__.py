@@ -31,7 +31,10 @@ from alhazen.errors import ConfigError
 
 
 def host_file_marker(data_root: Path, cfg: EyeTrackerConfig) -> Path:
-    """Where a rig records that an EDF is on the EyeLink Host PC, unretrieved."""
+    """Where review 2.3 kept a rig's marker for an EDF left on the EyeLink
+    Host PC. Its directory is where the records are kept now, one per Host
+    file under ``host-files/`` (host_files.py); a marker already there is
+    still read."""
     return Path(data_root) / "eyelink" / f"{cfg.edf_host_filename}.on-host.json"
 
 
@@ -42,14 +45,18 @@ def make_tracker(
     clock: Clock,
     *,
     data_root: Path | None = None,
+    for_check: bool = False,
     subject_kind: str | None = None,
 ) -> EyeTracker:
     """Construct the tracker a rig config names.
 
-    ``data_root`` (the rig's) is where an EyeLink keeps the marker for an EDF
-    left on the Host PC (``host_file_marker``), so that the next connect on
-    this rig, whatever opens it, refuses to replace that file. Without it
-    no marker is kept.
+    ``data_root`` (the rig's) is where an EyeLink keeps a record of each EDF
+    left on the Host PC (``host_files.py``), so that every later connect on
+    this rig warns of it by name and opens a different one. Without it no
+    record is kept.
+
+    ``for_check`` (check-rig): an EyeLink opens the Host name kept for
+    checks, which no session is given, and writes no record.
 
     ``subject_kind`` is the session's subject as its task declares ("human",
     "monkey"; None when undeclared, and for a caller with no session). A
@@ -63,7 +70,9 @@ def make_tracker(
     """
     if cfg.backend == "eyelink":
         guard = host_file_marker(data_root, cfg) if data_root is not None else None
-        return EyeLinkTracker(cfg, display, screen, clock, host_file_guard=guard)
+        return EyeLinkTracker(
+            cfg, display, screen, clock, host_file_guard=guard, for_check=for_check
+        )
     if cfg.backend == "viewpixx":
         return ViewPixxTracker(cfg, display, screen, clock, subject_kind=subject_kind)
     if cfg.backend == "mouse_sim":

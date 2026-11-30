@@ -14,11 +14,9 @@ eagerly would break ``import alhazen`` on every machine that is not the rig.
 
 from __future__ import annotations
 
-import json
 import logging
 import time
 from collections.abc import Callable
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +24,7 @@ import numpy as np
 
 from alhazen.config.models import EyeTrackerConfig
 from alhazen.core.clock import Clock
+from alhazen.devices.eyetracker import host_files
 from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets
 from alhazen.devices.eyetracker.guide import GUIDE_TITLE, calibration_guide, target_count
 from alhazen.devices.eyetracker.protocol import (
@@ -128,8 +127,10 @@ class EyeLinkDataFileError(TrackerError):
 
 
 class HostFileNotRecovered(EyeLinkDataFileError):
-    """An earlier run's EDF is still on the Host PC under the name this
-    session would open, and opening it again would replace it."""
+    """Raised by review 2.3 for an earlier run's EDF still on the Host PC.
+    No longer raised: every connect opens a name of its own
+    (host_files.py), and the earlier file is warned of instead. Kept for
+    code that names it."""
 
 
 # The keys the guide lists for the EyeLink. The procedure itself runs on the
@@ -215,6 +216,7 @@ class EyeLinkTracker:
         *,
         calibration_rng: np.random.Generator | None = None,
         host_file_guard: Path | None = None,
+        for_check: bool = False,
     ) -> None:
         self._cfg = cfg
         # The rig's setting until the live monitor chooses otherwise.
@@ -228,10 +230,29 @@ class EyeLinkTracker:
         # each with its own result, and the one it is in now.
         self._host_phases: list[tuple[str, HostOutcome]] = []
         self._host_phase: str | None = None
-        # The marker file that says an EDF is on the Host PC under this rig's
-        # file name and has not been retrieved (_refuse_unrecovered_host_file);
-        # None keeps no marker and refuses nothing, as before review 2.3.
+        # Where review 2.3 kept its marker for this rig's file name
+        # (<data_root>/eyelink/<edf_host_filename>.on-host.json). Its
+        # directory holds the records of the EDFs still on the Host PC
+        # (host_files.py); None keeps no record.
         self._host_file_guard = host_file_guard
+        self._ledger = (
+            host_files.HostFileLedger(host_file_guard.parent, cfg.edf_host_filename, cfg.host_ip)
+            if host_file_guard is not None
+            else None
+        )
+        # A check (check-rig) keeps no recording: it opens the one name kept
+        # for checks, which no session is given, and writes no record.
+        self._for_check = for_check
+        # The name this connect opened its EDF under on the Host PC; None
+        # until connect(). Never edf_host_filename itself.
+        self.host_file: str | None = None
+        # The EDFs earlier runs left on the Host PC, as found at connect().
+        self.unrecovered_host_files: list[host_files.HostFile] = []
+        # Where this run's EDF is to go, when the session has said
+        # (expect_recording), so that a session that dies leaves it on record.
+        self._expected_destination: Path | None = None
+        # The size the Host PC said the EDF has, once a transfer has said.
+        self._edf_bytes_said: int | None = None
         # Commands the Host PC refused, or did not answer, while a session
         # ran: (command, what came back). Logged and kept, never raised
         # (_command, required=False).
@@ -294,15 +315,24 @@ class EyeLinkTracker:
             ) from e
 
         self._pylink = pylink
-        # Before the link is opened: an earlier run's EDF still on the Host PC
-        # under this name would be replaced by openDataFile().
-        self._refuse_unrecovered_host_file()
+        # Before the link is opened: the EDFs earlier runs left on the Host
+        # PC are said, and left alone.
+        self._warn_of_unrecovered_host_files()
         try:
             tracker = pylink.EyeLink(self._cfg.host_ip)
         except RuntimeError as e:
             raise TrackerError(self._connect_failed(e)) from e
         try:
+            self.host_file = self._new_host_file()
             self._open_data_file(tracker)
+            log.info(
+                "EyeLink: this connect's EDF is %r on the Host PC at %s%s",
+                self.host_file,
+                self._cfg.host_ip,
+                f", to be saved as {self._expected_destination}"
+                if self._expected_destination is not None
+                else "",
+            )
             # Stamped into the EDF header so a file found later on the Host
             # PC's disk can be traced back to the software that recorded it.
             self._command(
@@ -310,13 +340,12 @@ class EyeLinkTracker:
                 tracker=tracker,
                 link_failure_raises=True,
             )
-            self._mark_host_file("open", None, "a session opened it and has not closed it")
         except BaseException as e:
             # The link is open and this tracker will never be connected, so
             # nothing else would close it: released here, as the SpikeGLX and
             # NI-DAQ backends release theirs after a failed connect. Nothing
-            # was recorded into the file this opened, so no marker is kept.
-            self._clear_host_file_marker()
+            # was recorded into the file this opened, so no record is kept.
+            self._clear_host_file_record()
             # BaseException, so a Ctrl+C here releases the link too.
             try:
                 tracker.close()
@@ -341,22 +370,23 @@ class EyeLinkTracker:
         names the file: pylink's openDataFile() answers 0 for a file it
         opened and an error code otherwise, and raises RuntimeError on some
         builds."""
-        name = self._cfg.edf_host_filename
+        name = self.host_file
         try:
             error = tracker.openDataFile(name)
         except RuntimeError as e:
             raise EyeLinkDataFileError(
                 f"EyeLink connect to {self._cfg.host_ip} failed: the Host PC did not open "
                 f"data file {name!r} ({e}). Check the link, and that the name is one the "
-                f"Host PC accepts (eyetracker.edf_host_filename: at most 8 letters or digits "
-                f"plus .EDF)."
+                f"Host PC accepts (it starts with the first two characters of "
+                f"eyetracker.edf_host_filename: letters or digits)."
             ) from e
         if error:
             raise EyeLinkDataFileError(
                 f"EyeLink connect to {self._cfg.host_ip} failed: the Host PC did not open "
                 f"data file {name!r} (openDataFile code {error}). Check that the name is one "
-                f"the Host PC accepts (eyetracker.edf_host_filename: at most 8 letters or "
-                f"digits plus .EDF) and that its disk is not full."
+                f"the Host PC accepts (it starts with the first two characters of "
+                f"eyetracker.edf_host_filename: letters or digits) and that its disk is not "
+                f"full."
             )
 
     def _command(
@@ -436,98 +466,98 @@ class EyeLinkTracker:
         return None if reply is None else int(reply)
 
     # ------------------------------------------------------------------
-    # The Host PC's file name, kept from being reused before recovery
+    # The Host PC's file names: one per connect, earlier files left alone
     # ------------------------------------------------------------------
 
-    def _refuse_unrecovered_host_file(self) -> None:
-        """Refuse to connect while an earlier run's EDF is still on the Host
-        PC under ``edf_host_filename``.
+    def expect_recording(self, destination: Path) -> None:
+        """Where this run's EDF is to be retrieved to, said before connect().
 
-        Every session on a rig opens its EDF under the one configured name,
-        so the session after a failed retrieval would replace the only copy
-        of that run's eye data. The marker (``host_file_guard``) is written
-        when a file is opened and removed once it has been retrieved and
-        verified, or was never wanted. Found at connect, it means the file
-        is still there: refused, with where it belongs. A marker whose
-        destination now holds a file is a recovery made by hand, and clears
-        itself.
+        An optional capability the session build calls. It goes into the
+        Host file's record when the file is opened, so that a session that
+        dies before shutdown() leaves on record which run the file on the
+        Host PC belongs to. shutdown()'s destination is still the one used.
         """
-        marker = self._host_file_guard
-        if marker is None or not marker.is_file():
+        self._expected_destination = Path(destination)
+
+    def _warn_of_unrecovered_host_files(self) -> None:
+        """Say which EDFs earlier runs left on the Host PC, each by the name
+        it has there and where it belongs, and carry on.
+
+        Nothing is asked of the Host PC and nothing on it is touched: this
+        connect opens a name none of them has (_new_host_file). A record
+        whose destination now holds the file is a recovery made by hand and
+        is cleared; a check clears nothing.
+        """
+        ledger = self._ledger
+        if ledger is None:
             return
-        try:
-            record = json.loads(marker.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            record = {}
-        if not isinstance(record, dict):
-            record = {}
-        destination = record.get("destination")
-        if destination:
-            try:
-                recovered = Path(destination).stat().st_size > 0
-            except OSError:
-                recovered = False
-            if recovered:
-                log.info(
-                    "EyeLink: %s now holds the EDF an earlier run left on the Host PC; the "
-                    "marker %s is cleared",
-                    destination,
-                    marker,
+        if not self._for_check:
+            ledger.clear_recovered()
+        self.unrecovered_host_files = ledger.pending()
+        for host_file in self.unrecovered_host_files:
+            said = host_file.describe(self._cfg.host_ip)
+            destination = host_file.destination
+            if destination is not None and (destination.exists() or destination.is_symlink()):
+                # Something is at the path and did not pass the check a
+                # transfer has to pass: the record is kept.
+                said += (
+                    f" A file is at that path and is not taken for the recording: "
+                    f"{ledger.not_recovered(host_file)}."
                 )
-                self._clear_host_file_marker()
-                return
-        name = self._cfg.edf_host_filename
-        where = (
-            f"copy it from the Host PC to {destination}, which clears this by itself"
-            if destination
-            else "copy it from the Host PC to the run it belongs to"
-        )
-        raise HostFileNotRecovered(
-            f"EyeLink EDF {name!r} from an earlier run is still on the Host PC at "
-            f"{self._cfg.host_ip} ({record.get('state', 'not retrieved')}, "
-            f"{record.get('when', 'time unknown')}: {record.get('why', 'no reason recorded')}). "
-            f"This session would open a new file under the same name and replace it. Recover "
-            f"it first: {where}; or, if that recording is not wanted, delete {marker}."
-        )
+            log.warning("%s", said)
+
+    def _new_host_file(self) -> str:
+        """The name this connect opens on the Host PC, with its record.
+
+        Made from the clock and this rig's records (host_files.py), never by
+        asking the Host PC: openDataFile() replaces a file that exists
+        without saying so, so it cannot be the check. A record that cannot
+        be written refuses the session, since nothing has started.
+        """
+        ledger = self._ledger
+        try:
+            if self._for_check:
+                if ledger is not None:
+                    return ledger.check_name()
+                return host_files.check_names(self._cfg.edf_host_filename)[0]
+            if ledger is None:
+                return host_files.unrecorded_session_name(self._cfg.edf_host_filename)
+            return ledger.reserve(self._expected_destination)
+        except host_files.NoFreeHostFileName as e:
+            raise EyeLinkDataFileError(
+                f"EyeLink connect to {self._cfg.host_ip} failed: no name for this session's "
+                f"EDF on the Host PC ({e}). Nothing was opened or replaced."
+            ) from e
+        except OSError as e:
+            raise EyeLinkDataFileError(
+                f"cannot write the record of this session's EDF under "
+                f"{self._host_file_guard.parent if self._host_file_guard else None} ({e}): it "
+                f"is what says a file left on the Host PC is there, and which run it belongs "
+                f"to. Check the rig's data root."
+            ) from e
 
     def _mark_host_file(self, state: str, destination: Path | None, why: str) -> None:
-        """Write the marker. At connect a marker that cannot be written
-        refuses the session (nothing has started); at teardown it is logged,
-        since the error that names the EDF is the one to raise."""
-        marker = self._host_file_guard
-        if marker is None:
-            return
-        record = {
-            "host_file": self._cfg.edf_host_filename,
-            "state": state,
-            "destination": str(destination) if destination is not None else None,
-            "why": why,
-            "when": datetime.now().astimezone().isoformat(timespec="seconds"),
-        }
-        try:
-            marker.parent.mkdir(parents=True, exist_ok=True)
-            marker.write_text(json.dumps(record, sort_keys=True) + "\n", encoding="utf-8")
-        except OSError as e:
-            if state == "open":
-                raise EyeLinkDataFileError(
-                    f"cannot write {marker} ({e}): it is what keeps the next session from "
-                    f"replacing an EDF left on the Host PC. Check the rig's data root."
-                ) from e
-            log.error("EyeLink: could not write %s (%s); EDF state: %s", marker, e, why)
-
-    def _clear_host_file_marker(self) -> None:
-        marker = self._host_file_guard
-        if marker is None:
+        """Write this connect's own record. Logged when it cannot be written:
+        at teardown the error that names the EDF is the one to raise."""
+        if self._ledger is None or self._for_check or self.host_file is None:
             return
         try:
-            marker.unlink(missing_ok=True)
+            self._ledger.write(
+                self.host_file, state, destination, why, expected_bytes=self._edf_bytes_said
+            )
         except OSError as e:
             log.error(
-                "EyeLink: could not remove %s (%s); delete it by hand, or the next session "
-                "on this rig is refused",
-                marker,
+                "EyeLink: could not write %s (%s); EDF state: %s",
+                self._ledger.record_path(self.host_file),
                 e,
+                why,
             )
+
+    def _clear_host_file_record(self) -> None:
+        """Remove this connect's own record, and no other file's."""
+        if self._ledger is None or self._for_check or self.host_file is None:
+            return
+        self._ledger.clear(self.host_file)
 
     def _connect_failed(self, error: RuntimeError) -> str:
         return (
@@ -986,6 +1016,10 @@ class EyeLinkTracker:
             raise TrackerError("reported_settings() before connect(): no EyeLink link")
         values: dict[str, Any] = {}
         missing: dict[str, str] = {}
+        # The name this run's EDF has on the Host PC: chosen here, opened
+        # there, and nothing in the documented API reads it back.
+        applied: dict[str, Any] = {"edf_host_file": self.host_file}
+        missing["edf_host_file"] = "the Host PC has no call that names its open data file"
         read_by: dict[str, str] = {}
         try:
             version = str(tracker.getTrackerVersionString()).strip()
@@ -1011,7 +1045,9 @@ class EyeLinkTracker:
         if request is None or reply is None:
             for name in names:
                 missing[name] = "this pylink has no readRequest()/readReply()"
-            return ReportedSettings(values=values, not_reported=missing, read_by=read_by)
+            return ReportedSettings(
+                values=values, not_reported=missing, read_by=read_by, applied=applied
+            )
         stopped: str | None = None
         for name in names:
             if stopped is not None:
@@ -1046,7 +1082,9 @@ class EyeLinkTracker:
                 continue
             values[name] = text
             read_by[name] = f"readRequest({name!r})"
-        return ReportedSettings(values=values, not_reported=missing, read_by=read_by)
+        return ReportedSettings(
+            values=values, not_reported=missing, read_by=read_by, applied=applied
+        )
 
     def _await_read_reply(self, reply: Callable[[], Any]) -> str | None:
         """The text of the reply to the read just requested, or None when
@@ -1504,18 +1542,19 @@ class EyeLinkTracker:
                 )
 
     def _close_edf(self, edf_destination: Path | None) -> None:
-        """_close_and_retrieve(), with the Host file's marker kept in step:
+        """_close_and_retrieve(), with this file's own record kept in step:
         cleared once the EDF is retrieved and verified (or none was asked
-        for), left saying where the file belongs when it was not."""
+        for), left saying where the file belongs when it was not. No other
+        file's record is touched."""
         try:
             self._close_and_retrieve(edf_destination)
         except TrackerError as e:
             if edf_destination is not None:
-                self._mark_host_file("not retrieved", edf_destination, str(e))
+                self._mark_host_file(host_files.NOT_RETRIEVED, edf_destination, str(e))
             else:
-                self._clear_host_file_marker()
+                self._clear_host_file_record()
             raise
-        self._clear_host_file_marker()
+        self._clear_host_file_record()
 
     def _close_and_retrieve(self, edf_destination: Path | None) -> None:
         """Close the EDF on the Host PC and, given a destination, retrieve it.
@@ -1532,7 +1571,7 @@ class EyeLinkTracker:
                 log.warning(
                     "EyeLink link is down at shutdown; no recording was asked for, so none "
                     "is retrieved ('%s' is left on the Host PC at %s)",
-                    self._cfg.edf_host_filename,
+                    self.host_file,
                     self._cfg.host_ip,
                 )
                 return
@@ -1570,7 +1609,7 @@ class EyeLinkTracker:
                 # instead of a failed check.
                 raise TrackerError(
                     f"the EyeLink failed while closing the EDF ({e}); no recording was "
-                    f"asked for, so nothing is lost ('{self._cfg.edf_host_filename}' is left "
+                    f"asked for, so nothing is lost ('{self.host_file}' is left "
                     f"on the Host PC at {self._cfg.host_ip}). Check the link to the Host PC."
                 ) from e
             raise TrackerError(
@@ -1586,17 +1625,15 @@ class EyeLinkTracker:
             log.error(
                 "EyeLink closeDataFile() answered code %s for '%s'; retrieving it all the same",
                 close_error,
-                self._cfg.edf_host_filename,
+                self.host_file,
             )
 
         if edf_destination is not None:
             try:
-                received = self._tracker.receiveDataFile(
-                    self._cfg.edf_host_filename, str(edf_destination)
-                )
+                received = self._tracker.receiveDataFile(self.host_file, str(edf_destination))
             except RuntimeError as e:
                 raise EyeLinkDataFileError(
-                    f"failed to retrieve EDF '{self._cfg.edf_host_filename}' from the "
+                    f"failed to retrieve EDF '{self.host_file}' from the "
                     f"EyeLink Host PC to {edf_destination}: {e}. The recording should still "
                     f"be on the Host PC's disk — retrieve it manually before wiping anything."
                 ) from e
@@ -1610,26 +1647,19 @@ class EyeLinkTracker:
         without raising. The file on disk must exist, hold something, and,
         where pylink gave a size, be that size.
         """
-        edf = self._cfg.edf_host_filename
+        edf = self.host_file
         what: str | None = None
         size_said = (
             received if isinstance(received, int) and not isinstance(received, bool) else None
         )
-        try:
-            size = edf_destination.stat().st_size
-        except OSError:
-            size = None
+        if size_said is not None and size_said > 0:
+            self._edf_bytes_said = size_said
         if size_said is not None and size_said <= 0:
             what = f"the transfer answered {size_said} (0 is cancelled, negative is an error)"
-        elif size is None:
-            what = f"the transfer returned but {edf_destination} does not exist"
-        elif size == 0:
-            what = f"the transfer returned but {edf_destination} is empty"
-        elif size_said is not None and size != size_said:
-            what = (
-                f"{edf_destination} holds {size} bytes where the Host PC sent {size_said}: "
-                f"a partial copy, do not analyse it"
-            )
+        else:
+            fault = host_files.edf_fault(edf_destination, size_said)
+            what = f"the transfer returned but {fault}" if fault is not None else None
+        size = edf_destination.stat().st_size if what is None else 0
         if what is not None:
             raise EyeLinkDataFileError(self._edf_not_retrieved(edf_destination, what))
         log.info(
@@ -1638,17 +1668,15 @@ class EyeLinkTracker:
 
     def _edf_not_retrieved(self, edf_destination: Path, what: str) -> str:
         """The message for a run whose EDF never left the Host PC: what
-        failed, where the file is, and where it belongs.
+        failed, the name the file has there, and where it belongs.
 
-        The last clause is why this cannot wait: every session on this rig
-        opens its EDF under the one configured name, so the next session's
-        connect() opens a new file on the Host PC under this run's file's
-        name.
+        The file is safe from later sessions, which each open a name of
+        their own; it is still the only copy until someone copies it.
         """
-        edf = self._cfg.edf_host_filename
+        edf = self.host_file
         return (
             f"EyeLink EDF '{edf}' was not retrieved: {what}. This run's eye data is still on "
             f"the Host PC at {self._cfg.host_ip}, as '{edf}' — copy it from there by hand to "
-            f"{edf_destination} before another session runs on this rig, since every session "
-            f"opens its EDF on the Host PC under that same name."
+            f"{edf_destination}. Later sessions record under other names and leave it as it "
+            f"is, and each warns of it until it is at that path."
         )

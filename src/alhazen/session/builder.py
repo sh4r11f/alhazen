@@ -1111,6 +1111,12 @@ def build_session(
         set_calibration_rng = getattr(tracker, "set_calibration_rng", None)
         if set_calibration_rng is not None:
             set_calibration_rng(named_stream(resolved_seed, "calibration_target"))
+        # Where this run's native recording is to go, said before connect():
+        # an optional capability (the EyeLink's), so that an EDF a dead
+        # session leaves on the Host PC is on record with its run.
+        expect_recording = getattr(tracker, "expect_recording", None)
+        if expect_recording is not None:
+            expect_recording(paths.run_dir / f"{paths.base}.edf")
         if tracker is not None:
             # Connect at build time, alongside opening the display and measuring
             # the refresh rate: a rig fault must surface before the snapshot is

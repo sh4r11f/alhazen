@@ -27,7 +27,6 @@ from alhazen.devices.eyetracker.eyelink import (
     EyeLinkCommandError,
     EyeLinkDataFileError,
     EyeLinkTracker,
-    HostFileNotRecovered,
 )
 from alhazen.errors import DataError, TrackerError
 from alhazen.session import checks
@@ -392,20 +391,19 @@ class TestSetupStopsWithANamedError:
         tracker = tracker_on(host_pylink)
         with pytest.raises(EyeLinkDataFileError) as excinfo:
             tracker.connect()
-        assert "'alhazen.EDF'" in str(excinfo.value)
+        assert f"'{tracker.host_file}'" in str(excinfo.value)
         assert "openDataFile code -1" in str(excinfo.value)
         assert host_pylink.hosts[-1].closed
 
     def test_both_are_trackererrors_so_every_caller_that_caught_one_still_does(self):
         assert issubclass(EyeLinkCommandError, TrackerError)
-        assert issubclass(HostFileNotRecovered, EyeLinkDataFileError)
         assert issubclass(EyeLinkDataFileError, TrackerError)
 
     @pytest.mark.parametrize(
         ("faults", "named"),
         [
             ({"refused_commands": {"add_file_preamble_text"}}, "add_file_preamble_text"),
-            ({"open_error": -1}, "did not open data file 'alhazen.EDF'"),
+            ({"open_error": -1}, "did not open data file 'ALCHK.EDF'"),
         ],
     )
     def test_check_rig_fails_the_eyetracker_with_the_name(
@@ -473,7 +471,7 @@ class TestTheTransferIsVerified:
         with pytest.raises(EyeLinkDataFileError) as excinfo:
             tracker.shutdown(tmp_path / "run.edf")
         assert said in str(excinfo.value)
-        assert "'alhazen.EDF' was not retrieved" in str(excinfo.value)
+        assert f"'{tracker.host_file}' was not retrieved" in str(excinfo.value)
         assert host.closed
 
     def test_a_whole_file_is_accepted(self, host_pylink, tmp_path, caplog):
@@ -492,68 +490,13 @@ class TestTheTransferIsVerified:
             tracker.shutdown(tmp_path / "run.edf")
 
 
-class TestTheHostFileNameIsNotReusedBeforeRecovery:
-    def lost(self, host_pylink, tmp_path):
-        guard = tmp_path / "data" / "eyelink" / "alhazen.EDF.on-host.json"
-        tracker, host = TestTheTransferIsVerified().recorded(host_pylink, guard)
-        host.transfer = "cancelled"
-        destination = tmp_path / "run" / "run.edf"
-        destination.parent.mkdir()
-        with pytest.raises(EyeLinkDataFileError):
-            tracker.shutdown(destination)
-        return guard, destination
-
-    def test_the_next_connect_is_refused_and_says_where_the_file_belongs(
-        self, host_pylink, tmp_path
-    ):
-        guard, destination = self.lost(host_pylink, tmp_path)
-        made = len(host_pylink.hosts)
-        with pytest.raises(HostFileNotRecovered) as excinfo:
-            tracker_on(host_pylink, guard).connect()
-        message = str(excinfo.value)
-        assert "'alhazen.EDF'" in message
-        assert str(destination) in message
-        assert str(guard) in message
-        # Refused before the link was opened: nothing was replaced.
-        assert len(host_pylink.hosts) == made
-
-    def test_copying_the_file_to_its_run_clears_it(self, host_pylink, tmp_path):
-        guard, destination = self.lost(host_pylink, tmp_path)
-        destination.write_bytes(b"EDF copied by hand")
-        tracker_on(host_pylink, guard).connect()
-        assert host_pylink.hosts[-1].data_file == "alhazen.EDF"
-
-    def test_a_retrieved_file_leaves_no_marker(self, host_pylink, tmp_path):
-        guard = tmp_path / "eyelink" / "alhazen.EDF.on-host.json"
-        tracker, _ = TestTheTransferIsVerified().recorded(host_pylink, guard)
-        assert json.loads(guard.read_text())["state"] == "open"
-        tracker.shutdown(tmp_path / "run.edf")
-        assert not guard.exists()
-        tracker_on(host_pylink, guard).connect()
-
-    def test_a_session_that_never_closed_its_file_is_refused_too(self, host_pylink, tmp_path):
-        guard = tmp_path / "eyelink" / "alhazen.EDF.on-host.json"
-        TestTheTransferIsVerified().recorded(host_pylink, guard)  # and then the process died
-        with pytest.raises(HostFileNotRecovered, match="has not closed it"):
-            tracker_on(host_pylink, guard).connect()
-
-    def test_a_check_that_asked_for_no_recording_leaves_none(self, host_pylink, tmp_path):
-        guard = tmp_path / "eyelink" / "alhazen.EDF.on-host.json"
-        tracker = tracker_on(host_pylink, guard)
-        tracker.connect()
-        tracker.shutdown(None)
-        assert not guard.exists()
-
-    def test_a_connect_that_failed_leaves_none(self, host_pylink, tmp_path, monkeypatch):
-        guard = tmp_path / "eyelink" / "alhazen.EDF.on-host.json"
-        refusing(host_pylink, monkeypatch, refused_commands={"add_file_preamble_text"})
-        with pytest.raises(EyeLinkCommandError):
-            tracker_on(host_pylink, guard).connect()
-        assert not guard.exists()
+class TestTheHostFilesRecords:
+    """What review 2.3 refused is warned of now: test_eyelink_host_files.py."""
 
     def test_a_tracker_built_without_a_data_root_keeps_no_marker(self, host_pylink, tmp_path):
         tracker = make_tracker(EyeTrackerConfig(backend="eyelink"), None, SCREEN, host_pylink.clock)
         tracker.connect()
+        assert tracker.host_file != "alhazen.EDF"
         tracker.shutdown(None)
 
     def test_the_rigs_tracker_keeps_it_under_its_data_root(self, tmp_path):

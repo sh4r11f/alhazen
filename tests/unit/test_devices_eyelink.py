@@ -815,7 +815,7 @@ class TestShutdown:
         message = str(excinfo.value)
         # What failed, which file, where it is, and where it belongs.
         assert "the link to the Host PC is down at shutdown" in message
-        assert "'alhazen.EDF'" in message
+        assert f"'{tracker.host_file}'" in message
         assert "the Host PC at 100.1.1.1" in message
         assert f"copy it from there by hand to {destination}" in message
         assert not destination.exists()
@@ -830,7 +830,7 @@ class TestShutdown:
         with caplog.at_level(logging.WARNING):
             tracker.shutdown(None)
         assert "EyeLink link is down at shutdown" in caplog.text
-        assert "'alhazen.EDF'" in caplog.text
+        assert f"'{tracker.host_file}'" in caplog.text
         assert host.closed
 
     @pytest.mark.parametrize("step", ["setOfflineMode", "closeDataFile"])
@@ -847,14 +847,14 @@ class TestShutdown:
             tracker.shutdown(None)
         message = str(excinfo.value)
         assert "the EyeLink failed while closing the EDF (link terminated)" in message
-        assert "'alhazen.EDF'" in message and "100.1.1.1" in message
+        assert f"'{tracker.host_file}'" in message and "100.1.1.1" in message
         assert isinstance(excinfo.value.__cause__, RuntimeError)
         assert host.closed
 
     def test_a_failed_transfer_still_releases_the_link(self, host_pylink, monkeypatch, tmp_path):
         tracker, host = self.connected(host_pylink)
         monkeypatch.setattr(FakeEyeLinkHost, "receiveDataFile", link_terminated)
-        with pytest.raises(TrackerError, match=r"failed to retrieve EDF 'alhazen.EDF'"):
+        with pytest.raises(TrackerError, match=r"failed to retrieve EDF 'AL\w{6}\.EDF'"):
             tracker.shutdown(tmp_path / "run.edf")
         assert host.closed
 
@@ -871,7 +871,7 @@ class TestShutdown:
             tracker.shutdown(tmp_path / "run.edf")
         message = str(excinfo.value)
         assert "the EyeLink failed while closing the EDF (link terminated)" in message
-        assert "'alhazen.EDF'" in message
+        assert f"'{tracker.host_file}'" in message
         assert isinstance(excinfo.value.__cause__, RuntimeError)
         assert host.closed
 
@@ -882,7 +882,7 @@ class TestShutdown:
         # stop; a stop that fails there is as much a lost retrieval.
         tracker, host, _ = recording(host_pylink)
         monkeypatch.setattr(FakeEyeLinkHost, "stopRecording", link_terminated)
-        with pytest.raises(TrackerError, match="'alhazen.EDF'"):
+        with pytest.raises(TrackerError, match=r"'AL\w{6}\.EDF'"):
             tracker.shutdown(tmp_path / "run.edf")
         assert host.closed
 
@@ -894,7 +894,7 @@ class TestShutdown:
         tracker, host = self.connected(host_pylink)
         host.link_down()
         monkeypatch.setattr(FakeEyeLinkHost, "close", link_terminated)
-        with caplog.at_level(logging.ERROR), pytest.raises(TrackerError, match="'alhazen.EDF'"):
+        with caplog.at_level(logging.ERROR), pytest.raises(TrackerError, match=r"'AL\w{6}\.EDF'"):
             tracker.shutdown(tmp_path / "run.edf")
         assert "EyeLink close() failed as well (link terminated)" in caplog.text
 

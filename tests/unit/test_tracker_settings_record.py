@@ -230,7 +230,8 @@ class TestTheEyelinkReportsItsSettings:
         assert reported.read_by["sample_rate"] == "readRequest('sample_rate')"
         (host,) = host_pylink.hosts
         assert tuple(host.read_requests) == eyelink_module.READ_VARIABLES
-        assert reported.applied == {} and reported.measured == {}
+        assert reported.applied == {"edf_host_file": tracker.host_file}
+        assert reported.measured == {}
 
     def test_the_first_unanswered_variable_ends_the_batch(self, host_pylink):
         tracker = eyelink_on(host_pylink)
