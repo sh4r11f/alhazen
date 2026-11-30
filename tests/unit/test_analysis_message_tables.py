@@ -12,6 +12,12 @@ from alhazen.analysis.report import _dropped_by_trial
 from alhazen.errors import DataError
 
 
+def legacy(frame):
+    """The two columns event_times has always had; review 1.3 added
+    t_message, event_index and time_base after them."""
+    return frame[["trial_index", "t_session"]]
+
+
 def recording(messages, samples=(20.0,)):
     result = RecordingViews()
     result.messages = messages
@@ -50,7 +56,7 @@ def test_trial_segments_and_events_preserve_order_and_nan():
         ),
     )
     pd.testing.assert_frame_equal(
-        event_times(messages, "STIM_ON"),
+        legacy(event_times(messages, "STIM_ON")),
         pd.DataFrame({"trial_index": [-1, 2, -3], "t_session": [0.0, 3.0, 9.0]}),
     )
     assert np.isnan(recording(messages, ()).trial_spans().iloc[-1]["t_end"])
@@ -68,7 +74,8 @@ def test_empty_outputs_have_original_dtypes(messages):
     expected = pd.DataFrame({"trial_index": [], "status": [], "t_start": [], "t_end": []})
     pd.testing.assert_frame_equal(recording(messages).trial_spans(), expected)
     pd.testing.assert_frame_equal(
-        event_times(messages, "absent"), pd.DataFrame(columns=["trial_index", "t_session"])
+        event_times(messages, "absent"),
+        pd.DataFrame(columns=["trial_index", "t_session", "t_message", "event_index", "time_base"]),
     )
 
 
@@ -100,7 +107,7 @@ def test_payloads_decode_in_order_with_missing_values():
 def test_string_messages_preserve_numeric_event_names():
     messages = pd.DataFrame({"message": ["1", "2"], "session_time_s": [0.5, 1.5]})
     pd.testing.assert_frame_equal(
-        event_times(messages, "1"),
+        legacy(event_times(messages, "1")),
         pd.DataFrame({"trial_index": [-1], "t_session": [0.5]}),
     )
 
@@ -111,7 +118,7 @@ def test_large_trial_indices_remain_exact():
         {"message": [f"TRIAL {index}", "stim_on"], "session_time_s": [0.0, 1.0]}
     )
     pd.testing.assert_frame_equal(
-        event_times(messages, "stim_on"),
+        legacy(event_times(messages, "stim_on")),
         pd.DataFrame({"trial_index": [index], "t_session": [1.0]}),
     )
 

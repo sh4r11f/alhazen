@@ -511,16 +511,30 @@ class HoldFixation:
 class StimulusResponse:
     """Show the stimulus and measure when gaze leaves the fixation window.
 
-    Saccade onset is "gaze is no longer verifiably inside the window", not the
-    tracker's own saccade parser, so a reaction time means the same thing on
-    every backend rather than whatever each vendor's parser decided.
+    **What is measured is the window exit time, not saccade onset.** The
+    phase ends on the first frame whose gaze sample is no longer verifiably
+    inside the window. That is later than the moment the eye began to move
+    by the time the eye took to cross the window's edge (which grows with
+    the window's radius and shrinks with the saccade's speed), by the
+    tracker's own delay in delivering the sample, and by up to a frame of
+    waiting to be read. It is the figure the session acts on while it runs
+    (the latency bounds below, the next phase's start), and offline it is a
+    control: the saccade's onset is measured afterwards from the recorded
+    samples (``alhazen.analysis.saccades``), and the two are compared.
 
-    The reaction time is measured from the *flip* that showed the stimulus
+    It is measured from the *flip* that showed the stimulus
     (``ctx.record["t_<onset_event>"]``, stamped by the engine after the flip),
     never from the Python call that drew it. Its other end is the frame
     loop's clock on the frame that read the departing sample: the time the
     sample was read, to a frame, not the time the tracker took it and not the
     time the eye began to move. The latency bounds below compare that figure.
+
+    It is recorded as ``<rt_record_key>_window_exit_frame``
+    (``rt_ms_window_exit_frame``: milliseconds, frame read time), and under
+    ``rt_record_key`` itself (``rt_ms``) with the same value, as it has
+    always been; ``legacy_rt_column=False`` leaves that second column out,
+    for a task that wants no column named a reaction time holding a window
+    exit. The status and gap columns keep their names either way.
 
     **A frame with no gaze sample.** Two rules, chosen by ``on_track_lost``:
 
@@ -599,6 +613,7 @@ class StimulusResponse:
         on_anticipation: Outcome | None = None,
         max_latency_s: float | None = None,
         on_late: Outcome | None = None,
+        legacy_rt_column: bool = True,
     ) -> None:
         if on_timeout is None:
             raise ValueError("StimulusResponse needs an on_timeout outcome")
@@ -652,8 +667,9 @@ class StimulusResponse:
             "StimulusResponse",
             "rt_record_key",
             rt_record_key,
-            (*_GAP_SUFFIXES, "status", "gap_before_ms"),
+            (*_GAP_SUFFIXES, "status", "gap_before_ms", "window_exit_frame"),
         )
+        self._legacy_rt_column = legacy_rt_column
         self._gaps = _Gaps(rt_record_key)
         self._stimulus_key = stimulus_key
         self._depart_region = depart_region
@@ -709,7 +725,12 @@ class StimulusResponse:
             # always was: the next phase starts on the frame after.
             draw_stimuli(ctx, [self._stimulus_key, *self._concurrent])
             latency_s = now - onset_t
-            ctx.record[self._rt_record_key] = latency_s * 1000.0
+            # Flip to the frame that read the departing sample: the window
+            # exit time, on the frame loop's clock. Under the legacy name too
+            # unless the task asked for it to be left out.
+            ctx.record[f"{self._rt_record_key}_window_exit_frame"] = latency_s * 1000.0
+            if self._legacy_rt_column:
+                ctx.record[self._rt_record_key] = latency_s * 1000.0
             ctx.record[f"{self._rt_record_key}_gap_before_ms"] = self._gaps.just_closed_s * 1000.0
             self._record_launch(ctx)
             if self._response_event is not None:

@@ -573,6 +573,132 @@ tells the two apart in either mode (`sample_missing` is a response that was
 a frame with no sample). These gap times are frame read times on the session
 clock, not tracker sample times.
 
+## Saccade latency from the recorded samples
+
+What a session measures while it runs is not a saccade latency. A gaze phase
+ends on the first frame whose sample is outside the fixation window, and
+`StimulusResponse` records the time from the stimulus's flip to that frame as
+`rt_ms_window_exit_frame`: the **window exit time**, on the frame loop's
+clock. It is later than the saccade's onset by the time the eye took to
+reach the window's edge, by the tracker's delay in delivering the sample and
+by up to a frame of waiting to be read, and it grows with the window's
+radius. The session acts on it (the latency bounds, the next phase), and
+offline it is a control. `rt_ms` still holds the same number under its old
+name; `StimulusResponse(legacy_rt_column=False)` leaves it out.
+
+The latency is measured afterwards, from the samples the tracker recorded at
+its own rate, by `alhazen.analysis.saccades`:
+
+| Column | What it is | Time base |
+| --- | --- | --- |
+| `rt_ms_window_exit_frame` | flip to the frame that read the first sample outside the window | frame read time, session clock |
+| `saccade_onset_ms_sample` | event to the first sample over the velocity threshold (Engbert and Kliegl 2003) | tracker sample time |
+| `saccade_onset_ms_parser` | event to the start of the EyeLink parser's own saccade | tracker sample time |
+
+```python
+from alhazen.analysis.io.eyelink import ensure_asc, read_asc
+from alhazen.analysis.saccades import SaccadeParams, compare_with_window_exit, eyelink_onsets
+
+recording = read_asc(ensure_asc(edf_path))
+params = SaccadeParams(blink_pad_s=0.05)  # yours to choose; see below
+onsets = eyelink_onsets(
+    recording, "STIM_ON", px_per_deg=screen.px_per_deg, params=params, span_s=(-0.2, 0.8)
+)
+by_condition = compare_with_window_exit(run.trials, onsets, by=["condition"])
+```
+
+`viewpixx_onsets(read_run(run_dir), "STIM_ON", params=..., span_s=...)` is the
+same detector on a TRACKPixx3 run, which has no parser to compare with.
+
+**The detector's numbers are parameters.** `velocity_lambda` (6) and
+`min_duration_s` (12 ms) default to the paper's. The velocity window defaults
+to the paper's five samples, which is 16 ms at the paper's 250 Hz and 2 ms at
+2000 Hz: an onset is resolved to about two sample periods, and a fast
+recording may want `velocity_half_width_samples` larger. Blink padding has no
+value in the paper and no default here; `SaccadeParams(blink_pad_s=...)` must
+be given. `span_s` is the stretch around the event the threshold is computed
+over, so it should hold some fixation before the event. Every table carries
+the parameters it was made with in `attrs`.
+
+**Gaps.** A missing sample is never interpolated and never differenced
+across. `saccade_onset_status` is `detected`, `after_gap` (found, but samples
+between the event and the onset were missing or padded, so an earlier
+movement may be hidden), `none`, or `unmeasured` (none found and samples
+missing). `saccade_n_gaps`, `saccade_gap_total_ms` and
+`saccade_gap_before_onset_ms` say how much. An EyeLink parser saccade whose
+span holds a blink is the eyelid: `saccade_parser_status` is `blink` and it
+has no onset.
+
+**Which time a latency runs from.** A tracker stamps a message when it is
+written, which is after the flip it reports. From review 1.3 each task
+event's message says which trial it is in, its number among the session's
+events and its offset from the event's own time, so the readers can give the
+flip's time: `EyeLinkRecording.event_times` and `viewpixx.event_times` return
+it with `time_base` `"event"`. A recording made before that has only the
+message's time (`"message"`), later than the flip by an amount nobody
+recorded, and every onset from it reads that much early. Either way the
+flip's time is when `flip()` returned on the session clock; it is not when
+the panel lit, which only a photodiode measures.
+
+- **EyeLink.** The tag is written after the text:
+  `stim_on ## trial=7 event=12 offset_ms=3.412`. The offset is the session
+  clock just before the message was sent less the event's time; the link's
+  delay to the Host PC is not in it. Because the tag changes the text,
+  `eyetracker.message_tags` on the rig says which messages get it:
+  - `auto` (the default) tags only the messages alhazen names itself (the
+    event's name lowercased). A message the task's own message map supplies,
+    as a string or from a callable, is sent exactly as given.
+  - `true` tags every message; `false` tags none.
+  - A message SR Research's tools read is never tagged, under any setting:
+    `TRIALID`, `TRIAL_RESULT`, `SYNCTIME`, `DISPLAY_COORDS`, `FRAMERATE`,
+    and anything starting with `!V` or `!CAL`.
+
+  An untagged message has only the time it was written. pylink sends at most
+  130 characters of a message and drops the rest without a word, so a text
+  that fits but would not with its tag is sent without the tag (one warning
+  a session). A message map's fixed string longer than 130 characters is
+  refused when the session is built, before the first trial. A callable's
+  result is only known while the session runs, so one that long does not
+  stop it: the text is sent and the EyeLink cuts it, an error is logged
+  once for that event name, and each such message is a
+  `TRACKER_MESSAGE_TRUNCATED` event in `events.csv` with the `event` it
+  reported, its `length` and the `limit`.
+- **TRACKPixx3.** The text is unchanged; `<base>_gaze-messages.csv` gains
+  `trial_index`, `event_index` and `event_time_s`.
+
+**The ASC.** `read_asc` keeps both eyes (`eye_samples`), the coordinate type
+(`coordinates`: gaze, HREF or raw pupil), the pupil's units (`pupil_units`:
+area or diameter), the sample rate and the parser's saccades and blinks.
+`ensure_asc` converts with `edf2asc -ftime`: without it a 2000 Hz recording
+has two samples on every whole millisecond. An ASC already beside the EDF is
+used as it is.
+
+A session whose eye, rate or coordinates changed between recording blocks (at
+a recalibration, say) is read like any other. `blocks` has one row per block
+with what it recorded, `sample_block` gives each sample's block, and
+`blocks_between(t0_ms, t1_ms)` the blocks a trial spans. The saccade
+analysis then works trial by trial: a trial whose stretch spans blocks of
+different rate or eye, sits in a block without the eye asked for or in
+coordinates that are not gaze, or in a block above 1000 Hz converted without
+`-ftime`, is `unmeasured` with the reason in `saccade_onset_reason`, and the
+other trials are measured.
+
+**Each frame's gaze input** is in the run's journal (`gaze` lines of
+`<base>_journal.jsonl`, `read_journal(path).gaze`, columns
+`alhazen.data.journal.GAZE_COLUMNS`): the trial and frame, `t_flip` (the flip
+that showed the frame the input was read for), `t_sample` (the sample's time
+as the backend stamped it on the session clock; the same on a frame that
+brought no new sample), `valid`, the position the phases were given and the
+drift correction in force. It is what the online decision was made from, so
+an online outcome can be checked against the recording frame by frame.
+
+**On the rig.** None of this has been run against a real recording. Before
+relying on it: convert one real 2000 Hz EDF and check `read_asc` reports its
+eyes, rate and `float_time`; compare `parser_minus_sample_ms` on a real
+session; and rerun one existing session through `compare_with_window_exit`
+by condition (`window_exit_column="rt_ms"` for a run recorded before the new
+column).
+
 ## A TRACKPixx3 with no calibration
 
 The TRACKPixx3's gaze report is a *calibrated* read: the device evaluates its

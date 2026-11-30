@@ -91,6 +91,13 @@ def is_missing_gaze(gx: float, gy: float, missing_sentinel: float) -> bool:
     return gx == missing_sentinel or gy == missing_sentinel
 
 
+# pylink's documentation of EyeLink.sendMessage (SR Research EyeLink
+# Developers Kit, pylink API): "The maximum text length is 130 characters. If
+# the given string has more than 130 characters, the first 130 characters
+# will be sent". The cut is silent, so nothing longer is ever handed to it.
+MAX_MESSAGE_CHARS = 130
+
+
 class EyeLinkTracker:
     """pylink-backed EyeTracker for a real EyeLink rig.
 
@@ -105,6 +112,11 @@ class EyeLinkTracker:
 
     # Real hardware, also when handed to build_session as an object (devices/stand_ins.py).
     is_stand_in = False
+
+    # The longest message the tracker writes whole; the message subscriber
+    # refuses a longer text and leaves the tag off one it would push over
+    # (devices/eyetracker/messages.py).
+    max_message_chars = MAX_MESSAGE_CHARS
 
     # What the live monitor's Trial view says in place of a live camera image
     # (session/eyetracker.py EyeTrackerMonitor.trial_camera). The EyeLink

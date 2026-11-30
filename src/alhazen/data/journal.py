@@ -16,6 +16,18 @@ Line kinds, each with a ``type``:
 - ``frames`` — one trial's batch of frame intervals: ``i`` (the position of
   the first in frames.csv) and ``records``, each
   ``[trial_index, t, interval_s, dropped]``.
+- ``gaze`` — one trial's batch of per-frame gaze inputs, on a session with
+  an eye tracker: ``i`` (the position of the first among the run's gaze
+  records) and ``records``, each in ``GAZE_COLUMNS`` order:
+  ``[trial_index, frame_index, t_flip, t_sample, valid, x_px, y_px,
+  correction_dx_px, correction_dy_px]``. ``t_flip`` is the flip that showed
+  the frame the input was read for, the same time as that frame's ``t`` in
+  ``frames``; ``t_sample`` is the sample's own time as the tracker backend
+  stamped it on the session clock (null with no sample); ``valid`` is
+  whether there was a sample; the position is the one the phases were
+  handed (centered px, y up, corrected) and the correction is the drift
+  correction then in force, in px. No CSV is exported from these: the
+  journal is where they are kept (``read_journal(...).gaze``).
 
 Positions rather than file order, because a reward event is written the
 moment it is recorded while the trial's other events wait for the trial to
@@ -52,6 +64,17 @@ JOURNAL_SUFFIX = "_journal.jsonl"
 
 EVENT_COLUMNS = ("trial_index", "event", "t", "payload_json")
 FRAME_COLUMNS = ("trial_index", "t", "interval_s", "dropped")
+GAZE_COLUMNS = (
+    "trial_index",
+    "frame_index",
+    "t_flip",
+    "t_sample",
+    "valid",
+    "x_px",
+    "y_px",
+    "correction_dx_px",
+    "correction_dy_px",
+)
 
 # `fault` leads beside `abort_reason`: whether the rig failed on a trial is
 # read next to how the trial ended, not somewhere in the alphabetical middle.
@@ -197,6 +220,14 @@ class RunJournal:
             ]
         )
 
+    def gaze(self, start: int, records: Sequence[Sequence[Any]]) -> None:
+        """One batch of per-frame gaze inputs, each in ``GAZE_COLUMNS`` order."""
+        if not records:
+            return
+        self._append(
+            [{"type": "gaze", "i": start, "records": [[_cell(v) for v in r] for r in records]}]
+        )
+
     def commit(self) -> None:
         """Force everything written so far onto the disk. Between trials."""
         self._append([], sync=True)
@@ -250,6 +281,9 @@ class JournalContents:
     trials: list[dict[str, Any]] = field(default_factory=list)
     events: list[dict[str, Any]] = field(default_factory=list)
     frames: list[list[Any]] = field(default_factory=list)
+    # Per-frame gaze inputs, each in GAZE_COLUMNS order; empty for a run
+    # with no tracker and for one recorded before they were journalled.
+    gaze: list[list[Any]] = field(default_factory=list)
     # Lines that could not be read: a last line cut short by the crash is the
     # expected one, and says so.
     problems: list[str] = field(default_factory=list)
@@ -276,6 +310,7 @@ def read_journal(path: Path) -> JournalContents:
     trials: dict[int, dict[str, Any]] = {}
     events: dict[int, dict[str, Any]] = {}
     frames: dict[int, list[list[Any]]] = {}
+    gaze: dict[int, list[list[Any]]] = {}
     raw = path.read_bytes().split(b"\n")
     last = max((n for n, line in enumerate(raw) if line.strip()), default=-1)
     for number, data in enumerate(raw[: last + 1], start=1):
@@ -296,6 +331,8 @@ def read_journal(path: Path) -> JournalContents:
                 events.setdefault(int(line["i"]), dict(line["row"]))
             elif kind == "frames":
                 frames.setdefault(int(line["i"]), [list(r) for r in line["records"]])
+            elif kind == "gaze":
+                gaze.setdefault(int(line["i"]), [list(r) for r in line["records"]])
             # Any other kind is one a later version added: not this reader's.
         except (ValueError, KeyError, TypeError) as error:
             where = "the last line" if number == last + 1 else f"line {number}"
@@ -313,4 +350,6 @@ def read_journal(path: Path) -> JournalContents:
     contents.events = [events[i] for i in sorted(events)]
     for start in sorted(frames):
         contents.frames.extend(frames[start])
+    for start in sorted(gaze):
+        contents.gaze.extend(gaze[start])
     return contents

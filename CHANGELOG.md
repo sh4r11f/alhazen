@@ -30,6 +30,33 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Added
 
+- Saccade latency is measured offline from the recorded samples; the online
+  figure is named for what it is (scientific review 1.3). See "Saccade
+  latency from the recorded samples" in docs/eye-tracker.md.
+  - `StimulusResponse` writes `<rt_record_key>_window_exit_frame`
+    (`rt_ms_window_exit_frame`): flip to the frame that read the first
+    sample outside the window, on the frame loop's clock. `rt_ms` is still
+    written with the same value; `legacy_rt_column=False` leaves it out.
+  - `alhazen.analysis.saccades`: the Engbert and Kliegl (2003) velocity
+    detector (`detect_saccades`, `SaccadeParams`), per-trial onsets
+    (`saccade_onsets`: `saccade_onset_ms_sample`, a status and a gap
+    report), the EyeLink parser's own onsets (`parser_onsets`:
+    `saccade_onset_ms_parser`), both side by side (`eyelink_onsets`), the
+    detector on a TRACKPixx3 run (`viewpixx_onsets`), and
+    `compare_onsets` / `compare_with_window_exit` by condition.
+    `SaccadeParams(blink_pad_s=...)` has no default.
+  - `read_asc` keeps every eye recorded (`eye_samples`), the coordinate
+    type, the pupil's units, the sample rate, whether times carry fractions
+    of a millisecond, and the parser's saccades and blinks.
+    `EyeLinkRecording.event_times(event)` gives each occurrence's time.
+  - The run's journal holds each frame's gaze input on a session with a
+    tracker (`gaze` lines; `read_journal(...).gaze`, `GAZE_COLUMNS`): flip
+    time, sample time, validity, position and the drift correction in
+    force. Older readers skip the lines; the schema version is unchanged.
+  - `eyetracker.message_tags` (`auto`, `true` or `false`; default `auto`)
+    and `TrackerMessageSubscriber(clock=..., tags=...)`.
+  - `EyeLinkRecording.blocks`, `sample_block`, `blocks_between` and
+    `uniform`: what each recording block of an ASC recorded.
 - Gaze phases can score a missing gaze sample as unknown instead of as what
   the eye did. All of it is opt-in except the two grace defaults under
   Changed.
@@ -104,6 +131,48 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Changed
 
+- Tracker messages say which flip they report (scientific review 1.3).
+  Migration:
+  - **EyeLink EDFs.** A task event's message whose text is alhazen's own
+    (the event's name lowercased) now ends with a tag:
+    `stim_on ## trial=7 event=12 offset_ms=3.412` (trial, the event's
+    number in the session, and the session clock when the message was sent
+    less the event's own time). An analysis that compares such a message
+    whole no longer matches it; read the text with
+    `alhazen.devices.eyetracker.messages.split_tag`, or use
+    `EyeLinkRecording.message_times` / `event_times`.
+    **Unchanged:** every message a task's `message_map` supplies (a string
+    or a callable's result), and every message SR Research's tools read
+    (`TRIALID`, `TRIAL_RESULT`, `SYNCTIME`, `DISPLAY_COORDS`, `FRAMERATE`,
+    `!V ...`, `!CAL ...`), which is never tagged under any setting. So a
+    ported experiment's EDF strings and Data Viewer's trial parsing are as
+    they were. `eyetracker.message_tags: true` tags mapped messages too;
+    `false` tags none. A `TrackerMessageSubscriber` built without `clock=`
+    sends the old text.
+  - **EyeLink message length.** pylink sends at most 130 characters. A
+    message that fits but would not with its tag is sent untagged, with one
+    warning a session. A `message_map` fixed string longer than 130
+    characters, which was cut short silently before, is now refused when the
+    session is built (`ConfigError`), before the first trial: shorten it. A
+    callable's result that long is still sent and cut by the EyeLink, as
+    before, and the session carries on; it now logs an error once per event
+    name and records a `TRACKER_MESSAGE_TRUNCATED` event (`event`, `length`,
+    `limit`) in `events.csv` each time. That name is now a reserved event.
+  - **TRACKPixx3 runs.** `<base>_gaze-messages.csv` has three more columns
+    after `message`: `trial_index`, `event_index`, `event_time_s`. The text
+    is unchanged, so every event's row carries them unless `message_tags`
+    is `false`.
+  - **`viewpixx.event_times`** returns `t_message`, `event_index` and
+    `time_base` after its two columns, and on a run recorded from this
+    version `t_session` is the event's own time (the flip's), earlier than
+    the message's by a few milliseconds; `trial_index` is the one the
+    message names. Runs recorded before read as they did (`time_base`
+    `"message"`).
+  - **`ensure_asc`** converts with `edf2asc -ftime`, so a newly converted
+    ASC has fractional sample times. An existing ASC is still used as it is.
+  - **`read_asc`** reads every ASC it read before, and a binocular file's
+    right eye instead of dropping it; `gaze_x`/`gaze_y`/`pupil` are still
+    the first three fields of each sample line.
 - **Migration: `HoldFixation` and `AcquireFixation` now wait out one or two
   frames with no gaze sample.** This is the one default that changed. An
   experiment that upgrades without passing `missing_grace_s` behaves

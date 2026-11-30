@@ -113,7 +113,7 @@ from alhazen.session.operator_commands import (
 from alhazen.session.pause import PauseMenu, QuitConfirmation
 from alhazen.session.pause_control import PauseController
 from alhazen.session.procedure_control import ProcedureControl
-from alhazen.session.recorder import DataRecorder
+from alhazen.session.recorder import DataRecorder, GazeInputLog
 from alhazen.session.reward_payer import RewardPayer
 from alhazen.session.startup_calibration import StartupCalibration
 from alhazen.session.streaks import DropoutStreak, FailureStreak, StreakMonitor
@@ -267,6 +267,7 @@ class SessionRunner:
         await_start: Callable[[], bool] | None = None,
         database: ExperimentDatabase | None = None,
         frame_inputs: FrameInputBuffer | None = None,
+        gaze_inputs: GazeInputLog | None = None,
         live_monitor: LiveMonitorController | None = None,
         live_monitor_spec: LiveMonitorSpec | None = None,
         manual_reward: Callable[[], None] | None = None,
@@ -442,6 +443,9 @@ class SessionRunner:
         self._await_start = await_start
         self._database = database
         self._frame_inputs = frame_inputs or FrameInputBuffer()
+        # Each frame's gaze input, on its way to the journal; None on a
+        # session with no tracker.
+        self._gaze_inputs = gaze_inputs
         self._live_monitor = live_monitor
         self._live_monitor_spec = live_monitor_spec or LiveMonitorSpec()
         # --- Trial view: result, readout, phase (task/choices.py) ---------
@@ -2240,7 +2244,10 @@ class SessionRunner:
 
     def _commit_journal(self) -> None:
         """Everything recorded so far, onto the disk. Between trials only."""
-        self._recorder.commit(self._frame_monitor.records_since(self._recorder.journalled_frames))
+        self._recorder.commit(
+            self._frame_monitor.records_since(self._recorder.journalled_frames),
+            gaze=self._gaze_inputs.take() if self._gaze_inputs is not None else (),
+        )
 
     def _record_terminal_status(self, teardown_failed: bool) -> Callable[[], None]:
         # The status is read here, while the session's own exception (if any)

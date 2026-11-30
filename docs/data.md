@@ -93,12 +93,32 @@ the experimenter's own, given on the command line; alhazen does not count it.
 | `<base>_trials.csv` | teardown (atomically) | One row per trial that produced a measurement; every row carries `experiment_version`. | Analysing behavior. |
 | `<base>_events.csv` | teardown (atomically) | Every event, stamped with the flip that showed it. | Timing, alignment. |
 | `<base>_frames.csv` | teardown (atomically) | Every frame interval, and which were dropped. | Display quality. |
-| `<base>_journal.jsonl` | throughout: after every trial, and at every reward event | The same trial rows, events and frame intervals as the three tables above, one JSON object per line under a schema-version line, forced onto the disk between trials. The tables stay the canonical export; the journal is what they are rebuilt from when a session never reaches its teardown (below). | A session crashed, was killed or lost power. |
+| `<base>_journal.jsonl` | throughout: after every trial, and at every reward event | The same trial rows, events and frame intervals as the three tables above, one JSON object per line under a schema-version line, forced onto the disk between trials. On a session with an eye tracker it also holds every frame's gaze input (`gaze` lines: flip time, sample time, whether there was a sample, the position the phases were given and the drift correction in force), which no table exports; see [the eye-tracker page](eye-tracker.md#saccade-latency-from-the-recorded-samples). The tables stay the canonical export; the journal is what they are rebuilt from when a session never reaches its teardown (below). | A session crashed, was killed or lost power. |
 | `<base>_paradigm.csv` | teardown | A scheduler's end-of-session state (an adaptive fit, per-cell counts), when it has one. | Adaptive designs. |
 | `session.log` | throughout | The session's structure: start, the experiment and version, devices, every trial, the end. | Something looks wrong. |
 | `figures/` | teardown | The live monitor's final state, when the monitor ran: `live_monitor_state.json`, and `live_monitor.html`, the page with that state baked in (before 2.0: `dashboard_state.json`, `dashboard.html`). | Looking back at the session as it was watched. |
 | `recording_pointer.yaml` | right after the snapshot, before trial 1 (at build before 2.7) | Where the external recording of this run is, when the rig names a recorder. | Aligning to neural data. |
 | `manifest.yaml` | last | A sha256 of every other file, and the experiment version (schema 2). | Checking nothing changed since (`alhazen report`, `verify_manifest`). |
+
+**How big the journal's gaze lines are.** Each frame of a trial on a session
+with an eye tracker adds one record of nine values, written as JSON with the
+clock times and positions at full precision. Measured on a synthetic trial
+of 60 s (full-precision times, px positions, a blink every 400 frames, a
+drift correction in force; `tests/unit/test_gaze_latency_records.py`):
+
+| Refresh rate | Bytes per frame | MB per hour of trial frames |
+| --- | --- | --- |
+| 120 Hz | 103 | 45 |
+| 240 Hz | 103 | 89 |
+
+An hour here is an hour of frames drawn inside trials; the time between
+trials adds nothing. The records are held in memory while a trial's frames
+are drawn (one list append a frame, about 4 microseconds measured) and
+written in one batch when the trial is over: a 60 s trial at 240 Hz, 14 400
+frames and 1.5 MB, took 62 ms to write and force onto the disk on the
+development machine. That time is spent between trials, with the trial's
+other journal lines. A rig's disk may be slower; the frame loop does not
+wait on it either way.
 
 `session.json`, the snapshot, the rig files and the params copy are written
 together, before trial 1, **all or none**: the snapshot goes last, and a

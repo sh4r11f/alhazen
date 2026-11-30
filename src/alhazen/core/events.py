@@ -116,6 +116,14 @@ RESERVED_EVENTS = frozenset(
         # quit shows it was confirmed, and one that went on shows the quit was
         # taken back.
         "QUIT_CONFIRMATION",
+        # A tracker message was longer than the tracker takes and was cut
+        # short in the recording (devices/eyetracker/messages.py): ``event``
+        # (the event the message reported), ``length`` and ``limit`` in
+        # characters. Only a message a task's callable made while the
+        # session ran gets here; a fixed string too long is refused when the
+        # session is built. On the record because the recording's own text
+        # for that event is not the text the task wrote.
+        "TRACKER_MESSAGE_TRUNCATED",
     }
 )
 

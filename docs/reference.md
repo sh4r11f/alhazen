@@ -422,13 +422,19 @@ is for: [data layout](data.md).
 
 ::: alhazen.analysis.io.eyelink
     options:
-      members: [EyeLinkRecording, ensure_asc, read_asc]
+      members: [EyeLinkRecording, EyeSamples, ensure_asc, read_asc]
 
 ::: alhazen.analysis.io.viewpixx
     options:
       members: [REAL_HEADER, file_columns, DEFAULT_COLUMNS, GazeFrame, ClockFit,
         RecordingViews, GazeRecording, BinocularRecording, read_run, read_run_binocular,
         fit_clock, event_times]
+
+::: alhazen.analysis.saccades
+    options:
+      members: [SaccadeParams, SaccadeDetection, detect_saccades, saccade_onsets,
+        parser_onsets, eyelink_onsets, viewpixx_onsets, compare_onsets,
+        compare_with_window_exit, ONSET_STATUSES, PARSER_STATUSES]
 
 ::: alhazen.analysis.sync
     options:

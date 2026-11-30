@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from alhazen.core.events import Event
+from alhazen.core.trial import InputFrame
 from alhazen.data.atomic import replace_atomically
 from alhazen.data.journal import _LEADING as _LEADING
 from alhazen.data.journal import RunJournal, events_csv_text, trials_csv_text
@@ -52,6 +53,44 @@ _REWARD_EVENTS = frozenset(
 )
 
 
+class GazeInputLog:
+    """Each frame's gaze input, held until the journal takes it.
+
+    The engine's per-frame input hook: one record a frame, in
+    ``alhazen.data.journal.GAZE_COLUMNS`` order — the trial and frame, the
+    time of the flip that showed the frame this input was read for
+    (``t_flip``), the sample's own time (``t_sample``, ``InputFrame.gaze_t``:
+    None with no sample, and the same value on a frame that brought no new
+    one), whether there was a sample (``valid``), the position the phases
+    were handed (centered px, y up, drift correction applied) and the drift
+    correction in force (px, what was added to the tracker's position).
+
+    The input is read at the start of the frame and the flip comes after
+    it; when the read itself happened is not recorded. Held in memory for
+    one trial: ``take`` hands the records to the journal between trials, so
+    noting a frame is one append and nothing is written while frames are
+    being drawn.
+    """
+
+    def __init__(self, correction: Any = None) -> None:
+        # The session's GazeCorrection (devices/eyetracker/procedures.py),
+        # read on every frame; None on a session that corrects nothing.
+        self._correction = correction
+        self._pending: list[tuple[Any, ...]] = []
+
+    def note(self, trial_index: int, frame_index: int, t: float, inputs: InputFrame) -> None:
+        dx, dy = self._correction.offset if self._correction is not None else (0.0, 0.0)
+        x, y = inputs.gaze if inputs.gaze is not None else (None, None)
+        self._pending.append(
+            (trial_index, frame_index, t, inputs.gaze_t, inputs.gaze is not None, x, y, dx, dy)
+        )
+
+    def take(self) -> list[tuple[Any, ...]]:
+        """The records since the last call, which the log then forgets."""
+        taken, self._pending = self._pending, []
+        return taken
+
+
 class DataRecorder:
     def __init__(self, trials_path: Path, events_path: Path) -> None:
         self._trials_path = trials_path
@@ -64,6 +103,7 @@ class DataRecorder:
         self._journalled_trials = 0
         self._journalled_events = 0
         self._journalled_frames = 0
+        self._journalled_gaze = 0
         self._journalled_early: set[int] = set()
 
     @property
@@ -102,12 +142,13 @@ class DataRecorder:
         self._journal = journal
         self.commit()
 
-    def commit(self, frames: Sequence[Any] = ()) -> None:
+    def commit(self, frames: Sequence[Any] = (), *, gaze: Sequence[Sequence[Any]] = ()) -> None:
         """Write what the journal does not hold yet and force it onto the
         disk. Called between trials, never while frames are being drawn.
 
         ``frames`` are the frame records since the last commit
-        (``FrameMonitor.records_since(recorder.journalled_frames)``).
+        (``FrameMonitor.records_since(recorder.journalled_frames)``), and
+        ``gaze`` the frames' gaze inputs since then (``GazeInputLog.take()``).
         """
         journal = self._journal
         if journal is None:
@@ -127,6 +168,8 @@ class DataRecorder:
             [(r.trial_index, r.t, r.interval_s, r.dropped) for r in frames],
         )
         self._journalled_frames += len(frames)
+        journal.gaze(self._journalled_gaze, gaze)
+        self._journalled_gaze += len(gaze)
         # The row last: a crash that cuts this batch short then loses the row
         # with it, never a row whose events or frame intervals are missing.
         for index in range(self._journalled_trials, len(self._trials)):

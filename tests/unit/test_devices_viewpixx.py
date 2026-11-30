@@ -648,8 +648,12 @@ class TestShutdown:
         assert "drain" in samples.read_text()
 
         rows = messages.read_text().splitlines()
-        assert rows[0] == "device_time_s,session_time_s,message"
-        assert "5.0,0.0,stim_on" in rows
+        # The three columns the file has always had, then what a task event's
+        # message is about (review 1.3); a plain send_message leaves those empty.
+        assert rows[0] == (
+            "device_time_s,session_time_s,message,trial_index,event_index,event_time_s"
+        )
+        assert "5.0,0.0,stim_on,,," in rows
 
     def test_the_scratch_directory_is_cleaned_up(self, fake_pypixxlib, tmp_path):
         tracker = connected()

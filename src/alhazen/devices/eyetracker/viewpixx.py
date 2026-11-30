@@ -46,7 +46,11 @@ retrieved EDF:
 - ``<base>_gaze-messages.csv`` — every tracker message, stamped on *both*
   clocks. Nothing can be written into the TRACKPixx3's sample stream the way
   a message is written into an EDF, so the alignment the EDF carries
-  internally is recorded beside the samples instead.
+  internally is recorded beside the samples instead. A task event's row
+  also says which trial it is in, its number among the session's events
+  and the event's own time (``trial_index``, ``event_index``,
+  ``event_time_s``: the flip's time for an event queued on a flip); the
+  backend's own marks leave those three empty.
 
 ``pypixxlib`` is imported inside :meth:`connect`, never at module import: it
 ships with VPixx's own Software Tools installer rather than PyPI, so
@@ -1430,6 +1434,10 @@ class ViewPixxTracker:
         # (device clock seconds, session clock seconds, text) for every
         # message, held until shutdown writes them beside the samples.
         self._messages: list[tuple[float, float, str]] = []
+        # One entry per message, beside it: (trial_index, event_index,
+        # event time on the session clock) for a task event, None for a mark
+        # of the backend's own.
+        self._message_marks: list[tuple[int, int, float] | None] = []
         # Where the calibration walk reads the live monitor's commands
         # (set_command_source); None: the keyboard alone.
         self._commands: CommandSource | None = None
@@ -2911,6 +2919,22 @@ class ViewPixxTracker:
         (analysis/io/viewpixx.py fit_clock). The next start_trial() refuses
         to go on if the device still does not answer.
         """
+        self._stamp_message(text, None)
+
+    def send_event_message(
+        self, text: str, *, trial_index: int, event_index: int, event_t: float
+    ) -> None:
+        """``send_message`` for a task event, recording beside the text what
+        the message is about (devices/eyetracker/messages.py): the trial, the
+        event's number, and the event's own time on the session clock — the
+        flip's, for an event queued on a flip. The message is stamped after
+        that flip, so ``session_time_s`` is later than ``event_time_s`` by
+        however long the frame's bookkeeping took; the event's time is the
+        one an analysis measures from (analysis/io/viewpixx.py event_times).
+        """
+        self._stamp_message(text, (trial_index, event_index, event_t))
+
+    def _stamp_message(self, text: str, mark: tuple[int, int, float] | None) -> None:
         try:
             with self._locked(f"stamping message {text!r}"):
                 device_time = float(self._tracker.getTime())
@@ -2927,6 +2951,7 @@ class ViewPixxTracker:
             )
             return
         self._messages.append((device_time, self._clock.now(), text))
+        self._message_marks.append(mark)
 
     def draw_host_overlay(self, shapes: list[HostShape]) -> None:
         # No operator display exists to draw on. The device *can* put its eye
@@ -2967,8 +2992,21 @@ class ViewPixxTracker:
         """Write the two-clock message record beside the samples."""
         with destination.open("w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
-            writer.writerow(["device_time_s", "session_time_s", "message"])
-            writer.writerows(self._messages)
+            writer.writerow(
+                [
+                    "device_time_s",
+                    "session_time_s",
+                    "message",
+                    "trial_index",
+                    "event_index",
+                    "event_time_s",
+                ]
+            )
+            # A mark of the backend's own (TRIAL, EYE_USED) reports no event,
+            # and a message a test or an older caller appended has no entry.
+            marks = [*self._message_marks, *[None] * len(self._messages)]
+            for message, mark in zip(self._messages, marks, strict=False):
+                writer.writerow([*message, *(mark or ("", "", ""))])
 
     def shutdown(self, recording_destination: Path | None) -> None:
         """Drain the device, move its recording into the run directory, and

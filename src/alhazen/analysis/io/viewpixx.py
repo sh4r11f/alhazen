@@ -810,32 +810,69 @@ def fit_clock(messages: pd.DataFrame, tolerance_s: float) -> ClockFit:
     )
 
 
+EVENT_TIME_COLUMNS = ("trial_index", "t_session", "t_message", "event_index", "time_base")
+
+
 def event_times(messages: pd.DataFrame, event: str) -> pd.DataFrame:
     """Session times of one task event, one row per occurrence, with the trial
     it fell in.
 
     Events reach the tracker as their own name lowercased (``STIM_ON`` becomes
-    ``stim_on``; devices/eyetracker/messages.py), and the backend opens each
-    trial's segment with ``TRIAL <index> <status>``. Pairing the two is what
-    assigns an event to a trial, and it is done here rather than by counting,
-    so a trial that produced no such event simply has no row instead of
-    shifting every later one by a place.
+    ``stim_on``; devices/eyetracker/messages.py).
+
+    ``t_session`` is the event's own time — the flip's, for an event queued
+    on a flip — where the backend recorded it beside the message
+    (``event_time_s``, since review 1.3), and ``time_base`` is then
+    ``"event"``. A message is stamped after the flip it reports, by however
+    long that frame's bookkeeping took, so a run recorded before the column
+    existed has only the later time the message was stamped: ``t_session``
+    is then that time and ``time_base`` is ``"message"``. ``t_message`` is
+    the stamping time either way, and ``event_index`` the event's number in
+    the session where it was recorded.
+
+    The trial is the one the message names (``trial_index``) where it does.
+    Otherwise it is the segment the message fell in: the backend opens each
+    trial's segment with ``TRIAL <index> <status>``, and pairing the two is
+    done here rather than by counting, so a trial that produced no such event
+    simply has no row instead of shifting every later one by a place.
     """
     wanted = event.lower()
+    empty = pd.DataFrame(columns=list(EVENT_TIME_COLUMNS))
     if not len(messages):
-        return pd.DataFrame(columns=["trial_index", "t_session"])
+        return empty
     texts = messages["message"].astype(str)
     trial_mask = texts.str.startswith("TRIAL ")
     indices = texts[trial_mask].map(lambda text: _trial_index(text, "the messages table"))
     event_positions = np.flatnonzero(texts.eq(wanted) & ~trial_mask)
     if not len(event_positions):
-        return pd.DataFrame(columns=["trial_index", "t_session"])
+        return empty
     segments = np.searchsorted(np.flatnonzero(trial_mask), event_positions, side="right")
-    trial_indices = np.asarray([-1, *indices.tolist()], dtype=object)[segments]
+    trial_indices = np.asarray([-1, *indices.tolist()], dtype=object)[segments].tolist()
+    stamped = messages["session_time_s"].iloc[event_positions].astype(float).to_numpy()
+
+    def recorded(column: str) -> np.ndarray:
+        if column not in messages.columns:
+            return np.full(len(event_positions), np.nan)
+        return pd.to_numeric(messages[column].iloc[event_positions], errors="coerce").to_numpy(
+            dtype=float
+        )
+
+    event_t = recorded("event_time_s")
+    named = recorded("trial_index")
+    numbers = recorded("event_index")
+    has_event = np.isfinite(event_t)
     return pd.DataFrame(
         {
-            "trial_index": trial_indices.tolist(),
-            "t_session": messages["session_time_s"].iloc[event_positions].astype(float).tolist(),
+            "trial_index": [
+                int(name) if np.isfinite(name) else segment
+                for name, segment in zip(named, trial_indices, strict=True)
+            ],
+            "t_session": np.where(has_event, event_t, stamped).tolist(),
+            "t_message": stamped.tolist(),
+            "event_index": pd.array(
+                [int(n) if np.isfinite(n) else pd.NA for n in numbers], dtype="Int64"
+            ),
+            "time_base": np.where(has_event, "event", "message").tolist(),
         }
     )
 

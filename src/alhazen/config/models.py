@@ -680,6 +680,20 @@ class EyeTrackerConfig(Model):
     # automatic calibration; alhazen's walk for the TRACKPixx3), for a
     # subject who cannot be waited on — an animal that will not hold a
     # fixation long enough for a hand on the keyboard to catch it.
+    # Which task events' tracker messages say which trial they are in, their
+    # number and their offset from the event's own time (the flip's, for an
+    # event queued on a flip): devices/eyetracker/messages.py. On an EyeLink
+    # the tag is written after the text
+    # (``stim_on ## trial=7 event=12 offset_ms=3.412``), which changes what
+    # an analysis or Data Viewer matching the text sees; a TRACKPixx3 keeps
+    # the text and adds columns to its message file.
+    # "auto": only messages alhazen names itself (the event's name
+    # lowercased); a message the task's own message map supplies is sent
+    # exactly as given. true: every message. false: none, as before the tag
+    # existed. A message SR Research's tools read (TRIALID, TRIAL_RESULT,
+    # "!V ...") is never tagged. An untagged message has only the time it
+    # was written, not the flip's.
+    message_tags: Literal["auto"] | bool = "auto"
     calibration_advance: Literal["manual", "auto"] = "manual"
     # The automated routine (``calibration_advance: auto``, or chosen for one
     # calibration on the live monitor): a target is accepted, and the next one

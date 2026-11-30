@@ -107,7 +107,7 @@ from alhazen.session.pause import (
     QuitConfirmation,
     run_pause_menu,
 )
-from alhazen.session.recorder import DataRecorder
+from alhazen.session.recorder import DataRecorder, GazeInputLog
 from alhazen.session.runner import SessionRunner
 from alhazen.session.startup_calibration import TITLE_COLOR as STARTUP_TITLE_COLOR
 from alhazen.session.startup_calibration import (
@@ -192,8 +192,9 @@ def make_input_provider(
 FrameInputHook = Callable[[int, int, float, InputFrame], None]
 
 
-def _also_feeding(note: FrameInputHook, feed: GazeFeed) -> FrameInputHook:
-    """``note`` first — the record of the frame — then the Trial view's gaze."""
+def _also_feeding(note: FrameInputHook, feed: GazeFeed | GazeInputLog) -> FrameInputHook:
+    """``note`` first — the record of the frame — then ``feed``: the journal's
+    gaze inputs, the Trial view's gaze."""
 
     def on_frame_input(trial_index: int, frame: int, t: float, inputs: InputFrame) -> None:
         note(trial_index, frame, t, inputs)
@@ -1209,7 +1210,22 @@ def build_session(
         # so a reader diffing this against the design doc finds no unexplained
         # reordering.
         if tracker is not None:
-            bus.subscribe(TrackerMessageSubscriber(tracker, tracker_messages))
+            # The session clock, for each message's offset from the event it
+            # reports; the rig says which messages get it. Built here, before the
+            # first trial, so a message too long for the tracker is refused now.
+            bus.subscribe(
+                TrackerMessageSubscriber(
+                    tracker,
+                    tracker_messages,
+                    clock=clock,
+                    # For the event that records a message the tracker cut
+                    # short; it reaches the recorder subscribed below.
+                    emit=bus.emit,
+                    tags=devices.eyetracker.message_tags
+                    if devices.eyetracker is not None
+                    else "auto",
+                )
+            )
         if response is not None and hasattr(response, "on_event"):
             bus.subscribe(response.on_event)
         if sync is not None and sync_cfg is not None:
@@ -1265,6 +1281,13 @@ def build_session(
         # operator's switch (gaze_traces_on): while it is off, a frame costs
         # the feed one check.
         on_frame_input: FrameInputHook = frame_inputs.note
+        # With a tracker, each frame's gaze input also goes to the run's
+        # journal (session/recorder.py GazeInputLog), with the drift
+        # correction in force when it was read.
+        gaze_inputs: GazeInputLog | None = None
+        if tracker is not None:
+            gaze_inputs = GazeInputLog(eyetracker.correction if eyetracker is not None else None)
+            on_frame_input = _also_feeding(on_frame_input, gaze_inputs)
         publish_gaze = getattr(live_monitor_controller, "publish_gaze", None)
         if publish_gaze is not None and tracker is not None:
             on_frame_input = _also_feeding(
@@ -1411,6 +1434,7 @@ def build_session(
                 else None
             ),
             frame_inputs=frame_inputs,
+            gaze_inputs=gaze_inputs,
             instructions=(
                 f"{instructions}\n\nAUTOMATED DEMO — starting automatically..."
                 if instructions and auto_start
