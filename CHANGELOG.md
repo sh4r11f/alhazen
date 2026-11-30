@@ -30,6 +30,41 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Added
 
+- Gaze phases can score a missing gaze sample as unknown instead of as what
+  the eye did. All of it is opt-in except the two grace defaults under
+  Changed.
+  - `StimulusResponse(on_track_lost=...)`: a frame with no gaze sample is
+    waited out for `missing_grace_s` (about two frames by default) and then
+    ends the trial as that outcome; it is never a response. Without
+    `on_track_lost` a missing sample still ends the phase as a departure,
+    as before.
+  - `StimulusResponse(min_latency_s=..., on_anticipation=...)` and
+    `(max_latency_s=..., on_late=...)` end a response outside the bounds as
+    the outcome given. `rt_ms` is still recorded. An anticipation outcome
+    with `success=True` is refused when the phase is built.
+  - `<rt_record_key>_status` (`rt_ms_status`) is one of `departed`,
+    `sample_missing`, `anticipation`, `late`, `track_lost`, `no_response`.
+    `sample_missing` marks the legacy case: the "response" was a frame with
+    no sample.
+  - `HoldFixation(on_track_lost=...)` ends a hold whose gaze stayed missing
+    past the grace as that outcome instead of `on_break`.
+    `<prefix>_status` is `held`, `gaze_left` or `track_lost` either way.
+  - `AcquireFixation(hold_region=...)`: gaze must enter `region` to start
+    the hold and stay in `hold_region` to keep it.
+  - `LandingCheck(endpoint_dwell_s=...)` records the endpoint that long
+    after gaze entered the region and judges the hit there, not at the
+    crossing. `<prefix>_rule` is `first_in_window` or `after_dwell`, and
+    the crossing is kept as `<prefix>_entry_x_dva`/`_y_dva`.
+    `<prefix>_dwell_samples` counts the measured samples read after the
+    entry frame. With none (a blink right after the crossing) the endpoint
+    is unknown: `<prefix>_measured` is False, no endpoint position is
+    written, and the verdict is `on_unmeasured`, or `on_miss` without one.
+  - `LandingCheck(on_unmeasured=...)` and `LandingSample(on_unmeasured=...)`
+    end a trial with no gaze sample to judge as that outcome instead of
+    `on_miss`. `LandingCheck` now writes `<prefix>_measured` too.
+  - Every gaze phase records its gaps: `<prefix>_n_gaps`,
+    `<prefix>_gap_max_ms`, `<prefix>_gap_total_ms`, and
+    `rt_ms_gap_before_ms` for the gap that closed on the response frame.
 - Key presses can be timed by the keyboard instead of the frame. A rig that
   sets `devices.response: {backend: ptb}` reads the subject's keys through
   PsychoPy's psychtoolbox keyboard, and `ResponseWindow` records
@@ -69,6 +104,30 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Changed
 
+- **Migration: `HoldFixation` and `AcquireFixation` now wait out one or two
+  frames with no gaze sample.** This is the one default that changed. An
+  experiment that upgrades without passing `missing_grace_s` behaves
+  differently on a 1-2 frame tracker dropout:
+  - `HoldFixation` no longer ends the hold as `on_break`. It used to, on the
+    first frame with no sample.
+  - `AcquireFixation` no longer restarts a hold already started. It used to
+    reset the hold timer on the first frame with no sample.
+
+  So such an experiment records fewer fixation breaks and shorter
+  acquisition latencies than it did, on the same eye. The grace is
+  `missing_grace_s=None`, 1.5 frame periods: two consecutive missing frames
+  are waited out and the third ends the hold, at any refresh rate (a 150 ms
+  blink still ends it). A gaze *measured* outside the window still breaks
+  at once. **Pass `missing_grace_s=0` to either phase for the old rule.**
+  `StimulusResponse`, `LandingCheck` and `LandingSample` are unchanged
+  unless given one of the new arguments. No outcome name, column or event
+  changed meaning, and old session records read as before; they simply
+  lack the new columns.
+- `StimulusResponse(rt_record_key=...)`, `LandingCheck(record_prefix=...)`
+  and `LandingSample(record_prefix=...)` refuse a prefix that is not an
+  identifier, or that would make one of alhazen's own columns, with a
+  `ValueError` when the phase is built, as `HoldFixation` and
+  `AcquireFixation` do.
 - A `ResponseWindow` key or an `AdjustmentLoop` commit key that is also an
   experimenter command key (`p`, `c`, `r`, `h`, `escape`, the brackets by
   default) is refused with a `ValueError` when the trial starts. Such a

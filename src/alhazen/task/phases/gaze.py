@@ -31,7 +31,155 @@ from typing import Any
 
 from alhazen.core.trial import CircleRegion, Outcome, PhaseAction, TrialContext
 from alhazen.task.phases._draw import draw_stimuli
-from alhazen.task.phases._record import column_name, record_once
+from alhazen.task.phases._record import column_name, column_prefix, record_once
+
+# ---------------------------------------------------------------------------
+# What the phases write about a response, a hold and an endpoint
+# ---------------------------------------------------------------------------
+#
+# These strings are data: they are written to trials.csv, so they are added
+# to and never renamed (tests/unit/test_gaze_outcomes.py pins them).
+
+# ``<rt_record_key>_status``, written by StimulusResponse when it ends.
+RESPONSE_DEPARTED = "departed"  # a measured sample outside the window
+# The legacy rule only (no ``on_track_lost``): the phase ended on a frame
+# with no gaze sample. The recorded reaction time is that frame's, and
+# whether the eye moved is not known.
+RESPONSE_SAMPLE_MISSING = "sample_missing"
+RESPONSE_ANTICIPATION = "anticipation"  # departed sooner than min_latency_s
+RESPONSE_LATE = "late"  # departed later than max_latency_s
+RESPONSE_TRACK_LOST = "track_lost"  # no sample for longer than the grace
+RESPONSE_NONE = "no_response"  # the eye was seen in the window to the timeout
+RESPONSE_STATUSES: tuple[str, ...] = (
+    RESPONSE_DEPARTED,
+    RESPONSE_SAMPLE_MISSING,
+    RESPONSE_ANTICIPATION,
+    RESPONSE_LATE,
+    RESPONSE_TRACK_LOST,
+    RESPONSE_NONE,
+)
+
+# ``<prefix>_status``, written by HoldFixation when it ends.
+HOLD_HELD = "held"
+HOLD_GAZE_LEFT = "gaze_left"  # a measured sample outside the window
+HOLD_TRACK_LOST = "track_lost"  # no sample for longer than the grace
+HOLD_STATUSES: tuple[str, ...] = (HOLD_HELD, HOLD_GAZE_LEFT, HOLD_TRACK_LOST)
+
+# ``<prefix>_rule``, written by LandingCheck: which sample its endpoint is.
+ENDPOINT_FIRST_IN_WINDOW = "first_in_window"  # the crossing, mid-flight
+ENDPOINT_AFTER_DWELL = "after_dwell"  # the last sample endpoint_dwell_s later
+ENDPOINT_RULES: tuple[str, ...] = (ENDPOINT_FIRST_IN_WINDOW, ENDPOINT_AFTER_DWELL)
+
+_GAP_SUFFIXES = ("n_gaps", "gap_max_ms", "gap_total_ms")
+
+# The default grace, in frame periods. A gap is timed from the first frame
+# read without a sample, so the second such frame is one period in and the
+# third is two: 1.5 waits out two frames and ends on the third, with half a
+# frame of margin against a clock that is not exact.
+_DEFAULT_GRACE_FRAMES = 1.5
+
+# Every column each landing phase writes under its record_prefix.
+_ENDPOINT_SUFFIXES = ("in_target", "measured", "x_dva", "y_dva", "error_dva")
+_LANDING_CHECK_SUFFIXES = (
+    *_GAP_SUFFIXES,
+    *_ENDPOINT_SUFFIXES,
+    "rule",
+    "entry_x_dva",
+    "entry_y_dva",
+    "dwell_samples",
+)
+_LANDING_SAMPLE_SUFFIXES = (
+    *_GAP_SUFFIXES,
+    *_ENDPOINT_SUFFIXES,
+    "reference_x_dva",
+    "reference_y_dva",
+    "settled",
+    "latency_ms",
+)
+
+
+def _grace_s(ctx: TrialContext, phase: str, missing_grace_s: float | None) -> float:
+    """The grace in seconds: the one given, or about two frames."""
+    if missing_grace_s is not None:
+        return missing_grace_s
+    period = ctx.frame_period_s
+    if period is None:
+        raise ValueError(
+            f"{phase}'s default missing_grace_s is counted in frames, and this context has no "
+            "frame_period_s: the engine sets it on every trial it runs, so this is a phase "
+            "stepped by hand. Set ctx.frame_period_s, or pass missing_grace_s in seconds"
+        )
+    return _DEFAULT_GRACE_FRAMES * period
+
+
+def _check_grace(phase: str, missing_grace_s: float | None) -> None:
+    if missing_grace_s is not None and not (
+        math.isfinite(missing_grace_s) and missing_grace_s >= 0
+    ):
+        raise ValueError(f"{phase}: missing_grace_s must be >= 0 s, got {missing_grace_s!r}")
+
+
+class _Gaps:
+    """The frames of one phase that were read with no gaze sample.
+
+    A gap is a run of consecutive such frames. Its length is the time from
+    the first frame read without a sample to the first one read with a sample
+    again, or to the last frame the phase read: the frame loop's clock at each
+    read, so it is resolved to a frame and is not the tracker's own account
+    of how long the eye was lost. Three columns under ``prefix``, on the
+    record from the phase's first frame and kept current on every one after:
+    ``<prefix>_n_gaps``, ``<prefix>_gap_max_ms`` and ``<prefix>_gap_total_ms``.
+    """
+
+    def __init__(self, prefix: str) -> None:
+        self._prefix = prefix
+
+    def start(self, ctx: TrialContext) -> None:
+        self._n = 0
+        self._since: float | None = None
+        self._closed_s = 0.0
+        self._max_s = 0.0
+        # The length of the gap that ended on the frame just noted, else 0.
+        self.just_closed_s = 0.0
+        self._write(ctx, 0.0)
+
+    @property
+    def open_s(self) -> float | None:
+        """How long the gap open on the frame just noted has lasted, or None."""
+        return self._open_s
+
+    def note(self, ctx: TrialContext, now: float, missing: bool) -> None:
+        self.just_closed_s = 0.0
+        if missing:
+            if self._since is None:
+                self._since = now
+                self._n += 1
+            self._open_s = now - self._since
+            self._max_s = max(self._max_s, self._open_s)
+            self._write(ctx, self._open_s)
+            return
+        if self._since is not None:
+            length = now - self._since
+            self._since = None
+            self._closed_s += length
+            self._max_s = max(self._max_s, length)
+            self.just_closed_s = length
+        self._open_s = None
+        self._write(ctx, 0.0)
+
+    _open_s: float | None = None
+
+    def _write(self, ctx: TrialContext, open_s: float) -> None:
+        p = self._prefix
+        ctx.record[f"{p}_n_gaps"] = self._n
+        ctx.record[f"{p}_gap_max_ms"] = self._max_s * 1000.0
+        ctx.record[f"{p}_gap_total_ms"] = (self._closed_s + open_s) * 1000.0
+
+
+def _outcome(phase: str, label: str, outcome: object) -> Outcome:
+    if not isinstance(outcome, Outcome):
+        raise ValueError(f"{phase}({label}=...) must be an Outcome, got {outcome!r}")
+    return outcome
 
 
 class AcquireFixation:
@@ -58,6 +206,24 @@ class AcquireFixation:
     :class:`HoldFixation` gives: writing a name the record already holds is
     refused with a ValueError naming it (since 3.0; 2.6 to 2.x overwrote it
     with a ``FutureWarning``). The name is checked as ``HoldFixation``'s is.
+
+    ``hold_region`` names a second window for the hold. The eye must be seen
+    inside ``region`` to start the hold, and from then on only has to stay
+    inside ``hold_region``; leaving it resets the hold, and the eye has to
+    enter ``region`` again. The default, None, uses ``region`` for both, as
+    before.
+
+    ``missing_grace_s`` is how long a hold already started survives frames
+    with no gaze sample. The default, None, is about two frames: two
+    consecutive frames without a sample are waited out, the third resets the
+    hold. ``0`` resets it on the first, the rule before this option existed.
+    Fixation is never acquired on a frame with no sample, and a frame with
+    no sample never starts a hold. The time waited counts toward ``hold_s``.
+
+    The phase's gaps (frames read with no sample) go on the record as
+    ``<prefix>_n_gaps``, ``<prefix>_gap_max_ms`` and
+    ``<prefix>_gap_total_ms``; the prefix is ``latency_record_key`` unless
+    ``gap_record_prefix`` names another.
     """
 
     name = "acquire_fixation"
@@ -74,9 +240,15 @@ class AcquireFixation:
         acquired_event: str | None = "FIX_ACQUIRED",
         *,
         latency_record_key: str = "acquire_latency_s",
+        hold_region: str | None = None,
+        missing_grace_s: float | None = None,
+        gap_record_prefix: str | None = None,
     ) -> None:
         if on_timeout is None:
             raise ValueError("AcquireFixation needs an on_timeout outcome")
+        _check_grace("AcquireFixation", missing_grace_s)
+        self._missing_grace_s = missing_grace_s
+        self._hold_region = hold_region
         self._fixation_key = fixation_key
         self._region = region
         self._hold_s = hold_s
@@ -88,21 +260,39 @@ class AcquireFixation:
         self._latency_record_key = column_name(
             "AcquireFixation", "latency_record_key", latency_record_key
         )
+        self._gaps = _Gaps(
+            column_prefix(
+                "AcquireFixation",
+                "gap_record_prefix",
+                gap_record_prefix or self._latency_record_key,
+                _GAP_SUFFIXES,
+            )
+        )
 
     def on_enter(self, ctx: TrialContext) -> None:
         self._t0 = ctx.clock.now()
         self._blink_t = self._t0
         self._visible = True
         self._hold_start: float | None = None
+        if self._hold_region is not None and self._hold_region not in ctx.regions:
+            raise ValueError(
+                f"AcquireFixation(hold_region={self._hold_region!r}) names a region this trial "
+                f"does not have; its regions are {sorted(ctx.regions)}. Fix the name, or add "
+                "the region in build_trial"
+            )
+        self._grace = _grace_s(ctx, "AcquireFixation", self._missing_grace_s)
+        self._gaps.start(ctx)
         if self._onset_event is not None:
             ctx.emit_on_flip(self._onset_event)
 
     def on_frame(self, ctx: TrialContext) -> str | Outcome:
         # Before anything is drawn: the frame on which the time runs out is
         # past the timeout, so it is not this phase's to show.
+        now = ctx.clock.now()
+        gaze = ctx.inputs.gaze
+        self._gaps.note(ctx, now, gaze is None)
         if ctx.time_up(self._t0, self._timeout_s):
             return ctx.end_undrawn(self._on_timeout)
-        now = ctx.clock.now()
         # Toggled before the draw for the same reason: each state is shown
         # for the period, and the frame the period runs out on already
         # belongs to the other state. Timed from the toggle itself, so the
@@ -113,7 +303,26 @@ class AcquireFixation:
         if self._visible:
             draw_stimuli(ctx, [self._fixation_key])
 
-        if ctx.regions[self._region].contains(ctx.inputs.gaze):
+        if gaze is None:
+            open_s = self._gaps.open_s
+            # A hold already started waits out a short gap; nothing is
+            # started, and nothing acquired, on a frame with no sample.
+            if not (
+                self._hold_start is not None
+                and self._grace > 0
+                and open_s is not None
+                and open_s <= self._grace
+            ):
+                self._hold_start = None
+            return PhaseAction.CONTINUE
+        # Entering is judged against the entry window; once in, staying is
+        # judged against the hold window.
+        window = (
+            self._hold_region
+            if self._hold_start is not None and self._hold_region is not None
+            else self._region
+        )
+        if ctx.regions[window].contains(gaze):
             if self._hold_start is None:
                 self._hold_start = now
             # Tested on the same frame the hold started, not the next one:
@@ -168,15 +377,27 @@ class HoldFixation:
     that is not a plain identifier, or that is one of the columns alhazen
     writes itself (``core.trial.TRIAL_RECORD_COLUMNS``), is refused here.
 
-    ``missing_grace_s`` (default 0: the blink rule as written above the
-    module) is how long gaze may be *unverifiable* before that is a break. A
-    tracker whose live gaze is unfiltered, the TRACKPixx3's, reports no eye
-    for a frame when one sample loses the corneal reflection; with a grace
-    of about 0.1 s that frame is waited out, while a real blink (150 ms and
-    more) still breaks. Only a missing sample is waited for: a measured gaze
-    outside the window breaks at once, and the hold never ends on a frame
-    whose gaze is missing — it runs on until gaze is back, or the grace is
-    over.
+    ``missing_grace_s`` is how long gaze may be *unverifiable* before the
+    hold ends. The default, None, is about two frames: two consecutive
+    frames read with no sample are waited out and the third ends the hold
+    (before review 1.2 the default was 0, and the first one ended it; pass
+    ``missing_grace_s=0`` for that rule). A tracker whose live gaze is
+    unfiltered, the TRACKPixx3's, reports no eye for a frame when one sample
+    loses the corneal reflection; a real blink (150 ms and more) is longer
+    than the default at any refresh rate in use and still ends the hold. Only
+    a missing sample is waited for: a measured gaze outside the window breaks
+    at once, and the hold never ends as held on a frame whose gaze is
+    missing — it runs on until gaze is back, or the grace is over.
+
+    A hold that ends because the grace ran out ends as ``on_track_lost``
+    when one is given and as ``on_break`` when not (the default, and the only
+    behavior before). Either way the record says which it was:
+    ``<prefix>_status`` is ``held``, ``gaze_left`` (a measured sample outside
+    the window) or ``track_lost`` (no sample for longer than the grace), and
+    the hold's gaps are ``<prefix>_n_gaps``, ``<prefix>_gap_max_ms`` and
+    ``<prefix>_gap_total_ms``. The prefix is ``duration_record_key`` unless
+    ``gap_record_prefix`` names another. A gap is timed by the frame loop's
+    reads, so to a frame.
     """
 
     name = "hold_fixation"
@@ -192,13 +413,19 @@ class HoldFixation:
         onset_event: str | None = None,
         *,
         duration_record_key: str = "hold_duration_s",
-        missing_grace_s: float = 0.0,
+        missing_grace_s: float | None = None,
+        on_track_lost: Outcome | None = None,
+        gap_record_prefix: str | None = None,
     ) -> None:
         if on_break is None:
             raise ValueError("HoldFixation needs an on_break outcome")
-        if missing_grace_s < 0:
-            raise ValueError("missing_grace_s must be >= 0")
+        _check_grace("HoldFixation", missing_grace_s)
         self._missing_grace_s = missing_grace_s
+        self._on_track_lost = (
+            on_break
+            if on_track_lost is None
+            else _outcome("HoldFixation", "on_track_lost", on_track_lost)
+        )
         if jitter_s < 0:
             raise ValueError("jitter_s must be >= 0")
         if jitter_s > duration_s:
@@ -222,10 +449,18 @@ class HoldFixation:
         self._duration_record_key = column_name(
             "HoldFixation", "duration_record_key", duration_record_key
         )
+        self._prefix = column_prefix(
+            "HoldFixation",
+            "gap_record_prefix",
+            gap_record_prefix or self._duration_record_key,
+            (*_GAP_SUFFIXES, "status"),
+        )
+        self._gaps = _Gaps(self._prefix)
 
     def on_enter(self, ctx: TrialContext) -> None:
         self._t0 = ctx.clock.now()
-        self._missing_since: float | None = None
+        self._grace = _grace_s(ctx, "HoldFixation", self._missing_grace_s)
+        self._gaps.start(ctx)
         self._duration = (
             ctx.rng.uniform(self._duration_s - self._jitter_s, self._duration_s + self._jitter_s)
             if self._jitter_s > 0
@@ -248,23 +483,26 @@ class HoldFixation:
         # Checked before the completion check below, deliberately: even on the
         # frame the hold would otherwise finish on, an unverifiable sample is a
         # break, never a lucky completion.
-        if ctx.inputs.gaze is None and self._missing_grace_s > 0:
-            now = ctx.clock.now()
-            if self._missing_since is None:
-                self._missing_since = now
-            if now - self._missing_since > self._missing_grace_s:
-                return self._on_break
+        gaze = ctx.inputs.gaze
+        self._gaps.note(ctx, ctx.clock.now(), gaze is None)
+        status = f"{self._prefix}_status"
+        if gaze is None:
+            open_s = self._gaps.open_s
+            if not (self._grace > 0 and open_s is not None and open_s <= self._grace):
+                ctx.record[status] = HOLD_TRACK_LOST
+                return self._on_track_lost
             # Within the grace: neither a break nor a completion.
             draw_stimuli(ctx, [self._fixation_key, *self._concurrent])
             return PhaseAction.CONTINUE
-        self._missing_since = None
-        if not ctx.regions[self._region].contains(ctx.inputs.gaze):
+        if not ctx.regions[self._region].contains(gaze):
+            ctx.record[status] = HOLD_GAZE_LEFT
             return self._on_break
         # Then the time, before drawing: on the frame it runs out the next
         # phase draws instead, so the hold is on screen for its duration and
         # not one frame more. The gaze read on this frame was checked above,
         # so the hold is verified up to the start of its last frame.
         if ctx.time_up(self._t0, self._duration):
+            ctx.record[status] = HOLD_HELD
             return ctx.end_undrawn(PhaseAction.ADVANCE)
         draw_stimuli(ctx, [self._fixation_key, *self._concurrent])
         return PhaseAction.CONTINUE
@@ -275,13 +513,48 @@ class StimulusResponse:
 
     Saccade onset is "gaze is no longer verifiably inside the window", not the
     tracker's own saccade parser, so a reaction time means the same thing on
-    every backend rather than whatever each vendor's parser decided. A lost
-    sample mid-saccade therefore also reads as departure; that is the rule
-    behaving as intended, not a gap in it.
+    every backend rather than whatever each vendor's parser decided.
 
     The reaction time is measured from the *flip* that showed the stimulus
     (``ctx.record["t_<onset_event>"]``, stamped by the engine after the flip),
-    never from the Python call that drew it.
+    never from the Python call that drew it. Its other end is the frame
+    loop's clock on the frame that read the departing sample: the time the
+    sample was read, to a frame, not the time the tracker took it and not the
+    time the eye began to move. The latency bounds below compare that figure.
+
+    **A frame with no gaze sample.** Two rules, chosen by ``on_track_lost``:
+
+    - None, the default and the rule before review 1.2: a frame with no
+      sample is "not verifiably inside", so the phase ends on it as a
+      response and records that frame's reaction time. One dropped tracker
+      sample is then scored as a saccade. ``<rt_record_key>_status`` is
+      ``sample_missing`` on such a trial, so an analysis can exclude it.
+    - an Outcome: a frame with no sample is unknown and is never a response.
+      It is waited out for ``missing_grace_s`` (default None: about two
+      frames, as :class:`HoldFixation` counts them). If gaze comes back
+      inside the window the phase carries on; if it comes back outside, that
+      sample is the departure and ``<rt_record_key>_gap_before_ms`` is the
+      gap it followed (the eye left at some time within it). If it does not
+      come back within the grace, or the timeout runs out while it is gone,
+      the trial ends as ``on_track_lost`` with no reaction time and status
+      ``track_lost``. A blink at the response is therefore unmeasured, not a
+      response.
+
+    **Latency bounds**, both off by default. ``min_latency_s`` with
+    ``on_anticipation``: a departure sooner than that after the onset flip —
+    including an eye already outside the window when the stimulus came on —
+    keeps its reaction time on the record, has status ``anticipation`` and
+    ends the trial as ``on_anticipation``. That outcome may not have
+    ``success=True``: reward follows ``success``, and an anticipation is not
+    rewarded. ``max_latency_s`` with ``on_late``: a departure later than
+    that is recorded the same way with status ``late`` and ends as
+    ``on_late``. Under the default rule a response that ended on a missing
+    sample keeps status ``sample_missing`` and is still ruled on by the
+    bounds.
+
+    ``<rt_record_key>_status`` is written on every trial the phase ends
+    (``RESPONSE_STATUSES``), and the phase's gaps as
+    ``<rt_record_key>_n_gaps``, ``_gap_max_ms`` and ``_gap_total_ms``.
 
     ``timeout_s`` is how long the stimulus is on screen on a trial with no
     departure: to the nearest frame (``ctx.time_up``, counted from the flip
@@ -319,9 +592,69 @@ class StimulusResponse:
         rt_record_key: str = "rt_ms",
         concurrent: list[str] | None = None,
         start_record_prefix: str | None = None,
+        *,
+        on_track_lost: Outcome | None = None,
+        missing_grace_s: float | None = None,
+        min_latency_s: float | None = None,
+        on_anticipation: Outcome | None = None,
+        max_latency_s: float | None = None,
+        on_late: Outcome | None = None,
     ) -> None:
         if on_timeout is None:
             raise ValueError("StimulusResponse needs an on_timeout outcome")
+        _check_grace("StimulusResponse", missing_grace_s)
+        if on_track_lost is None:
+            if missing_grace_s is not None:
+                raise ValueError(
+                    "StimulusResponse(missing_grace_s=...) needs on_track_lost: the outcome for "
+                    "a trial whose gaze sample stays missing past the grace. Without it a "
+                    "missing sample ends the phase as a response at once (the legacy rule)"
+                )
+        else:
+            _outcome("StimulusResponse", "on_track_lost", on_track_lost)
+        for bound, value, label, outcome in (
+            ("min_latency_s", min_latency_s, "on_anticipation", on_anticipation),
+            ("max_latency_s", max_latency_s, "on_late", on_late),
+        ):
+            if (value is None) != (outcome is None):
+                raise ValueError(
+                    f"StimulusResponse takes {bound} and {label} together: the bound and the "
+                    f"outcome of a response outside it (got {bound}={value!r}, "
+                    f"{label}={outcome!r})"
+                )
+            if value is not None:
+                _outcome("StimulusResponse", label, outcome)
+                if not (math.isfinite(value) and value >= 0):
+                    raise ValueError(f"StimulusResponse: {bound} must be >= 0 s, got {value!r}")
+        if on_anticipation is not None and on_anticipation.success is True:
+            raise ValueError(
+                f"StimulusResponse(on_anticipation={on_anticipation.name}) has success=True, and "
+                "reward follows success: an anticipation is recorded and not rewarded. Give it "
+                "an outcome with success=False or None"
+            )
+        if (
+            min_latency_s is not None
+            and max_latency_s is not None
+            and max_latency_s <= min_latency_s
+        ):
+            raise ValueError(
+                f"StimulusResponse: max_latency_s={max_latency_s} must be greater than "
+                f"min_latency_s={min_latency_s}"
+            )
+        self._on_track_lost = on_track_lost
+        self._missing_grace_s = missing_grace_s
+        self._min_latency_s = min_latency_s
+        self._on_anticipation = on_anticipation
+        self._max_latency_s = max_latency_s
+        self._on_late = on_late
+        # rt_record_key is also the prefix of the status and gap columns.
+        column_prefix(
+            "StimulusResponse",
+            "rt_record_key",
+            rt_record_key,
+            (*_GAP_SUFFIXES, "status", "gap_before_ms"),
+        )
+        self._gaps = _Gaps(rt_record_key)
         self._stimulus_key = stimulus_key
         self._depart_region = depart_region
         self._timeout_s = timeout_s
@@ -341,14 +674,33 @@ class StimulusResponse:
         self._t0 = ctx.clock.now()
         ctx.emit_on_flip(self._onset_event)
         self._launch: tuple[float, float] | None = None
+        if self._on_track_lost is not None:
+            self._grace = _grace_s(ctx, "StimulusResponse", self._missing_grace_s)
+        self._gaps.start(ctx)
 
     def on_frame(self, ctx: TrialContext) -> str | Outcome:
-        inside = ctx.regions[self._depart_region].contains(ctx.inputs.gaze)
+        now = ctx.clock.now()
+        gaze = ctx.inputs.gaze
+        self._gaps.note(ctx, now, gaze is None)
+        status = f"{self._rt_record_key}_status"
+        inside = ctx.regions[self._depart_region].contains(gaze)
         if inside:
             # Latched every frame, including the frames before the flip: the
             # sample that matters is the last one still in the window, and
             # departure is detected on the frame after it.
-            self._launch = ctx.inputs.gaze
+            self._launch = gaze
+        if gaze is None and self._on_track_lost is not None:
+            # Unknown, never a response. Waited out for the grace; past it,
+            # or at the timeout, nothing was measured.
+            open_s = self._gaps.open_s
+            if not (self._grace > 0 and open_s is not None and open_s <= self._grace):
+                ctx.record[status] = RESPONSE_TRACK_LOST
+                return self._on_track_lost
+            if ctx.time_up(self._t0, self._timeout_s):
+                ctx.record[status] = RESPONSE_TRACK_LOST
+                return ctx.end_undrawn(self._on_track_lost)
+            draw_stimuli(ctx, [self._stimulus_key, *self._concurrent])
+            return PhaseAction.CONTINUE
         onset_t = ctx.record.get(f"t_{self._onset_event.lower()}")
         # Before the stimulus's first flip there is no honest onset time to
         # measure a reaction from, so departure is only judged after it.
@@ -356,15 +708,29 @@ class StimulusResponse:
             # A departure ends the phase on this frame, which is shown, as it
             # always was: the next phase starts on the frame after.
             draw_stimuli(ctx, [self._stimulus_key, *self._concurrent])
-            ctx.record[self._rt_record_key] = (ctx.clock.now() - onset_t) * 1000.0
+            latency_s = now - onset_t
+            ctx.record[self._rt_record_key] = latency_s * 1000.0
+            ctx.record[f"{self._rt_record_key}_gap_before_ms"] = self._gaps.just_closed_s * 1000.0
             self._record_launch(ctx)
             if self._response_event is not None:
                 ctx.emit_on_flip(self._response_event)
-            return PhaseAction.ADVANCE
+            then: str | Outcome = PhaseAction.ADVANCE
+            ruling = RESPONSE_DEPARTED
+            if self._min_latency_s is not None and latency_s < self._min_latency_s:
+                assert self._on_anticipation is not None  # the constructor pairs them
+                then, ruling = self._on_anticipation, RESPONSE_ANTICIPATION
+            elif self._max_latency_s is not None and latency_s > self._max_latency_s:
+                assert self._on_late is not None
+                then, ruling = self._on_late, RESPONSE_LATE
+            # The legacy rule only: what ended the phase was a frame with no
+            # sample, and the status says that whatever the bounds ruled.
+            ctx.record[status] = RESPONSE_SAMPLE_MISSING if gaze is None else ruling
+            return then
         # The time only after the departure check: a departure read on the
         # frame the timeout runs out on is still a response. Asked before
         # drawing, so the stimulus is on screen for timeout_s and no longer.
         if ctx.time_up(self._t0, self._timeout_s):
+            ctx.record[status] = RESPONSE_NONE
             return ctx.end_undrawn(self._on_timeout)
         draw_stimuli(ctx, [self._stimulus_key, *self._concurrent])
         return PhaseAction.CONTINUE
@@ -404,6 +770,39 @@ class LandingCheck:
     ``timeout_s`` is how long the phase is on screen without a hit, to the
     nearest frame (``ctx.time_up``); a hit read on the frame it runs out on
     still counts, since gaze is checked before the time.
+
+    ``endpoint_dwell_s`` makes the endpoint the eye's position after the
+    saccade instead. The phase still waits for gaze to enter the region, then
+    runs for ``endpoint_dwell_s`` more (to the nearest frame; the frame it
+    runs out on is read and not shown) and records the last measured sample
+    as the endpoint. The verdict is whether *that* sample is in the region,
+    so an eye that passed through and came to rest outside is a miss. The
+    crossing sample is kept as ``<prefix>_entry_x_dva``/``_y_dva``, and
+    LANDED is emitted at the end of the dwell, on a hit. The timeout applies
+    to entering only: once the eye is in, the dwell runs to its end. None,
+    the default, records the crossing as before. ``<prefix>_rule`` says
+    which the row used (``first_in_window`` or ``after_dwell``). The dwell
+    is a fixed time, not a detected saccade offset: :class:`LandingSample`
+    has that.
+
+    ``<prefix>_dwell_samples``, on every ``after_dwell`` row, is how many
+    measured samples were read after the entry frame, through the end of the
+    dwell (0 on a trial that timed out before entering). When a row that
+    entered has none (a blink or a track loss right after the crossing) the
+    endpoint is unknown: the crossing is not presented as where the eye came
+    to rest. ``<prefix>_measured`` is False, no endpoint position or error is
+    written (the entry columns are), and the verdict is ``on_unmeasured``
+    when one is given and ``on_miss`` when not.
+
+    ``on_unmeasured`` is the verdict for a trial with no endpoint to judge:
+    that one, and a timeout on which no gaze sample was read at all during
+    the phase (a blink or a track loss through the whole window). The trial
+    is then unmeasured rather than a miss. None, the default, ends it as
+    ``on_miss`` as before. ``<prefix>_measured`` is False on such a trial
+    either way.
+
+    The phase's gaps are ``<prefix>_n_gaps``, ``<prefix>_gap_max_ms`` and
+    ``<prefix>_gap_total_ms``.
     """
 
     # The subject answers this phase with an eye movement: the live monitor's
@@ -422,7 +821,25 @@ class LandingCheck:
         stimulus_keys: list[str] | None = None,
         landed_event: str | None = "LANDED",
         record_prefix: str = "endpoint",
+        *,
+        endpoint_dwell_s: float | None = None,
+        on_unmeasured: Outcome | str | None = None,
     ) -> None:
+        if endpoint_dwell_s is not None and not (
+            math.isfinite(endpoint_dwell_s) and endpoint_dwell_s > 0
+        ):
+            raise ValueError(
+                f"LandingCheck: endpoint_dwell_s must be > 0 s, got {endpoint_dwell_s!r}; leave "
+                "it None to record the first sample inside the region"
+            )
+        self._dwell_s = endpoint_dwell_s
+        self._on_unmeasured = (
+            None
+            if on_unmeasured is None
+            else _landing_verdict("LandingCheck", "on_unmeasured", on_unmeasured, both=False)
+        )
+        column_prefix("LandingCheck", "record_prefix", record_prefix, _LANDING_CHECK_SUFFIXES)
+        self._gaps = _Gaps(record_prefix)
         # Either may be PhaseAction.ADVANCE instead of an Outcome: the
         # endpoint is on the record either way (``<prefix>_in_target``), and a
         # trial that shows feedback needs the next phase to read it and end
@@ -441,11 +858,26 @@ class LandingCheck:
     def on_enter(self, ctx: TrialContext) -> None:
         self._t0 = ctx.clock.now()
         self._last_gaze: tuple[float, float] | None = None
+        # With endpoint_dwell_s: when gaze entered the region, and where.
+        self._entered_t: float | None = None
+        self._entry: tuple[float, float] | None = None
+        # Measured samples read after the entry frame, through the dwell.
+        self._dwell_samples = 0
+        self._gaps.start(ctx)
 
     def _record_endpoint(
         self, ctx: TrialContext, gaze: tuple[float, float] | None, in_target: bool
     ) -> None:
         ctx.record[f"{self._prefix}_in_target"] = in_target
+        ctx.record[f"{self._prefix}_measured"] = gaze is not None
+        ctx.record[f"{self._prefix}_rule"] = (
+            ENDPOINT_FIRST_IN_WINDOW if self._dwell_s is None else ENDPOINT_AFTER_DWELL
+        )
+        if self._entry is not None:
+            ctx.record[f"{self._prefix}_entry_x_dva"] = ctx.screen.px2deg(self._entry[0])
+            ctx.record[f"{self._prefix}_entry_y_dva"] = ctx.screen.px2deg(self._entry[1])
+        if self._dwell_s is not None:
+            ctx.record[f"{self._prefix}_dwell_samples"] = self._dwell_samples
         if gaze is None:
             return
         # Degrees, not pixels: a saccade endpoint in px is meaningless
@@ -464,10 +896,40 @@ class LandingCheck:
         )
 
     def on_frame(self, ctx: TrialContext) -> str | Outcome:
+        now = ctx.clock.now()
+        self._gaps.note(ctx, now, ctx.inputs.gaze is None)
         if ctx.inputs.gaze is not None:
             # Latched every frame, so a track loss right before the timeout
             # still leaves a real position to fall back on.
             self._last_gaze = ctx.inputs.gaze
+        if self._entered_t is not None:
+            assert self._dwell_s is not None
+            if ctx.inputs.gaze is not None:
+                self._dwell_samples += 1
+            # The dwell after entry: the sample read when it runs out is the
+            # endpoint (the last measured one, on a frame with none), judged
+            # where the eye is then and not where it crossed.
+            if ctx.time_up(self._entered_t, self._dwell_s):
+                if self._dwell_samples == 0:
+                    # Nothing was read after the crossing (a blink or a track
+                    # loss right behind it): the crossing is not where the
+                    # eye came to rest, so there is no endpoint.
+                    self._record_endpoint(ctx, None, in_target=False)
+                    return ctx.end_undrawn(
+                        self._on_miss if self._on_unmeasured is None else self._on_unmeasured
+                    )
+                hit = ctx.regions[self._region].contains(self._last_gaze)
+                self._record_endpoint(ctx, self._last_gaze, in_target=hit)
+                if hit and self._landed_event is not None:
+                    ctx.emit_on_flip(self._landed_event)
+                return ctx.end_undrawn(self._on_hit if hit else self._on_miss)
+            draw_stimuli(ctx, self._stimulus_keys)
+            return PhaseAction.CONTINUE
+        if self._dwell_s is not None and ctx.regions[self._region].contains(ctx.inputs.gaze):
+            self._entered_t = now
+            self._entry = ctx.inputs.gaze
+            draw_stimuli(ctx, self._stimulus_keys)
+            return PhaseAction.CONTINUE
         if ctx.regions[self._region].contains(ctx.inputs.gaze):
             # A hit ends the phase on this frame, which is shown, as it
             # always was.
@@ -480,6 +942,8 @@ class LandingCheck:
         # runs out on is not shown, so the phase lasts timeout_s.
         if ctx.time_up(self._t0, self._timeout_s):
             self._record_endpoint(ctx, self._last_gaze, in_target=False)
+            if self._last_gaze is None and self._on_unmeasured is not None:
+                return ctx.end_undrawn(self._on_unmeasured)
             return ctx.end_undrawn(self._on_miss)
         draw_stimuli(ctx, self._stimulus_keys)
         return PhaseAction.CONTINUE
@@ -491,7 +955,9 @@ class LandingCheck:
 Reference = tuple[float, float] | Callable[[TrialContext], tuple[float, float]]
 
 
-def _landing_verdict(phase: str, label: str, verdict: Outcome | str | None) -> Outcome | str:
+def _landing_verdict(
+    phase: str, label: str, verdict: Outcome | str | None, *, both: bool = True
+) -> Outcome | str:
     """A verdict a landing phase (``phase``, named in the error) can end
     with: an Outcome, or PhaseAction.ADVANCE.
 
@@ -504,8 +970,9 @@ def _landing_verdict(phase: str, label: str, verdict: Outcome | str | None) -> O
         return verdict
     if verdict == PhaseAction.ADVANCE:
         return PhaseAction.ADVANCE
+    needs = "needs both on_hit and on_miss" if both else f"takes {label} as a verdict"
     raise ValueError(
-        f"{phase} needs both on_hit and on_miss, and {label} is {verdict!r} — "
+        f"{phase} {needs}, and {label} is {verdict!r} — "
         "pass an Outcome each, or PhaseAction.ADVANCE to let a following phase "
         "(TrialFeedback, a pursuit) run"
     )
@@ -585,8 +1052,11 @@ class LandingSample:
     - ``<prefix>_measured``: False when no valid sample arrived at all (with
       ``depart_region``, none outside it). Then nothing else about the
       endpoint is written — a trial whose landing is unknown must read as
-      unknown, not as the centre of the screen — and the verdict is a miss
-      (the blink rule).
+      unknown, not as the centre of the screen — and the verdict is
+      ``on_unmeasured`` when one is given, and a miss when not (the default,
+      the blink rule, and the only behavior before review 1.2).
+    - ``<prefix>_n_gaps`` / ``_gap_max_ms`` / ``_gap_total_ms``: the frames
+      this phase read with no gaze sample.
     - ``<prefix>_in_target``: the verdict.
     - ``<prefix>_x_dva`` / ``_y_dva`` / ``_error_dva``: the endpoint, and its
       distance from the reference.
@@ -628,7 +1098,15 @@ class LandingSample:
         stimulus_keys: list[str] | None = None,
         landed_event: str | None = "LANDED",
         record_prefix: str = "endpoint",
+        on_unmeasured: Outcome | str | None = None,
     ) -> None:
+        self._on_unmeasured = (
+            None
+            if on_unmeasured is None
+            else _landing_verdict("LandingSample", "on_unmeasured", on_unmeasured, both=False)
+        )
+        column_prefix("LandingSample", "record_prefix", record_prefix, _LANDING_SAMPLE_SUFFIXES)
+        self._gaps = _Gaps(record_prefix)
         # Either verdict may be PhaseAction.ADVANCE instead of an Outcome, as
         # in LandingCheck: the verdict is on the record either way, and a
         # trial that shows feedback or starts a pursuit at the landing needs
@@ -711,6 +1189,7 @@ class LandingSample:
         # Saccade-offset mode only: the previous NEW sample, the other end of
         # the next speed measurement.
         self._previous: tuple[tuple[float, float], float] | None = None
+        self._gaps.start(ctx)
 
     def _check_depart_region(self, ctx: TrialContext) -> None:
         """Refuse, before the first frame, a departure window this trial
@@ -754,6 +1233,7 @@ class LandingSample:
     def on_frame(self, ctx: TrialContext) -> str | Outcome:
         now = ctx.clock.now()
         gaze, gaze_t = ctx.inputs.gaze, ctx.inputs.gaze_t
+        self._gaps.note(ctx, now, gaze is None)
         if gaze is not None and gaze_t is None and self._settle_speed is not None:
             raise ValueError(
                 "LandingSample(settle_speed_dva_per_s=...) needs InputFrame.gaze_t to tell a "
@@ -887,6 +1367,8 @@ class LandingSample:
             # whose eye never settled before the cap, did not "land".
             if self._landed_event is not None and settled is not False:
                 ctx.emit_on_flip(self._landed_event)
+        if self._endpoint is None and self._on_unmeasured is not None:
+            return self._on_unmeasured
         return self._on_hit if hit else self._on_miss
 
 

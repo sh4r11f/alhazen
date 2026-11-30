@@ -546,10 +546,32 @@ demo and the TrackPixxToolbox take:
 
 The live gaze is one unfiltered sample of the device's 2 kHz stream. A lost
 corneal reflection or a half blink reads as no eye for a frame, and
-`HoldFixation` treats a frame with no position as a break. A task for this
-tracker gives its holds `missing_grace_s=0.1`: a missing sample is waited
-out for that long, a real blink still breaks, and a gaze measured outside
-the window breaks at once.
+`HoldFixation` waits out one or two such frames by default
+(`missing_grace_s=None`, 1.5 frame periods) and ends the hold on the third.
+
+**Migration.** This default is new, and it is the only default the gaze
+phases changed. Before it, `HoldFixation` ended the hold as `on_break` on
+the first frame with no sample, and `AcquireFixation` restarted a hold
+already started. An experiment that upgrades without passing
+`missing_grace_s` stops doing both on a 1-2 frame dropout, so it records
+fewer fixation breaks and shorter acquisition latencies on the same eye.
+Pass `missing_grace_s=0` to `HoldFixation` and `AcquireFixation` for the
+old rule. `StimulusResponse`, `LandingCheck` and `LandingSample` behave as
+before unless given one of the arguments below.
+
+A task for this tracker gives its holds `missing_grace_s=0.1`: a missing
+sample is waited out for that long, a real blink still ends the hold, and a
+gaze measured outside the window breaks at once. `on_track_lost` gives that
+ending its own outcome instead of `on_break`, and `<prefix>_status`,
+`<prefix>_n_gaps`, `<prefix>_gap_max_ms` and `<prefix>_gap_total_ms` say
+what happened on every trial.
+
+`StimulusResponse` reads a missing sample as the eye leaving fixation unless
+it is given `on_track_lost`; then the sample is unknown for the same grace
+and the trial ends as that outcome, never as a response. `rt_ms_status`
+tells the two apart in either mode (`sample_missing` is a response that was
+a frame with no sample). These gap times are frame read times on the session
+clock, not tracker sample times.
 
 ## A TRACKPixx3 with no calibration
 

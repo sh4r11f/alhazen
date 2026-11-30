@@ -80,7 +80,9 @@ class TestAcquireFixation:
         assert result.record["acquire_latency_s"] > 3 * FRAME_S
 
     def test_a_blink_is_an_excursion(self):
-        phase = self.phase(hold_s=2 * FRAME_S, timeout_s=20 * FRAME_S)
+        # The rule before review 1.2, now asked for: by default one missing
+        # frame is waited out (tests/unit/test_gaze_outcomes.py).
+        phase = self.phase(hold_s=2 * FRAME_S, timeout_s=20 * FRAME_S, missing_grace_s=0.0)
         harness, result = run([phase, _EndPhase()], [IN_FIX, BLINK, IN_FIX, IN_FIX, IN_FIX])
         assert result.record["acquire_latency_s"] > 2 * FRAME_S
 
