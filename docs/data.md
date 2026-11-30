@@ -101,15 +101,15 @@ the experimenter's own, given on the command line; alhazen does not count it.
 | `manifest.yaml` | last | A sha256 of every other file, and the experiment version (schema 2). | Checking nothing changed since (`alhazen report`, `verify_manifest`). |
 
 **How big the journal's gaze lines are.** Each frame of a trial on a session
-with an eye tracker adds one record of nine values, written as JSON with the
+with an eye tracker adds one record of eleven values, written as JSON with the
 clock times and positions at full precision. Measured on a synthetic trial
-of 60 s (full-precision times, px positions, a blink every 400 frames, a
+of 60 s (full-precision times, a device sample time and its read time, px positions, a blink every 400 frames, a
 drift correction in force; `tests/unit/test_gaze_latency_records.py`):
 
 | Refresh rate | Bytes per frame | MB per hour of trial frames |
 | --- | --- | --- |
-| 120 Hz | 103 | 45 |
-| 240 Hz | 103 | 89 |
+| 120 Hz | 137 | 59 |
+| 240 Hz | 137 | 118 |
 
 An hour here is an hour of frames drawn inside trials; the time between
 trials adds nothing. The records are held in memory while a trial's frames

@@ -28,6 +28,34 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ## Unreleased
 
+### Changed
+
+- TRACKPixx3 sample time and recording path (scientific review 1.4). See
+  "TRACKPixx3 sample time and recording" in docs/eye-tracker.md. Not yet
+  run on hardware.
+  - A gaze sample's time (`GazeSample.t`, `InputFrame.gaze_t`, the
+    journal's `t_sample`) is the timestamp the device returns with the gaze
+    read, mapped to the session clock by a running fit of the two clocks.
+    It was the read time. `GazeSample.time_base` / `t_read`,
+    `InputFrame.gaze_time_base` / `gaze_read_t` and the journal's
+    `time_base` / `t_read` columns say which it is on each sample
+    (`device_sample`, `first_read`, `read`).
+  - A sample older than `eyetracker.max_sample_age_ms` by its own time is
+    missing. Left out, the limit is the age at which a report already
+    stopped counting, now measured from the sample and not from its read.
+  - `<base>_gaze-messages.csv` gains `session_before_s` and
+    `fit_session_time_s` after the existing columns.
+  - Samples are recorded through VPixx's schedule calls and written by
+    alhazen, with gaps, lost samples, ring wraps and overflow counted in
+    the new `<base>_gaze-report.json` (`read_gaze_report`,
+    `sample_continuity`). The schedule is proved at session setup and
+    refused there if it does not deliver.
+  - Migration: `eyetracker.sample_time: read` and
+    `eyetracker.recording_path: legacy_csv` restore the earlier behaviour.
+    Online measures taken from gaze sample times (`rt_ms` is not one)
+    move earlier by the read delay. Recordings and journals written
+    before this read unchanged; the new columns are empty for them.
+
 ### Added
 
 - Saccade latency is measured offline from the recorded samples; the online

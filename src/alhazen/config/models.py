@@ -354,6 +354,9 @@ VIEWPIXX_ONLY_FIELDS = (
     "pupil_threshold",
     "calibration_fixation_check",
     "calibration_fixation_tolerance_deg",
+    "sample_time",
+    "max_sample_age_ms",
+    "recording_path",
 )
 
 # The TRACKPixx3's expected iris size, in camera px: from 1 up to the height of
@@ -815,6 +818,32 @@ class EyeTrackerConfig(Model):
     # the tracker instead of the session serving the same trial into a dead
     # one again and again. eyelink and viewpixx only.
     max_consecutive_dropouts: int = DEFAULT_MAX_CONSECUTIVE_DROPOUTS
+    # TRACKPixx3: what a gaze sample's time is. "device": the timestamp the
+    # device returns with each gaze read, mapped to the session clock by a
+    # running fit of the two clocks (devices/eyetracker/trackpixx_clock.py);
+    # a sample with no timestamp, or read before the fit has pairs, keeps its
+    # read time and is labelled so. "read": the session clock when the
+    # backend read the report, as before the device time was used; later
+    # than the sample by the tracker's delay and the wait to be read.
+    sample_time: Literal["device", "read"] = "device"
+    # TRACKPixx3: a sample older than this, by its own time, is no position
+    # (get_gaze() returns None, as for a blink). None keeps the age at which
+    # a report already stopped counting (100 ms, or just past
+    # max_sample_gap_ms when that is longer), now measured from the sample's
+    # time and not from its read. A few display frames is the intent (25 ms
+    # is three frames at 120 Hz), but one USB read in five took 20-40 ms on
+    # the rig, so a limit that short turns slow reads into missing samples;
+    # choose it from the sample-age distribution each run records
+    # (<base>_gaze-report.json), and give gaze phases a missing_grace_s.
+    max_sample_age_ms: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    # TRACKPixx3: how the samples are recorded. "schedule": VPixx's schedule
+    # calls (TPxSetupSchedule, TPxReadTPxData), with the frames written to
+    # <base>_gaze.csv by alhazen and lost samples and ring overflow counted
+    # (devices/eyetracker/trackpixx_recording.py). "legacy_csv": pypixxlib's
+    # TRACKPixx3.saveBufferedData (TPxSaveToCSV), which pypixxlib itself
+    # prints is not implemented and which reports neither; for a rig whose
+    # pypixxlib refuses the schedule path at session start.
+    recording_path: Literal["schedule", "legacy_csv"] = "schedule"
     # What the calibration target looks like and whether it pulsates
     # (CalibrationTargetConfig). Left out, it is the standard target, still:
     # exactly what calibration drew before the setting existed. eyelink,

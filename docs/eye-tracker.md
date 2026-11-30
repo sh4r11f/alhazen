@@ -688,8 +688,10 @@ other trials are measured.
 `alhazen.data.journal.GAZE_COLUMNS`): the trial and frame, `t_flip` (the flip
 that showed the frame the input was read for), `t_sample` (the sample's time
 as the backend stamped it on the session clock; the same on a frame that
-brought no new sample), `valid`, the position the phases were given and the
-drift correction in force. It is what the online decision was made from, so
+brought no new sample), `valid`, the position the phases were given, the
+drift correction in force, `time_base` (what `t_sample` is the time of) and
+`t_read` (when the backend read the sample, where it differs). A journal
+written before these two columns reads with them empty. It is what the online decision was made from, so
 an online outcome can be checked against the recording frame by frame.
 
 **On the rig.** None of this has been run against a real recording. Before
@@ -698,6 +700,74 @@ eyes, rate and `float_time`; compare `parser_minus_sample_ms` on a real
 session; and rerun one existing session through `compare_with_window_exit`
 by condition (`window_exit_column="rt_ms"` for a run recorded before the new
 column).
+
+## TRACKPixx3 sample time and recording
+
+**What a sample's time is.** Every gaze sample carries a `time_base`:
+
+| `time_base` | `t_sample` is | Backend |
+| --- | --- | --- |
+| `device_sample` | the timestamp the device returned with the gaze read, mapped to the session clock | TRACKPixx3, `sample_time: device` |
+| `first_read` | the session clock when the backend first read that sample | EyeLink |
+| `read` | the session clock when the backend read the report | `mouse_sim`; TRACKPixx3 with `sample_time: read`, or a read with no usable timestamp |
+
+None of these is a hardware onset. `device_sample` is the device's own stamp
+on the sample, moved to the session clock by a fit; `read` and `first_read`
+are later than the sample by the tracker's delay and the wait to be read.
+
+**The two-clock fit.** The backend pairs the device clock with the session
+clock at each register refresh (the session clock read before and after, the
+midpoint taken), keeps the quickest read in each stretch of device time over
+a rolling window, and maps with an offset until the window is long enough
+for a rate, then with a line. A rate further from 1 than a crystal can be is
+refused and the offset kept. A device clock that goes backwards restarts the
+fit. A timestamp the fit puts in the future, a read with no timestamp, and a
+read before the fit has a pair keep the read time and are labelled `read`.
+
+**Sample age.** A sample older than `max_sample_age_ms`, by its own time, is
+no position (`get_gaze()` returns `None`, as for a blink). Left out, the
+limit is the age at which a report already stopped counting (100 ms, or just
+past `max_sample_gap_ms`), now measured from the sample's time and not its
+read. "A few frames" (25 ms is three at 120 Hz) is shorter than one slow USB
+read measured on the rig (20-40 ms), so that limit is not the default: choose
+it from the sample-age distribution each run records.
+
+**Alignment marks.** Each line of `<base>_gaze-messages.csv` keeps its
+device time and the session time read after it, and gains
+`session_before_s` (the session clock before the device was asked) and
+`fit_session_time_s` (the mark's device time through the running fit).
+`read_run` still fits `device_time_s` against `session_time_s`, as for older
+files; the offline times are therefore late by the return leg of the read.
+
+**Recording.** `recording_path: schedule` (the default) records through
+VPixx's schedule calls (`TPxSetupSchedule`, `TPxStartSchedule`,
+`TPxReadTPxData`): alhazen drains the ring between trials and writes
+`<base>_gaze.csv` itself, with the device's own header, so `read_run` reads
+it like any other. `recording_path: legacy_csv` keeps pypixxlib's
+`TRACKPixx3.saveBufferedData` (`TPxSaveToCSV`), which pypixxlib prints is
+not implemented and which counts nothing. The schedule is started and read
+back at session setup; a library without the calls, a ring that does not
+fill, or frames not on the device's clock refuse the session there and name
+`legacy_csv`. Once trials run, a short read, a file that cannot be written
+or a ring overwritten before it was drained is recorded and the session
+goes on.
+
+**The report.** `<base>_gaze-report.json`
+(`alhazen.analysis.io.viewpixx.read_gaze_report`) holds the clock fit
+(mode, pairs, residuals, round trip), the sample-age distribution (count,
+mean, percentiles, histogram, and how many samples fell back to read time
+or were missing by age) and the recording (frames written, the sample
+period, gaps and the samples lost in each, ring wraps, overflows, re-arms,
+problems). `sample_continuity(run_dir)` makes the same gap count from the
+CSV of any run, old or new.
+
+**On the rig.** The schedule path and the device-time stamp were written
+from VPixx's documentation and pypixxlib's source and tested against a
+synthetic device only. Before relying on them: record ten minutes of
+fixation and saccades and read the sample-age distribution and the fit's
+residuals from the report; check the recording's frame count is 2000 a
+second with no gaps and no overflow; and check the session refuses cleanly,
+naming `legacy_csv`, on a library without the schedule calls.
 
 ## A TRACKPixx3 with no calibration
 
@@ -1165,6 +1235,10 @@ devices:
     max_sample_gap_ms: 100         # no new sample for this long mid-trial = a dropout
                                    #   (default: 50 on an EyeLink, 100 on a TRACKPixx3)
     max_consecutive_dropouts: 3    # dropouts in a row before the session pauses
+    sample_time: device            # TRACKPixx3 only: device (the device's timestamp) or read
+    max_sample_age_ms: 100         # TRACKPixx3 only: a sample older than this is missing
+                                   #   (left out: 100, or just past max_sample_gap_ms)
+    recording_path: schedule       # TRACKPixx3 only: schedule, or legacy_csv (pypixxlib's writer)
 ```
 
 Set `devices.eyetracker.species` to `human` or `nhp` in the rig YAML, or

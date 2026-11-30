@@ -76,11 +76,12 @@ recorded on, and refuses a run where most of it does.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -88,6 +89,7 @@ import yaml
 from pydantic import ValidationError
 
 from alhazen.config.models import MonitorConfig
+from alhazen.devices.eyetracker.trackpixx_recording import Continuity
 from alhazen.devices.eyetracker.viewpixx import (
     RECORDED_COLUMNS,
     is_tracking_lost,
@@ -648,6 +650,46 @@ OUTLIER_MARK_FRACTION = 0.05
 # `fix_acquired` and `stim_on` of one trial both about 1 ms late and was
 # refused for it, with the mark after them back on the line.
 MAX_LATE_RUN = 3
+
+
+def read_gaze_report(run_dir: str | Path) -> dict[str, Any] | None:
+    """The backend's own record of a run's recording and sample times
+    (``<base>_gaze-report.json``, written from review 1.4), or None for a
+    run recorded before it existed.
+
+    ``recording`` says how the samples were recorded and what is missing
+    from them (frames written, the sample period, gaps, lost samples, ring
+    overflows, re-arms); ``sample_time`` says what time the session's live
+    gaze samples carried (the running clock fit, the sample-age distribution,
+    how many kept their read time and why).
+    """
+    matches = sorted(Path(run_dir).glob("*_gaze-report.json"))
+    if not matches:
+        return None
+    report: dict[str, Any] = json.loads(matches[0].read_text(encoding="utf-8"))
+    return report
+
+
+def sample_continuity(run_dir: str | Path, columns: dict[str, str] | None = None) -> dict[str, Any]:
+    """Whether a run's recorded samples form an unbroken run, from the
+    file's own timestamps: how many there are, the sample period (the median
+    step), every step longer than one and a half periods and how many
+    samples are missing in it, and any sample with no time or out of order.
+
+    Works on any recording, old or new; a recording made through the
+    schedule path carries the same count in its report
+    (:func:`read_gaze_report`), made as it was written. A gap here is not
+    always a loss: the device stops recording during a calibration, and
+    the report lists those breaks as segments.
+    """
+    samples_path = _one_file(Path(run_dir), "*_gaze.csv")
+    frame = pd.read_csv(samples_path)
+    mapping = _resolve_columns(frame, {**DEFAULT_COLUMNS, **(columns or {})}, samples_path)
+    continuity = Continuity()
+    kept = continuity.accept(frame[mapping["device_time_s"]].to_numpy(dtype=float))
+    summary = continuity.summary()
+    summary["frames_read"] = int(len(kept))
+    return summary
 
 
 def _runs_of(flags: np.ndarray) -> list[tuple[int, int]]:

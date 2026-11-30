@@ -25,6 +25,7 @@ from alhazen.core.clock import Clock
 from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets
 from alhazen.devices.eyetracker.guide import GUIDE_TITLE, calibration_guide, target_count
 from alhazen.devices.eyetracker.protocol import (
+    TIME_BASE_FIRST_READ,
     CalibrationResult,
     CameraFrame,
     GazeSample,
@@ -867,7 +868,7 @@ class EyeLinkTracker:
         missing = getattr(self._pylink, "MISSING_DATA", MISSING_DATA)
         if is_missing_gaze(gx, gy, missing):
             return None  # a blink: data arrived, and it says "no eye"
-        return GazeSample(gx=gx, gy=gy, t=self._sample_session_t)
+        return GazeSample(gx=gx, gy=gy, t=self._sample_session_t, time_base=TIME_BASE_FIRST_READ)
 
     def send_message(self, text: str) -> None:
         """Write one message into the EDF.

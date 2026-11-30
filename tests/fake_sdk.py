@@ -370,6 +370,7 @@ class FakeLibdpx:
         # functions carry on without raising — the gaze read leaves its
         # buffers untouched, the register cache keeps its last values.
         self.unplugged = False
+        self._init_schedule()
         self._init_dout()
         self._init_dac()
 
@@ -446,6 +447,116 @@ class FakeLibdpx:
     def TPxGetBuffBaseAddr(self) -> int:  # noqa: N802 - vendor's name
         return self.buffer_base
 
+    # -----------------------------------------------------------------------
+    # The schedule recording (devices/eyetracker/trackpixx_recording.py),
+    # modelled from pypixxlib's source: a ring of ``buffer_size`` bytes at
+    # ``buffer_base`` that the device fills with frames while free-run is on,
+    # one frame per ``frame_period`` of device time, each 22 numbers led by
+    # its timestamp. The device's clock here moves 1 ms per answered register
+    # refresh (DPxGetTime), so each refresh brings two frames at 2 kHz.
+    # -----------------------------------------------------------------------
+
+    frame_bytes = 64
+    frame_period = 0.0005
+
+    def _init_schedule(self) -> None:
+        # Every frame written since the ring was last set up, oldest first;
+        # frame k sits in ring slot k % capacity.
+        self.frames: list[list[float]] = []
+        self.next_frame_t: float | None = None
+        self.ram_reads: list[tuple[int, int]] = []
+        self.device_clock: Callable[[], float] | None = None
+        self.latched_time = 0.0
+        self.before_latch: Callable[[], None] | None = None
+        self.after_latch: Callable[[], None] | None = None
+        self.sample_lag: float | None = None
+
+    def skip_frames(self, count: int) -> None:
+        """The device fails to record ``count`` samples: time passes, no
+        frame is written."""
+        if self.next_frame_t is None:
+            self.next_frame_t = self.DPxGetTime()
+        self.next_frame_t += count * self.frame_period
+
+    def run_for(self, seconds: float) -> None:
+        """Let the device's clock run without anyone reading it."""
+        self.answered_refreshes = getattr(self, "answered_refreshes", 0) + int(
+            round(seconds / 0.001)
+        )
+        if self.device_clock is not None:
+            self.latched_time = self.device_clock()
+        self._sample_frames()
+
+    def _sample_frames(self) -> None:
+        if not self.freerun:
+            self.next_frame_t = None
+            return
+        now = self.DPxGetTime()
+        if self.next_frame_t is None:
+            self.next_frame_t = now
+        while self.next_frame_t <= now + 1e-9:
+            xr, yr, xl, yl = self.positions
+            rxr, ryr, rxl, ryl = self.raw_positions
+            self.frames.append(
+                [self.next_frame_t, xl, yl, 3.0, xr, yr, 4.0, 16777215.0]
+                + [0.0] * 8
+                + [rxl, ryl, rxr, ryr, 0.0, 0.0]
+            )
+            self.next_frame_t += self.frame_period
+
+    def TPxSetupSchedule(self, base: int, frames: int) -> dict[str, int]:  # noqa: N802 - vendor's
+        self._call("TPxSetupSchedule")
+        self.TPxSetBuff(base, frames * self.frame_bytes)
+        self.frames = []
+        self.next_frame_t = None
+        return {"currentReadAddr": base}
+
+    def TPxStartSchedule(self) -> None:  # noqa: N802 - vendor's name
+        self.TPxEnableFreeRun()
+
+    def TPxStopSchedule(self) -> None:  # noqa: N802 - vendor's name
+        self.TPxDisableFreeRun()
+
+    def TPxGetTrackerScheduleFrameLength(self, firmware: int) -> int:  # noqa: N802 - vendor's
+        return self.frame_bytes
+
+    def TPxGetBuffWriteAddr(self) -> int:  # noqa: N802 - vendor's name
+        capacity = max(self.buffer_size // self.frame_bytes, 1)
+        return self.buffer_base + (len(self.frames) % capacity) * self.frame_bytes
+
+    def TPxReadTPxData(self, addr: int, read_frames: int = -1) -> list[Any]:  # noqa: N802
+        """As pypixxlib: [numbers, next address, underflow, overflow, frames].
+        Its "overflow" is set whenever the read address is past the write
+        address, which a ring that merely wrapped also is."""
+        self._call("TPxReadTPxData")
+        self.ram_reads.append((addr, read_frames))
+        if self._transfer_failed():
+            return [[0.0] * (max(read_frames, 0) * 22), addr, 0, 0, max(read_frames, 0)]
+        capacity = max(self.buffer_size // self.frame_bytes, 1)
+        write = self.TPxGetBuffWriteAddr()
+        wrapped = addr > write
+        available = ((write - addr) % (capacity * self.frame_bytes)) // self.frame_bytes
+        underflow = 0
+        if read_frames == -1:
+            read_frames = available
+        elif available < read_frames:
+            underflow, read_frames = 1, available
+        slot = (addr - self.buffer_base) // self.frame_bytes
+        written = len(self.frames)
+        numbers: list[float] = []
+        for offset in range(read_frames):
+            s = (slot + offset) % capacity
+            # The newest frame written into this slot.
+            k = written - 1 - ((written - 1 - s) % capacity)
+            numbers.extend(self.frames[k] if 0 <= k < written else [0.0] * 22)
+        return [
+            numbers,
+            addr + read_frames * self.frame_bytes,
+            underflow,
+            int(wrapped),
+            read_frames,
+        ]
+
     def TPxClearDeviceCalibration(self) -> None:  # noqa: N802 - vendor's name
         self._call("TPxClearDeviceCalibration")
         self.calibration_clears += 1
@@ -479,8 +590,12 @@ class FakeLibdpx:
             packed[index] = value
         for index, value in enumerate(self.raw_positions):
             raw[index] = value
-        # The timestamp the call returns with the position, when a test
-        # gives one (``sample_time``); 0.0, no timestamp, otherwise.
+        # The timestamp the call returns with the position: the device's
+        # clock less ``sample_lag`` when a test sets that (a sample that old
+        # at the refresh), else ``sample_time`` when a test gives one; 0.0,
+        # no timestamp, otherwise.
+        if self.sample_lag is not None:
+            return self.DPxGetTime() - self.sample_lag
         return getattr(self, "sample_time", 0.0)
 
     def DPxSelectDevice(self, name: str) -> int:  # noqa: N802 - vendor's name
@@ -500,7 +615,11 @@ class FakeLibdpx:
 
     def DPxGetTime(self) -> float:  # noqa: N802 - vendor's name
         """The device time in the register cache: that of the last refresh
-        the device answered. A refresh that failed leaves it where it was."""
+        the device answered. A refresh that failed leaves it where it was.
+        One millisecond per answered refresh, unless a test gives the device
+        a clock of its own (``device_clock``), latched at each refresh."""
+        if self.device_clock is not None:
+            return self.latched_time
         return 100.0 + 0.001 * getattr(self, "answered_refreshes", 0)
 
     def DPxUpdateRegCache(self) -> None:  # noqa: N802 - vendor's name
@@ -508,6 +627,16 @@ class FakeLibdpx:
         if self._transfer_failed():
             return
         self.answered_refreshes = getattr(self, "answered_refreshes", 0) + 1
+        # The USB round trip, for a test that wants one: time passes on the
+        # way to the device, the device latches its clock, time passes on
+        # the way back.
+        if self.before_latch is not None:
+            self.before_latch()
+        if self.device_clock is not None:
+            self.latched_time = self.device_clock()
+        if self.after_latch is not None:
+            self.after_latch()
+        self._sample_frames()
         if "DPxUpdateRegCache" in self.fault_on or "DPxUpdateRegCache" in self.raise_on:
             self._call("DPxUpdateRegCache")
         self._advance_dout()

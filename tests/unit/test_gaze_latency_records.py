@@ -363,11 +363,14 @@ class TestTrackPixxMessageMarks:
         tracker._write_messages(target)
 
         rows = target.read_text().splitlines()
-        assert (
-            rows[0] == "device_time_s,session_time_s,message,trial_index,event_index,event_time_s"
+        # After them, since review 1.4, the session clock before the device
+        # was asked and the device time on the running fit's clock.
+        assert rows[0] == (
+            "device_time_s,session_time_s,message,trial_index,event_index,event_time_s,"
+            "session_before_s,fit_session_time_s"
         )
-        assert rows[1].endswith(",TRIAL 7 attempt 1,,,")
-        assert rows[2].endswith(",stim_on,7,1,2.996")
+        assert ",TRIAL 7 attempt 1,,,,3.0," in rows[1]
+        assert ",stim_on,7,1,2.996,3.0," in rows[2]
 
     def test_tags_off_leaves_the_columns_empty(self, fake_pypixxlib):  # noqa: F811
         clock = FakeClock(start=3.0)
@@ -382,13 +385,27 @@ class TestGazeInputsInTheJournal:
     def test_each_frame_is_noted_with_its_sample_flip_validity_and_correction(self):
         correction = GazeCorrection()
         log = GazeInputLog(correction)
-        log.note(4, 0, 1.25, InputFrame(gaze=(10.0, -5.0), gaze_t=1.2431))
+        log.note(
+            4,
+            0,
+            1.25,
+            InputFrame(
+                gaze=(10.0, -5.0),
+                gaze_t=1.2431,
+                gaze_time_base="device_sample",
+                gaze_read_t=1.2478,
+            ),
+        )
         correction.shift_by(2.0, -1.0, t=1.3)
         log.note(4, 1, 1.2583, InputFrame(gaze=None))
+        log.note(4, 2, 1.2667, InputFrame(gaze=(10.0, -5.0), gaze_t=1.26))
 
+        # The last two say what the sample time is the time of and when the
+        # backend read it (review 1.4); None where the backend does not say.
         assert log.take() == [
-            (4, 0, 1.25, 1.2431, True, 10.0, -5.0, 0.0, 0.0),
-            (4, 1, 1.2583, None, False, None, None, 2.0, -1.0),
+            (4, 0, 1.25, 1.2431, True, 10.0, -5.0, 0.0, 0.0, "device_sample", 1.2478),
+            (4, 1, 1.2583, None, False, None, None, 2.0, -1.0, None, None),
+            (4, 2, 1.2667, 1.26, True, 10.0, -5.0, 2.0, -1.0, None, None),
         ]
         # Taken once: the journal holds them from here.
         assert log.take() == []
@@ -405,7 +422,9 @@ class TestGazeInputsInTheJournal:
         kinds = [json.loads(line)["type"] for line in path.read_text().splitlines()]
         assert kinds == ["header", "gaze", "gaze"]
         contents = read_journal(path)
-        assert contents.gaze == [list(first[0]), list(second[0])]
+        # Nine values, as before review 1.4: read with the two columns
+        # added then (time_base, t_read) null.
+        assert contents.gaze == [[*first[0], None, None], [*second[0], None, None]]
         assert GAZE_COLUMNS == (
             "trial_index",
             "frame_index",
@@ -416,6 +435,8 @@ class TestGazeInputsInTheJournal:
             "y_px",
             "correction_dx_px",
             "correction_dy_px",
+            "time_base",
+            "t_read",
         )
 
     def long_trial(self, tmp_path, rate_hz, seconds=60.0):
@@ -446,7 +467,9 @@ class TestGazeInputsInTheJournal:
                 if frame % 400 < 12
                 else InputFrame(
                     gaze=(rng.gauss(0, 200), rng.gauss(0, 150)),
-                    gaze_t=t - rng.uniform(0.001, 0.004),
+                    gaze_t=t - rng.uniform(0.003, 0.008),
+                    gaze_time_base="device_sample",
+                    gaze_read_t=t - rng.uniform(0.001, 0.003),
                 )
             )
             log.note(7, frame, t, inputs)
@@ -483,12 +506,13 @@ class TestGazeInputsInTheJournal:
 
     @pytest.mark.parametrize("rate_hz", [120.0, 240.0])
     def test_the_size_docs_data_md_states_is_the_size_measured(self, tmp_path, rate_hz):
-        # docs/data.md: about 103 bytes a frame, 45 MB an hour of trial
-        # frames at 120 Hz and 89 MB at 240 Hz.
+        # docs/data.md: about 137 bytes a frame, 59 MB an hour of trial
+        # frames at 120 Hz and 118 MB at 240 Hz, with a device sample time
+        # and its read time on every record (review 1.4; 103 bytes before).
         run = self.long_trial(tmp_path, rate_hz)
-        assert run.bytes_per_frame == pytest.approx(103.0, abs=3.0)
+        assert run.bytes_per_frame == pytest.approx(137.0, abs=3.0)
         mb_per_hour = run.bytes_per_frame * rate_hz * 3600 / 1e6
-        assert mb_per_hour == pytest.approx({120.0: 44.5, 240.0: 89.3}[rate_hz], abs=2.0)
+        assert mb_per_hour == pytest.approx({120.0: 59.2, 240.0: 118.4}[rate_hz], abs=2.0)
 
     def test_a_built_session_journals_every_frame_and_tags_its_messages(self, tmp_path):
         from test_builder import build

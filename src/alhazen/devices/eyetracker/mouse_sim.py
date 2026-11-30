@@ -31,6 +31,7 @@ from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets, T
 from alhazen.devices.eyetracker.guide import GUIDE_TITLE, calibration_guide
 from alhazen.devices.eyetracker.procedures import ABORT_KEY, ACCEPT_KEYS, REDO_KEY
 from alhazen.devices.eyetracker.protocol import (
+    TIME_BASE_READ,
     CalibrationResult,
     CommandSource,
     GazeSample,
@@ -322,7 +323,7 @@ class MouseSimTracker:
         gx, gy = self._screen.centered_to_screen(x, y)
         # Stamped now, and rightly: the cursor is read afresh on every call,
         # so every call is a new sample (protocol.py, GazeSample.t).
-        return GazeSample(gx=gx, gy=gy, t=self._clock.now())
+        return GazeSample(gx=gx, gy=gy, t=self._clock.now(), time_base=TIME_BASE_READ)
 
     def send_message(self, text: str) -> None:
         # No EDF exists here, so there is nowhere for this to land. Logged at

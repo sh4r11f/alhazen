@@ -20,14 +20,25 @@ Line kinds, each with a ``type``:
   an eye tracker: ``i`` (the position of the first among the run's gaze
   records) and ``records``, each in ``GAZE_COLUMNS`` order:
   ``[trial_index, frame_index, t_flip, t_sample, valid, x_px, y_px,
-  correction_dx_px, correction_dy_px]``. ``t_flip`` is the flip that showed
+  correction_dx_px, correction_dy_px, time_base, t_read]``. ``t_flip`` is the flip that showed
   the frame the input was read for, the same time as that frame's ``t`` in
   ``frames``; ``t_sample`` is the sample's own time as the tracker backend
   stamped it on the session clock (null with no sample); ``valid`` is
   whether there was a sample; the position is the one the phases were
   handed (centered px, y up, corrected) and the correction is the drift
-  correction then in force, in px. No CSV is exported from these: the
-  journal is where they are kept (``read_journal(...).gaze``).
+  correction then in force, in px. ``time_base`` says what ``t_sample`` is
+  the time of: ``device_sample`` (the tracker's own timestamp for the
+  sample, mapped to the session clock: the TRACKPixx3), ``first_read`` or
+  ``read`` (when the backend read it, later than the sample by an amount
+  it does not know), or null where the backend does not say. ``t_read`` is
+  when the backend read the sample, where it keeps that. A journal written
+  before review 1.4 has records without the last two, which read as null;
+  its ``t_sample`` is a read time on the TRACKPixx3 and a first-read time on
+  the EyeLink. From 1.4 a TRACKPixx3 ``t_sample`` is the device's sample
+  time whenever ``time_base`` is ``device_sample``, and a read time only
+  where it says ``read``. No CSV
+  is exported from these: the journal is where they are kept
+  (``read_journal(...).gaze``).
 
 Positions rather than file order, because a reward event is written the
 moment it is recorded while the trial's other events wait for the trial to
@@ -74,6 +85,8 @@ GAZE_COLUMNS = (
     "y_px",
     "correction_dx_px",
     "correction_dy_px",
+    "time_base",
+    "t_read",
 )
 
 # `fault` leads beside `abort_reason`: whether the rig failed on a trial is
@@ -332,7 +345,11 @@ def read_journal(path: Path) -> JournalContents:
             elif kind == "frames":
                 frames.setdefault(int(line["i"]), [list(r) for r in line["records"]])
             elif kind == "gaze":
-                gaze.setdefault(int(line["i"]), [list(r) for r in line["records"]])
+                # A record written before a column existed reads with it null.
+                gaze.setdefault(
+                    int(line["i"]),
+                    [[*r, *([None] * (len(GAZE_COLUMNS) - len(r)))] for r in line["records"]],
+                )
             # Any other kind is one a later version added: not this reader's.
         except (ValueError, KeyError, TypeError) as error:
             where = "the last line" if number == last + 1 else f"line {number}"

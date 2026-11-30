@@ -78,10 +78,22 @@ def fake_pypixxlib(monkeypatch) -> FakeTrackPixx:
     return install_fake_pypixxlib(monkeypatch)
 
 
+# Config every tracker here is built with unless the test says otherwise.
+CFG_DEFAULTS: dict[str, object] = {}
+
+
+@pytest.fixture
+def legacy_recording(monkeypatch) -> None:
+    """Record through pypixxlib's own writer (eyetracker.recording_path:
+    legacy_csv), for the tests that pin that path's bookkeeping. The schedule
+    path's are in test_trackpixx_recording.py."""
+    monkeypatch.setitem(CFG_DEFAULTS, "recording_path", "legacy_csv")
+
+
 def make_viewpixx(clock=None, *, background_gaze=False, **cfg_kwargs) -> ViewPixxTracker:
     # No reader thread by default: a test that queues a gaze report wants
     # get_gaze() to read exactly that, on its own thread, with no race.
-    cfg = EyeTrackerConfig(backend="viewpixx", **cfg_kwargs)
+    cfg = EyeTrackerConfig(backend="viewpixx", **{**CFG_DEFAULTS, **cfg_kwargs})
     return ViewPixxTracker(cfg, None, SCREEN, clock or FakeClock(), background_gaze=background_gaze)
 
 
@@ -394,6 +406,7 @@ class TestConfigure:
         connected(led_intensity=6)
         assert fake_pypixxlib.led_intensity == 6
 
+    @pytest.mark.usefixtures("legacy_recording")
     def test_recording_starts_in_a_scratch_directory(self, fake_pypixxlib):
         tracker = connected()
         # The run directory does not exist yet when the tracker is built, so
@@ -546,6 +559,7 @@ class TestTrialLifecycle:
         tracker.stop_trial()
         assert fake_pypixxlib.drains == 0
 
+    @pytest.mark.usefixtures("legacy_recording")
     def test_every_trial_drains_the_ring_buffer(self, fake_pypixxlib):
         # The device's buffer is a fixed-size ring: a session longer than the
         # ring overwrites its own oldest samples unless it is drained as it
@@ -591,6 +605,7 @@ class TestMessages:
 
 
 class TestShutdown:
+    @pytest.mark.usefixtures("legacy_recording")
     @pytest.mark.parametrize("partial_files", [False, True])
     def test_failed_setup_cleans_only_empty_scratch(
         self, fake_pypixxlib, monkeypatch, tmp_path, caplog, partial_files
@@ -627,6 +642,7 @@ class TestShutdown:
         # regardless.
         make_viewpixx().shutdown(None)
 
+    @pytest.mark.usefixtures("legacy_recording")
     def test_the_recording_lands_in_the_run_directory(self, fake_pypixxlib, tmp_path):
         clock = FakeClock()
         tracker = connected(clock)
@@ -651,9 +667,10 @@ class TestShutdown:
         # The three columns the file has always had, then what a task event's
         # message is about (review 1.3); a plain send_message leaves those empty.
         assert rows[0] == (
-            "device_time_s,session_time_s,message,trial_index,event_index,event_time_s"
+            "device_time_s,session_time_s,message,trial_index,event_index,event_time_s,"
+            "session_before_s,fit_session_time_s"
         )
-        assert "5.0,0.0,stim_on,,," in rows
+        assert any(row.startswith("5.0,0.0,stim_on,,,,0.0,") for row in rows)
 
     def test_the_scratch_directory_is_cleaned_up(self, fake_pypixxlib, tmp_path):
         tracker = connected()
@@ -662,6 +679,7 @@ class TestShutdown:
         tracker.shutdown(tmp_path / "run.edf")
         assert not scratch.exists()
 
+    @pytest.mark.usefixtures("legacy_recording")
     def test_an_open_trial_is_closed_and_drained_first(self, fake_pypixxlib, tmp_path):
         # A session can end mid-trial (quit, abort) and the buffered samples
         # from that trial are as real as any other trial's.
@@ -671,6 +689,7 @@ class TestShutdown:
         assert not tracker.is_recording()
         assert fake_pypixxlib.drains == 2  # the trial's, then teardown's
 
+    @pytest.mark.usefixtures("legacy_recording")
     def test_a_lost_recording_raises_rather_than_reporting_success(
         self, fake_pypixxlib, monkeypatch, tmp_path
     ):
@@ -688,6 +707,7 @@ class TestShutdown:
         # the link is dropped whatever happened to the files.
         assert fake_pypixxlib.closed
 
+    @pytest.mark.usefixtures("legacy_recording")
     def test_a_failed_delivery_keeps_what_it_could_save(
         self, fake_pypixxlib, monkeypatch, tmp_path
     ):
@@ -704,6 +724,7 @@ class TestShutdown:
         assert (tmp_path / "run_gaze-messages.csv").exists()
         assert scratch is not None and scratch.is_dir()
 
+    @pytest.mark.usefixtures("legacy_recording")
     def test_a_failed_last_drain_still_delivers_what_was_saved(
         self, fake_pypixxlib, monkeypatch, tmp_path
     ):
@@ -729,6 +750,7 @@ class TestShutdown:
         assert "stim_on" in (tmp_path / "run_gaze-messages.csv").read_text()
         assert fake_pypixxlib.closed
 
+    @pytest.mark.usefixtures("legacy_recording")
     def test_a_failed_drain_is_logged_when_the_delivery_fails_too(
         self, fake_pypixxlib, monkeypatch, tmp_path, caplog
     ):
@@ -748,6 +770,7 @@ class TestShutdown:
         assert (tmp_path / "run_gaze-messages.csv").exists()
         assert fake_pypixxlib.closed
 
+    @pytest.mark.usefixtures("legacy_recording")
     def test_a_failed_drain_with_no_destination_still_cleans_up(self, fake_pypixxlib, monkeypatch):
         # check-rig's case: the drain failure is still raised, and the
         # scratch recording is still removed rather than left in temp.
@@ -929,7 +952,7 @@ def calibrating(fake_pypixxlib, fake_psychopy=None, **cfg_kwargs) -> ViewPixxTra
     # refreshes; the walks tested here queue one key per refresh, so they
     # run with it off. TestCalibrationFixationCheck turns it on.
     cfg_kwargs.setdefault("calibration_fixation_check", False)
-    cfg = EyeTrackerConfig(backend="viewpixx", **cfg_kwargs)
+    cfg = EyeTrackerConfig(backend="viewpixx", **{**CFG_DEFAULTS, **cfg_kwargs})
     clock = FakeClock()
     display = FakeDisplay()
     tracker = ViewPixxTracker(cfg, display, SCREEN, clock, background_gaze=False)
@@ -1443,6 +1466,7 @@ class TestAReaderThatWillNotStop:
 
 
 class TestRecordingGuard:
+    @pytest.mark.usefixtures("legacy_recording")
     def test_a_drain_after_the_device_moved_the_ring_rearms_instead_of_hanging(
         self, fake_pypixxlib
     ):
@@ -1462,6 +1486,7 @@ class TestRecordingGuard:
         assert libdpx.buffer_base == fake_pypixxlib.buffer_base_addr
         assert fake_pypixxlib.last_read_addr == fake_pypixxlib.buffer_base_addr
 
+    @pytest.mark.usefixtures("legacy_recording")
     def test_an_armed_ring_drains_normally(self, fake_pypixxlib):
         tracker = connected()
         tracker.start_trial(1, "ok")
@@ -1722,6 +1747,7 @@ class TestAfterADropout:
         assert not tracker.is_recording()
         assert "could not be saved after this trial's dropout" in caplog.text
 
+    @pytest.mark.usefixtures("legacy_recording")
     def test_a_drain_that_fails_without_a_dropout_still_raises(self, fake_pypixxlib):
         tracker = recording_trial()
         fake_pypixxlib.libdpx.unplug()
@@ -1777,6 +1803,7 @@ class TestAfterADropout:
         with pytest.raises(TrackerError, match="not answering at trial 2: .*USB read failed"):
             tracker.start_trial(2, "attempt 1")
 
+    @pytest.mark.usefixtures("legacy_recording")
     def test_a_device_that_fails_the_first_marks_is_refused_in_the_rigs_words(
         self, fake_pypixxlib, monkeypatch, caplog
     ):
@@ -1849,6 +1876,7 @@ class TestAfterADropout:
 
 
 class TestCalibrationRecording:
+    @pytest.mark.usefixtures("legacy_recording")
     def test_drains_before_and_rearms_after(self, fake_pypixxlib, fake_psychopy):
         tracker = calibrating(fake_pypixxlib, fake_psychopy, calibration_type="HV5")
         libdpx = fake_pypixxlib.libdpx
@@ -2365,7 +2393,9 @@ class TestCalibrationGate:
 
     def test_gaze_status_before_any_read(self, fake_pypixxlib):
         assert make_viewpixx().gaze_status().startswith("not reading gaze")
-        assert connected().gaze_status() == "no gaze report yet"
+        # With device sample times, configure() already reads the device a
+        # few times to start the clock fit.
+        assert connected(sample_time="read").gaze_status() == "no gaze report yet"
 
     def test_calibration_state_is_a_fresh_read(self, fake_pypixxlib):
         tracker = connected()
@@ -2398,6 +2428,7 @@ class TestVendorChatter:
     two methods that then work perfectly well. On the rig it read as an
     error and stopped the operator cold. Captured, and logged as what it is."""
 
+    @pytest.mark.usefixtures("legacy_recording")
     def test_the_known_line_goes_to_the_debug_log_not_the_terminal(
         self, fake_pypixxlib, capsys, caplog
     ):

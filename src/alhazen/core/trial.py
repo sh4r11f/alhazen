@@ -334,6 +334,15 @@ class InputFrame:
     false zero), and the spacing between two new samples is the real time
     between them, not the nominal frame period.
 
+    ``gaze_time_base`` says what ``gaze_t`` is the time of, in the tracker
+    backend's words (``devices.eyetracker.protocol`` ``TIME_BASE_*``):
+    ``device_sample`` is the tracker's own timestamp for the sample mapped
+    to the session clock, ``first_read`` and ``read`` are when the backend
+    read it, which is later than the sample by an amount it does not know.
+    ``gaze_read_t`` is when the backend read the sample, where it keeps
+    that beside the sample's time. Both None where the backend does not
+    say; neither takes part in comparing two frames.
+
     ``presses`` are the presses in ``keys``, in the same order, each with
     what the device knows about when the key went down
     (``devices.response.KeyPress``). Empty when the device reports key names
@@ -345,6 +354,8 @@ class InputFrame:
     wheel: float = 0.0
     gaze_t: float | None = None
     presses: tuple[Any, ...] = ()
+    gaze_time_base: str | None = field(default=None, compare=False)
+    gaze_read_t: float | None = field(default=None, compare=False)
 
 
 # ---------------------------------------------------------------------------

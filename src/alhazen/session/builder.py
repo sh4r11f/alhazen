@@ -162,6 +162,8 @@ def make_input_provider(
     def provide() -> InputFrame:
         gaze = None
         gaze_t = None
+        gaze_time_base = None
+        gaze_read_t = None
         if tracker is not None:
             sample = tracker.get_gaze()
             if sample is not None:
@@ -174,6 +176,10 @@ def make_input_provider(
                 # previous one repeated. Set only beside a position, so a
                 # blink carries no time either.
                 gaze_t = sample.t
+                # getattr: an experiment package's own tracker may return a
+                # sample type of its own without them.
+                gaze_time_base = getattr(sample, "time_base", None)
+                gaze_read_t = getattr(sample, "t_read", None)
         hands = response.poll() if response is not None else None
         return InputFrame(
             gaze=gaze,
@@ -183,6 +189,8 @@ def make_input_provider(
             # getattr: a response device written before presses existed
             # returns a sample of its own without them.
             presses=tuple(getattr(hands, "presses", ())) if hands is not None else (),
+            gaze_time_base=gaze_time_base,
+            gaze_read_t=gaze_read_t,
         )
 
     return provide

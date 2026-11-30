@@ -63,10 +63,13 @@ class GazeInputLog:
     None with no sample, and the same value on a frame that brought no new
     one), whether there was a sample (``valid``), the position the phases
     were handed (centered px, y up, drift correction applied) and the drift
-    correction in force (px, what was added to the tracker's position).
+    correction in force (px, what was added to the tracker's position), then
+    what ``t_sample`` is the time of (``time_base``,
+    ``InputFrame.gaze_time_base``) and when the tracker backend read the
+    sample (``t_read``), each None where the backend does not say.
 
     The input is read at the start of the frame and the flip comes after
-    it; when the read itself happened is not recorded. Held in memory for
+    it; when the frame loop asked for it is not recorded. Held in memory for
     one trial: ``take`` hands the records to the journal between trials, so
     noting a frame is one append and nothing is written while frames are
     being drawn.
@@ -82,7 +85,19 @@ class GazeInputLog:
         dx, dy = self._correction.offset if self._correction is not None else (0.0, 0.0)
         x, y = inputs.gaze if inputs.gaze is not None else (None, None)
         self._pending.append(
-            (trial_index, frame_index, t, inputs.gaze_t, inputs.gaze is not None, x, y, dx, dy)
+            (
+                trial_index,
+                frame_index,
+                t,
+                inputs.gaze_t,
+                inputs.gaze is not None,
+                x,
+                y,
+                dx,
+                dy,
+                inputs.gaze_time_base if inputs.gaze is not None else None,
+                inputs.gaze_read_t if inputs.gaze is not None else None,
+            )
         )
 
     def take(self) -> list[tuple[Any, ...]]:

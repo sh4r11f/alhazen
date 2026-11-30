@@ -6,7 +6,6 @@ import json
 import sys
 import threading
 import time
-from pathlib import Path
 
 import pytest
 
@@ -20,6 +19,7 @@ from alhazen.config.models import (
     SyncHwConfig,
 )
 from alhazen.devices.eyetracker import ViewPixxTracker
+from alhazen.devices.eyetracker import viewpixx as viewpixx_module
 from alhazen.devices.spikes import SortedStreamSource
 from alhazen.errors import ConfigError
 from alhazen.session import checks
@@ -292,6 +292,9 @@ class TestTheDropoutTest:
                 cfg, display, screen, clock, background_gaze=False
             ),
         )
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+        monkeypatch.setattr(viewpixx_module.tempfile, "mkdtemp", lambda **kwargs: str(scratch))
         result = run()
 
         assert result.ok, result.detail
@@ -304,8 +307,7 @@ class TestTheDropoutTest:
         # The device recording again and closed, and the check's own test
         # recording not left behind in the temp folder.
         assert device.libdpx.freerun and device.closed
-        assert device.recording_folder is not None
-        assert not Path(device.recording_folder).exists()
+        assert not scratch.exists()
 
     def test_a_tracker_without_dropout_detection_is_not_tested(self, tmp_path, monkeypatch):
         class SilentTracker:

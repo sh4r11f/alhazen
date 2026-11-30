@@ -120,6 +120,8 @@ class _GazeTee:
         sample = self._tracker.get_gaze()
         gaze: tuple[float, float] | None = None
         gaze_t: float | None = None
+        time_base: str | None = None
+        read_t: float | None = None
         if sample is not None:
             # The conversion the walk itself makes (procedures.py gaze_now),
             # so the page shows what the measurement used.
@@ -127,9 +129,14 @@ class _GazeTee:
             if self._correction is not None:
                 gaze = self._correction.apply(gaze)
             gaze_t = sample.t
+            time_base = getattr(sample, "time_base", None)
+            read_t = getattr(sample, "t_read", None)
         self._frame += 1
         self._feed.note(
-            self._trial_index, self._frame, self._clock.now(), InputFrame(gaze=gaze, gaze_t=gaze_t)
+            self._trial_index,
+            self._frame,
+            self._clock.now(),
+            InputFrame(gaze=gaze, gaze_t=gaze_t, gaze_time_base=time_base, gaze_read_t=read_t),
         )
         return sample
 

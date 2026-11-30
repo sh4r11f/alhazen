@@ -19,13 +19,21 @@ whose newest sample has not changed since the last call hands back the same
 samples. A backend that restamped a repeat with the current time would make
 every repeat look like a sample at zero speed.
 
-``seq`` is for a backend that cannot keep that promise with ``t`` alone: the
-TRACKPixx3's reader stamps every report when it is read, so a device that
-goes on answering with the same data gets a new ``t`` each time. There
-``seq`` is a counter that advances only when the device returned new data,
-and ``sample_identity`` — ``seq`` when the backend sets it, else ``t`` — is
-what a validation or drift correction compares to tell a new sample from a
-repeat (procedures.py). None on every other backend.
+``time_base`` says which of those ``t`` is (``TIME_BASE_*``). On the
+TRACKPixx3 it is the device's own timestamp for the sample, mapped to the
+session clock by a running fit of the two clocks (``device_sample``;
+trackpixx_clock.py), and ``t_read`` is when the backend read it, so their
+difference is how old the sample was. Where the device returned no
+timestamp, or there is no fit yet, ``t`` is the read time and ``time_base``
+says ``read``. A read time is not when the eye was there.
+
+``seq`` is for a backend that cannot keep the promise about repeats with
+``t`` alone: a TRACKPixx3 report stamped when it was read gets a new ``t``
+on every read, though the device goes on answering with the same data.
+There ``seq`` is a counter that advances only when the device returned new
+data, and ``sample_identity`` — ``seq`` when the backend sets it, else ``t``
+— is what a validation or drift correction compares to tell a new sample
+from a repeat (procedures.py). None on every other backend.
 
 Beyond the protocol, a backend may offer *optional capabilities* that
 the session's eye-tracker monitor (session/eyetracker.py) looks for with
@@ -113,6 +121,20 @@ from typing import Any, Literal, Protocol, runtime_checkable
 from alhazen.core.clock import Clock
 from alhazen.display.screen import Screen
 
+# What a GazeSample's ``t`` is the time of. Always on the session clock; the
+# name says which moment.
+# - device_sample: the tracker's own timestamp for the sample, mapped to the
+#   session clock (the TRACKPixx3, through its running clock fit).
+# - first_read: when the backend first read the sample; a later read of the
+#   same sample keeps it (the EyeLink).
+# - read: when the backend read the sample, new on every read (the TRACKPixx3
+#   without a usable device timestamp, the mouse stand-in).
+# Neither read time is when the eye was where the sample says: the sample is
+# older than its read by the tracker's delay and the wait to be read.
+TIME_BASE_DEVICE_SAMPLE = "device_sample"
+TIME_BASE_FIRST_READ = "first_read"
+TIME_BASE_READ = "read"
+
 
 @dataclass(frozen=True)
 class GazeSample:
@@ -124,6 +146,12 @@ class GazeSample:
     # Which device report this is, for a backend whose ``t`` cannot say (see
     # the module docstring); None where ``t`` already does.
     seq: int | None = field(default=None, compare=False)
+    # What ``t`` is the time of (the TIME_BASE_* names above); None from a
+    # backend that does not say.
+    time_base: str | None = field(default=None, compare=False)
+    # The session clock when the backend read this sample from its device,
+    # where that is not ``t``; None where the backend does not keep it.
+    t_read: float | None = field(default=None, compare=False)
 
 
 def sample_identity(sample: GazeSample) -> float:

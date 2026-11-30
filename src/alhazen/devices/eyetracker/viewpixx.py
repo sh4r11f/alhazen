@@ -64,6 +64,7 @@ import contextlib
 import csv
 import ctypes
 import io
+import json
 import logging
 import math
 import shutil
@@ -90,6 +91,8 @@ from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets, T
 from alhazen.devices.eyetracker.guide import GUIDE_TITLE, calibration_guide
 from alhazen.devices.eyetracker.procedures import ABORT_KEY, ACCEPT_KEYS, REDO_KEY
 from alhazen.devices.eyetracker.protocol import (
+    TIME_BASE_DEVICE_SAMPLE,
+    TIME_BASE_READ,
     CalibrationResult,
     CalibrationTarget,
     CameraEye,
@@ -100,6 +103,12 @@ from alhazen.devices.eyetracker.protocol import (
     ProgressHook,
     TargetAcceptedHook,
 )
+from alhazen.devices.eyetracker.trackpixx_clock import (
+    FUTURE_TOLERANCE_S,
+    RunningClockFit,
+    SampleAgeLog,
+)
+from alhazen.devices.eyetracker.trackpixx_recording import ScheduleRecorder
 from alhazen.devices.vpixx import HOST_DEVICE as HOST_DEVICE
 from alhazen.devices.vpixx import LOCK_TIMEOUT_S as LINK_LOCK_TIMEOUT_S
 from alhazen.devices.vpixx import VPIXX_ARCHIVE_DIR as VPIXX_ARCHIVE_DIR
@@ -572,11 +581,24 @@ class DeviceGaze:
     where it was when the device did not answer, which is half of what tells
     a new report from the old one handed back again (same_report); it is not
     part of what the report measured.
+
+    ``sample_t`` is the first of those alone: the timestamp the gaze call
+    returned for the position, None when it returned none. It is the
+    sample's time on the device's clock, which ``device_t`` is not when it
+    fell back to the refresh. ``refresh_t`` is the device's clock as that
+    refresh latched it, and ``refresh_before`` and ``refresh_after`` are the
+    session clock read just before and just after the refresh: one pair for
+    the running clock fit (trackpixx_clock.py). All four are None from a
+    read made without a clock or from a library without ``DPxGetTime``.
     """
 
     screen: tuple[float, float, float, float]
     raw: tuple[float, float, float, float]
     device_t: float | None = field(default=None, compare=False)
+    sample_t: float | None = field(default=None, compare=False)
+    refresh_t: float | None = field(default=None, compare=False)
+    refresh_before: float | None = field(default=None, compare=False)
+    refresh_after: float | None = field(default=None, compare=False)
 
 
 def same_report(a: DeviceGaze, b: DeviceGaze) -> bool:
@@ -604,17 +626,23 @@ def same_report(a: DeviceGaze, b: DeviceGaze) -> bool:
     )
 
 
-def _device_time(returned: Any, refresh_t: float | None) -> float | None:
-    """The gaze call's own timestamp when it returned one, else the time of
-    the register refresh it read through."""
+def _sample_time(returned: Any) -> float | None:
+    """The gaze call's own timestamp when it returned one, else None."""
     if isinstance(returned, int | float) and not isinstance(returned, bool):
         stamp = float(returned)
         if math.isfinite(stamp) and stamp > 0:
             return stamp
-    return refresh_t
+    return None
 
 
-def read_device_gaze(libdpx: Any) -> DeviceGaze:
+def _device_time(returned: Any, refresh_t: float | None) -> float | None:
+    """The gaze call's own timestamp when it returned one, else the time of
+    the register refresh it read through."""
+    stamp = _sample_time(returned)
+    return refresh_t if stamp is None else stamp
+
+
+def read_device_gaze(libdpx: Any, clock: Clock | None = None) -> DeviceGaze:
     """``TPxBestPolyGetEyePosition``, keeping both of its outputs.
 
     pypixxlib's ``TRACKPixx3.getEyePosition()`` makes this same call and
@@ -640,19 +668,29 @@ def read_device_gaze(libdpx: Any) -> DeviceGaze:
     transfer), and a library without that call leaves it None. Neither is
     documented to stand still while the camera is not sampling, which is why
     same_report does not go by the time alone.
+
+    With ``clock`` the session clock is read on either side of the refresh,
+    which is what makes the refresh's device time a pair for the running
+    clock fit (DeviceGaze.refresh_before, refresh_after).
     """
     import ctypes
 
     packed = (ctypes.c_double * 4)(0.0, 0.0, 0.0, 0.0)
     raw = (ctypes.c_double * 4)(0.0, 0.0, 0.0, 0.0)
+    before = clock.now() if clock is not None else None
     libdpx.DPxUpdateRegCache()
+    after = clock.now() if clock is not None else None
     get_time = getattr(libdpx, "DPxGetTime", None)
     refresh_t = float(get_time()) if get_time is not None else None
-    device_t = _device_time(libdpx.TPxBestPolyGetEyePosition(packed, raw), refresh_t)
+    returned = libdpx.TPxBestPolyGetEyePosition(packed, raw)
     return DeviceGaze(
         screen=(float(packed[0]), float(packed[1]), float(packed[2]), float(packed[3])),
         raw=(float(raw[0]), float(raw[1]), float(raw[2]), float(raw[3])),
-        device_t=device_t,
+        device_t=_device_time(returned, refresh_t),
+        sample_t=_sample_time(returned),
+        refresh_t=refresh_t,
+        refresh_before=before,
+        refresh_after=after,
     )
 
 
@@ -707,13 +745,23 @@ def recording_armed(libdpx: Any, tracker: Any) -> bool:
     return recording_problem(libdpx, tracker) is None
 
 
-def arm_recording(libdpx: Any, tracker: Any) -> None:
-    """Point the device's ring back at this backend's buffer and start
-    free-run sampling, with the class's read pointer at the ring's start.
+def arm_recording(
+    libdpx: Any,
+    tracker: Any,
+    recorder: ScheduleRecorder | None = None,
+    reason: str = "the ring was reconfigured",
+) -> None:
+    """Point the device's ring back at this backend's buffer and start it
+    sampling into it again, with the read pointer at the ring's start.
 
-    The same three steps ``setUpDataRecording`` performs, minus the new file
-    name: samples keep appending to the CSV the session already has.
+    On the schedule path the recorder does it and notes the break in its
+    record. On the legacy path, the same three steps ``setUpDataRecording``
+    performs, minus the new file name. Either way samples keep appending to
+    the CSV the session already has.
     """
+    if recorder is not None:
+        recorder.rearm(reason)
+        return
     libdpx.TPxSetBuff(tracker.buffer_base_addr, tracker.buffer_size)
     tracker.last_read_addr = tracker.buffer_base_addr
     libdpx.TPxEnableFreeRun()
@@ -923,6 +971,15 @@ LOCK_TIMEOUT_S = 2.0
 # LOCK_TIMEOUT_S describes; the thread is abandoned, said at ERROR, and ends
 # by itself if the read ever returns (GazeReader.stop).
 READER_JOIN_S = 2.0
+# The schedule recording's check at configure(): how long the device has to
+# write this many frames into the ring (at 2 kHz, 10 ms), and how far the
+# newest frame's timestamp may sit from the device's clock read just after.
+RECORDING_PROBE_S = 1.0
+RECORDING_PROBE_FRAMES = 4
+RECORDING_PROBE_CLOCK_S = 1.0
+GAZE_REPORT_SCHEMA_VERSION = 1
+# Reads made at configure() to start the running clock fit.
+CLOCK_PRIME_READS = 8
 # How often the calibration walk rereads the eye status between keys (for
 # the live monitor and auto advance; nothing of it is drawn).
 STATUS_REFRESH_S = 0.1
@@ -958,6 +1015,24 @@ def ctypes_module() -> Any:
     return ctypes
 
 
+@dataclass(frozen=True)
+class StampedReport:
+    """One gaze report with its number and its time on the session clock.
+
+    ``t`` is the sample's time and ``time_base`` what kind (protocol.py
+    TIME_BASE_*): the device's timestamp mapped by the running clock fit, or
+    ``read_t``, the session clock when the reader took the report. A report
+    the device did not replace keeps its number; on device time it keeps its
+    ``t`` too, while ``read_t`` moves on with every read.
+    """
+
+    report: DeviceGaze
+    read_t: float
+    seq: int
+    t: float
+    time_base: str
+
+
 class GazeReader:
     """Reads the device's gaze report (a :class:`DeviceGaze`) on its own
     thread, so a frame never waits on USB.
@@ -990,6 +1065,12 @@ class GazeReader:
     samples are separate paths through the device, and the first carries on
     when the second stops. Asked here, off the render thread, because it is
     a USB round trip like the read itself.
+
+    ``clock_fit`` is the running device-to-session clock fit. Given one, the
+    reader feeds it the pair each read brings and stamps each new report
+    with the device's own timestamp mapped through it (``latest_stamped``);
+    ``ages`` counts how old each was and why any fell back to its read time.
+    Without one every report is stamped when it was read.
     """
 
     def __init__(
@@ -1001,8 +1082,14 @@ class GazeReader:
         check: Callable[[], str | None] | None = None,
         check_every_s: float = 0.05,
         read_fault: Callable[[], str | None] | None = None,
+        clock_fit: RunningClockFit | None = None,
+        ages: SampleAgeLog | None = None,
     ) -> None:
         self._read = read
+        self._clock_fit = clock_fit
+        self._ages = ages if ages is not None else SampleAgeLog()
+        self._stamped: StampedReport | None = None
+        self._warned_future = False
         self._clock = clock
         self._lock = lock
         self._interval = interval_s
@@ -1097,6 +1184,7 @@ class GazeReader:
             seq = previous[2] + 1
         self._numbered = (report, read_t, seq)
         self._latest = (report, read_t)
+        self._stamped = self._stamp(report, read_t, seq)
         checked = self._checked
         if self._check is not None and (
             checked is None or self._clock.now() - checked[1] >= self._check_every_s
@@ -1199,18 +1287,87 @@ class GazeReader:
             raise TrackerError(f"the TRACKPixx3 stopped answering: {self._fault}") from self._fault
         return self._numbered
 
+    def latest_stamped(self) -> StampedReport | None:
+        """latest_numbered(), with the sample's time and what kind it is."""
+        if self._fault is not None:
+            raise TrackerError(f"the TRACKPixx3 stopped answering: {self._fault}") from self._fault
+        return self._stamped
+
+    def _stamp(self, report: DeviceGaze, read_t: float, seq: int) -> StampedReport:
+        """The report's time on the session clock.
+
+        The device's timestamp for the sample, through the running fit, when
+        there is both; the read time otherwise, and the count of why. A
+        mapped time later than the read that returned the sample is the
+        fit's error and is held to that read; one further ahead than the fit
+        can be wrong is a timestamp from some other clock, and the read time
+        is used. Times never run backwards from one report to the next: a
+        phase that measures speed divides by their difference.
+        """
+        fit, ages, previous = self._clock_fit, self._ages, self._stamped
+        if (
+            fit is not None
+            and report.refresh_t is not None
+            and report.refresh_before is not None
+            and report.refresh_after is not None
+        ):
+            fit.add(report.refresh_t, report.refresh_before, report.refresh_after)
+        if previous is not None and previous.seq == seq:
+            if previous.time_base == TIME_BASE_DEVICE_SAMPLE:
+                return StampedReport(report, read_t, seq, previous.t, previous.time_base)
+            return StampedReport(report, read_t, seq, read_t, TIME_BASE_READ)
+        by_read = StampedReport(report, read_t, seq, read_t, TIME_BASE_READ)
+        if fit is None:
+            return by_read
+        ages.n_read_time += 1
+        if report.sample_t is None:
+            ages.n_no_stamp += 1
+            return by_read
+        mapped = fit.to_session(report.sample_t)
+        if mapped is None:
+            ages.n_no_fit += 1
+            return by_read
+        reference = report.refresh_after if report.refresh_after is not None else read_t
+        if mapped - reference > FUTURE_TOLERANCE_S:
+            ages.n_future += 1
+            if not self._warned_future:
+                self._warned_future = True
+                log.warning(
+                    "a TRACKPixx3 gaze timestamp maps to %.1f ms after the read that returned "
+                    "it: it is not on the clock the session is fitted to. Such samples are "
+                    "stamped with their read time (time base 'read'), and counted",
+                    (mapped - reference) * 1000,
+                )
+            return by_read
+        t = min(mapped, reference)
+        if previous is not None and t <= previous.t:
+            step = None
+            if previous.report.sample_t is not None:
+                step = report.sample_t - previous.report.sample_t
+            held = previous.t + step if step is not None and step > 0 else previous.t
+            t = min(held, max(reference, read_t))
+            if t <= previous.t:
+                t = math.nextafter(previous.t, math.inf)
+            ages.n_held_in_order += 1
+        ages.n_read_time -= 1
+        ages.note(reference - t)
+        return StampedReport(report, read_t, seq, t, TIME_BASE_DEVICE_SAMPLE)
+
     def _run(self, stop: threading.Event) -> None:
         # `stop` is this thread's own request (start()), never self._stop,
         # which a later start() replaces.
+        # The waits are on the stop request, not time.sleep: the thread ends
+        # as soon as it is asked to, and its pace is its own (each read moves
+        # the schedule recording's ring on).
         while not stop.is_set():
             if self._paused.is_set():
-                time.sleep(self._interval * 10)
+                stop.wait(self._interval * 10)
                 continue
             try:
                 self.read_now()
             except TrackerError:
                 return  # recorded as the fault; latest() re-raises it on the caller
-            time.sleep(self._interval)
+            stop.wait(self._interval)
 
 
 def is_tracking_lost(x: float, y: float) -> bool:
@@ -1431,6 +1588,20 @@ class ViewPixxTracker:
         # starts a recording.
         self._samples_path: Path | None = None
         self._scratch_dir: Path | None = None
+        # The schedule recording (eyetracker.recording_path: schedule); None
+        # before configure() and on the legacy path.
+        self._recorder: ScheduleRecorder | None = None
+        # The running device-to-session clock fit and the sample-age record
+        # (trackpixx_clock.py). The fit is None with eyetracker.sample_time:
+        # read, where no sample is stamped from device time.
+        self._clock_fit: RunningClockFit | None = (
+            RunningClockFit() if cfg.sample_time == "device" else None
+        )
+        self._ages = SampleAgeLog()
+        # One entry per message: the session clock just before the device was
+        # asked its time, and that device time on the session clock by the
+        # running fit (None without one).
+        self._message_stamps: list[tuple[float, float | None]] = []
         # (device clock seconds, session clock seconds, text) for every
         # message, held until shutdown writes them beside the samples.
         self._messages: list[tuple[float, float, str]] = []
@@ -1469,6 +1640,13 @@ class ViewPixxTracker:
         # this trial's segment opened.
         self._max_gap_s = cfg.sample_gap_limit_s
         self._gaze_stale_s = max(GAZE_STALE_S, self._max_gap_s + GAZE_STALE_MARGIN_S)
+        # How old a sample may be, by its own time, and still be a position
+        # (eyetracker.max_sample_age_ms; the read-age cutoff when unset).
+        self._max_age_s = (
+            cfg.max_sample_age_ms / 1000.0
+            if cfg.max_sample_age_ms is not None
+            else self._gaze_stale_s
+        )
         self._segment_t = 0.0
         # What recording_fault() reported for the open segment, once it has:
         # the dropout, kept until the next start_trial(). Also what lets
@@ -1533,8 +1711,9 @@ class ViewPixxTracker:
         """Apply the rig's tracker settings and start the device recording.
 
         The clock arrives here as well as at construction so every backend's
-        configure step has the same shape; gaze is stamped from it, never
-        from the device's own clock (invariant 2).
+        configure step has the same shape. Every gaze time is on it
+        (invariant 2): the device's own timestamp is mapped to it by the
+        running clock fit, never reported as it is.
 
         Recording starts *now*, for the whole session, rather than per trial.
         That is what the device library's own buffer/writer pair supports, and
@@ -1599,7 +1778,15 @@ class ViewPixxTracker:
         # run's own name.
         self._scratch_dir = Path(tempfile.mkdtemp(prefix="alhazen-trackpixx-"))
         scratch = str(self._scratch_dir)
-        self._samples_path = Path(quietly(lambda: self._tracker.setUpDataRecording(scratch)))
+        if self._cfg.recording_path == "legacy_csv":
+            self._samples_path = Path(quietly(lambda: self._tracker.setUpDataRecording(scratch)))
+            log.warning(
+                "TRACKPixx3 is recording through pypixxlib's saveBufferedData "
+                "(eyetracker.recording_path: legacy_csv): lost samples and ring overflow are "
+                "not counted on this path"
+            )
+        else:
+            self._start_schedule_recording(self._scratch_dir / "data" / "TPx_schedule.csv")
         log.info(
             "TRACKPixx3 is recording to %s; teardown moves it into the run directory",
             self._samples_path,
@@ -1627,15 +1814,104 @@ class ViewPixxTracker:
         # it is still recording, every half dropout limit, so a stopped
         # recording is reported within the limit (dropout detection).
         self._reader = GazeReader(
-            lambda: read_device_gaze(self._libdpx),
+            lambda: read_device_gaze(self._libdpx, self._clock),
             clock,
             self._device_lock,
             check=self._check_recording,
             check_every_s=self._max_gap_s / 2,
             read_fault=self._gaze_read_fault,
+            clock_fit=self._clock_fit,
+            ages=self._ages,
         )
+        self._prime_clock_fit()
         if self._background_gaze:
             self._reader.start()
+
+    def _start_schedule_recording(self, path: Path) -> None:
+        """Start the schedule recording and prove it delivers before the
+        session relies on it.
+
+        Refused here, with the legacy path named, when the library lacks the
+        calls, the device does not start filling the ring, or what comes back
+        is not frames on the device's clock. This path has not run on
+        hardware; a rig where it does not work must find out now.
+        """
+        recorder = ScheduleRecorder(
+            self._libdpx, path, self._tracker.buffer_base_addr, self._tracker.buffer_size
+        )
+        try:
+            with self._locked("starting its schedule recording"):
+                recorder.start()
+                fault = dpx_fault(self._libdpx)
+            if fault is not None:
+                raise TrackerError(f"the device did not accept the schedule ({fault})")
+            deadline = time.monotonic() + RECORDING_PROBE_S
+            batches: list[np.ndarray] = []
+            frames = 0
+            while frames < RECORDING_PROBE_FRAMES and time.monotonic() < deadline:
+                with self._locked("checking its schedule recording"):
+                    batches.extend(recorder.read())
+                    device_now = float(self._libdpx.DPxGetTime())
+                frames = sum(len(batch) for batch in batches)
+                if frames < RECORDING_PROBE_FRAMES:
+                    time.sleep(0.005)
+            if frames < RECORDING_PROBE_FRAMES:
+                raise TrackerError(
+                    f"the device wrote {frames} frames into the ring in "
+                    f"{RECORDING_PROBE_S:g} s (at 2 kHz it writes a thousand)"
+                )
+            times = np.concatenate([batch[:, 0] for batch in batches])
+            if not (np.all(np.isfinite(times)) and np.all(np.diff(times) > 0)):
+                raise TrackerError("the frames read back do not carry increasing timestamps")
+            if abs(float(times[-1]) - device_now) > RECORDING_PROBE_CLOCK_S:
+                raise TrackerError(
+                    f"the newest frame's timestamp ({times[-1]:.3f} s) is not the device's "
+                    f"clock ({device_now:.3f} s)"
+                )
+            if recorder.problems:
+                raise TrackerError(recorder.problems[0])
+            recorder.write(batches)
+        except TrackerError as e:
+            raise TrackerError(
+                f"the TRACKPixx3 schedule recording did not start: {e}. "
+                f"Set eyetracker.recording_path: legacy_csv in the rig file to record through "
+                f"pypixxlib's TRACKPixx3.saveBufferedData() as before."
+            ) from e
+        except Exception as e:  # pypixxlib's exception type cannot be named off the rig
+            raise TrackerError(
+                f"the TRACKPixx3 schedule recording did not start ({type(e).__name__}: {e}). "
+                f"Set eyetracker.recording_path: legacy_csv in the rig file to record through "
+                f"pypixxlib's TRACKPixx3.saveBufferedData() as before."
+            ) from e
+        self._recorder = recorder
+        self._samples_path = path
+
+    def _prime_clock_fit(self) -> None:
+        """A few reads now, so the first sample of the first trial already
+        has a clock fit to be stamped through. A device that does not answer
+        here is left for the first real read to report."""
+        reader = self._reader
+        if reader is None or self._clock_fit is None:
+            return
+        try:
+            for _ in range(CLOCK_PRIME_READS):
+                reader.read_now()
+        except TrackerError:
+            return
+        state = self._clock_fit.state
+        if state is None:
+            log.warning(
+                "the TRACKPixx3 gave no device time to fit the session clock to; gaze "
+                "samples keep their read time (time base 'read')"
+            )
+            return
+        log.info(
+            "TRACKPixx3 clock fit primed over %d reads: round trip %.2f ms, so the device "
+            "time of a sample is known on the session clock to about %.2f ms",
+            state.n_pairs,
+            state.round_trip_s * 1000,
+            state.round_trip_s * 500,
+        )
 
     def _read_calibration_state(self) -> bool:
         """Ask the device whether it holds a calibration, and remember it."""
@@ -1723,7 +1999,7 @@ class ViewPixxTracker:
             self._calibrating = False
             with self._device_lock:
                 if not recording_armed(self._libdpx, self._tracker):
-                    arm_recording(self._libdpx, self._tracker)
+                    arm_recording(self._libdpx, self._tracker, self._recorder, "calibration")
             if reader is not None:
                 reader.resume()
 
@@ -2226,8 +2502,19 @@ class ViewPixxTracker:
         if report is None:
             return "no gaze report yet"
         gaze, t = report
-        if self._clock.now() - t > self._gaze_stale_s:
+        now = self._clock.now()
+        if now - t > self._gaze_stale_s:
             return "gaze reader stalled: the newest report is too old to use"
+        stamped = reader.latest_stamped()
+        if (
+            stamped is not None
+            and stamped.time_base == TIME_BASE_DEVICE_SAMPLE
+            and now - stamped.t > self._max_age_s
+        ):
+            return (
+                f"the newest sample is {(now - stamped.t) * 1000:.0f} ms old by the device's "
+                f"own timestamp (limit {self._max_age_s * 1000:g} ms): too old to be a position"
+            )
         eye = self._cfg.eye
         raw_seen = eye_in_raw(gaze.raw, eye)
         if self._calibrated is False:
@@ -2289,7 +2576,7 @@ class ViewPixxTracker:
                 log.warning(
                     "reading the TRACKPixx3 camera image re-pointed the sample ring; re-arming"
                 )
-                arm_recording(self._libdpx, self._tracker)
+                arm_recording(self._libdpx, self._tracker, self._recorder, "camera image read")
         return CameraFrame(pixels=shrink_image(pixels), t=self._clock.now(), eyes=eyes)
 
     def _camera_eyes(self, height: int, width: int, step: int) -> tuple[CameraEye, ...] | None:
@@ -2611,7 +2898,7 @@ class ViewPixxTracker:
                         trial_index,
                         problem,
                     )
-                    arm_recording(self._libdpx, self._tracker)
+                    arm_recording(self._libdpx, self._tracker, self._recorder, problem)
                     fault = dpx_fault(self._libdpx)
                 if fault is None:
                     # Kept under the lock (GazeReader.check_now says why), so
@@ -2856,14 +3143,20 @@ class ViewPixxTracker:
             raise TrackerError("get_gaze() before configure(): the tracker is not recording")
         if not reader.running:
             reader.read_now()  # no thread (tests, synchronous callers): read here
-        report = reader.latest_numbered()
-        if report is None:
+        stamped = reader.latest_stamped()
+        if stamped is None:
             return None  # nothing has been read yet
-        gaze, t, seq = report
-        if self._clock.now() - t > self._gaze_stale_s:
+        gaze, seq = stamped.report, stamped.seq
+        now = self._clock.now()
+        if now - stamped.read_t > self._gaze_stale_s:
             # The reader is behind: a stalled USB call, no position for now.
             # During a trial the dropout check has already ended it by this
             # age (GAZE_STALE_S); this is for the calls outside one.
+            return None
+        if stamped.time_base == TIME_BASE_DEVICE_SAMPLE and now - stamped.t > self._max_age_s:
+            # Read in time, but the sample itself is old: where the eye was
+            # then is not where it is now (eyetracker.max_sample_age_ms).
+            self._ages.n_missing_by_age += 1
             return None
         if self._calibrated is False:
             # Whatever the array holds, it is not a gaze position. Said once
@@ -2886,12 +3179,21 @@ class ViewPixxTracker:
         # boundary, so nothing downstream has to know which backend produced
         # a sample.
         gx, gy = self._screen.centered_to_screen(*chosen)
-        # ``t`` is when the reader took this report, not now: a frame that
-        # finds no newer read gets the same report with the same time, so it
-        # reads as the repeat it is (protocol.py, GazeSample.t). ``seq`` is
-        # the report's number, which a new read of the same device data does
-        # not advance: ``t`` alone is new on every read.
-        return GazeSample(gx=gx, gy=gy, t=t, seq=seq)
+        # ``t`` is the sample's own time where the device gave one and the
+        # clock fit could map it (time_base says), else when the reader took
+        # this report; never now. A frame that finds no newer read gets the
+        # same report with the same time, so it reads as the repeat it is
+        # (protocol.py, GazeSample.t). ``seq`` is the report's number, which
+        # a new read of the same device data does not advance: a read time
+        # is new on every read.
+        return GazeSample(
+            gx=gx,
+            gy=gy,
+            t=stamped.t,
+            seq=seq,
+            time_base=stamped.time_base,
+            t_read=stamped.read_t,
+        )
 
     def send_message(self, text: str) -> None:
         """Record one marker against BOTH clocks.
@@ -2937,6 +3239,9 @@ class ViewPixxTracker:
     def _stamp_message(self, text: str, mark: tuple[int, int, float] | None) -> None:
         try:
             with self._locked(f"stamping message {text!r}"):
+                # The session clock on either side of the device's answer:
+                # the device latched its time somewhere between the two.
+                before = self._clock.now()
                 device_time = float(self._tracker.getTime())
         except Exception as e:  # pypixxlib's exception type cannot be named off the rig
             if self._dropout is None:
@@ -2952,6 +3257,10 @@ class ViewPixxTracker:
             return
         self._messages.append((device_time, self._clock.now(), text))
         self._message_marks.append(mark)
+        fit = self._clock_fit
+        self._message_stamps.append(
+            (before, fit.to_session(device_time) if fit is not None else None)
+        )
 
     def draw_host_overlay(self, shapes: list[HostShape]) -> None:
         # No operator display exists to draw on. The device *can* put its eye
@@ -2974,8 +3283,11 @@ class ViewPixxTracker:
         """
         if self._samples_path is None:
             return  # configure() never started a recording
+        recorder = self._recorder
+        batches: list[np.ndarray] = []
         with self._locked("draining its sample buffer"):
-            if not recording_armed(self._libdpx, self._tracker):
+            problem = recording_problem(self._libdpx, self._tracker)
+            if problem is not None:
                 # Draining now would hand the library a read pointer into a
                 # ring that is gone, and that call never returns. Re-arm and
                 # say what was lost, rather than hang the session.
@@ -2984,9 +3296,30 @@ class ViewPixxTracker:
                     "calibration does this); recording re-armed, samples since the last "
                     "drain are lost"
                 )
-                arm_recording(self._libdpx, self._tracker)
+                arm_recording(self._libdpx, self._tracker, recorder, problem)
                 return
-            quietly(self._tracker.saveBufferedData)
+            if recorder is None:
+                quietly(self._tracker.saveBufferedData)
+                return
+            batches = recorder.read()
+            fault = dpx_fault(self._libdpx)
+        if fault is not None:
+            # libdpx's free functions do not raise: a read the device did not
+            # answer shows only here, and what it returned is not samples.
+            raise TrackerError(f"the TRACKPixx3 did not answer the drain ({fault})")
+        try:
+            recorder.write(batches)
+        except OSError as e:
+            # The file, not the device: said, and the session goes on. The
+            # frames of this drain are not in the recording.
+            lost = sum(len(batch) for batch in batches)
+            recorder.problems.append(f"{lost} frames could not be written to the file: {e}")
+            log.error(
+                "the TRACKPixx3 samples of this drain (%d frames) could not be written to %s: %s",
+                lost,
+                recorder.path,
+                e,
+            )
 
     def _write_messages(self, destination: Path) -> None:
         """Write the two-clock message record beside the samples."""
@@ -3000,13 +3333,19 @@ class ViewPixxTracker:
                     "trial_index",
                     "event_index",
                     "event_time_s",
+                    "session_before_s",
+                    "fit_session_time_s",
                 ]
             )
             # A mark of the backend's own (TRIAL, EYE_USED) reports no event,
             # and a message a test or an older caller appended has no entry.
             marks = [*self._message_marks, *[None] * len(self._messages)]
-            for message, mark in zip(self._messages, marks, strict=False):
-                writer.writerow([*message, *(mark or ("", "", ""))])
+            stamps = [*self._message_stamps, *[None] * len(self._messages)]
+            for message, mark, stamp in zip(self._messages, marks, stamps, strict=False):
+                before, fitted = stamp or ("", None)
+                writer.writerow(
+                    [*message, *(mark or ("", "", "")), before, "" if fitted is None else fitted]
+                )
 
     def shutdown(self, recording_destination: Path | None) -> None:
         """Drain the device, move its recording into the run directory, and
@@ -3042,6 +3381,7 @@ class ViewPixxTracker:
             except Exception as e:  # pypixxlib's exception type cannot be named off the rig
                 drain_error = e
 
+            self._log_report()
             try:
                 delivered = self._hand_over_recording(recording_destination)
             except Exception:
@@ -3160,11 +3500,21 @@ class ViewPixxTracker:
         assert samples_path is not None  # only called when it is not
         samples_target = destination.with_name(f"{destination.stem}_gaze.csv")
         messages_target = destination.with_name(f"{destination.stem}_gaze-messages.csv")
+        report_target = destination.with_name(f"{destination.stem}_gaze-report.json")
 
         # Messages first: they are held in memory and cost nothing to write,
         # so a failure moving the (large) samples file still leaves the
         # session's alignment marks on disk rather than losing both.
         self._write_messages(messages_target)
+        # The record of the recording and of the sample times, likewise. A
+        # failure to write it is said and never keeps the samples from the
+        # run directory.
+        try:
+            report_target.write_text(
+                json.dumps(self.timing_report(), indent=2) + "\n", encoding="utf-8"
+            )
+        except (OSError, TypeError, ValueError) as e:
+            log.error("the TRACKPixx3 report %s could not be written: %s", report_target, e)
 
         if not samples_path.exists():
             raise TrackerError(
@@ -3185,6 +3535,66 @@ class ViewPixxTracker:
             ) from e
         self._samples_path = None
         self._discard_scratch_dir()
+
+    def timing_report(self) -> dict[str, Any]:
+        """What ``<base>_gaze-report.json`` holds: how the samples were
+        recorded and what is missing from them, and what time the live gaze
+        samples carried (the clock fit, the sample-age distribution, and how
+        many kept their read time and why)."""
+        recorder = self._recorder
+        fit = self._clock_fit
+        return {
+            "schema_version": GAZE_REPORT_SCHEMA_VERSION,
+            "recording": recorder.report()
+            if recorder is not None
+            else {
+                "path": "legacy_csv",
+                "note": "written by pypixxlib's TPxSaveToCSV; lost samples and ring "
+                "overflow are not counted on this path",
+            },
+            "sample_time": {
+                "configured": self._cfg.sample_time,
+                "max_sample_age_ms": self._max_age_s * 1000,
+                "max_sample_age_from": "eyetracker.max_sample_age_ms"
+                if self._cfg.max_sample_age_ms is not None
+                else "the read-age cutoff (unset)",
+                "clock_fit": None if fit is None else fit.summary(),
+                **self._ages.summary(),
+            },
+        }
+
+    def _log_report(self) -> None:
+        recorder = self._recorder
+        if recorder is not None:
+            c = recorder.continuity
+            level = (
+                logging.WARNING
+                if c.lost or recorder.overflows or recorder.problems
+                else logging.INFO
+            )
+            log.log(
+                level,
+                "TRACKPixx3 recording: %d frames at %s Hz over %d drains; %d missing in %d "
+                "gaps, %d ring overflows, %d re-arms, %d problems",
+                c.frames,
+                "?" if not c.period_s else f"{1.0 / c.period_s:.1f}",
+                recorder.drains,
+                c.lost,
+                c.n_gaps,
+                len(recorder.overflows),
+                len(recorder.rearms),
+                len(recorder.problems),
+            )
+        ages = self._ages.summary()
+        age = ages["age_ms"]
+        log.info(
+            "TRACKPixx3 gaze samples: %d on device time%s, %d on read time, %d reads "
+            "missing by age",
+            ages["samples_on_device_time"],
+            "" if age is None else f" (age mean {age['mean']:.1f} ms, max {age['max']:.1f} ms)",
+            ages["samples_on_read_time"],
+            ages["reads_missing_by_age"],
+        )
 
     def _discard_scratch_dir(self) -> None:
         """Remove the scratch directory, once its file is safely elsewhere.
