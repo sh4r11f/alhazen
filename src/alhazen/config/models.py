@@ -720,6 +720,20 @@ class EyeTrackerConfig(Model):
     # held to ``accuracy_max_deg`` itself.
     accuracy_max_deg: float = 1.0
     accuracy_worst_max_deg: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    # What a validation or drift-correction target needs before it counts as
+    # measured (devices/eyetracker/procedures.py). The tracker's newest
+    # sample is read once per display frame, and a read is not proof of a new
+    # sample: a link that stalled goes on returning its last position. So
+    # only UNIQUE samples count — a repeat of a sample already read is not
+    # data — and the window must hold at least
+    # ``validation_min_unique_samples`` of them, with a position (not a
+    # blink, not a lost eye) in at least ``validation_min_valid_fraction`` of
+    # its reads. A target short of either is a miss, never a pass, and no
+    # drift correction is applied from it. Raise the count on a fast display
+    # with a long window; lower either only for a subject who cannot hold a
+    # fixation that long, and say so in the methods.
+    validation_min_unique_samples: int = Field(default=5, ge=1)
+    validation_min_valid_fraction: float = Field(default=0.8, gt=0, le=1, allow_inf_nan=False)
     # A drift correction is refused when the measured offset exceeds this.
     # A drift is a small shift from a headrest settling or a camera nudge; an
     # offset of several degrees is a calibration that no longer applies, and

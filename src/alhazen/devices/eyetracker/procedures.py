@@ -41,6 +41,25 @@ into the measurement. How that window is chosen is ``advance``:
   taken as the fixation. A target that never gets one within ``timeout_s``
   is recorded as missed — a fact about the subject, reported as such.
 
+Only new samples are measurements. The tracker's newest sample is read once
+per display frame, and a read is not evidence that a sample arrived: a link
+that stalled goes on handing back its last position. Each read's sample is
+told from the one before by its own identity (``GazeSample.t``, which a
+repeat keeps; ``seq`` on a backend whose ``t`` cannot say — protocol.py), and
+a repeat is not counted. A target counts as measured only with at least
+``eyetracker.validation_min_unique_samples`` unique samples in its window and
+a position in at least ``eyetracker.validation_min_valid_fraction`` of the
+window's reads; short of either it is a miss, and each target's result says
+how many unique samples it had, what fraction of its reads held a position,
+and the span of sample times.
+
+A tracker that stops delivering ends the procedure as a tracker fault, not
+as a miss: every frame of the walk asks what a trial's health check asks
+(``is_recording()``, then ``recording_fault()`` where the backend has one),
+and a sample handed back unchanged for longer than the dropout limit
+(``eyetracker.max_sample_gap_ms``) is a stalled stream. The result carries
+the fault in words; a drift correction is never applied from one.
+
 SPACE accepts in either mode (in ``auto``, it takes the window as it stands,
 once there is a full one), BACKSPACE steps back a target, ESC abandons the
 procedure: the same three roles as the calibration walk, so the experimenter
@@ -59,7 +78,12 @@ from typing import Any, Literal
 from alhazen.config.models import SELF_DRIVEN_CALIBRATION_TYPES, EyeTrackerConfig
 from alhazen.core.clock import Clock
 from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets, TargetPresenter
-from alhazen.devices.eyetracker.protocol import EyeTracker, ProgressHook, TargetShown
+from alhazen.devices.eyetracker.protocol import (
+    EyeTracker,
+    ProgressHook,
+    TargetShown,
+    sample_identity,
+)
 from alhazen.display.backend import DisplayBackend
 from alhazen.display.screen import Screen
 from alhazen.stimuli.base import NullStimulus, Stimulus
@@ -80,6 +104,11 @@ Advance = Literal["manual", "auto"]
 # index. Real trials start at 1, so a reader cutting the eye record by trial
 # can never mistake a validation's samples for a trial's.
 PROCEDURE_TRIAL_INDEX = 0
+
+# How long one sample may be handed back unchanged before the walk calls the
+# stream stalled, on a tracker with no dropout limit of its own (the
+# stand-ins: eyetracker.max_sample_gap_ms is the EyeLink's and TRACKPixx3's).
+STAND_IN_STALL_S = 0.1
 
 # The target is the calibration's own (eyetracker.calibration_target: the
 # standard disc with a hole or a picture, still or pulsating), drawn by the
@@ -133,12 +162,32 @@ class TargetError:
 
     ``gaze_px`` and ``error_deg`` are None for a missed target — no usable
     gaze was measured while it was up — which is reported, never skipped.
+
+    ``n_samples`` is how many samples the measurement is the median of: the
+    unique ones, 0 for a miss. What the window held is reported separately,
+    for a measured target and a missed one alike: ``n_unique`` samples that
+    were new when read, ``valid_fraction`` of its reads holding a position
+    (None when nothing was read), and ``sample_span``, the first and last of
+    those samples' own times. ``reason`` says why a target was missed.
     """
 
     target_px: tuple[float, float]
     gaze_px: tuple[float, float] | None
     error_deg: float | None
     n_samples: int
+    n_unique: int = 0
+    valid_fraction: float | None = None
+    sample_span: tuple[float, float] | None = None
+    reason: str = ""
+
+    def availability(self) -> dict[str, Any]:
+        """The data-availability numbers, as an event carries them."""
+        return {
+            "n_unique_samples": self.n_unique,
+            "valid_fraction": self.valid_fraction,
+            "sample_t_span": list(self.sample_span) if self.sample_span is not None else None,
+            "miss_reason": self.reason or None,
+        }
 
 
 @dataclass(frozen=True)
@@ -159,6 +208,10 @@ class ValidationResult:
     # the worst is held to ``threshold_deg`` itself, the rule until 3.17 and
     # still the one for a result built without it.
     worst_threshold_deg: float | None = None
+    # What the tracker fault was, when one stopped the walk (the stream
+    # stalled, the recording died); such a result is also ``aborted``: what
+    # was measured is kept, and there is no verdict.
+    fault: str = ""
 
     @property
     def worst_limit_deg(self) -> float:
@@ -205,6 +258,11 @@ class ValidationResult:
 
     def summary(self) -> str:
         """One line for a log or a panel."""
+        if self.fault:
+            return (
+                f"validation stopped by a tracker fault after {len(self.targets)} "
+                f"target(s): {self.fault}"
+            )
         if self.aborted:
             return f"validation aborted after {len(self.targets)} target(s)"
         mean, worst = self.mean_error_deg, self.max_error_deg
@@ -226,6 +284,7 @@ class ValidationResult:
         return {
             "accepted": self.accepted,
             "aborted": self.aborted,
+            "fault": self.fault or None,
             "advance": self.advance,
             "threshold_deg": self.threshold_deg,
             "worst_threshold_deg": self.worst_limit_deg,
@@ -239,6 +298,7 @@ class ValidationResult:
                     "gaze_px": list(target.gaze_px) if target.gaze_px is not None else None,
                     "error_deg": target.error_deg,
                     "n_samples": target.n_samples,
+                    **target.availability(),
                 }
                 for target in self.targets
             ],
@@ -261,6 +321,13 @@ class DriftResult:
     # As ValidationResult's: the target drawn, and each one shown.
     target_style: str = ""
     shown: tuple[TargetShown, ...] = ()
+    # What the fixation's window held (TargetError's): unique samples, the
+    # fraction of reads holding a position, the samples' own time span.
+    n_unique: int = 0
+    valid_fraction: float | None = None
+    sample_span: tuple[float, float] | None = None
+    # What the tracker fault was, when one stopped the measurement.
+    fault: str = ""
 
     def summary(self) -> str:
         if self.offset_deg is None:
@@ -278,6 +345,10 @@ class DriftResult:
             "offset_deg": self.offset_deg,
             "max_deg": self.max_deg,
             "note": self.note,
+            "fault": self.fault or None,
+            "n_unique_samples": self.n_unique,
+            "valid_fraction": self.valid_fraction,
+            "sample_t_span": list(self.sample_span) if self.sample_span is not None else None,
             **target_record(self.target_style, self.shown),
         }
 
@@ -377,6 +448,44 @@ def _spread_px(points: Sequence[tuple[float, float]]) -> float:
     return max(math.dist(centre, p) for p in points)
 
 
+@dataclass(frozen=True)
+class _Read:
+    """One frame's read of the tracker's newest sample."""
+
+    now: float  # session clock, when it was read
+    gaze: tuple[float, float] | None  # centered px, corrected; None: no position
+    sample_t: float | None  # the sample's own time (GazeSample.t)
+    fresh: bool  # a sample this walk had not read before: a measurement
+
+
+class _TrackerFault(Exception):
+    """The tracker stopped delivering while a procedure ran."""
+
+
+def _health_check(tracker: EyeTracker) -> Callable[[], str | None]:
+    """What a trial's tracker health check asks every frame, for a walk
+    (session/builder.py make_tracker_health_check; the same two questions,
+    asked here because this layer sits below the session's)."""
+    probe = getattr(tracker, "recording_fault", None)
+
+    def check() -> str | None:
+        if not tracker.is_recording():
+            return "the tracker reports no recording open (is_recording() is False)"
+        detail = probe() if probe is not None else None
+        return None if detail is None else str(detail)
+
+    return check
+
+
+def _stall_limit_s(cfg: EyeTrackerConfig) -> float:
+    """How long one sample may be handed back unchanged: the rig's dropout
+    limit, or the stand-ins' own."""
+    try:
+        return cfg.sample_gap_limit_s
+    except ValueError:
+        return STAND_IN_STALL_S
+
+
 class _Walk:
     """The state one procedure carries through its targets: the devices, the
     key source, and the two things a measurement needs to know about time."""
@@ -395,8 +504,18 @@ class _Walk:
         timing: ProcedureTiming,
         progress: ProgressHook | None,
         stage: str,
+        cfg: EyeTrackerConfig,
     ) -> None:
         self._tracker = tracker
+        self._health = _health_check(tracker)
+        self._stall_s = _stall_limit_s(cfg)
+        self._min_unique = cfg.validation_min_unique_samples
+        self._min_valid = cfg.validation_min_valid_fraction
+        # The newest sample's identity and when this walk first read it:
+        # what tells a repeat from a new sample, and a stalled stream from
+        # two reads inside one sample period.
+        self._identity: float | None = None
+        self._identity_since = 0.0
         self._display = display
         self._screen = screen
         self._clock = clock
@@ -415,14 +534,34 @@ class _Walk:
         self._stage = stage
         self._stable_px = screen.deg2px(timing.stable_deg)
 
-    def gaze_now(self) -> tuple[float, float] | None:
+    def read(self, now: float) -> _Read:
         """The tracker's newest position as a phase would see it: centered
-        px, corrected — or None, which stays None (the blink rule)."""
+        px, corrected — or None, which stays None (the blink rule) — with
+        the sample's own time and whether it is a sample not read before.
+
+        A sample handed back unchanged for longer than the dropout limit is
+        a stream that stalled, and raises: the position is the last one the
+        link delivered, not where the eye is.
+        """
         sample = self._tracker.get_gaze()
         if sample is None:
-            return None
+            return _Read(now, None, None, False)
         gaze = self._screen.screen_to_centered(sample.gx, sample.gy)
-        return self._correction.apply(gaze) if self._correction is not None else gaze
+        if self._correction is not None:
+            gaze = self._correction.apply(gaze)
+        identity = sample_identity(sample)
+        if identity != self._identity:
+            self._identity = identity
+            self._identity_since = now
+            return _Read(now, gaze, sample.t, True)
+        held = now - self._identity_since
+        if held > self._stall_s:
+            raise _TrackerFault(
+                f"the tracker returned the same gaze sample for {held * 1000:.0f} ms (limit "
+                f"{self._stall_s * 1000:g} ms): its stream has stalled, and the position is "
+                f"the last one delivered, not a measurement"
+            )
+        return _Read(now, gaze, sample.t, False)
 
     def _frame(self, target: Stimulus) -> list[str]:
         """Draw the target and flip; return the keys pressed meanwhile.
@@ -442,18 +581,24 @@ class _Walk:
         (step back) or ``ABORT_KEY``. Otherwise the target ends when its
         window closes — manual mode: ``sample_s`` after the accept key; auto
         mode: the first stable window — or, in auto mode, on the timeout.
+        Raises ``_TrackerFault`` when the tracker stops delivering.
         """
         target = self._make_target(position)
         shown_at = self._clock.now()
         # Gaze during the window, newest last. In auto mode this is a rolling
         # window of the last sample_s; in manual mode it starts filling only
         # once the experimenter accepts.
-        window: list[tuple[float, tuple[float, float] | None]] = []
+        window: list[_Read] = []
         accepted_at: float | None = None
         last_report = -math.inf
         while True:
             keys = self._frame(target)
             now = self._clock.now()
+            # Before anything is read or accepted: a recording that died
+            # ends the procedure, as it ends a trial.
+            fault = self._health()
+            if fault is not None:
+                raise _TrackerFault(fault)
             # Read on every frame: the live monitor may switch the routine
             # while this target is up.
             manual = current_advance(self._advance) == "manual"
@@ -479,19 +624,19 @@ class _Walk:
                 # and what the experimenter is waiting for.
                 self._progress(self._stage, f"target {index + 1} of {total}")
                 last_report = now
-            gaze = self.gaze_now()
+            read = self.read(now)
             if manual:
                 if accepted_at is None:
                     continue  # nothing is measured until the experimenter says so
-                window.append((now, gaze))
+                window.append(read)
                 # An accept pressed before the settle ends starts the window
                 # when the settle does, not earlier.
                 if now - max(accepted_at, settled_at) >= self._timing.sample_s:
                     return self._result(position, window)
                 continue
             # auto: keep the newest sample_s of gaze and wait for it to hold still.
-            window.append((now, gaze))
-            window = [(t, g) for t, g in window if now - t <= self._auto_sample_s]
+            window.append(read)
+            window = [r for r in window if now - r.now <= self._auto_sample_s]
             if self._usable(window, now) and self._stable(window):
                 return self._result(position, window)
             if now - shown_at >= self._timing.timeout_s:
@@ -501,39 +646,86 @@ class _Walk:
                     total,
                     self._timing.timeout_s,
                 )
-                return TargetError(position, None, None, 0)
+                return self._missed(
+                    position,
+                    window,
+                    f"no stable fixation within {self._timing.timeout_s:g} s",
+                )
 
-    def _usable(self, window: list[tuple[float, tuple[float, float] | None]], now: float) -> bool:
-        """A full window's worth of gaze, with the eye seen in all of it."""
+    def _usable(self, window: list[_Read], now: float) -> bool:
+        """A full window's worth of gaze, with the eye seen in all of it and
+        enough of its reads new samples."""
         if not window:
             return False
-        full = now - window[0][0] >= self._auto_sample_s * 0.9  # one frame's slack
-        return full and all(gaze is not None for _, gaze in window)
+        full = now - window[0].now >= self._auto_sample_s * 0.9  # one frame's slack
+        return (
+            full
+            and all(read.gaze is not None for read in window)
+            and len(_fresh(window)) >= self._min_unique
+        )
 
-    def _stable(self, window: list[tuple[float, tuple[float, float] | None]]) -> bool:
-        points = [gaze for _, gaze in window if gaze is not None]
-        return _spread_px(points) <= self._stable_px
+    def _stable(self, window: list[_Read]) -> bool:
+        return _spread_px(_fresh(window)) <= self._stable_px
 
-    def _result(
-        self,
-        position: tuple[float, float],
-        window: list[tuple[float, tuple[float, float] | None]],
+    def _missed(
+        self, position: tuple[float, float], window: list[_Read], reason: str
     ) -> TargetError:
-        """The median of the usable samples in the window, or a missed target.
+        return TargetError(position, None, None, 0, *_availability(window), reason)
+
+    def _result(self, position: tuple[float, float], window: list[_Read]) -> TargetError:
+        """The median of the unique samples in the window, or a missed target.
 
         The median, not the mean (the mean until 3.17): a tracker's live gaze
         is unfiltered, and one sample thrown far off by a half-closed lid
         moves a mean of twenty by a fraction of a degree and a median not at
         all. In manual mode a blink inside the window is dropped rather than
         failing the target: the experimenter saw the fixation, the rest is
-        what they accepted. No usable sample at all is a miss.
+        what they accepted — as long as the rest is a fixation that was
+        measured: at least ``validation_min_unique_samples`` samples that
+        were new when read (a repeat of an old sample is not a measurement),
+        and a position in at least ``validation_min_valid_fraction`` of the
+        window's reads. Short of either is a miss, with the reason.
         """
-        points = [gaze for _, gaze in window if gaze is not None]
+        points = _fresh(window)
+        n_unique, fraction, _ = _availability(window)
         if not points:
-            return TargetError(position, None, None, 0)
+            return self._missed(position, window, "no new gaze sample in the window")
+        if n_unique < self._min_unique:
+            return self._missed(
+                position,
+                window,
+                f"{n_unique} unique gaze sample(s) in {len(window)} reads (minimum "
+                f"{self._min_unique})",
+            )
+        if fraction is None or fraction < self._min_valid:
+            return self._missed(
+                position,
+                window,
+                f"gaze in {(fraction or 0.0):.0%} of the window (minimum {self._min_valid:.0%})",
+            )
         centre = _median(points)
         error = self._screen.px2deg(math.dist(position, centre))
-        return TargetError(position, centre, error, len(points))
+        return TargetError(position, centre, error, len(points), *_availability(window))
+
+
+def _fresh(window: Sequence[_Read]) -> list[tuple[float, float]]:
+    """The positions of the window's unique samples: each sample once, at
+    its first read."""
+    return [read.gaze for read in window if read.fresh and read.gaze is not None]
+
+
+def _availability(
+    window: Sequence[_Read],
+) -> tuple[int, float | None, tuple[float, float] | None]:
+    """(unique samples, fraction of reads holding a position, the unique
+    samples' first and last own times) for a window."""
+    times = [read.sample_t for read in window if read.fresh and read.sample_t is not None]
+    valid = sum(1 for read in window if read.gaze is not None)
+    return (
+        len(times),
+        valid / len(window) if window else None,
+        (min(times), max(times)) if times else None,
+    )
 
 
 def _walk_targets(
@@ -542,21 +734,24 @@ def _walk_targets(
     *,
     threshold_deg: float,
     on_target_accepted: Callable[[int], bool | None] | None,
-) -> tuple[list[TargetError], bool]:
-    """Measure every target in order; returns (measurements, aborted).
+    results: list[TargetError],
+) -> bool:
+    """Measure every target in order into ``results``; returns whether the
+    walk was aborted.
 
     BACKSPACE re-measures the previous target — the one the experimenter
     just watched the subject miss — not the one on screen, matching the
-    calibration walk. ESC keeps what was measured and stops.
+    calibration walk. ESC keeps what was measured and stops; so does a
+    tracker fault (``_TrackerFault``, raised through here), which is why the
+    measurements are the caller's list.
     """
-    results: list[TargetError] = []
     accepted: set[int] = set()
     index = 0
     while index < len(positions):
         outcome = walk.measure(index, len(positions), positions[index])
         if outcome == ABORT_KEY:
             log.warning("procedure aborted by the experimenter at target %d", index + 1)
-            return results, True
+            return True
         if outcome == REDO_KEY:
             index = max(0, index - 1)
             del results[index:]
@@ -571,9 +766,9 @@ def _walk_targets(
         ):
             accepted.add(index)
             if on_target_accepted(index + 1) is False:
-                return results, True
+                return True
         index += 1
-    return results, False
+    return False
 
 
 def _recording_segment(tracker: EyeTracker, status: str) -> Callable[[], None]:
@@ -715,15 +910,23 @@ def validate(
         timing=timing,
         progress=progress,
         stage="validating",
+        cfg=cfg,
     )
     close = _recording_segment(tracker, "validation")
+    measured: list[TargetError] = []
+    fault = ""
     try:
-        measured, aborted = _walk_targets(
+        aborted = _walk_targets(
             walk,
             positions,
             threshold_deg=cfg.accuracy_worst_limit_deg,
             on_target_accepted=on_target_accepted,
+            results=measured,
         )
+    except _TrackerFault as stopped:
+        # Not a miss and not a verdict: the tracker stopped delivering, so
+        # nothing after this point would have been a measurement.
+        aborted, fault = True, str(stopped)
     finally:
         close()
         display.flip()  # the last target off the screen, whatever happened
@@ -737,8 +940,12 @@ def validate(
         target_style=style,
         shown=shown,
         worst_threshold_deg=cfg.accuracy_worst_limit_deg,
+        fault=fault,
     )
-    log.log(logging.INFO if result.accepted or aborted else logging.WARNING, result.summary())
+    if fault:
+        log.error(result.summary())
+    else:
+        log.log(logging.INFO if result.accepted or aborted else logging.WARNING, result.summary())
     return result
 
 
@@ -764,6 +971,11 @@ def drift_correct(
     added to ``correction`` is the residual. An offset over the rig's
     ``drift_max_deg`` is refused and reported: that is a calibration to redo,
     not a drift to absorb. The target is the calibration's, as validate()'s.
+
+    The shift is applied only from a fixation that was measured: enough
+    unique samples, with a position in enough of the window (the module
+    doc). A missed target, an abort or a tracker fault returns a result that
+    is not applied, with the reason in its ``note``.
     """
     advance = cfg.calibration_advance if advance is None else advance
     timing = rig_timing(cfg, timing)
@@ -780,19 +992,42 @@ def drift_correct(
         timing=timing,
         progress=progress,
         stage="drift correcting",
+        cfg=cfg,
     )
     close = _recording_segment(tracker, "drift correction")
+    fault = ""
+    outcome: TargetError | str = ABORT_KEY
     try:
         outcome = walk.measure(0, 1, target)
         # BACKSPACE has no previous target to step back to here; it just
         # measures again, which is what pressing it means anyway.
         while outcome == REDO_KEY:
             outcome = walk.measure(0, 1, target)
+    except _TrackerFault as stopped:
+        fault = str(stopped)
     finally:
         close()
         display.flip()
     now = clock.now()
     style, shown = drawn.record()
+    if fault:
+        # The tracker stopped delivering: whatever position it last gave is
+        # not where the eye is, and nothing is shifted by it.
+        result = DriftResult(
+            target,
+            None,
+            None,
+            None,
+            cfg.drift_max_deg,
+            False,
+            now,
+            f"tracker fault: {fault}",
+            target_style=style,
+            shown=shown,
+            fault=fault,
+        )
+        log.error(result.summary())
+        return result
     if outcome == ABORT_KEY:
         result = DriftResult(
             target,
@@ -809,6 +1044,16 @@ def drift_correct(
         log.warning(result.summary())
         return result
     assert isinstance(outcome, TargetError)
+
+    def measured(result: DriftResult) -> DriftResult:
+        """``result`` with what the fixation's window held."""
+        return replace(
+            result,
+            n_unique=outcome.n_unique,
+            valid_fraction=outcome.valid_fraction,
+            sample_span=outcome.sample_span,
+        )
+
     if outcome.gaze_px is None:
         result = DriftResult(
             target,
@@ -818,10 +1063,11 @@ def drift_correct(
             cfg.drift_max_deg,
             False,
             now,
-            "no gaze measured",
+            f"no gaze measured: {outcome.reason}" if outcome.reason else "no gaze measured",
             target_style=style,
             shown=shown,
         )
+        result = measured(result)
         log.warning(result.summary())
         return result
     offset = (target[0] - outcome.gaze_px[0], target[1] - outcome.gaze_px[1])
@@ -839,6 +1085,7 @@ def drift_correct(
             target_style=style,
             shown=shown,
         )
+        result = measured(result)
         log.warning(result.summary())
         return result
     correction.shift_by(offset[0], offset[1], now)
@@ -853,6 +1100,7 @@ def drift_correct(
         target_style=style,
         shown=shown,
     )
+    result = measured(result)
     log.info("%s; total correction now (%.1f, %.1f) px", result.summary(), *correction.offset)
     return result
 

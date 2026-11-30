@@ -68,7 +68,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -560,10 +560,54 @@ class DeviceGaze:
     number whenever the camera has an eye, calibration or not. Reading both
     is what lets "no calibration" be told from "no eye". Split by eye only
     through split_by_eye().
+
+    ``device_t`` is the device's own time for this report, in seconds: the
+    timestamp ``TPxBestPolyGetEyePosition`` returns with the position, or,
+    where the call returns none, ``DPxGetTime`` from the register refresh the
+    report was read through; None where the library gives neither. It stays
+    where it was when the device did not answer, which is half of what tells
+    a new report from the old one handed back again (same_report); it is not
+    part of what the report measured.
     """
 
     screen: tuple[float, float, float, float]
     raw: tuple[float, float, float, float]
+    device_t: float | None = field(default=None, compare=False)
+
+
+def same_report(a: DeviceGaze, b: DeviceGaze) -> bool:
+    """Whether two reads returned one device report: the device did not
+    deliver new data between them.
+
+    A report is new only when both its time and its values moved on.
+
+    The time alone does not say so. It is the device's clock, and it moves
+    with every register refresh the device answers, whether or not the
+    camera measured the eye again: a device that is alive on USB while its
+    tracking has stopped (a stalled camera, a paused tracker) hands back the
+    old position with a new time on every read. So the eight values are
+    compared too (a NaN equal to a NaN): a camera that is sampling does not
+    repeat an eye vector to the last bit read after read, and "no eye" twice
+    is nothing measured twice. And a time that stood still is a refresh the
+    device did not answer (a stalled or dead link), whatever is in the
+    buffers. Without a time on both, the values alone say.
+    """
+    if a.device_t is not None and b.device_t is not None and a.device_t == b.device_t:
+        return True
+    return all(
+        x == y or (math.isnan(x) and math.isnan(y))
+        for x, y in zip((*a.screen, *a.raw), (*b.screen, *b.raw), strict=True)
+    )
+
+
+def _device_time(returned: Any, refresh_t: float | None) -> float | None:
+    """The gaze call's own timestamp when it returned one, else the time of
+    the register refresh it read through."""
+    if isinstance(returned, int | float) and not isinstance(returned, bool):
+        stamp = float(returned)
+        if math.isfinite(stamp) and stamp > 0:
+            return stamp
+    return refresh_t
 
 
 def read_device_gaze(libdpx: Any) -> DeviceGaze:
@@ -582,16 +626,29 @@ def read_device_gaze(libdpx: Any) -> DeviceGaze:
     without the refresh it can hand back the position of the last refresh
     anyone made, which until 3.17 was the recording check's, every half
     dropout limit.
+
+    The report's device time (DeviceGaze.device_t) is what the gaze call
+    itself returns: pypixxlib documents it as "the timestamp from the
+    tracker associated with the position", "the DATAPixx time of the samples
+    in seconds" (``TPxBestPolyGetEyePosition``, ``TPxGetEyePosition``). A
+    call that returns none (zero, or nothing a time can be) leaves the time
+    of that same refresh (``DPxGetTime``, a cache read, no further USB
+    transfer), and a library without that call leaves it None. Neither is
+    documented to stand still while the camera is not sampling, which is why
+    same_report does not go by the time alone.
     """
     import ctypes
 
     packed = (ctypes.c_double * 4)(0.0, 0.0, 0.0, 0.0)
     raw = (ctypes.c_double * 4)(0.0, 0.0, 0.0, 0.0)
     libdpx.DPxUpdateRegCache()
-    libdpx.TPxBestPolyGetEyePosition(packed, raw)
+    get_time = getattr(libdpx, "DPxGetTime", None)
+    refresh_t = float(get_time()) if get_time is not None else None
+    device_t = _device_time(libdpx.TPxBestPolyGetEyePosition(packed, raw), refresh_t)
     return DeviceGaze(
         screen=(float(packed[0]), float(packed[1]), float(packed[2]), float(packed[3])),
         raw=(float(raw[0]), float(raw[1]), float(raw[2]), float(raw[3])),
+        device_t=device_t,
     )
 
 
@@ -957,6 +1014,12 @@ class GazeReader:
         self._read_fault = read_fault
         self._gaze_fault: tuple[str, float] | None = None
         self._latest: tuple[DeviceGaze, float] | None = None
+        # The newest report with its number: a counter that advances only
+        # when the device returned new data (same_report).
+        # The read time above is new on every read, whatever the device
+        # returned; this is what tells a device that answers with the same
+        # report again and again from one that is sampling (GazeSample.seq).
+        self._numbered: tuple[DeviceGaze, float, int] | None = None
         # The device's latest answer to `check` — None (recording) or what is
         # wrong — and the session time it was asked; None before the first.
         self._checked: tuple[str | None, float] | None = None
@@ -1020,7 +1083,16 @@ class GazeReader:
             raise TrackerError(f"the TRACKPixx3 stopped answering: {e}") from e
         if fault is not None and self._gaze_fault is None:
             self._gaze_fault = (fault, self._clock.now())
-        self._latest = (report, self._clock.now())
+        read_t = self._clock.now()
+        previous = self._numbered
+        if previous is None:
+            seq = 1
+        elif same_report(previous[0], report):
+            seq = previous[2]
+        else:
+            seq = previous[2] + 1
+        self._numbered = (report, read_t, seq)
+        self._latest = (report, read_t)
         checked = self._checked
         if self._check is not None and (
             checked is None or self._clock.now() - checked[1] >= self._check_every_s
@@ -1115,6 +1187,13 @@ class GazeReader:
         if self._fault is not None:
             raise TrackerError(f"the TRACKPixx3 stopped answering: {self._fault}") from self._fault
         return self._latest
+
+    def latest_numbered(self) -> tuple[DeviceGaze, float, int] | None:
+        """latest(), with the report's number: the same number as the read
+        before when the device returned the same data again."""
+        if self._fault is not None:
+            raise TrackerError(f"the TRACKPixx3 stopped answering: {self._fault}") from self._fault
+        return self._numbered
 
     def _run(self, stop: threading.Event) -> None:
         # `stop` is this thread's own request (start()), never self._stop,
@@ -2769,10 +2848,10 @@ class ViewPixxTracker:
             raise TrackerError("get_gaze() before configure(): the tracker is not recording")
         if not reader.running:
             reader.read_now()  # no thread (tests, synchronous callers): read here
-        report = reader.latest()
+        report = reader.latest_numbered()
         if report is None:
             return None  # nothing has been read yet
-        gaze, t = report
+        gaze, t, seq = report
         if self._clock.now() - t > self._gaze_stale_s:
             # The reader is behind: a stalled USB call, no position for now.
             # During a trial the dropout check has already ended it by this
@@ -2801,8 +2880,10 @@ class ViewPixxTracker:
         gx, gy = self._screen.centered_to_screen(*chosen)
         # ``t`` is when the reader took this report, not now: a frame that
         # finds no newer read gets the same report with the same time, so it
-        # reads as the repeat it is (protocol.py, GazeSample.t).
-        return GazeSample(gx=gx, gy=gy, t=t)
+        # reads as the repeat it is (protocol.py, GazeSample.t). ``seq`` is
+        # the report's number, which a new read of the same device data does
+        # not advance: ``t`` alone is new on every read.
+        return GazeSample(gx=gx, gy=gy, t=t, seq=seq)
 
     def send_message(self, text: str) -> None:
         """Record one marker against BOTH clocks.

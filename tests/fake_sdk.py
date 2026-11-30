@@ -479,7 +479,9 @@ class FakeLibdpx:
             packed[index] = value
         for index, value in enumerate(self.raw_positions):
             raw[index] = value
-        return 0.0
+        # The timestamp the call returns with the position, when a test
+        # gives one (``sample_time``); 0.0, no timestamp, otherwise.
+        return getattr(self, "sample_time", 0.0)
 
     def DPxSelectDevice(self, name: str) -> int:  # noqa: N802 - vendor's name
         # As pypixxlib's _libdpx.DPxSelectDevice: it calls DPxClearError()
@@ -496,10 +498,16 @@ class FakeLibdpx:
     def DPxSetTPxAwake(self) -> None:  # noqa: N802 - vendor's name
         self.awake = True
 
+    def DPxGetTime(self) -> float:  # noqa: N802 - vendor's name
+        """The device time in the register cache: that of the last refresh
+        the device answered. A refresh that failed leaves it where it was."""
+        return 100.0 + 0.001 * getattr(self, "answered_refreshes", 0)
+
     def DPxUpdateRegCache(self) -> None:  # noqa: N802 - vendor's name
         self.cache_updates += 1
         if self._transfer_failed():
             return
+        self.answered_refreshes = getattr(self, "answered_refreshes", 0) + 1
         if "DPxUpdateRegCache" in self.fault_on or "DPxUpdateRegCache" in self.raise_on:
             self._call("DPxUpdateRegCache")
         self._advance_dout()

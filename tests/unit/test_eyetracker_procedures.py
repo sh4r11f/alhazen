@@ -666,6 +666,294 @@ class TestDriftCorrection:
         assert rig.tracker.trials_started == [(PROCEDURE_TRIAL_INDEX, "drift correction")]
 
 
+class FrozenTracker(ScriptedTracker):
+    """A stalled link: one sample, delivered once and handed back ever
+    after with the time it had — what EyeLink's newest-sample read does
+    when nothing new arrives (eyelink.py get_gaze)."""
+
+    def __init__(self, clock: FakeClock, centered: tuple[float, float] = (0.0, 0.0)) -> None:
+        gx, gy = SCREEN.centered_to_screen(*centered)
+        super().__init__([(0.0, GazeSample(gx=gx, gy=gy, t=0.0))], clock)
+
+
+class HeldTracker(FollowingTracker):
+    """A tracker slower than the display, or briefly stalled: a new sample
+    only every ``hold_s``, the last one handed back in between."""
+
+    def __init__(self, subject: Subject, clock: FakeClock, hold_s: float) -> None:
+        super().__init__(subject, clock)
+        self.hold_s = hold_s
+        self._held: GazeSample | None = None
+
+    def get_gaze(self) -> GazeSample | None:
+        new = super().get_gaze()
+        if new is None:
+            return None
+        if self._held is None or new.t - self._held.t >= self.hold_s - 1e-9:
+            self._held = new
+        return self._held
+
+
+class AnsweringTracker(ScriptedTracker):
+    """A TRACKPixx3 that is alive on USB while its tracking has stopped: the
+    position it last measured on every read, stamped with a new read time
+    each time, under the one report number (viewpixx.py same_report)."""
+
+    def __init__(self, clock: FakeClock, centered: tuple[float, float] = (0.0, 0.0)) -> None:
+        super().__init__([], clock)
+        self._at = SCREEN.centered_to_screen(*centered)
+
+    def get_gaze(self) -> GazeSample | None:
+        return GazeSample(gx=self._at[0], gy=self._at[1], t=self._clock.now(), seq=7)
+
+
+# A window long enough that one read in it is 5% of it (21 frames at 60 Hz).
+LONG = ProcedureTiming(settle_s=0.1, sample_s=0.35, stable_deg=1.0, timeout_s=2.0)
+
+
+class TestOnlyFreshSamplesAreMeasurements:
+    """B1-01: a read is not a sample. A position handed back again is not
+    counted, a stream that stalled is a tracker fault, and a drift shift
+    comes only from a fixation that was measured."""
+
+    @pytest.mark.parametrize("advance", ["manual", "auto"])
+    def test_one_frozen_sample_fails_validation_as_a_tracker_fault(self, advance, caplog):
+        rig = Rig(calibration_type="HV5", calibration_advance=advance)
+        rig.tracker = FrozenTracker(rig.clock)
+        rig.experimenter.press(0.3, "space")
+        result = rig.validate(targets=[(0.0, 0.0)])
+        # On the target, on every frame — and one sample, read again and again.
+        assert not result.accepted
+        assert result.aborted and "same gaze sample" in result.fault
+        assert "tracker fault" in result.summary()
+        assert result.targets == ()
+        assert result.payload()["fault"] == result.fault
+        assert "tracker fault" in caplog.text
+
+    @pytest.mark.parametrize("advance", ["manual", "auto"])
+    def test_a_frozen_sample_never_applies_a_drift_shift(self, advance):
+        rig = Rig(drift_max_deg=3.0, calibration_advance=advance)
+        # Two degrees right of the target: a believable drift, if it were one.
+        rig.tracker = FrozenTracker(rig.clock, (SCREEN.deg2px(2.0), 0.0))
+        rig.experimenter.press(0.3, "space")
+        result = rig.drift_correct()
+        assert not result.applied
+        assert result.offset_px is None and result.gaze_px is None
+        assert "same gaze sample" in result.fault
+        assert "tracker fault" in result.summary()
+        assert not rig.correction.active
+        assert rig.correction.offset == (0.0, 0.0)
+        assert result.payload()["fault"] == result.fault
+
+    @pytest.mark.parametrize("advance", ["manual", "auto"])
+    def test_a_device_that_answers_with_one_report_is_a_stall_too(self, advance):
+        # New read times, one report: the time a sample was read does not
+        # make it a measurement.
+        rig = Rig(calibration_type="HV5", calibration_advance=advance)
+        rig.tracker = AnsweringTracker(rig.clock)
+        rig.experimenter.press(0.3, "space")
+        result = rig.validate(targets=[(0.0, 0.0)])
+        assert not result.accepted
+        assert result.aborted and "same gaze sample" in result.fault
+        assert result.targets == ()
+
+        rig = Rig(drift_max_deg=3.0, calibration_advance=advance)
+        rig.tracker = AnsweringTracker(rig.clock, (SCREEN.deg2px(2.0), 0.0))
+        rig.experimenter.press(0.3, "space")
+        drift = rig.drift_correct()
+        assert not drift.applied and drift.offset_px is None
+        assert "same gaze sample" in drift.fault
+        assert not rig.correction.active and rig.correction.offset == (0.0, 0.0)
+
+    def test_a_frozen_sample_stops_the_walk_at_the_target_it_froze_on(self):
+        rig = Rig(calibration_type="HV5", calibration_advance="auto")
+        fresh = rig.tracker
+        frozen = FrozenTracker(rig.clock)
+
+        class FreezesLater(FollowingTracker):
+            def get_gaze(self) -> GazeSample | None:
+                if self._clock.now() < 0.4:
+                    return fresh.get_gaze()
+                return frozen.get_gaze()
+
+        rig.tracker = FreezesLater(rig.subject, rig.clock)
+        result = rig.validate()
+        # What was measured before the stall is kept; nothing after it is.
+        assert result.fault and result.aborted and not result.accepted
+        assert 1 <= len(result.targets) < 5
+        assert all(t.error_deg == pytest.approx(0.0) for t in result.targets)
+
+    def test_a_single_valid_sample_in_a_window_of_missing_data_is_a_miss(self):
+        rig = Rig(calibration_type="HV5")
+        seen = {"n": 0}
+
+        def one_sample(t: float) -> tuple[float, float]:
+            # No eye for the whole window, but for one read in the middle.
+            window = 0.3 <= t <= 0.3 + LONG.sample_s + 2 * FRAME_S
+            show = window and t >= 0.45 and seen["n"] == 0
+            seen["n"] += show
+            rig.subject.blink = window and not show
+            return (0.0, 0.0)
+
+        rig.subject.perturb = one_sample
+        rig.experimenter.press(0.3, "space")
+        result = rig.validate(targets=[(0.0, 0.0)], timing=LONG)
+        target = result.targets[0]
+        assert seen["n"] == 1
+        # That one read was on the target exactly, and is not a measurement.
+        assert target.error_deg is None and target.gaze_px is None and target.n_samples == 0
+        assert target.n_unique == 1
+        assert target.valid_fraction is not None and target.valid_fraction <= 0.05
+        assert "unique gaze sample" in target.reason
+        assert result.n_missed == 1 and not result.accepted
+        record = result.payload()["targets"][0]
+        assert record["n_unique_samples"] == 1
+        assert record["valid_fraction"] == target.valid_fraction
+        assert record["miss_reason"] == target.reason
+
+    def test_the_same_missing_window_applies_no_drift_shift(self):
+        rig = Rig(drift_max_deg=3.0)
+        rig.subject.offset_px = (SCREEN.deg2px(1.0), 0.0)
+        seen = {"n": 0}
+
+        def one_sample(t: float) -> tuple[float, float]:
+            window = 0.3 <= t <= 0.3 + LONG.sample_s + 2 * FRAME_S
+            show = window and t >= 0.45 and seen["n"] == 0
+            seen["n"] += show
+            rig.subject.blink = window and not show
+            return (0.0, 0.0)
+
+        rig.subject.perturb = one_sample
+        rig.experimenter.press(0.3, "space")
+        result = rig.drift_correct(timing=LONG)
+        assert not result.applied and not rig.correction.active
+        assert result.n_unique == 1
+        assert "no gaze measured" in result.summary() and "unique gaze sample" in result.note
+        assert result.payload()["n_unique_samples"] == 1
+
+    def test_enough_samples_with_too_little_coverage_is_a_miss(self):
+        # Every other read missing: ten new samples, half the window empty.
+        rig = Rig(calibration_type="HV5")
+        frame = {"n": 0}
+
+        def every_other(t: float) -> tuple[float, float]:
+            frame["n"] += 1
+            rig.subject.blink = frame["n"] % 2 == 0
+            return (0.0, 0.0)
+
+        rig.subject.perturb = every_other
+        rig.experimenter.press(0.3, "space")
+        result = rig.validate(targets=[(0.0, 0.0)], timing=LONG)
+        target = result.targets[0]
+        assert target.error_deg is None
+        assert target.n_unique >= rig.cfg.validation_min_unique_samples
+        assert target.valid_fraction == pytest.approx(0.5, abs=0.06)
+        assert "of the window" in target.reason
+
+    def test_both_limits_are_the_rigs_to_set(self):
+        rig = Rig(
+            calibration_type="HV5",
+            validation_min_unique_samples=1,
+            validation_min_valid_fraction=0.4,
+        )
+        frame = {"n": 0}
+
+        def every_other(t: float) -> tuple[float, float]:
+            frame["n"] += 1
+            rig.subject.blink = frame["n"] % 2 == 0
+            return (0.0, 0.0)
+
+        rig.subject.perturb = every_other
+        rig.experimenter.press(0.3, "space")
+        result = rig.validate(targets=[(0.0, 0.0)], timing=LONG)
+        assert result.targets[0].error_deg == pytest.approx(0.0)
+
+    def test_a_fresh_stream_passes_and_says_what_it_was_measured_from(self):
+        rig = Rig(calibration_type="HV5")
+        rig.accept_each_target(5)
+        result = rig.validate()
+        assert result.accepted and not result.fault
+        for target in result.targets:
+            assert target.n_unique == target.n_samples >= rig.cfg.validation_min_unique_samples
+            assert target.valid_fraction == 1.0
+            assert target.sample_span is not None
+            first, last = target.sample_span
+            # The samples' own times: new on every frame, across the window.
+            assert last - first == pytest.approx((target.n_unique - 1) * FRAME_S)
+            assert target.reason == ""
+        record = result.payload()["targets"][0]
+        assert record["sample_t_span"] == list(result.targets[0].sample_span)
+        assert record["miss_reason"] is None and result.payload()["fault"] is None
+
+    def test_a_fresh_drift_fixation_is_applied_and_says_the_same(self):
+        rig = Rig(drift_max_deg=3.0)
+        rig.subject.offset_px = (SCREEN.deg2px(1.0), 0.0)
+        rig.experimenter.press(0.3, "space")
+        result = rig.drift_correct()
+        assert result.applied and not result.fault
+        assert result.n_unique >= rig.cfg.validation_min_unique_samples
+        assert result.valid_fraction == 1.0 and result.sample_span is not None
+        payload = result.payload()
+        assert payload["n_unique_samples"] == result.n_unique
+        assert payload["valid_fraction"] == 1.0
+        assert payload["sample_t_span"] == list(result.sample_span)
+
+    def test_repeats_are_not_counted_but_a_slower_tracker_is_no_fault(self):
+        # A 30 Hz stream read at 60 Hz: every sample is read twice. Half the
+        # reads are measurements, and the stream is alive.
+        rig = Rig(calibration_type="HV5")
+        rig.tracker = HeldTracker(rig.subject, rig.clock, 2 * FRAME_S)
+        rig.experimenter.press(0.3, "space")
+        result = rig.validate(targets=[(0.0, 0.0)], timing=LONG)
+        target = result.targets[0]
+        assert result.accepted and not result.fault
+        reads = round(LONG.sample_s / FRAME_S)
+        assert target.n_unique == target.n_samples
+        assert target.n_unique == pytest.approx(reads / 2, abs=1.5)
+        assert target.valid_fraction == 1.0
+
+    def test_a_stream_that_recovers_within_the_dropout_limit_goes_on(self):
+        # Held for 80 ms at a time, under the 100 ms limit: slow, not stalled.
+        rig = Rig(calibration_type="HV5", validation_min_unique_samples=3)
+        rig.tracker = HeldTracker(rig.subject, rig.clock, 0.08)
+        rig.experimenter.press(0.3, "space")
+        result = rig.validate(targets=[(0.0, 0.0)], timing=LONG)
+        assert not result.fault and result.accepted
+        assert 3 <= result.targets[0].n_unique <= 6
+
+    def test_a_recording_that_dies_mid_walk_is_a_tracker_fault(self):
+        rig = Rig(calibration_type="HV5", calibration_advance="auto")
+        tracker = rig.tracker
+
+        def dies(t: float) -> tuple[float, float]:
+            if t >= 0.4:
+                tracker.stop_recording()
+            return (0.0, 0.0)
+
+        rig.subject.perturb = dies
+        result = rig.validate()
+        assert result.fault and "no recording open" in result.fault
+        assert result.aborted and not result.accepted
+        assert len(result.targets) < 5
+
+    def test_the_backends_own_dropout_check_is_asked_every_frame(self):
+        # recording_fault() is what a trial's health check asks (the
+        # TRACKPixx3's stale-report check, the EyeLink's stale-sample one).
+        rig = Rig(drift_max_deg=3.0, calibration_advance="auto")
+        rig.subject.offset_px = (SCREEN.deg2px(1.0), 0.0)
+        asked = {"n": 0}
+
+        def recording_fault() -> str | None:
+            asked["n"] += 1
+            return "no new sample for 120 ms" if rig.clock.now() >= 0.1 else None
+
+        rig.tracker.recording_fault = recording_fault  # type: ignore[attr-defined]
+        result = rig.drift_correct()
+        assert asked["n"] > 1
+        assert not result.applied and result.fault == "no new sample for 120 ms"
+        assert not rig.correction.active
+
+
 class TestProtocol:
     def test_the_following_tracker_is_still_a_tracker(self):
         # The fake here must not have grown past the protocol: an experiment

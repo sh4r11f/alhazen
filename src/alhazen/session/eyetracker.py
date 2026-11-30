@@ -205,6 +205,35 @@ TRACKER_SETTINGS = (
 SETTINGS_BY_NAME = {setting.name: setting for setting in TRACKER_SETTINGS}
 
 
+def validation_unresolved(validation: ValidationResult | None) -> bool:
+    """Whether going on under this validation is an override to record: it
+    did not pass, or a tracker fault stopped it. One the experimenter
+    stopped (ESC) has no verdict and is not one — except where a validation
+    is required before trials (the request before trial 1 says so itself)."""
+    if validation is None:
+        return False
+    return bool(validation.fault) or not (validation.accepted or validation.aborted)
+
+
+def failed_validation_record(validation: ValidationResult) -> dict[str, Any]:
+    """What an event carries when the session goes on under a validation
+    that did not pass: the numbers the decision was made on. Written by the
+    pause menu's resume (RESUMED) and by the request before trial 1
+    (CALIBRATION_CHOICE), under ``on_failed_validation`` in both."""
+    return {
+        "t": validation.t,
+        "mean_error_deg": validation.mean_error_deg,
+        "max_error_deg": validation.max_error_deg,
+        "threshold_deg": validation.threshold_deg,
+        "worst_threshold_deg": validation.worst_limit_deg,
+        "n_missed": validation.n_missed,
+        "n_targets": len(validation.targets),
+        "aborted": validation.aborted,
+        "fault": validation.fault or None,
+        "summary": validation.summary(),
+    }
+
+
 def eye_stat(status: str) -> dict[str, Any]:
     """The camera panel's eye line, as a stat strip entry.
 

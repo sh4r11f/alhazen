@@ -124,6 +124,35 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   - This is software only. A killed process, USB loss or power loss runs
     none of it: the valve driver still needs a hardware cut-off (watchdog or
     interlock).
+- **A validation or drift correction is computed only from new gaze
+  samples.** The walk read the tracker's newest sample once per frame and
+  counted every read, so a link that stalled and kept handing back its last
+  position passed a validation on one sample and could apply a drift shift
+  from it. Each sample now keeps its identity through the window (the
+  EyeLink's sample time; on the TRACKPixx3 a report number,
+  `GazeSample.seq`, that advances only when the report's device time moved
+  on and its gaze values changed, so a device alive on USB with its tracking
+  stopped is a repeat as well), and a
+  repeat is not counted. A target is measured only with at least
+  `eyetracker.validation_min_unique_samples` new samples (5) and a position
+  in at least `eyetracker.validation_min_valid_fraction` of its window
+  (0.8); otherwise it is missed, with the reason. The walk asks the trial's
+  tracker health check every frame, and a recording that died or a sample
+  repeated past `max_sample_gap_ms` stops the procedure as a tracker fault
+  (`fault` in the event). A drift correction is applied only from a measured
+  fixation. The VALIDATION and DRIFT_CORRECTION events carry
+  `n_unique_samples`, `valid_fraction` and `sample_t_span` for each target.
+  A validation that passed on fewer new samples or less coverage than the
+  defaults now reports its targets as missed.
+- **Trials no longer start by themselves on a calibration whose validation
+  did not pass.** Before trial 1, a calibration the tracker called good
+  started the trials whatever the validation after it said. A validation
+  that failed, was aborted, was stopped by a tracker fault or did not run now
+  brings the request back: calibrate again, or A to accept the calibration,
+  which records `accepted without a passed validation` in
+  `CALIBRATION_CHOICE` with the reason and the failed numbers
+  (`on_failed_validation`, as RESUMED does; that record also gained
+  `n_targets`, `aborted`, `fault` and `summary`).
 - Clearing TRACKPixx3 species removes the setting in both rig editors. The
   Experiment Platform checks rig field types and choices before saving and
   removes incompatible settings when changing device backends.

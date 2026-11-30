@@ -233,10 +233,57 @@ target is at most `accuracy_worst_max_deg` (twice `accuracy_max_deg` when
 left out) and no target was missed. The worst target keeps a limit because
 one corner the model gets wrong is one region of the screen the whole
 session gets wrong. Each target's gaze is the median of its sample window.
-It runs by itself after every calibration that was
+
+**Only new samples are measurements.** The walk reads the tracker's newest
+sample once per display frame, and a read is not proof that a sample
+arrived: a link that stalled goes on handing back its last position. Each
+sample is told from the one before by its own identity (the EyeLink's sample
+time, which a repeated read keeps; on the TRACKPixx3 a report number that
+advances only when the report's DATAPixx time moved on and its eight gaze
+values changed, so a device that still answers on USB while its camera or
+its tracking has stopped is a repeat too), and a repeat is not counted. A target counts as
+measured only with
+
+- at least `validation_min_unique_samples` new samples in its window (5 by
+  default), and
+- a position in at least `validation_min_valid_fraction` of the window's
+  reads (0.8 by default; a blink of a frame or two is still dropped, a window
+  that is mostly missing is not a fixation).
+
+Short of either the target is **missed**, with the reason, and a missed
+target fails the validation. The defaults are conservative for a 60 Hz
+display and a 300 ms window (18 reads): raise the count on a faster display,
+lower the fraction only for a subject whose eye is often lost. Every target
+in the VALIDATION event carries `n_unique_samples`, `valid_fraction`,
+`sample_t_span` (first and last sample time, session clock) and
+`miss_reason`; the DRIFT_CORRECTION event carries the first three for its
+one fixation.
+
+**A tracker that stops delivering ends the procedure as a tracker fault.**
+Every frame of a validation or drift correction asks what a trial's health
+check asks (is a recording open, and the backend's own dropout check), and a
+sample handed back unchanged for longer than `max_sample_gap_ms` is a
+stalled stream. The walk stops there: the event's `fault` says what
+happened, what was measured before it is kept, there is no verdict, and the
+pause menu comes back headed *VALIDATION STOPPED BY A TRACKER FAULT*. A
+drift correction is never applied from one.
+
+A validation
+runs by itself after every calibration that was
 not aborted and that the tracker did not itself call bad — there is nothing
 to measure against a calibration that did not take — unless
 `validate_after_calibration: false`.
+
+**Before trial 1, that validation decides whether trials start.** A
+calibration the tracker reports as good, followed by a validation that
+failed, was aborted, was stopped by a tracker fault or did not run, brings
+the *CALIBRATE BEFORE TRIALS* request back with what the validation
+measured. ENTER calibrates again; **A** accepts the calibration as it is.
+That acceptance is recorded: the `CALIBRATION_CHOICE` event says
+`accepted without a passed validation`, with the `reason` in words and the
+failed numbers under `on_failed_validation` (mean, worst, limits, targets
+missed, abort, fault), the record RESUMED carries when a paused session
+resumes on a failed validation. No trial starts before one or the other.
 
 Monkey tasks can set [`reward.on_calibration_target`](how-to.md#run-a-task-for-humans-and-for-monkeys)
 to pay immediately after each TRACKPixx3 calibration target is sampled and
@@ -263,7 +310,10 @@ inside phases, fixation windows, gaze contingency, everything. Corrections
 accumulate across the session and reset when a calibration reports
 success. An offset past the limit is **refused**: that is a calibration that
 no longer applies, and shifting the whole gaze model by it would only hide
-that.
+that. The shift is applied only from a fixation that was measured (enough
+new samples and enough of the window, as for a validation target); a missed
+fixation, an abort or a tracker fault leaves the correction as it was, and
+the event's `note` says why.
 
 The measured frame is the one the trial logic sees: gaze is converted from
 screen px to centered px and corrected exactly as `make_input_provider`
@@ -956,6 +1006,8 @@ devices:
     validate_after_calibration: true
     accuracy_max_deg: 1.0          # mean target error a validation may have
     accuracy_worst_max_deg: 2.0    # worst target error; left out: twice accuracy_max_deg
+    validation_min_unique_samples: 5    # new samples a validation or drift target needs
+    validation_min_valid_fraction: 0.8  # ...and the share of its window holding a position
     drift_max_deg: 3.0             # largest offset a drift correction will apply
     camera_image: true             # TRACKPixx3 only: the live monitor's camera panel
     species: human                 # TRACKPixx3 only: human or nhp (non-human primate)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +27,8 @@ from alhazen.core.commands import CommandSource
 from alhazen.core.engine import TrialEngine
 from alhazen.core.events import EventBus, EventSchema
 from alhazen.core.trial import InputFrame, Outcome, PhaseAction, TrialContext
-from alhazen.devices.eyetracker import EyeTracker, TrackerMessageSubscriber
+from alhazen.devices.eyetracker import EyeTracker, GazeSample, TrackerMessageSubscriber
+from alhazen.devices.eyetracker.scripted import ScriptedTracker
 from alhazen.devices.reward import RewardDispenser
 from alhazen.devices.sync import SyncOutput, make_sync_subscriber
 from alhazen.display.frames import FrameMonitor
@@ -48,6 +50,19 @@ from alhazen.testing import EventCollector, FakeClock, FakeDisplay, ScriptedComm
 TEST_EXPERIMENT = Experiment(
     name="test-experiment", version="0.1.0", version_source=GIVEN_BY_CALLER, root=None
 )
+
+
+class FreshScriptedTracker(ScriptedTracker):
+    """A scripted tracker whose every read is a new sample of the scripted
+    position, stamped with the time it was read, as a live tracker's stream
+    is. (A plain ScriptedTracker hands an entry back with the one ``t`` it
+    was scripted with, which is what a stalled stream looks like, and what a
+    validation or a drift correction stops on as a tracker fault.)"""
+
+    def get_gaze(self) -> GazeSample | None:
+        sample = super().get_gaze()
+        return None if sample is None else replace(sample, t=self._clock.now())
+
 
 SCREEN = Screen(width_px=1920, height_px=1080, px_per_deg=40.0)
 FRAME_S = 1 / 60

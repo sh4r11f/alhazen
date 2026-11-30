@@ -60,7 +60,6 @@ from alhazen.config.reward_calibration import (
 )
 from alhazen.core.events import EventSchema
 from alhazen.devices.eyetracker.protocol import GazeSample
-from alhazen.devices.eyetracker.scripted import ScriptedTracker
 from alhazen.devices.reward import SAMPLE_RATE_HZ, SimulatedReward, build_reward_waveform
 from alhazen.errors import ConfigError, RewardUncertainError, SessionError
 from alhazen.modes import Mode
@@ -72,7 +71,7 @@ from alhazen.session.startup_calibration import CalibrationLedger, StartupCalibr
 from alhazen.task.subject_kind import opens_reward_line, reward_for, subject_kind_of
 from alhazen.testing import FakeClock
 from alhazen.training.stages import Curriculum, Stage
-from support import MONITOR, RunForFrames
+from support import MONITOR, FreshScriptedTracker, RunForFrames
 
 # Two completed outcomes, so no trial is served again and the trial list is
 # exactly the plan: HIT is what a monkey is paid for, MISS is not.
@@ -669,7 +668,7 @@ class TestCalibrationTargetReward:
     def test_a_failed_startup_target_stops_the_walk_and_session(
         self, tmp_path, monkeypatch, procedure
     ):
-        class TargetTracker(ScriptedTracker):
+        class TargetTracker(FreshScriptedTracker):
             def set_calibration_target_hook(self, hook):
                 self.on_target = hook
 
@@ -758,7 +757,7 @@ class TestCalibrationTargetReward:
         measured(path, pulse_ms=50, ul=20.0)
         clock = FakeClock()
 
-        class TargetTracker(ScriptedTracker):
+        class TargetTracker(FreshScriptedTracker):
             def set_calibration_target_hook(self, hook):
                 self.on_target = hook
 
@@ -821,7 +820,7 @@ class TestCalibrationTargetReward:
             monkey(on_calibration_target={"volume_ul": volume, "pulse_ms": 50}, scale=0.2)
         )
         clock = FakeClock()
-        tracker = ScriptedTracker([(0.0, GazeSample(gx=960.0, gy=540.0, t=0.0))], clock)
+        tracker = FreshScriptedTracker([(0.0, GazeSample(gx=960.0, gy=540.0, t=0.0))], clock)
         curriculum = (
             Curriculum(
                 stages=[

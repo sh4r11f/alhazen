@@ -19,6 +19,14 @@ whose newest sample has not changed since the last call hands back the same
 samples. A backend that restamped a repeat with the current time would make
 every repeat look like a sample at zero speed.
 
+``seq`` is for a backend that cannot keep that promise with ``t`` alone: the
+TRACKPixx3's reader stamps every report when it is read, so a device that
+goes on answering with the same data gets a new ``t`` each time. There
+``seq`` is a counter that advances only when the device returned new data,
+and ``sample_identity`` — ``seq`` when the backend sets it, else ``t`` — is
+what a validation or drift correction compares to tell a new sample from a
+repeat (procedures.py). None on every other backend.
+
 Beyond the protocol, a backend may offer *optional capabilities* that
 the session's eye-tracker monitor (session/eyetracker.py) looks for with
 ``hasattr`` and does without when absent. They are not protocol members on
@@ -98,7 +106,7 @@ it is why it cannot see a recording that died mid-trial on its own.
 from __future__ import annotations
 
 from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
 
@@ -113,6 +121,15 @@ class GazeSample:
     gx: float
     gy: float
     t: float
+    # Which device report this is, for a backend whose ``t`` cannot say (see
+    # the module docstring); None where ``t`` already does.
+    seq: int | None = field(default=None, compare=False)
+
+
+def sample_identity(sample: GazeSample) -> float:
+    """What names this sample among the tracker's samples: equal for a
+    repeat of the same sample, different for a new one."""
+    return sample.t if sample.seq is None else float(sample.seq)
 
 
 @dataclass(frozen=True)

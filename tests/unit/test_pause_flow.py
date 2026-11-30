@@ -17,7 +17,7 @@ from alhazen.devices.eyetracker.procedures import PROCEDURE_TRIAL_INDEX
 from alhazen.devices.eyetracker.scripted import ScriptedTracker
 from alhazen.session.pause import PAUSE_COLOR
 from alhazen.testing import FakeClock, FakeDisplay, ScriptedCommands
-from support import SCREEN, SessionHarness
+from support import SCREEN, FreshScriptedTracker, SessionHarness
 
 
 def read_trials(harness):
@@ -144,7 +144,7 @@ class TestTheProceduresRunFromTheMenu:
         as before, and SPACE resumes."""
         clock = FakeClock()
         gaze = GazeSample(gx=SCREEN.width_px / 2 + 20.0, gy=SCREEN.height_px / 2, t=0.0)
-        tracker = ScriptedTracker([(0.0, gaze)], clock)
+        tracker = FreshScriptedTracker([(0.0, gaze)], clock)
         calibrations: list = []
         tracker.calibrate = lambda: calibrations.append(1)  # type: ignore[method-assign]
         commands = TimedKeys(
@@ -193,7 +193,7 @@ class TestTheProceduresRunFromTheMenu:
         # centre whatever is shown: every target is measured, the centre one
         # with a 0.5° error, and a drift correction has something to correct.
         gaze = GazeSample(gx=SCREEN.width_px / 2 + 20.0, gy=SCREEN.height_px / 2, t=0.0)
-        tracker = ScriptedTracker([(0.0, gaze)], clock)
+        tracker = FreshScriptedTracker([(0.0, gaze)], clock)
         # Each procedure takes a few simulated seconds (settle + sample per
         # target, auto-advanced on the simulated display), so the next key
         # is pressed well after the previous walk is over.
@@ -243,7 +243,7 @@ class TestAFailedProcedureIsSaidOnTheRigsOwnScreen:
         clock = FakeClock()
         # Two degrees right of every target, against a one-degree limit.
         gaze = GazeSample(gx=SCREEN.width_px / 2 + 80.0, gy=SCREEN.height_px / 2, t=0.0)
-        tracker = ScriptedTracker([(0.0, gaze)], clock)
+        tracker = FreshScriptedTracker([(0.0, gaze)], clock)
         commands = TimedKeys(
             clock, batches=[[Command.PAUSE]], presses=[(0.0, "v"), (30.0, "space")]
         )

@@ -24,6 +24,17 @@ when R is), Accept calibration (when A is) and Quit do what those keys do
 page, so it cancels without the second ESC. An aborted or failed calibration brings the
 request back; trials never start on the old model behind the operator's back.
 
+A calibration the tracker reports as good is not yet a calibration that
+measures well: the validation that follows it (``validate_after_calibration``)
+is checked here before trials start. One that failed, was aborted, was
+stopped by a tracker fault or did not run brings the request back too, with
+what it measured, and offers two ways on: calibrate again, or A, which
+accepts the calibration as it is. That acceptance is the operator's explicit
+choice and is recorded as one: the ``CALIBRATION_CHOICE`` event carries the
+reason (the validation's own verdict) and the failed numbers under
+``on_failed_validation``, the record the pause menu writes when a session
+resumes on a failed validation (session/pause_control.py).
+
 What alhazen knows about a previous calibration is only what it recorded
 itself: every calibration a session runs that the tracker reports as taken is
 appended to ``<data_root>/calibrations/<rig>.jsonl`` (:class:`CalibrationLedger`)
@@ -49,6 +60,7 @@ from typing import Any
 
 from alhazen.config.models import EyeTrackerConfig, MonitorConfig
 from alhazen.devices.eyetracker.protocol import CalibrationResult
+from alhazen.session.eyetracker import failed_validation_record
 from alhazen.session.operator_commands import Offer, OperatorCommands
 
 log = logging.getLogger(__name__)
@@ -64,6 +76,9 @@ CANCEL_KEYS = frozenset({"escape", "q"})
 # launched the session, or a held one, must never answer it.
 ARMING_S = 0.3
 TITLE = "CALIBRATE BEFORE TRIALS"
+# CALIBRATION_CHOICE's ``choice`` for the two calibrations A accepts.
+ACCEPTED_UNKNOWN = "accepted with unknown outcome"
+ACCEPTED_UNVALIDATED = "accepted without a passed validation"
 # The live monitor's commands at the request, as the keys that mean the same.
 # Quit is its own: confirmed on the page, it cancels without the second ESC.
 PAGE_CANCEL = "live-monitor:quit"
@@ -345,7 +360,7 @@ class StartupCalibration:
                 return keys[0]
             self.wait(0.01)
 
-    def _offer(self, previous: PreviousCalibration, unknown: bool, message: str) -> None:
+    def _offer(self, previous: PreviousCalibration, accept: str | None, message: str) -> None:
         """Tell the live monitor what the request answers to now, and publish
         it under ``waiting``. Re-offered every time the request is drawn:
         reuse and accept come and go with what the last calibration did."""
@@ -356,9 +371,12 @@ class StartupCalibration:
         if previous.reusable:
             commands["reuse_calibration"] = "the previous calibration is reused; trials start"
             keys["reuse_calibration"] = REUSE_KEY
-        if unknown:
+        if accept is not None:
             commands["accept_calibration"] = (
                 "the calibration just run is accepted with an unknown outcome; trials start"
+                if accept == ACCEPTED_UNKNOWN
+                else "the calibration just run is accepted without a passed validation, "
+                "which is recorded; trials start"
             )
             keys["accept_calibration"] = ACCEPT_UNKNOWN_KEY
         commands["quit"] = "the session is cancelled; nothing more is recorded"
@@ -367,19 +385,23 @@ class StartupCalibration:
             line = "Calibration request on the subject's screen: Calibrate"
             if previous.reusable:
                 line += ", Reuse calibration"
-            if unknown:
+            if accept is not None:
                 line += ", Accept calibration"
             line += " or Quit."
             self.publish("waiting", f"{message} {line}".strip() if message else line)
 
-    def _body(self, previous: PreviousCalibration, message: str, unknown: bool) -> str:
+    def _body(self, previous: PreviousCalibration, message: str, accept: str | None) -> str:
         lines = ["Calibrate the eye tracker before the trials start.", ""]
         if message:
             lines += [message, ""]
         lines += previous.lines()
         lines += ["", "ENTER / C   calibrate now"]
-        if unknown:
+        if accept == ACCEPTED_UNKNOWN:
             lines.append("A           accept the calibration just run (outcome unknown)")
+        elif accept is not None:
+            lines.append(
+                "A           accept the calibration without a passed validation (recorded)"
+            )
         if previous.reusable:
             lines.append("R           reuse the previous calibration")
         lines.append("ESC         cancel the session (nothing more is recorded)")
@@ -390,49 +412,74 @@ class StartupCalibration:
         previous = previous_calibration(
             self.tracker, self.cfg, self.screen_monitor, self.ledger, self.subject
         )
-        message = ""
-        unknown: CalibrationResult | None = None
         try:
-            return self._ask(previous, message, unknown)
+            return self._ask(previous)
         finally:
             if self.operator is not None:
                 self.operator.withdraw("the calibration request had been answered; not acted on")
 
-    def _ask(
-        self,
-        previous: PreviousCalibration,
-        message: str,
-        unknown: CalibrationResult | None,
-    ) -> bool:
+    def _unvalidated(self) -> str | None:
+        """Why the calibration just run may not start trials by itself, or
+        None when its validation passed (or the rig asks for none).
+
+        The eye-tracker monitor validates after a calibration that took
+        (``validate_after_calibration``) and keeps the result; a new
+        calibration clears the one before it, so what is read here is this
+        calibration's own.
+        """
+        if not self.cfg.validate_after_calibration:
+            return None
+        validation = getattr(self.monitor, "validation", None)
+        if validation is None:
+            return "The calibration took, but no validation of it ran, so its accuracy is unknown."
+        if validation.fault or validation.aborted or not validation.accepted:
+            return f"The calibration took, but its validation did not pass: {validation.summary()}."
+        return None
+
+    def _ask(self, previous: PreviousCalibration) -> bool:
+        message = ""
+        # The calibration A would accept, and as what (ACCEPTED_*); None
+        # when there is nothing to accept.
+        pending: tuple[str, CalibrationResult] | None = None
         while True:
-            self.show(TITLE, self._body(previous, message, unknown is not None))
-            self._offer(previous, unknown is not None, message)
+            accept = pending[0] if pending is not None else None
+            self.show(TITLE, self._body(previous, message, accept))
+            self._offer(previous, accept, message)
             key = self._key()
             if key in CALIBRATE_KEYS:
                 result = self.monitor.calibrate()
                 self.poll_keys()
+                pending = None
                 if result.aborted:
                     message = (
                         f"The calibration was aborted ({result.note}). Trials do not start "
                         "on the previous model: calibrate again, reuse it explicitly, or cancel."
                     )
-                    unknown = None
                 elif result.ok is False:
                     message = f"NOT calibrated: {result.note}. Calibrate again, or cancel."
-                    unknown = None
                 elif result.ok is None:
                     message = (
                         f"The calibration finished, but the tracker did not report whether it "
                         f"took ({result.note}). Calibrate again, or A to accept it as unknown."
                     )
-                    unknown = result
+                    pending = (ACCEPTED_UNKNOWN, result)
                 else:
-                    return self._chosen("calibrated", previous, result)
+                    unvalidated = self._unvalidated()
+                    if unvalidated is None:
+                        return self._chosen("calibrated", previous, result)
+                    # The tracker took the fit; what it measures is another
+                    # question, and the answer was not "good". Trials wait
+                    # for a decision, as they do after a failed calibration.
+                    message = (
+                        f"{unvalidated} Calibrate again, or A to accept it as it is "
+                        "(recorded with the validation's numbers)."
+                    )
+                    pending = (ACCEPTED_UNVALIDATED, result)
                 previous = previous_calibration(
                     self.tracker, self.cfg, self.screen_monitor, self.ledger, self.subject
                 )
-            elif key == ACCEPT_UNKNOWN_KEY and unknown is not None:
-                return self._chosen("accepted with unknown outcome", previous, unknown)
+            elif key == ACCEPT_UNKNOWN_KEY and pending is not None:
+                return self._chosen(pending[0], previous, pending[1])
             elif key == REUSE_KEY and previous.reusable:
                 return self._chosen("reused previous", previous, None)
             elif key in CANCEL_KEYS and self.confirm_quit is not None and not self.confirm_quit():
@@ -448,12 +495,38 @@ class StartupCalibration:
         log.info("calibration before trial 1: %s", choice)
         if self.emit is None:
             raise RuntimeError("StartupCalibration.emit is wired by the session runner")
-        self.emit(
-            "CALIBRATION_CHOICE",
-            {
-                "choice": choice,
-                "previous": previous.as_dict(),
-                "result": result.summary() if result is not None else None,
-            },
-        )
+        payload: dict[str, Any] = {
+            "choice": choice,
+            "previous": previous.as_dict(),
+            "result": result.summary() if result is not None else None,
+        }
+        if result is not None and choice != "calibrated":
+            # Accepted by the operator, not by a validation. What the
+            # validation of this calibration said goes on the record with
+            # the choice: the reason in words, and the numbers.
+            reason = self._unvalidated()
+            validation = getattr(self.monitor, "validation", None)
+            if reason is not None:
+                payload["reason"] = reason
+                log.warning("calibration before trial 1 accepted by the operator: %s", reason)
+            if reason is not None and validation is not None:
+                payload["on_failed_validation"] = failed_validation_record(validation)
+        elif choice == "reused previous":
+            # The monitor keeps a validation only for the model the tracker
+            # holds now (a new fit clears it), so one that did not pass is
+            # about the very calibration being reused: the one just run,
+            # which is on the ledger from the moment it took. Reusing it is
+            # the same override as accepting it, and is recorded as one.
+            validation = getattr(self.monitor, "validation", None)
+            if validation is not None and (
+                validation.fault or validation.aborted or not validation.accepted
+            ):
+                reason = (
+                    "The calibration reused is the one whose validation did not pass: "
+                    f"{validation.summary()}."
+                )
+                payload["reason"] = reason
+                payload["on_failed_validation"] = failed_validation_record(validation)
+                log.warning("calibration before trial 1 reused by the operator: %s", reason)
+        self.emit("CALIBRATION_CHOICE", payload)
         return True

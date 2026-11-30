@@ -52,7 +52,11 @@ from alhazen.devices.reward import RewardFaultLatch
 from alhazen.display.backend import DisplayBackend
 from alhazen.errors import RewardLatchedError, RewardUncertainError
 from alhazen.live_monitor.runtime import LiveMonitorCommand, LiveMonitorController
-from alhazen.session.eyetracker import EyeTrackerMonitor
+from alhazen.session.eyetracker import (
+    EyeTrackerMonitor,
+    failed_validation_record,
+    validation_unresolved,
+)
 from alhazen.session.operator_commands import OperatorCommands, Result
 from alhazen.session.pause import PauseMenu, build_pause_menu
 
@@ -566,6 +570,11 @@ class PauseController:
         calibration, drift = monitor.calibration, monitor.drift
         if action == "calibrate" and calibration is not None and calibration.ok is False:
             return f"CALIBRATION FAILED — {calibration.note or 'the tracker reports none'}"
+        validation = monitor.validation
+        if action in ("calibrate", "validate") and validation is not None and validation.fault:
+            # Not a validation that fell short: the tracker stopped
+            # delivering while it ran, and nothing was measured after that.
+            return f"VALIDATION STOPPED BY A TRACKER FAULT — {validation.fault}"
         if action == "drift_correct" and drift is not None and not drift.applied:
             return f"DRIFT CORRECTION REFUSED — {drift.note or drift.summary()}"
         return None
@@ -596,20 +605,14 @@ class PauseController:
         payload: dict[str, Any] = {}
         monitor = self._eyetracker
         validation = monitor.validation if monitor is not None else None
-        if validation is not None and not validation.accepted and not validation.aborted:
-            # The session is going on under a validation that did not pass.
-            # That is the experimenter's decision to make, and it is recorded
-            # where an analysis and a later reader will look: in this event,
-            # with the numbers, and in the log, in words. The VALIDATION event
-            # and its per-target errors were written when it ran.
-            payload["on_failed_validation"] = {
-                "t": validation.t,
-                "mean_error_deg": validation.mean_error_deg,
-                "max_error_deg": validation.max_error_deg,
-                "threshold_deg": validation.threshold_deg,
-                "worst_threshold_deg": validation.worst_limit_deg,
-                "n_missed": validation.n_missed,
-            }
+        if validation is not None and validation_unresolved(validation):
+            # The session is going on under a validation that did not pass,
+            # or that a tracker fault stopped. That is the experimenter's
+            # decision to make, and it is recorded where an analysis and a
+            # later reader will look: in this event, with the numbers, and in
+            # the log, in words. The VALIDATION event and its per-target
+            # errors were written when it ran.
+            payload["on_failed_validation"] = failed_validation_record(validation)
             # Nobody chose it when nobody was there: an unattended run, or a
             # rest that resumed by itself, goes on under a failed validation
             # because nothing can answer it, and the log must not claim a

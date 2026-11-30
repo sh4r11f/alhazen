@@ -30,7 +30,7 @@ from alhazen.live_monitor.runtime import (
     live_monitor_state,
 )
 from alhazen.testing import FakeClock, ScriptedCommands
-from support import SCREEN, SessionHarness
+from support import SCREEN, FreshScriptedTracker, SessionHarness
 
 
 def _state(revision: int, status: str) -> dict:
@@ -806,7 +806,7 @@ class TestRunnerIntegration:
         notice and in the Eye tracker panels once it is done."""
         clock = FakeClock()
         gaze = GazeSample(gx=SCREEN.width_px / 2 + 20.0, gy=SCREEN.height_px / 2, t=0.0)
-        tracker = ScriptedTracker([(0.0, gaze)], clock)
+        tracker = FreshScriptedTracker([(0.0, gaze)], clock)
         commands = ScriptedCommands([[Command.PAUSE]])
         # The empty batch after each procedure is what the runner's drain
         # finds: nothing was clicked while the walk ran. The next click comes
@@ -850,7 +850,7 @@ class TestRunnerIntegration:
     def test_a_calibrate_click_reports_the_verdict_in_the_notice(self, tmp_path: Path):
         clock = FakeClock()
         gaze = GazeSample(gx=SCREEN.width_px / 2, gy=SCREEN.height_px / 2, t=0.0)
-        tracker = ScriptedTracker([(0.0, gaze)], clock)
+        tracker = FreshScriptedTracker([(0.0, gaze)], clock)
         commands = ScriptedCommands([[Command.PAUSE]])
         live_monitor = FakeLiveMonitor([[], ["calibrate"], [], ["resume"]])
         harness = SessionHarness(
@@ -877,7 +877,7 @@ class TestRunnerIntegration:
         2.17 the key paused and calibrated in one press."""
         clock = FakeClock()
         gaze = GazeSample(gx=SCREEN.width_px / 2, gy=SCREEN.height_px / 2, t=0.0)
-        tracker = ScriptedTracker([(0.0, gaze)], clock)
+        tracker = FreshScriptedTracker([(0.0, gaze)], clock)
         commands = ScriptedCommands([[Command.CALIBRATE]])
         live_monitor = FakeLiveMonitor([[], ["resume"]])
         harness = SessionHarness(
@@ -954,7 +954,7 @@ class TestTheBreaksValidationFromTheBrowser:
         harness = SessionHarness(
             tmp_path,
             source=validating_blocks(),
-            tracker=ScriptedTracker([(0.0, gaze)], clock),
+            tracker=FreshScriptedTracker([(0.0, gaze)], clock),
             clock=clock,
             # Targets within half a degree of the centre: a subject staring
             # at it passes a 1° limit, one staring 2° off does not.
@@ -1023,7 +1023,7 @@ class TestTeardownGoesOnWhenTheLiveMonitorFails:
 
         clock = FakeClock()
         gaze = GazeSample(gx=SCREEN.width_px / 2, gy=SCREEN.height_px / 2, t=0.0)
-        tracker = ScriptedTracker([(0.0, gaze)], clock)
+        tracker = FreshScriptedTracker([(0.0, gaze)], clock)
         reward = ScriptedReward()
         live_monitor = FinalPublishFails([])
         harness = SessionHarness(
@@ -1310,7 +1310,7 @@ class TestCameraThroughThePause:
     def test_a_rig_without_a_camera_is_not_republished(self, tmp_path: Path):
         clock = FakeClock()
         gaze = GazeSample(gx=SCREEN.width_px / 2, gy=SCREEN.height_px / 2, t=0.0)
-        tracker = ScriptedTracker([(0.0, gaze)], clock)
+        tracker = FreshScriptedTracker([(0.0, gaze)], clock)
         commands = ScriptedCommands([[Command.PAUSE]])
         live_monitor = FakeLiveMonitor([[]] * 250 + [["resume"]])
         harness = SessionHarness(
@@ -1372,7 +1372,7 @@ class TestStaleCommandsAreDiscarded:
         rig expecting it."""
         clock = FakeClock()
         gaze = GazeSample(gx=SCREEN.width_px / 2, gy=SCREEN.height_px / 2, t=0.0)
-        tracker = ScriptedTracker([(0.0, gaze)], clock)
+        tracker = FreshScriptedTracker([(0.0, gaze)], clock)
         commands = ScriptedCommands([[Command.PAUSE]])
         # Second batch: a double-click, two Calibrates in one poll. Third: a
         # Validate the server accepted before it saw "calibrating". Then a

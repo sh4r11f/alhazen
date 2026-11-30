@@ -15,14 +15,13 @@ from test_session_eyetracker import SCREEN, PageEvery, session  # noqa: F401
 from alhazen import RewardPulses
 from alhazen.core.commands import Command
 from alhazen.devices.eyetracker import GazeSample
-from alhazen.devices.eyetracker.scripted import ScriptedTracker
 from alhazen.devices.reward import SimulatedReward
 from alhazen.live_monitor.controls import status_refusal
 from alhazen.live_monitor.runtime import LiveMonitorCommand
 from alhazen.session.operator_commands import Capabilities, OperatorCommands
 from alhazen.session.procedure_control import ProcedureControl
 from alhazen.testing import FakeClock, ScriptedCommands
-from support import SessionHarness
+from support import FreshScriptedTracker, SessionHarness
 
 
 class Script:
@@ -153,7 +152,7 @@ class TestTheSession:
             tmp_path,
             n_trials=1,
             commands=ScriptedCommands([[Command.PAUSE]]),
-            tracker=ScriptedTracker([(0.0, gaze)], clock),
+            tracker=FreshScriptedTracker([(0.0, gaze)], clock),
             clock=clock,
             reward=reward,
             manual_reward=lambda: reward.deliver(pulses),

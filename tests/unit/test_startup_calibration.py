@@ -15,6 +15,7 @@ import json
 import pytest
 
 from alhazen.config.models import EyeTrackerConfig, MonitorConfig
+from alhazen.devices.eyetracker.procedures import TargetError, ValidationResult
 from alhazen.devices.eyetracker.protocol import CalibrationResult, CalibrationTarget
 from alhazen.session.startup_calibration import (
     CalibrationLedger,
@@ -45,6 +46,14 @@ def result(ok=True, aborted=False, note="", targets=()):
     )
 
 
+def validation(error_deg=0.2, *, missed=0, aborted=False, fault=""):
+    """The validation after a calibration: two targets at ``error_deg``
+    (limit 1 degree), ``missed`` more that were not measured."""
+    targets = [TargetError((0.0, 0.0), (0.0, 0.0), error_deg, 6)] * (0 if fault else 2)
+    targets += [TargetError((0.0, 0.0), None, None, 0)] * missed
+    return ValidationResult(tuple(targets), 1.0, t=2.0, aborted=aborted or bool(fault), fault=fault)
+
+
 class Device:
     """A tracker that can say whether it holds a calibration (TRACKPixx3)."""
 
@@ -60,10 +69,16 @@ class HostTracker:
 
 
 class Monitor:
-    """EyeTrackerMonitor's calibrate(): answers from a script."""
+    """EyeTrackerMonitor's calibrate(): answers from a script, and validates
+    a calibration that was not aborted or failed as the real one does
+    (``validate_after_calibration``) — from ``validations``, one per such
+    calibration, or with a validation that passed when the script has none
+    left. A None in the script is a validation that did not run."""
 
-    def __init__(self, results, device=None, ledger=None, cfg=VIEWPIXX):
+    def __init__(self, results, device=None, ledger=None, cfg=VIEWPIXX, validations=()):
         self.results = list(results)
+        self.validations = list(validations)
+        self.validation = None
         self.calls = 0
         self.device = device
         self.ledger = ledger
@@ -72,6 +87,9 @@ class Monitor:
     def calibrate(self):
         self.calls += 1
         outcome = self.results.pop(0)
+        self.validation = None  # a new calibration clears the one before it
+        if cfg_validates(self.cfg) and not outcome.aborted and outcome.ok is not False:
+            self.validation = self.validations.pop(0) if self.validations else validation()
         if self.device is not None and not outcome.aborted:
             self.device.holds = outcome.ok is True
         if outcome.ok is True and self.ledger is not None:
@@ -79,6 +97,10 @@ class Monitor:
                 ledger_entry(outcome, self.cfg, MONITOR, subject="s01", session=2, run_dir="run")
             )
         return outcome
+
+
+def cfg_validates(cfg):
+    return cfg.validate_after_calibration
 
 
 class Keys:
@@ -124,13 +146,18 @@ def make(
     subject="s01",
     buffered=(),
     pad=35,
+    validations=(),
 ):
     ledger = CalibrationLedger(tmp_path / "calibrations" / "rig-lab.jsonl")
     if record is not None:
         ledger.append(record)
     tracker = tracker if tracker is not None else Device()
     monitor = Monitor(
-        results, device=tracker if isinstance(tracker, Device) else None, ledger=ledger, cfg=cfg
+        results,
+        device=tracker if isinstance(tracker, Device) else None,
+        ledger=ledger,
+        cfg=cfg,
+        validations=validations,
     )
     shown, events, clock = [], [], Clock()
     request = StartupCalibration(
@@ -237,6 +264,138 @@ class TestNothingFallsThroughToTheOldModel:
         assert events[0][1]["choice"] == "accepted with unknown outcome"
         assert "A           accept" in shown[1][1]
         assert ledger.last() is None  # an unknown outcome is never offered for reuse later
+
+
+class TestAGoodCalibrationStillHasToValidate:
+    """B1-05: the tracker saying the fit took is not the validation saying
+    it measures well. Trials wait for one or for a recorded decision."""
+
+    FAILED = validation(20.0)
+
+    def test_a_failed_validation_brings_the_request_back(self, tmp_path):
+        request, monitor, shown, events, _ = make(
+            tmp_path, ["return", "escape"], results=[result()], validations=[self.FAILED]
+        )
+        assert request.request() is False
+        assert monitor.calls == 1
+        # No "calibrated" on the record: the only choice made was to cancel.
+        assert [e[1]["choice"] for e in events] == ["cancelled"]
+        asked_again = shown[1][1]
+        assert "its validation did not pass" in asked_again
+        assert "20.00" in asked_again
+        assert "A           accept the calibration without a passed validation" in asked_again
+
+    def test_calibrating_again_and_passing_starts_the_trials(self, tmp_path):
+        request, monitor, _, events, _ = make(
+            tmp_path,
+            ["return", "return"],
+            results=[result(), result()],
+            validations=[self.FAILED, validation(0.3)],
+        )
+        assert request.request() is True
+        assert monitor.calls == 2
+        assert [e[1]["choice"] for e in events] == ["calibrated"]
+        assert "on_failed_validation" not in events[0][1]
+
+    def test_accepting_it_is_explicit_and_recorded_with_the_numbers(self, tmp_path, caplog):
+        request, monitor, _, events, _ = make(
+            tmp_path, ["return", "a"], results=[result()], validations=[self.FAILED]
+        )
+        assert request.request() is True
+        assert monitor.calls == 1
+        name, payload = events[0]
+        assert name == "CALIBRATION_CHOICE" and len(events) == 1
+        assert payload["choice"] == "accepted without a passed validation"
+        assert "its validation did not pass" in payload["reason"]
+        record = payload["on_failed_validation"]
+        assert record["mean_error_deg"] == pytest.approx(20.0)
+        assert record["max_error_deg"] == pytest.approx(20.0)
+        assert record["threshold_deg"] == 1.0
+        assert record["n_missed"] == 0 and record["n_targets"] == 2
+        assert record["aborted"] is False and record["fault"] is None
+        json.dumps(payload)
+        assert "accepted by the operator" in caplog.text
+
+    def test_reusing_it_instead_is_recorded_with_the_numbers_too(self, tmp_path):
+        # The fit is on the ledger from the moment it took, so after its
+        # validation fails R offers that same fit: the same override as A.
+        request, monitor, _, events, _ = make(
+            tmp_path,
+            ["return", "r"],
+            results=[result()],
+            validations=[self.FAILED],
+            record=good_record(),
+        )
+        assert request.request() is True
+        payload = events[0][1]
+        assert payload["choice"] == "reused previous" and len(events) == 1
+        assert "whose validation did not pass" in payload["reason"]
+        assert payload["on_failed_validation"]["mean_error_deg"] == pytest.approx(20.0)
+        json.dumps(payload)
+
+    def test_a_does_nothing_before_there_is_something_to_accept(self, tmp_path):
+        request, monitor, _, events, _ = make(
+            tmp_path, ["a", "return"], results=[result()], record=good_record()
+        )
+        assert request.request() is True
+        assert events[0][1]["choice"] == "calibrated"
+
+    @pytest.mark.parametrize(
+        ("outcome", "said"),
+        [
+            (validation(0.2, aborted=True), "aborted"),
+            (validation(0.2, missed=1), "missed"),
+            (validation(fault="the tracker returned the same gaze sample"), "tracker fault"),
+            (None, "no validation of it ran"),
+        ],
+    )
+    def test_aborted_missed_faulted_or_absent_is_not_a_pass_either(self, tmp_path, outcome, said):
+        request, monitor, shown, events, _ = make(
+            tmp_path, ["return", "a"], results=[result()], validations=[outcome]
+        )
+        assert request.request() is True
+        assert said in shown[1][1]
+        payload = events[0][1]
+        assert payload["choice"] == "accepted without a passed validation"
+        assert said in payload["reason"]
+        if outcome is None:
+            assert "on_failed_validation" not in payload
+        else:
+            assert payload["on_failed_validation"]["aborted"] is outcome.aborted
+            assert payload["on_failed_validation"]["fault"] == (outcome.fault or None)
+
+    def test_a_calibration_after_the_failed_one_withdraws_the_accept(self, tmp_path):
+        # Calibrate (validation fails), calibrate again (aborted): A must not
+        # accept the first one now, whose validation is no longer the latest.
+        request, monitor, shown, events, _ = make(
+            tmp_path,
+            ["return", "return", "a", "escape"],
+            results=[result(), result(aborted=True, note="ESC")],
+            validations=[self.FAILED],
+        )
+        assert request.request() is False
+        assert [e[1]["choice"] for e in events] == ["cancelled"]
+
+    def test_a_rig_that_asks_for_no_validation_is_not_held_to_one(self, tmp_path):
+        cfg = EyeTrackerConfig(backend="viewpixx", validate_after_calibration=False)
+        request, monitor, _, events, _ = make(tmp_path, ["return"], results=[result()], cfg=cfg)
+        assert monitor.validation is None
+        assert request.request() is True
+        assert events[0][1]["choice"] == "calibrated"
+
+    def test_an_unknown_outcome_accepted_says_so_when_its_validation_failed(self, tmp_path):
+        request, monitor, _, events, _ = make(
+            tmp_path,
+            ["return", "a"],
+            results=[result(ok=None, note="no reply")],
+            tracker=HostTracker(),
+            cfg=EYELINK,
+            validations=[self.FAILED],
+        )
+        assert request.request() is True
+        payload = events[0][1]
+        assert payload["choice"] == "accepted with unknown outcome"
+        assert payload["on_failed_validation"]["mean_error_deg"] == pytest.approx(20.0)
 
 
 class TestWhatIsSaidAboutThePrevious:

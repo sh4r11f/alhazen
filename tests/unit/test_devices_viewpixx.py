@@ -24,6 +24,7 @@ import sys
 import threading
 import time
 import types
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -33,13 +34,14 @@ from alhazen.config.models import EyeTrackerConfig
 from alhazen.devices.eyetracker import EyeTracker, ViewPixxTracker, make_tracker
 from alhazen.devices.eyetracker import viewpixx as viewpixx_module
 from alhazen.devices.eyetracker.guide import GUIDE_TITLE
-from alhazen.devices.eyetracker.protocol import CameraEye
+from alhazen.devices.eyetracker.protocol import CameraEye, sample_identity
 from alhazen.devices.eyetracker.viewpixx import (
     GAZE_STALE_S,
     HOST_DEVICE,
     STATUS_REFRESH_S,
     TRACKING_LOST_PX,
     VPIXX_ARCHIVE_PATTERN,
+    DeviceGaze,
     GazeReader,
     calibration_targets,
     camera_eyes,
@@ -53,6 +55,8 @@ from alhazen.devices.eyetracker.viewpixx import (
     parse_eye_used,
     pypixxlib_missing,
     quietly,
+    read_device_gaze,
+    same_report,
     select_eye,
     shrink_image,
     vpixx_archive,
@@ -422,6 +426,93 @@ class TestGaze:
         fake_pypixxlib.device_time = 999.0
         sample = tracker.get_gaze()
         assert sample is not None and sample.t == 4.0
+
+    def test_a_report_with_a_new_time_and_new_values_is_a_new_sample(self, fake_pypixxlib):
+        # Two refreshes the device answered, and an eye the camera measured
+        # again in between: the values moved, as a sampling camera's do.
+        clock = FakeClock(start=4.0)
+        tracker = connected(clock)
+        fake_pypixxlib.positions = per_eye(right=(0.0, 0.0), left=(100.0, 200.0))
+        fake_pypixxlib.libdpx.raw_positions = [0.01, 0.02, 0.03, 0.04]
+        first = tracker.get_gaze()
+        clock.advance(0.004)
+        fake_pypixxlib.libdpx.raw_positions = [0.01, 0.02, 0.03, 0.0401]
+        second = tracker.get_gaze()
+        assert first is not None and second is not None
+        assert first.seq is not None and second.seq == first.seq + 1
+        assert sample_identity(first) != sample_identity(second)
+
+    def test_a_device_that_answers_with_the_same_gaze_is_a_repeat(self, fake_pypixxlib):
+        # Alive on USB, tracking stopped (a stalled camera, a paused
+        # tracker): every refresh is answered and the device's time moves
+        # on, but the gaze registers hold what they held. Not a new sample.
+        clock = FakeClock(start=4.0)
+        tracker = connected(clock)
+        fake_pypixxlib.positions = per_eye(right=(0.0, 0.0), left=(100.0, 200.0))
+        samples, device_times = [], []
+        for _ in range(4):
+            samples.append(tracker.get_gaze())
+            device_times.append(fake_pypixxlib.libdpx.DPxGetTime())
+            clock.advance(0.004)
+        assert device_times == sorted(set(device_times)), "the device's time moved on"
+        assert all(sample is not None for sample in samples)
+        assert len({sample.t for sample in samples}) == 4
+        assert len({sample.seq for sample in samples}) == 1
+        assert len({sample_identity(sample) for sample in samples}) == 1
+
+    def test_the_gaze_calls_own_timestamp_is_the_reports_time(self, fake_pypixxlib):
+        # TPxBestPolyGetEyePosition returns "the timestamp from the tracker
+        # associated with the position"; kept in preference to the refresh's.
+        fake_pypixxlib.libdpx.sample_time = 812.5
+        assert read_device_gaze(fake_pypixxlib.libdpx).device_t == 812.5
+        fake_pypixxlib.libdpx.sample_time = 0.0
+        assert read_device_gaze(fake_pypixxlib.libdpx).device_t == pytest.approx(
+            fake_pypixxlib.libdpx.DPxGetTime()
+        )
+
+    def test_a_report_the_device_did_not_replace_is_the_same_sample(self, fake_pypixxlib):
+        # A link that stopped delivering: the refresh comes back without the
+        # device having answered, so the cache still holds the last position
+        # and the last device time. The read time moves on with every read
+        # (B2-07); the report's number must not, or a walk would count the
+        # old position as a new measurement on every frame (B1-01).
+        clock = FakeClock(start=4.0)
+        tracker = connected(clock)
+        fake_pypixxlib.positions = per_eye(right=(0.0, 0.0), left=(100.0, 200.0))
+        assert tracker.get_gaze() is not None
+        fake_pypixxlib.libdpx.DPxUpdateRegCache = lambda: None
+        # The first read of what the cache was left holding, then repeats.
+        first = tracker.get_gaze()
+        clock.advance(0.004)
+        second = tracker.get_gaze()
+        clock.advance(0.004)
+        # Whatever the buffers hold: a time that stood still is no answer.
+        fake_pypixxlib.libdpx.raw_positions = [0.5, 0.6, 0.7, 0.8]
+        third = tracker.get_gaze()
+        assert first is not None and second is not None and third is not None
+        assert first.t < second.t < third.t
+        assert first.seq == second.seq == third.seq
+        assert sample_identity(first) == sample_identity(second) == sample_identity(third)
+
+    def test_a_report_is_new_only_when_its_time_and_its_values_moved(self):
+        nan = float("nan")
+        a = DeviceGaze(screen=(1.0, 2.0, nan, nan), raw=(0.1, 0.2, 0.3, 0.4))
+        b = DeviceGaze(screen=(1.0, 2.0, nan, nan), raw=(0.1, 0.2, 0.3, 0.4))
+        c = DeviceGaze(screen=(1.0, 2.0, nan, nan), raw=(0.1, 0.2, 0.3, 0.5))
+        # A library with no device time: the values alone say.
+        assert same_report(a, b)
+        assert not same_report(a, c)
+        # The time moved and the values did: new.
+        assert not same_report(replace(a, device_t=1.0), replace(c, device_t=1.002))
+        # The time moved and the values did not (the device answers, the
+        # camera is not sampling): a repeat.
+        assert same_report(replace(a, device_t=1.0), replace(b, device_t=1.002))
+        # The time stood still (the device did not answer): a repeat,
+        # whatever the values.
+        assert same_report(replace(a, device_t=1.0), replace(c, device_t=1.0))
+        # No eye, twice: nothing measured twice.
+        lost = DeviceGaze(screen=(nan,) * 4, raw=(nan,) * 4)
+        assert same_report(replace(lost, device_t=1.0), replace(lost, device_t=1.002))
 
     def test_a_blink_is_no_sample(self, fake_pypixxlib):
         tracker = connected()
@@ -1321,7 +1412,8 @@ class TestAReaderThatWillNotStop:
             if len(readers) == 1:
                 stuck_in_the_device.set()
                 released.wait()
-            return "report"  # never looked into by the reader
+            # Compared with the read before it, to number it (same_report).
+            return DeviceGaze(screen=(0.0, 0.0, 0.0, 0.0), raw=(0.0, 0.0, 0.0, 0.0))
 
         reader = GazeReader(read, FakeClock(), threading.Lock(), interval_s=0.001)
         reader.start()
