@@ -109,7 +109,8 @@ it to the new version. `scripts/release_check.py` enforces all of that.
     the operator quitting at the reward-fault pause) is `stopped` in
     `session.json` with that reason, never `complete`. The pause menu's
     reward row acts as it reads (it is redrawn after every press), a latch
-    set and reset inside one pause is recorded in that order, and a block
+    set and reset inside one pause is recorded in that order (and again if
+    the same fault latches again after the reset), and a block
     break holds for the latch before the next block's first trial.
   - A manual reward that fails after it may have started, and a pay or
     manual reward interrupted (Ctrl-C) while the worker still plays it, are

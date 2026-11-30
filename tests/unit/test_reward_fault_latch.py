@@ -562,6 +562,34 @@ class TestInASession:
         assert manual[0]["pulses"]["n_pulses"] == JUICE.n_pulses
         assert [row["outcome"] for row in rows(tmp_path)] == PLAN
 
+    def test_the_same_fault_latching_again_after_a_reset_is_recorded_again(self, tmp_path, ni):
+        """Reset, then a reward that hits the same fault in the same pause:
+        two latches and two resets on record, in order."""
+        ni.fail["timing"] = DaqError("bad clock")
+        ni.fail_trains = {1}  # a pre-start failure: the ordinary pump pause
+        runner = build(tmp_path, OutcomeTask(monkey()), LINE)
+        presses = 0
+
+        def on_pause(menu) -> str:
+            nonlocal presses
+            presses += 1
+            if presses in (1, 3):
+                # The reward asked for here faults after it started, the
+                # same way both times.
+                ni.fail.clear()
+                ni.fail["wait"] = DaqError("wait failed")
+                ni.fail_trains = {ni.n_trains + 1}
+            return "manual_reward" if presses <= 4 else "resume"
+
+        runner._pauses._on_pause = on_pause
+        runner._on_pause_attended = True
+        runner.run()
+
+        with next(tmp_path.rglob("*_events.csv")).open(newline="") as f:
+            names = [row["event"] for row in csv.DictReader(f)]
+        latch = [n for n in names if n in ("REWARD_FAULT_LATCHED", "REWARD_FAULT_RESET")]
+        assert latch == ["REWARD_FAULT_LATCHED", "REWARD_FAULT_RESET"] * 2
+
     def test_the_latch_and_its_reset_are_journalled_as_they_happen(self, tmp_path, ni):
         from alhazen.data.journal import find_journal, read_journal
 

@@ -818,6 +818,10 @@ class PauseController:
             if self._note_reward_fault is not None:
                 self._note_reward_fault()  # the latch, on record before its reset
             latch.reset_fault()
+            if self._note_reward_fault is not None:
+                # Seen clear, so the same fault latching again is a new latch
+                # and is recorded as one.
+                self._note_reward_fault()
             log.warning(
                 "the operator reset the reward fault from the pause menu; rewards are "
                 "accepted again. It was: %s",
