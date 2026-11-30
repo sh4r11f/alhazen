@@ -161,6 +161,18 @@ class TestJournalDuringASession:
             recover_run(paths.run_dir, force=True)
         assert paths.trials_path.read_bytes() == before
 
+    def test_a_failed_journal_is_still_used_when_the_teardown_left_no_trials_table(self, tmp_path):
+        harness = SessionHarness(tmp_path, n_trials=2)
+        harness.runner.run()
+        paths = harness.paths
+        session = card(paths.run_dir)
+        session["journal_error"] = "OSError: [Errno 28] No space left on device"
+        (paths.run_dir / "session.json").write_text(json.dumps(session), encoding="utf-8")
+        before = paths.trials_path.read_bytes()
+        paths.trials_path.unlink()
+        assert recover_run(paths.run_dir, force=True).n_trials == 2
+        assert paths.trials_path.read_bytes() == before
+
 
 class TestRewardEvents:
     def reward(self, n: int = 1) -> Event:

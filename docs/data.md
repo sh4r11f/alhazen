@@ -184,8 +184,8 @@ and `reward.delivered` from the journal, ignores a last line the crash cut
 short, sets `status` to `recovered` and writes the manifest. A run whose
 status is not `running` is refused unless `--force` is given. A run whose
 `session.json` has a `journal_error` (the journal could not be written part-way
-through, and the teardown wrote the tables from memory) is always refused: its
-tables hold more than its journal. The analysis
+through, and the teardown wrote the tables from memory) is always refused
+while its trials table exists: its tables hold more than its journal. The analysis
 reader (`alhazen.analysis.io.session.load_run`) refuses a folder with a
 journal and no trials table, and names this command.
 

@@ -64,8 +64,8 @@ def recover_run(run_dir: Path | str, *, force: bool = False) -> RecoveredRun:
 
     Refuses a run whose session.json does not say ``running`` (it ended on
     its own, or was recovered already) unless ``force`` is given, and always
-    refuses one whose journal failed part-way (``journal_error``): its
-    teardown's tables are the complete record. The journal itself is never
+    refuses one whose journal failed part-way (``journal_error``) while its
+    trials table exists: its teardown's tables are the complete record. The journal itself is never
     changed.
     """
     run_dir = Path(run_dir)
@@ -82,8 +82,10 @@ def recover_run(run_dir: Path | str, *, force: bool = False) -> RecoveredRun:
             f"{run_dir} is {status!r}, not 'running': its session ended on its own or it was "
             f"recovered already. Pass force=True (--force) to rebuild its tables anyway."
         )
-    if card.get("journal_error"):
+    base = journal_path.name[: -len(JOURNAL_SUFFIX)]
+    if card.get("journal_error") and (run_dir / f"{base}_trials.csv").exists():
         # Only a teardown writes this, and it wrote the tables from memory.
+        # Without its trials table the journal is all there is, and is used.
         raise DataError(
             f"{run_dir}: this run's journal stopped being written during the session "
             f"({card['journal_error']}), so it holds less than the tables its teardown wrote. "
@@ -94,7 +96,6 @@ def recover_run(run_dir: Path | str, *, force: bool = False) -> RecoveredRun:
     except ValueError as error:
         raise DataError(str(error)) from error
 
-    base = journal_path.name[: -len(JOURNAL_SUFFIX)]
     replace_atomically(run_dir / f"{base}_trials.csv", trials_csv_text(contents.trials), newline="")
     replace_atomically(run_dir / f"{base}_events.csv", events_csv_text(contents.events), newline="")
     replace_atomically(run_dir / f"{base}_frames.csv", frames_csv_text(contents.frames), newline="")
