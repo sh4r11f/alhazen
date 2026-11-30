@@ -112,8 +112,9 @@ devices:
     # that limit, judged on the WORST target, not the mean. A design whose
     # dependent measure is a gaze position needs tighter — amodal-averaging
     # uses 0.5 — and says so in its own rig-vpixx.yaml. Drift correction (D
-    # while paused) keeps alhazen's 3 deg limit: past that it is a
-    # calibration that no longer holds, not a drift.
+    # while paused) has no `drift_max_deg` here, so its limit is that same
+    # accuracy limit: past it the refusal says to recalibrate. Before review
+    # 2.3 the default was 3 deg; write `drift_max_deg: 3.0` to keep that.
     # led_intensity: 5     # 1-8; omit to keep whatever VPixx's own tools set
     # pupil_threshold: 0   # 1-255 fixed pupil grey level, 0 = automatic; omit to leave it
     #

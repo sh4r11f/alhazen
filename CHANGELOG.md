@@ -30,6 +30,27 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Changed
 
+- Drift correction and EyeLink commands (scientific review 2.3). See
+  "Validation and drift correction" and "A command the Host PC does not
+  take" in docs/eye-tracker.md. Not yet checked on an EyeLink or a
+  TRACKPixx3.
+  - Changed default: `eyetracker.drift_max_deg` left out is now the accuracy
+    limit (`accuracy_max_deg`, 1.0 deg by default) where it was 3.0 deg, and
+    a refused correction says to recalibrate. A rig that writes
+    `drift_max_deg` is unchanged; write `drift_max_deg: 3.0` to keep the old
+    rule. The limit and its rule are on every `DRIFT_CORRECTION` event.
+  - Changed reader: `viewpixx.read_run` applies the session's drift
+    corrections, so `x_dva`/`y_dva` differ from before in a run that had
+    one; `x_dva_raw`/`y_dva_raw` hold the device's positions, `drift_x_dva`/
+    `drift_y_dva` each row's offset, and `drift="raw"` restores the old
+    columns. New `EyeLinkRecording.drift_corrected(events)` for an EDF.
+  - EyeLink: every command's result is checked (a refused setup command or
+    a data file the Host PC will not open stops setup with a named error; a
+    refused command during a session is logged and kept); the EDF transfer
+    is verified; a connect is refused while an earlier run's EDF is still
+    on the Host PC under the rig's file name. `file_sample_data` sends
+    `PUPIL` in place of the undocumented `RAW`.
+
 - Validation targets, precision and data loss (scientific review 2.2). See
   "Validation and drift correction" in docs/eye-tracker.md. Not yet checked
   on an EyeLink or a TRACKPixx3.

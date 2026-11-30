@@ -375,7 +375,10 @@ class TestDeviceModels:
         assert cfg.calibration_advance == "manual"
         assert cfg.validate_after_calibration is True
         assert cfg.accuracy_max_deg == 1.0
-        assert cfg.drift_max_deg == 3.0
+        # Review 2.3: left out, the drift limit is the accuracy limit (it
+        # was 3.0); a rig that writes a number keeps that number.
+        assert cfg.drift_max_deg is None
+        assert cfg.drift_limit_deg == 1.0
 
     def test_the_advance_mode_is_one_of_two_words(self):
         with pytest.raises(ValueError):

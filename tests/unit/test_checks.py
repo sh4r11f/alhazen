@@ -154,7 +154,7 @@ class TestTestOnlyBackend:
 
             def shutdown(self, destination, /) -> None: ...
 
-        monkeypatch.setattr(checks, "make_tracker", lambda *args: SilentTracker())
+        monkeypatch.setattr(checks, "make_tracker", lambda *args, **_: SilentTracker())
 
         rig = sim_rig(tmp_path, eyetracker=EyeTrackerConfig(backend="eyelink"))
         detail = by_name(check_rig(rig))["eyetracker"].detail
@@ -288,7 +288,7 @@ class TestTheDropoutTest:
         monkeypatch.setattr(
             checks,
             "make_tracker",
-            lambda cfg, display, screen, clock: ViewPixxTracker(
+            lambda cfg, display, screen, clock, **_: ViewPixxTracker(
                 cfg, display, screen, clock, background_gaze=False
             ),
         )
@@ -315,7 +315,7 @@ class TestTheDropoutTest:
 
             def shutdown(self, destination, /) -> None: ...
 
-        monkeypatch.setattr(checks, "make_tracker", lambda *args: SilentTracker())
+        monkeypatch.setattr(checks, "make_tracker", lambda *args, **_: SilentTracker())
         clock, run = self.check(tmp_path)
         result = run()
         assert result.ok

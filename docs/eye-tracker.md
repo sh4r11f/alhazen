@@ -387,14 +387,49 @@ that did not pass logs a WARNING and puts its numbers in the RESUMED event
 (`on_failed_validation`).
 
 **Drift correction** shows one target at the centre and measures the offset
-between it and the reported gaze. If the offset is within `drift_max_deg`
-(3.0°) it is *applied*: the `GazeCorrection` shifts by it, and the input
-provider subtracts it from every gaze position from the next frame on —
-inside phases, fixation windows, gaze contingency, everything. Corrections
-accumulate across the session and reset when a calibration reports
-success. An offset past the limit is **refused**: that is a calibration that
-no longer applies, and shifting the whole gaze model by it would only hide
-that. The shift is applied only from a fixation that was measured (enough
+between it and the reported gaze (target minus gaze). If the offset is
+within the drift limit it is *applied*: the `GazeCorrection` shifts by it,
+and the input provider adds it to every gaze position from the next frame
+on — inside phases, fixation windows, gaze contingency, everything.
+Corrections accumulate across the session and reset when a calibration
+reports success (or a TRACKPixx3 calibration is stopped after it cleared the
+device). An offset past the limit is **refused**, and the refusal says to
+recalibrate (`over the 1° drift limit — recalibrate (C)`): that is a
+calibration that no longer applies, and shifting the whole gaze model by it
+would only hide that.
+
+The limit is `drift_max_deg` when the rig writes one. Left out, it is the
+accuracy limit, `accuracy_max_deg` (1.0° by default): an offset a validation
+would not have accepted is not absorbed by a drift correction either. Until
+scientific review 2.3 the default was 3.0°; a rig that wants that rule
+writes `drift_max_deg: 3.0`. Every `DRIFT_CORRECTION` event records the
+limit (`max_deg`), where it came from (`limit_rule`: `drift_max_deg` or
+`default accuracy_max_deg`), the whole correction in force afterwards
+(`correction_px`) and the session time it took effect (`t_result`); a
+`CALIBRATION` that dropped the corrections says so (`correction_reset`,
+`t_result`).
+
+**The tracker's own recording is not corrected.** The EDF and the
+TRACKPixx3's `_gaze.csv` hold what the device reported; only the session's
+own records (`_frames`' gaze columns, with `correction_dx_px`/
+`correction_dy_px`) hold what it acted on. The offline readers put the two
+together (`alhazen.analysis.io.drift`):
+
+- `viewpixx.read_run(run_dir)` adds the correction in force at each sample:
+  `x_dva`/`y_dva` are the corrected positions, `x_dva_raw`/`y_dva_raw` the
+  device's, and `drift_x_dva`/`drift_y_dva` what was added on that row.
+  `drift="raw"` returns the device's positions in `x_dva`/`y_dva`, as before
+  2.3. `recording.drift` is the corrections' timeline. Read with an eye
+  other than the one the session tracked, nothing is added; neither is it
+  by `read_run_binocular`, whose columns stay the device's.
+- `EyeLinkRecording.drift_corrected(load_run(run_dir).events)` returns the
+  same for an EDF (`x`, `y`, `x_raw`, `y_raw`, `offset_x_px`, `offset_y_px`,
+  in the EDF's screen pixels), placing each correction on the tracker clock
+  by the `drift_correction`/`calibration` message its event wrote.
+  `gaze_x`/`gaze_y` stay the EDF's own.
+
+A run recorded before 2.3 is read the same way from the events it has: its
+applied offsets are added up from each event's own time. The shift is applied only from a fixation that was measured (enough
 new samples and enough of the window, as for a validation target); a missed
 fixation, an abort or a tracker fault leaves the correction as it was, and
 the event's `note` says why.
@@ -413,7 +448,7 @@ it is done (the session stays paused), and logs its summary:
 
 ```
 validation passed: mean 0.41°, worst 0.62° (limit 1°)
-drift correction applied: offset 0.48° (limit 3°)
+drift correction applied: offset 0.48° (limit 1°)
 ```
 
 With the live monitor on, the same three are buttons, live only while the
@@ -1154,6 +1189,29 @@ backend's, for a person to read; select on `fault`, never on this.
   database, the saved live monitor and session.log's last line),
   and the link is closed all the same. Copy the file off the Host PC by hand before
   the next session: every session opens its EDF under that same name.
+  That is enforced: an EDF that was not retrieved, or whose transfer was not
+  verified (the file missing, empty, or not the size the Host PC sent),
+  leaves a marker under the rig's data root
+  (`<data_root>/eyelink/<edf_host_filename>.on-host.json`) that says where
+  the file belongs, and every later connect on that rig (a session,
+  `check-rig`, `measure`) is refused with a `HostFileNotRecovered` error
+  until the file is at that path (which clears the marker by itself) or the
+  marker is deleted by hand. A session that died without closing its EDF
+  leaves the same marker.
+- **A command the Host PC does not take.** Every command alhazen sends is
+  checked: what `sendCommand()` returned and the Host PC's own result
+  (`commandResult()`). During setup (connect, configure, the eye mode) a
+  refused command, or a data file the Host PC will not open, stops the setup
+  with an error naming the command or the file (`EyeLinkCommandError`,
+  `EyeLinkDataFileError`, both `TrackerError`s), before any subject is
+  recorded. While a session runs, the commands sent only draw on the Host
+  PC's own screen (`clear_screen`, `record_status_message`, `draw_box`,
+  `draw_cross`) or set the advance mode before a calibration: a refusal is
+  logged as a WARNING, kept (`EyeLinkTracker.command_failures`), and the
+  session carries on. A Host PC that does not answer within 500 ms has
+  refused nothing and is logged the same way. The file sample data asks for
+  `PUPIL` (raw pupil coordinates), the documented token; `RAW`, sent before
+  2.3, is not one.
   (With no run behind it — `check-rig` — a dead link loses nothing and is
   only logged.)
 - **A tracker that keeps dropping out.** If the device answers but drops
@@ -1317,7 +1375,8 @@ devices:
     validation_extra_points_deg: [[8, 0], [-8, 0]]   # more points, degrees from centre; left out: none
     validation_min_unique_samples: 5    # new samples a validation or drift target needs
     validation_min_valid_fraction: 0.8  # ...and the share of its window holding a position
-    drift_max_deg: 3.0             # largest offset a drift correction will apply
+    # drift_max_deg: 3.0           # largest offset a drift correction will apply;
+                                   # left out, it is accuracy_max_deg (was 3.0 before review 2.3)
     camera_image: true             # TRACKPixx3 only: the live monitor's camera panel
     species: human                 # TRACKPixx3 only: human or nhp (non-human primate)
     iris_size_px: 120              # TRACKPixx3 only: expected iris size, camera px

@@ -49,6 +49,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from alhazen.analysis.io.drift import correction_at, correction_timeline
 from alhazen.devices.eyetracker.messages import split_tag
 from alhazen.errors import DataError
 
@@ -109,6 +110,30 @@ class EyeSamples:
 
 def _empty(columns: tuple[str, ...]) -> pd.DataFrame:
     return pd.DataFrame(columns=list(columns))
+
+
+@dataclass
+class CorrectedGaze:
+    """A recording's gaze with the session's drift corrections applied
+    (``EyeLinkRecording.drift_corrected``), each array as long as the
+    recording's ``times_ms``.
+
+    ``x``/``y`` are what the session acted on, in the EDF's screen pixels
+    (y down); ``x_raw``/``y_raw`` what the EDF holds; ``offset_x_px``/
+    ``offset_y_px`` what was added on each row, in those same pixels, so
+    ``x == x_raw + offset_x_px``. ``timeline`` is the corrections
+    (analysis/io/drift.py) with ``t_ms``, each one's time on the tracker
+    clock.
+    """
+
+    times_ms: np.ndarray
+    x: np.ndarray
+    y: np.ndarray
+    x_raw: np.ndarray
+    y_raw: np.ndarray
+    offset_x_px: np.ndarray
+    offset_y_px: np.ndarray
+    timeline: pd.DataFrame
 
 
 @dataclass
@@ -181,6 +206,69 @@ class EyeLinkRecording:
         """Every message beginning with ``prefix`` — how ``TRIALID 7`` and
         friends are found without hardcoding the number."""
         return [(time, message) for time, message in self.messages if message.startswith(prefix)]
+
+    def drift_corrected(self, events: pd.DataFrame, eye: str | None = None) -> CorrectedGaze:
+        """This recording's gaze as the session acted on it: the EDF's
+        positions plus the drift correction in force at each sample.
+
+        The EDF holds what the Host PC reported; the session's own drift
+        corrections (devices/eyetracker/procedures.py) are in the run's
+        events table, ``events`` (``load_run(...).events``), on the session
+        clock. Each change is placed on the tracker clock by the message
+        its event wrote into the EDF (``drift_correction``, ``calibration``;
+        ``event_times``), the k-th event to the k-th message, less the time
+        between the correction taking effect and its event. A run whose
+        messages and events do not pair off (a ``message_map`` that renames
+        them, a message lost with the link) is refused rather than guessed
+        at. ``gaze_x``/``gaze_y`` stay the EDF's own.
+
+        ``eye`` names one of ``eye_samples``; left out, it is the first eye
+        (``gaze_x``/``gaze_y``). The correction was measured on the eye the
+        session tracked online, and is the caller's to apply to that eye.
+        """
+        if self.coordinates not in (None, "gaze"):
+            raise DataError(
+                f"drift corrections are offsets in screen pixels; this recording's samples "
+                f"are in {self.coordinates!r} coordinates"
+            )
+        if eye is None:
+            x_raw, y_raw = self.gaze_x, self.gaze_y
+        elif eye in self.eye_samples:
+            x_raw, y_raw = self.eye_samples[eye].x, self.eye_samples[eye].y
+        else:
+            raise DataError(f"this recording has no {eye!r} eye (it has {list(self.eye_samples)})")
+        timeline = correction_timeline(events).copy()
+        t_ms = np.full(len(timeline), np.nan)
+        for name in ("DRIFT_CORRECTION", "CALIBRATION"):
+            rows = np.flatnonzero(timeline["event"].to_numpy() == name)
+            if not len(rows):
+                continue
+            written = self.event_times(name)["t_ms"].to_numpy(dtype=float)
+            n_events = int((events["event"] == name).sum())
+            if len(written) != n_events:
+                raise DataError(
+                    f"the run has {n_events} {name} event(s) and the EDF {len(written)} "
+                    f"message(s) for them: the drift corrections cannot be placed on the "
+                    f"tracker clock"
+                )
+            ordinal = timeline["ordinal"].to_numpy(dtype=int)[rows]
+            lead_s = (timeline["t_event"] - timeline["t"]).to_numpy(dtype=float)[rows]
+            t_ms[rows] = written[ordinal] - lead_s * 1000.0
+        timeline["t_ms"] = t_ms
+        timeline = timeline.sort_values("t_ms", kind="stable", ignore_index=True)
+        dx, dy = correction_at(timeline.assign(t=timeline["t_ms"]), self.times_ms)
+        # The session's frame is y up, the EDF's pixels y down.
+        offset_x, offset_y = dx, -dy
+        return CorrectedGaze(
+            times_ms=self.times_ms,
+            x=x_raw + offset_x,
+            y=y_raw + offset_y,
+            x_raw=x_raw,
+            y_raw=y_raw,
+            offset_x_px=offset_x,
+            offset_y_px=offset_y,
+            timeline=timeline,
+        )
 
     def event_times(self, event: str) -> pd.DataFrame:
         """When one task event happened, on the tracker clock, one row per

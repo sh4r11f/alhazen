@@ -235,6 +235,8 @@ class TestCalibrate:
                     "eye": "left",
                     "advance": "manual",
                     "note": "Host PC: GOOD",
+                    "correction_reset": True,
+                    "t_result": 1.0,
                     "targets": [],
                 },
             )
@@ -1166,7 +1168,7 @@ class TestDriftPanel:
         s.monitor.drift_correct()
         data = s.panel("Drift correction")["data"]
         assert data["label"] == "REFUSED" and data["status"] == "critical"
-        assert data["note"] == "too large for a drift — recalibrate"
+        assert data["note"] == "over the 0.5° drift limit — recalibrate (C)"
         assert data["secondary"].startswith("total correction +0, +0 px")
 
     def test_not_measured_is_critical(self, session) -> None:

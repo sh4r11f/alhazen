@@ -381,6 +381,12 @@ class DriftResult:
     sample_span: tuple[float, float] | None = None
     # What the tracker fault was, when one stopped the measurement.
     fault: str = ""
+    # Where ``max_deg`` came from (EyeTrackerConfig.drift_limit_rule).
+    limit_rule: str = ""
+    # The whole correction in force once this result was in (centered px,
+    # what is added to the tracker's position): what an offline reader
+    # applies from ``t`` on (analysis/io/drift.py). None when not stated.
+    correction_px: tuple[float, float] | None = None
 
     def summary(self) -> str:
         if self.offset_deg is None:
@@ -397,6 +403,12 @@ class DriftResult:
             "offset_px": list(self.offset_px) if self.offset_px is not None else None,
             "offset_deg": self.offset_deg,
             "max_deg": self.max_deg,
+            **({"limit_rule": self.limit_rule} if self.limit_rule else {}),
+            **(
+                {"t_result": self.t, "correction_px": list(self.correction_px)}
+                if self.correction_px is not None
+                else {}
+            ),
             "note": self.note,
             "fault": self.fault or None,
             "n_unique_samples": self.n_unique,
@@ -1173,8 +1185,8 @@ def drift_correct(
 
     The offset is measured with the corrections already in force, so what is
     added to ``correction`` is the residual. An offset over the rig's
-    ``drift_max_deg`` is refused and reported: that is a calibration to redo,
-    not a drift to absorb. The target is the calibration's, as validate()'s.
+    drift limit (``drift_max_deg``, by default the accuracy limit) is refused
+    and reported: that is a calibration to redo, not a drift to absorb. The target is the calibration's, as validate()'s.
 
     The shift is applied only from a fixation that was measured: enough
     unique samples, with a position in enough of the window (the module
@@ -1214,6 +1226,11 @@ def drift_correct(
         display.flip()
     now = clock.now()
     style, shown = drawn.record()
+
+    def stated(result: DriftResult) -> DriftResult:
+        """``result`` with the limit's rule and the correction now in force."""
+        return replace(result, limit_rule=cfg.drift_limit_rule, correction_px=correction.offset)
+
     if fault:
         # The tracker stopped delivering: whatever position it last gave is
         # not where the eye is, and nothing is shifted by it.
@@ -1222,7 +1239,7 @@ def drift_correct(
             None,
             None,
             None,
-            cfg.drift_max_deg,
+            cfg.drift_limit_deg,
             False,
             now,
             f"tracker fault: {fault}",
@@ -1230,6 +1247,7 @@ def drift_correct(
             shown=shown,
             fault=fault,
         )
+        result = stated(result)
         log.error(result.summary())
         return result
     if outcome == ABORT_KEY:
@@ -1238,13 +1256,14 @@ def drift_correct(
             None,
             None,
             None,
-            cfg.drift_max_deg,
+            cfg.drift_limit_deg,
             False,
             now,
             "aborted",
             target_style=style,
             shown=shown,
         )
+        result = stated(result)
         log.warning(result.summary())
         return result
     assert isinstance(outcome, TargetError)
@@ -1264,7 +1283,7 @@ def drift_correct(
             None,
             None,
             None,
-            cfg.drift_max_deg,
+            cfg.drift_limit_deg,
             False,
             now,
             f"no gaze measured: {outcome.reason}" if outcome.reason else "no gaze measured",
@@ -1272,24 +1291,26 @@ def drift_correct(
             shown=shown,
         )
         result = measured(result)
+        result = stated(result)
         log.warning(result.summary())
         return result
     offset = (target[0] - outcome.gaze_px[0], target[1] - outcome.gaze_px[1])
     offset_deg = screen.px2deg(math.hypot(*offset))
-    if offset_deg > cfg.drift_max_deg:
+    if offset_deg > cfg.drift_limit_deg:
         result = DriftResult(
             target,
             outcome.gaze_px,
             offset,
             offset_deg,
-            cfg.drift_max_deg,
+            cfg.drift_limit_deg,
             False,
             now,
-            "too large for a drift — recalibrate",
+            f"over the {cfg.drift_limit_deg:g}° drift limit — recalibrate (C)",
             target_style=style,
             shown=shown,
         )
         result = measured(result)
+        result = stated(result)
         log.warning(result.summary())
         return result
     correction.shift_by(offset[0], offset[1], now)
@@ -1298,13 +1319,13 @@ def drift_correct(
         outcome.gaze_px,
         offset,
         offset_deg,
-        cfg.drift_max_deg,
+        cfg.drift_limit_deg,
         True,
         now,
         target_style=style,
         shown=shown,
     )
-    result = measured(result)
+    result = stated(measured(result))
     log.info("%s; total correction now (%.1f, %.1f) px", result.summary(), *correction.offset)
     return result
 

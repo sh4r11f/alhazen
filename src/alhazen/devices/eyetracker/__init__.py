@@ -7,6 +7,8 @@ exact same objects that session would.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from alhazen.config.models import EyeTrackerConfig
 from alhazen.core.clock import Clock
 from alhazen.devices.eyetracker.eyelink import EyeLinkTracker
@@ -28,13 +30,25 @@ from alhazen.display.screen import Screen
 from alhazen.errors import ConfigError
 
 
+def host_file_marker(data_root: Path, cfg: EyeTrackerConfig) -> Path:
+    """Where a rig records that an EDF is on the EyeLink Host PC, unretrieved."""
+    return Path(data_root) / "eyelink" / f"{cfg.edf_host_filename}.on-host.json"
+
+
 def make_tracker(
     cfg: EyeTrackerConfig,
     display: DisplayBackend | None,
     screen: Screen,
     clock: Clock,
+    *,
+    data_root: Path | None = None,
 ) -> EyeTracker:
     """Construct the tracker a rig config names.
+
+    ``data_root`` (the rig's) is where an EyeLink keeps the marker for an EDF
+    left on the Host PC (``host_file_marker``), so that the next connect on
+    this rig, whatever opens it, refuses to replace that file. Without it
+    no marker is kept.
 
     ``scripted`` is rejected here rather than quietly falling back: it is a
     test double whose trajectory can only be supplied in code, so a rig YAML
@@ -42,7 +56,8 @@ def make_tracker(
     would be worse than one that refused to start.
     """
     if cfg.backend == "eyelink":
-        return EyeLinkTracker(cfg, display, screen, clock)
+        guard = host_file_marker(data_root, cfg) if data_root is not None else None
+        return EyeLinkTracker(cfg, display, screen, clock, host_file_guard=guard)
     if cfg.backend == "viewpixx":
         return ViewPixxTracker(cfg, display, screen, clock)
     if cfg.backend == "mouse_sim":

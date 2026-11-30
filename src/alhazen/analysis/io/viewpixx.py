@@ -79,7 +79,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -88,6 +88,7 @@ import pandas as pd
 import yaml
 from pydantic import ValidationError
 
+from alhazen.analysis.io.drift import correction_at, correction_timeline
 from alhazen.config.models import MonitorConfig
 from alhazen.devices.eyetracker.trackpixx_recording import Continuity
 from alhazen.devices.eyetracker.viewpixx import (
@@ -333,6 +334,15 @@ class GazeRecording(RecordingViews):
     velocity differentiator interpolate straight across it and invent a
     saccade.
 
+    **Drift corrections.** ``x_dva``/``y_dva`` are the positions the session
+    acted on: the device's, plus the drift correction in force at each
+    sample (:func:`read_run`, ``drift``). ``x_dva_raw``/``y_dva_raw`` are the
+    device's own, and ``drift_x_dva``/``drift_y_dva`` what was added on that
+    row (zero where nothing was), so ``x_dva == x_dva_raw + drift_x_dva`` on
+    every row. ``drift`` is the corrections' timeline and ``drift_applied``
+    whether they were applied. A run with no drift correction reads exactly
+    as it always did.
+
     ``eye`` is the side read, in the file's own words (``right`` is the
     ``Right ...`` columns). For a run recorded before 2.2.1 it is not the
     word its ``EYE_USED`` mark says; the module docstring says why.
@@ -344,6 +354,10 @@ class GazeRecording(RecordingViews):
     screen: Screen
     eye: str
     gaze_frame: GazeFrame
+    # Every change of the session's drift correction (analysis/io/drift.py
+    # correction_timeline), and whether ``x_dva``/``y_dva`` carry it.
+    drift: pd.DataFrame = field(default_factory=lambda: correction_timeline(None))
+    drift_applied: bool = False
 
 
 @dataclass(frozen=True)
@@ -510,6 +524,7 @@ def read_run(
     max_residual_s: float | None = None,
     gaze_frame: GazeFrame = "centered_y_up",
     check_bounds: bool = True,
+    drift: Literal["apply", "raw"] = "apply",
 ) -> GazeRecording:
     """Read a run directory's ViewPixx eye data onto the session clock.
 
@@ -539,8 +554,28 @@ def read_run(
     False for a recording that genuinely sits off-panel — and only once that
     is established, because the failure it guards against produces data that
     looks entirely reasonable.
+
+    ``drift`` is what is done with the session's drift corrections, which
+    the device's file does not hold (analysis/io/drift.py). ``"apply"``, the
+    default, adds the correction in force at each sample, read from the
+    run's ``_events.csv``, so ``x_dva``/``y_dva`` are what the session's
+    fixation windows saw; ``"raw"`` leaves them the device's, as this reader
+    returned them before review 2.3. Either way ``x_dva_raw``/``y_dva_raw``
+    hold the device's positions and ``drift_x_dva``/``drift_y_dva`` what was
+    added on each row. A correction is the session's for the eye it tracked
+    online: read with another ``eye``, nothing is added (and an INFO line
+    says so). A run with no events table has no corrections to read: said
+    with a WARNING, and returned raw.
     """
+    if drift not in ("apply", "raw"):
+        raise DataError(f"drift must be 'apply' or 'raw', got {drift!r}")
     loaded = _load_run(run_dir, columns, max_residual_s)
+    session_eye: str | None = None
+    try:
+        session_eye = _eye_used(loaded.messages, loaded.messages_path)[0]
+    except DataError:
+        if not eye:
+            raise
     if not eye:
         eye, why = _eye_used(loaded.messages, loaded.messages_path)
         if why is not None:
@@ -558,12 +593,40 @@ def read_run(
         )
 
     x_dva, y_dva, tracked, pupil = _eye_in_dva(loaded, eye, gaze_frame, check_bounds)
+    t_session = loaded.fit.to_session(loaded.device_t)
+    timeline = _drift_timeline(Path(run_dir))
+    applied = drift == "apply" and len(timeline) > 0
+    if applied and session_eye is not None and eye != session_eye:
+        log.info(
+            "%s: the session's drift corrections were measured on the %s eye; the %s eye "
+            "is read without them",
+            loaded.samples_path.name,
+            session_eye,
+            eye,
+        )
+        applied = False
+    drift_x = np.zeros(len(t_session))
+    drift_y = np.zeros(len(t_session))
+    if applied:
+        dx_px, dy_px = correction_at(timeline, t_session)
+        drift_x = dx_px / loaded.screen.px_per_deg
+        drift_y = dy_px / loaded.screen.px_per_deg
+        log.info(
+            "%s: %d drift-correction change(s) applied; x_dva/y_dva are the corrected "
+            "positions, x_dva_raw/y_dva_raw the device's",
+            loaded.samples_path.name,
+            len(timeline),
+        )
     data = {
-        "t_session": loaded.fit.to_session(loaded.device_t),
+        "t_session": t_session,
         "t_device": loaded.device_t,
-        "x_dva": x_dva,
-        "y_dva": y_dva,
+        "x_dva": x_dva + drift_x,
+        "y_dva": y_dva + drift_y,
         "tracked": tracked,
+        "x_dva_raw": x_dva,
+        "y_dva_raw": y_dva,
+        "drift_x_dva": drift_x,
+        "drift_y_dva": drift_y,
     }
     if pupil is not None:
         data["pupil"] = pupil
@@ -574,7 +637,28 @@ def read_run(
         screen=loaded.screen,
         eye=eye,
         gaze_frame=gaze_frame,
+        drift=timeline,
+        drift_applied=applied,
     )
+
+
+def _drift_timeline(run_dir: Path) -> pd.DataFrame:
+    """The run's drift corrections, from its events table; empty, with a
+    WARNING, for a run directory that has none."""
+    matches = sorted(run_dir.glob("*_events.csv"))
+    if len(matches) != 1:
+        log.warning(
+            "%s holds %d *_events.csv: the session's drift corrections cannot be read, so "
+            "gaze is returned as the device recorded it",
+            run_dir,
+            len(matches),
+        )
+        return correction_timeline(None)
+    try:
+        events = pd.read_csv(matches[0])
+    except pd.errors.EmptyDataError:
+        events = pd.DataFrame()
+    return correction_timeline(events)
 
 
 def read_run_binocular(

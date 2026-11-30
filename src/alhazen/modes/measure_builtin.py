@@ -1275,7 +1275,13 @@ def rig_devices(rig: RigConfig, *, windowed: bool = False, clock: Any = None) ->
         window = devices.get("display")
         screen = Screen.from_monitor(rig.monitor)
         tracker_clock = clock if clock is not None else MonotonicClock()
-        device = make_tracker(rig.devices.eyetracker, window, screen, tracker_clock)
+        device = make_tracker(
+            rig.devices.eyetracker,
+            window,
+            screen,
+            tracker_clock,
+            data_root=Path(rig.data_root),
+        )
         device.connect()
         # shutdown(None): measure mode keeps no native eye recording — unless
         # a job ended the tracker itself to keep one (JobContext

@@ -14,7 +14,10 @@ eagerly would break ``import alhazen`` on every machine that is not the rig.
 
 from __future__ import annotations
 
+import json
 import logging
+import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -69,6 +72,24 @@ RECORDING_ENDED: dict[str, tuple[int, str]] = {
     "SKIP_TRIAL": (2, "its operator ended the recording (skip trial)"),
     "ABORT_EXPT": (3, "its operator aborted the experiment"),
 }
+
+# How long the Host PC is given to answer a command (commandResult()) before
+# the wait is over: it answers within a few milliseconds.
+COMMAND_REPLY_MS = 500
+
+
+class EyeLinkCommandError(TrackerError):
+    """The Host PC did not take a command: the command, and what came back."""
+
+
+class EyeLinkDataFileError(TrackerError):
+    """The Host PC did not open, close or hand over its EDF."""
+
+
+class HostFileNotRecovered(EyeLinkDataFileError):
+    """An earlier run's EDF is still on the Host PC under the name this
+    session would open, and opening it again would replace it."""
+
 
 # The keys the guide lists for the EyeLink. The procedure itself runs on the
 # Host PC's setup screen, which alhazen mirrors into the subject window
@@ -152,6 +173,7 @@ class EyeLinkTracker:
         clock: Clock,
         *,
         calibration_rng: np.random.Generator | None = None,
+        host_file_guard: Path | None = None,
     ) -> None:
         self._cfg = cfg
         # The rig's setting until the live monitor chooses otherwise.
@@ -165,6 +187,14 @@ class EyeLinkTracker:
         # each with its own result, and the one it is in now.
         self._host_phases: list[tuple[str, HostOutcome]] = []
         self._host_phase: str | None = None
+        # The marker file that says an EDF is on the Host PC under this rig's
+        # file name and has not been retrieved (_refuse_unrecovered_host_file);
+        # None keeps no marker and refuses nothing, as before review 2.3.
+        self._host_file_guard = host_file_guard
+        # Commands the Host PC refused, or did not answer, while a session
+        # ran: (command, what came back). Logged and kept, never raised
+        # (_command, required=False).
+        self.command_failures: list[tuple[str, str]] = []
         # None is legitimate: check-rig constructs this class to exercise the
         # real connect()/shutdown() path without opening a subject window.
         # Only configure() (calibration graphics) reads the window.
@@ -223,19 +253,29 @@ class EyeLinkTracker:
             ) from e
 
         self._pylink = pylink
+        # Before the link is opened: an earlier run's EDF still on the Host PC
+        # under this name would be replaced by openDataFile().
+        self._refuse_unrecovered_host_file()
         try:
             tracker = pylink.EyeLink(self._cfg.host_ip)
         except RuntimeError as e:
             raise TrackerError(self._connect_failed(e)) from e
         try:
-            tracker.openDataFile(self._cfg.edf_host_filename)
+            self._open_data_file(tracker)
             # Stamped into the EDF header so a file found later on the Host
             # PC's disk can be traced back to the software that recorded it.
-            tracker.sendCommand("add_file_preamble_text 'RECORDED BY alhazen'")
+            self._command(
+                "add_file_preamble_text 'RECORDED BY alhazen'",
+                tracker=tracker,
+                link_failure_raises=True,
+            )
+            self._mark_host_file("open", None, "a session opened it and has not closed it")
         except BaseException as e:
             # The link is open and this tracker will never be connected, so
             # nothing else would close it: released here, as the SpikeGLX and
-            # NI-DAQ backends release theirs after a failed connect.
+            # NI-DAQ backends release theirs after a failed connect. Nothing
+            # was recorded into the file this opened, so no marker is kept.
+            self._clear_host_file_marker()
             # BaseException, so a Ctrl+C here releases the link too.
             try:
                 tracker.close()
@@ -254,6 +294,199 @@ class EyeLinkTracker:
         # Kept only once connected: a tracker that failed to connect holds no
         # link, so shutdown() has nothing to release.
         self._tracker = tracker
+
+    def _open_data_file(self, tracker: Any) -> None:
+        """Open the EDF on the Host PC, or raise an EyeLinkDataFileError that
+        names the file: pylink's openDataFile() answers 0 for a file it
+        opened and an error code otherwise, and raises RuntimeError on some
+        builds."""
+        name = self._cfg.edf_host_filename
+        try:
+            error = tracker.openDataFile(name)
+        except RuntimeError as e:
+            raise EyeLinkDataFileError(
+                f"EyeLink connect to {self._cfg.host_ip} failed: the Host PC did not open "
+                f"data file {name!r} ({e}). Check the link, and that the name is one the "
+                f"Host PC accepts (eyetracker.edf_host_filename: at most 8 letters or digits "
+                f"plus .EDF)."
+            ) from e
+        if error:
+            raise EyeLinkDataFileError(
+                f"EyeLink connect to {self._cfg.host_ip} failed: the Host PC did not open "
+                f"data file {name!r} (openDataFile code {error}). Check that the name is one "
+                f"the Host PC accepts (eyetracker.edf_host_filename: at most 8 letters or "
+                f"digits plus .EDF) and that its disk is not full."
+            )
+
+    def _command(
+        self,
+        text: str,
+        *,
+        required: bool = True,
+        tracker: Any = None,
+        link_failure_raises: bool = False,
+    ) -> None:
+        """Send one Host PC command and check what came back.
+
+        Two answers are checked: what ``sendCommand()`` returns (0 for a
+        command it sent, else a link error), and the Host PC's own verdict
+        on the command (``commandResult()``: OK_RESULT, an error code for a
+        command it could not run, NO_REPLY until it has answered), waited
+        for up to COMMAND_REPLY_MS on a pylink that has it.
+
+        ``required`` (setup, before a session's first trial): a command that
+        was not sent or that the Host PC refused raises an
+        EyeLinkCommandError naming it. Not required (a command sent while a
+        session runs, which draws on the Host PC's screen or labels it): the
+        same is logged and kept in ``command_failures``, and the session
+        carries on. A Host PC that does not answer in time has refused
+        nothing: logged and kept, never raised. A link that fails raises
+        pylink's RuntimeError for a command that is not required (and for
+        connect()'s, ``link_failure_raises``), as it always did, for the
+        caller that knows what the link's loss means.
+        """
+        tracker = self._tracker if tracker is None else tracker
+        try:
+            error = tracker.sendCommand(text)
+        except RuntimeError as e:
+            if not required or link_failure_raises:
+                raise
+            raise EyeLinkCommandError(
+                f"EyeLink command {text!r} was not sent: the link failed ({e}). Check the "
+                f"link to the Host PC at {self._cfg.host_ip}."
+            ) from e
+        problem: str | None = None
+        refused = False
+        if error:
+            problem, refused = f"sendCommand code {error}", True
+        else:
+            reply = self._command_reply(tracker)
+            no_reply = getattr(self._pylink, "NO_REPLY", NO_REPLY)
+            if reply == no_reply:
+                problem = f"no answer from the Host PC within {COMMAND_REPLY_MS} ms"
+            elif reply is not None and reply != getattr(self._pylink, "OK_RESULT", OK_RESULT):
+                problem, refused = f"the Host PC answered error code {reply}", True
+        if problem is None:
+            return
+        if required and refused:
+            raise EyeLinkCommandError(
+                f"the EyeLink Host PC did not take the command {text!r}: {problem}. Nothing "
+                f"was recorded; check the command against this Host PC's software version."
+            )
+        self.command_failures.append((text, problem))
+        log.warning("EyeLink command %r: %s; carrying on", text, problem)
+
+    def _command_reply(self, tracker: Any) -> int | None:
+        """The Host PC's result for the last command, None on a pylink (or a
+        stand-in) that cannot say."""
+        result = getattr(tracker, "commandResult", None)
+        if result is None:
+            return None
+        no_reply = getattr(self._pylink, "NO_REPLY", NO_REPLY)
+        deadline = time.monotonic() + COMMAND_REPLY_MS / 1000.0
+        try:
+            reply = result()
+            while reply == no_reply and time.monotonic() < deadline:
+                time.sleep(0.001)
+                reply = result()
+        except RuntimeError as e:
+            log.warning("EyeLink commandResult() failed (%s); the command's result is unknown", e)
+            return None
+        return None if reply is None else int(reply)
+
+    # ------------------------------------------------------------------
+    # The Host PC's file name, kept from being reused before recovery
+    # ------------------------------------------------------------------
+
+    def _refuse_unrecovered_host_file(self) -> None:
+        """Refuse to connect while an earlier run's EDF is still on the Host
+        PC under ``edf_host_filename``.
+
+        Every session on a rig opens its EDF under the one configured name,
+        so the session after a failed retrieval would replace the only copy
+        of that run's eye data. The marker (``host_file_guard``) is written
+        when a file is opened and removed once it has been retrieved and
+        verified, or was never wanted. Found at connect, it means the file
+        is still there: refused, with where it belongs. A marker whose
+        destination now holds a file is a recovery made by hand, and clears
+        itself.
+        """
+        marker = self._host_file_guard
+        if marker is None or not marker.is_file():
+            return
+        try:
+            record = json.loads(marker.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            record = {}
+        if not isinstance(record, dict):
+            record = {}
+        destination = record.get("destination")
+        if destination:
+            try:
+                recovered = Path(destination).stat().st_size > 0
+            except OSError:
+                recovered = False
+            if recovered:
+                log.info(
+                    "EyeLink: %s now holds the EDF an earlier run left on the Host PC; the "
+                    "marker %s is cleared",
+                    destination,
+                    marker,
+                )
+                self._clear_host_file_marker()
+                return
+        name = self._cfg.edf_host_filename
+        where = (
+            f"copy it from the Host PC to {destination}, which clears this by itself"
+            if destination
+            else "copy it from the Host PC to the run it belongs to"
+        )
+        raise HostFileNotRecovered(
+            f"EyeLink EDF {name!r} from an earlier run is still on the Host PC at "
+            f"{self._cfg.host_ip} ({record.get('state', 'not retrieved')}, "
+            f"{record.get('when', 'time unknown')}: {record.get('why', 'no reason recorded')}). "
+            f"This session would open a new file under the same name and replace it. Recover "
+            f"it first: {where}; or, if that recording is not wanted, delete {marker}."
+        )
+
+    def _mark_host_file(self, state: str, destination: Path | None, why: str) -> None:
+        """Write the marker. At connect a marker that cannot be written
+        refuses the session (nothing has started); at teardown it is logged,
+        since the error that names the EDF is the one to raise."""
+        marker = self._host_file_guard
+        if marker is None:
+            return
+        record = {
+            "host_file": self._cfg.edf_host_filename,
+            "state": state,
+            "destination": str(destination) if destination is not None else None,
+            "why": why,
+            "when": datetime.now().astimezone().isoformat(timespec="seconds"),
+        }
+        try:
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text(json.dumps(record, sort_keys=True) + "\n", encoding="utf-8")
+        except OSError as e:
+            if state == "open":
+                raise EyeLinkDataFileError(
+                    f"cannot write {marker} ({e}): it is what keeps the next session from "
+                    f"replacing an EDF left on the Host PC. Check the rig's data root."
+                ) from e
+            log.error("EyeLink: could not write %s (%s); EDF state: %s", marker, e, why)
+
+    def _clear_host_file_marker(self) -> None:
+        marker = self._host_file_guard
+        if marker is None:
+            return
+        try:
+            marker.unlink(missing_ok=True)
+        except OSError as e:
+            log.error(
+                "EyeLink: could not remove %s (%s); delete it by hand, or the next session "
+                "on this rig is refused",
+                marker,
+                e,
+            )
 
     def _connect_failed(self, error: RuntimeError) -> str:
         return (
@@ -283,38 +516,45 @@ class EyeLinkTracker:
         # and available over the link. HTARGET (head-target data) is only
         # requested where the tracker software supports it — asking an older
         # tracker for it is rejected outright, hence the version check.
+        # PUPIL is the documented name for raw pupil coordinates in
+        # file_sample_data (EyeLink 1000 Plus User Manual, "File Data
+        # Control"; the Host PC's DATA.INI); "RAW", sent before review 2.3,
+        # is not in that list. Every command here is checked (_command): one
+        # the Host PC refuses stops the setup, before a subject is recorded.
         version = int(tracker.getTrackerVersionString().split()[-1].split(".")[0])
         file_event_flags = "LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT"
         link_event_flags = "LEFT,RIGHT,FIXATION,SACCADE,BLINK,BUTTON,FIXUPDATE,INPUT"
         if version > 3:
-            file_sample_flags = "LEFT,RIGHT,GAZE,HREF,RAW,AREA,HTARGET,GAZERES,BUTTON,STATUS,INPUT"
+            file_sample_flags = (
+                "LEFT,RIGHT,GAZE,HREF,PUPIL,AREA,HTARGET,GAZERES,BUTTON,STATUS,INPUT"
+            )
             link_sample_flags = "LEFT,RIGHT,GAZE,GAZERES,AREA,HTARGET,STATUS,INPUT"
         else:
-            file_sample_flags = "LEFT,RIGHT,GAZE,HREF,RAW,AREA,GAZERES,BUTTON,STATUS,INPUT"
+            file_sample_flags = "LEFT,RIGHT,GAZE,HREF,PUPIL,AREA,GAZERES,BUTTON,STATUS,INPUT"
             link_sample_flags = "LEFT,RIGHT,GAZE,GAZERES,AREA,STATUS,INPUT"
-        tracker.sendCommand(f"file_event_filter = {file_event_flags}")
-        tracker.sendCommand(f"file_sample_data = {file_sample_flags}")
-        tracker.sendCommand(f"link_event_filter = {link_event_flags}")
-        tracker.sendCommand(f"link_sample_data = {link_sample_flags}")
+        self._command(f"file_event_filter = {file_event_flags}")
+        self._command(f"file_sample_data = {file_sample_flags}")
+        self._command(f"link_event_filter = {link_event_flags}")
+        self._command(f"link_sample_data = {link_sample_flags}")
 
         # Tell the tracker the exact pixel grid, so ITS gaze and calibration
         # coordinates line up with what we draw.
         w, h = screen.width_px, screen.height_px
-        tracker.sendCommand(f"screen_pixel_coords = 0 0 {w - 1} {h - 1}")
+        self._command(f"screen_pixel_coords = 0 0 {w - 1} {h - 1}")
         tracker.sendMessage(f"DISPLAY_COORDS 0 0 {w - 1} {h - 1}")
 
-        tracker.sendCommand(f"calibration_type = {self._cfg.calibration_type}")
+        self._command(f"calibration_type = {self._cfg.calibration_type}")
         # Both grids get the same area: a subject trained on a smaller
         # effective field would otherwise be calibrated over the full screen
         # and validated somewhere else entirely.
         area = self._cfg.calibration_area
-        tracker.sendCommand(f"calibration_area_proportion {area} {area}")
-        tracker.sendCommand(f"validation_area_proportion {area} {area}")
+        self._command(f"calibration_area_proportion {area} {area}")
+        self._command(f"validation_area_proportion {area} {area}")
         # Who moves the calibration from one target to the next: the
         # experimenter (NO: a key per target) or the Host PC by itself once
         # gaze has settled (YES). The Host PC's own pacing applies in auto.
         auto = "YES" if self._advance == "auto" else "NO"
-        tracker.sendCommand(f"enable_automatic_calibration = {auto}")
+        self._command(f"enable_automatic_calibration = {auto}")
         # One eye or the Host PC's choice (eyetracker.monocular).
         self._apply_eye_mode()
 
@@ -366,16 +606,23 @@ class EyeLinkTracker:
             try:
                 error = self._tracker.sendCommand(command)
             except RuntimeError as e:
-                raise TrackerError(
+                raise EyeLinkCommandError(
                     f"EyeLink did not take {command!r} over the link ({e}); the rig is "
                     f"monocular ({self._cfg.eye} eye). Check the link to the Host PC at "
                     f"{self._cfg.host_ip}."
                 ) from e
             # pylink returns 0 for a command it sent; anything else is the
             # link refusing it. None (an SDK that returns nothing) is no error.
-            if error:
-                raise TrackerError(
-                    f"EyeLink refused {command!r} (code {error}); the rig is monocular "
+            # The Host PC's own verdict (commandResult) is asked as well.
+            reply = None if error else self._command_reply(self._tracker)
+            no_reply = getattr(self._pylink, "NO_REPLY", NO_REPLY)
+            ok_result = getattr(self._pylink, "OK_RESULT", OK_RESULT)
+            if reply in (None, no_reply, ok_result):
+                reply = None
+            if error or reply is not None:
+                code = error if error else reply
+                raise EyeLinkCommandError(
+                    f"EyeLink refused {command!r} (code {code}); the rig is monocular "
                     f"({self._cfg.eye} eye). Check the Host PC accepts monocular tracking."
                 )
         log.info("EyeLink set to MONOCULAR, %s eye (binocular_enabled = NO, active_eye)", eye)
@@ -441,7 +688,16 @@ class EyeLinkTracker:
         self._advance = advance
         if self._tracker is not None:
             auto = "YES" if advance == "auto" else "NO"
-            self._tracker.sendCommand(f"enable_automatic_calibration = {auto}")
+            try:
+                # While a session runs: a refusal is recorded, not raised.
+                self._command(f"enable_automatic_calibration = {auto}", required=False)
+            except RuntimeError as e:
+                self.command_failures.append((f"enable_automatic_calibration = {auto}", str(e)))
+                log.error(
+                    "EyeLink did not take enable_automatic_calibration = %s: the link failed (%s)",
+                    auto,
+                    e,
+                )
 
     def calibrate(self) -> CalibrationResult:
         """Wait for SPACE, then run camera setup / calibration / validation on
@@ -733,10 +989,13 @@ class EyeLinkTracker:
         previous = self._dropout
         try:
             tracker.setOfflineMode()
-            tracker.sendCommand("clear_screen 0")
+            # Both draw on the Host PC's own screen and record nothing: one it
+            # refuses is logged and kept (command_failures), and the trial
+            # runs. A link that fails is the fault below.
+            self._command("clear_screen 0", required=False)
             # Operator-facing line on the Host PC's own screen. Distinct from
             # send_message(), which writes into the EDF that analysis reads.
-            tracker.sendCommand(f"record_status_message 'Trial {trial_index}: {status}'")
+            self._command(f"record_status_message 'Trial {trial_index}: {status}'", required=False)
             error = tracker.startRecording(1, 1, 1, 1)
         except RuntimeError as e:
             # pylink raises RuntimeError when the link itself fails (a pulled
@@ -1033,9 +1292,11 @@ class EyeLinkTracker:
     def draw_host_overlay(self, shapes: list[HostShape]) -> None:
         for shape in shapes:
             if shape.kind == "cross":
-                self._tracker.sendCommand(f"draw_cross {shape.x1} {shape.y1}")
+                self._command(f"draw_cross {shape.x1} {shape.y1}", required=False)
             else:
-                self._tracker.sendCommand(f"draw_box {shape.x1} {shape.y1} {shape.x2} {shape.y2}")
+                self._command(
+                    f"draw_box {shape.x1} {shape.y1} {shape.x2} {shape.y2}", required=False
+                )
 
     # ------------------------------------------------------------------
     # Teardown
@@ -1096,6 +1357,20 @@ class EyeLinkTracker:
                 )
 
     def _close_edf(self, edf_destination: Path | None) -> None:
+        """_close_and_retrieve(), with the Host file's marker kept in step:
+        cleared once the EDF is retrieved and verified (or none was asked
+        for), left saying where the file belongs when it was not."""
+        try:
+            self._close_and_retrieve(edf_destination)
+        except TrackerError as e:
+            if edf_destination is not None:
+                self._mark_host_file("not retrieved", edf_destination, str(e))
+            else:
+                self._clear_host_file_marker()
+            raise
+        self._clear_host_file_marker()
+
+    def _close_and_retrieve(self, edf_destination: Path | None) -> None:
         """Close the EDF on the Host PC and, given a destination, retrieve it.
 
         Raises a TrackerError naming the file whenever a destination was
@@ -1128,12 +1403,13 @@ class EyeLinkTracker:
                 self.stop_trial()
 
             self._tracker.setOfflineMode()
-            self._tracker.sendCommand("clear_screen 0")
+            # Draws on the Host PC's screen only: a refusal is logged.
+            self._command("clear_screen 0", required=False)
             # Give the Host PC time to finish writing before the handle closes.
             # msecDelay (a plain wait), not pumpDelay: nothing is driving a
             # window here. The EDF is irreplaceable, so this is not optional.
             self._pylink.msecDelay(500)
-            self._tracker.closeDataFile()
+            close_error = self._tracker.closeDataFile()
         except RuntimeError as e:
             # pylink raises RuntimeError when the link fails. Up when
             # isConnected() was asked and gone a moment later is the same lost
@@ -1156,15 +1432,62 @@ class EyeLinkTracker:
                 )
             ) from e
 
+        if close_error:
+            # pylink answers 0 for a file it closed. The session is over, so
+            # this is said, and the retrieval is still tried: what arrives is
+            # verified below.
+            log.error(
+                "EyeLink closeDataFile() answered code %s for '%s'; retrieving it all the same",
+                close_error,
+                self._cfg.edf_host_filename,
+            )
+
         if edf_destination is not None:
             try:
-                self._tracker.receiveDataFile(self._cfg.edf_host_filename, str(edf_destination))
+                received = self._tracker.receiveDataFile(
+                    self._cfg.edf_host_filename, str(edf_destination)
+                )
             except RuntimeError as e:
-                raise TrackerError(
+                raise EyeLinkDataFileError(
                     f"failed to retrieve EDF '{self._cfg.edf_host_filename}' from the "
                     f"EyeLink Host PC to {edf_destination}: {e}. The recording should still "
                     f"be on the Host PC's disk — retrieve it manually before wiping anything."
                 ) from e
+            self._verify_transfer(edf_destination, received)
+
+    def _verify_transfer(self, edf_destination: Path, received: Any) -> None:
+        """Check the EDF arrived: receiveDataFile() returning is not that.
+
+        pylink's receiveDataFile() answers the file's size in bytes, 0 for a
+        transfer that was cancelled and a negative code for one that failed,
+        without raising. The file on disk must exist, hold something, and,
+        where pylink gave a size, be that size.
+        """
+        edf = self._cfg.edf_host_filename
+        what: str | None = None
+        size_said = (
+            received if isinstance(received, int) and not isinstance(received, bool) else None
+        )
+        try:
+            size = edf_destination.stat().st_size
+        except OSError:
+            size = None
+        if size_said is not None and size_said <= 0:
+            what = f"the transfer answered {size_said} (0 is cancelled, negative is an error)"
+        elif size is None:
+            what = f"the transfer returned but {edf_destination} does not exist"
+        elif size == 0:
+            what = f"the transfer returned but {edf_destination} is empty"
+        elif size_said is not None and size != size_said:
+            what = (
+                f"{edf_destination} holds {size} bytes where the Host PC sent {size_said}: "
+                f"a partial copy, do not analyse it"
+            )
+        if what is not None:
+            raise EyeLinkDataFileError(self._edf_not_retrieved(edf_destination, what))
+        log.info(
+            "EyeLink EDF '%s' retrieved to %s (%d bytes, verified)", edf, edf_destination, size
+        )
 
     def _edf_not_retrieved(self, edf_destination: Path, what: str) -> str:
         """The message for a run whose EDF never left the Host PC: what

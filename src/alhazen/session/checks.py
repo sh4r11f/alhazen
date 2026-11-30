@@ -274,7 +274,7 @@ def _check_eyetracker(
             )
         evidence["calibration_target"] = cfg.calibration_target.describe()
         evidence["calibration_pictures_checked"] = len(targets.pool)
-    tracker = make_tracker(cfg, None, screen, clock)
+    tracker = make_tracker(cfg, None, screen, clock, data_root=Path(rig.data_root))
     started = time.perf_counter()
     try:
         tracker.connect()

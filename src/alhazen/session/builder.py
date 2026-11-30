@@ -1070,7 +1070,9 @@ def build_session(
         # only the rig's own real tracker is asked to calibrate before trial 1.
         tracker_from_rig = tracker is None and devices.eyetracker is not None
         if tracker is None and devices.eyetracker is not None:
-            tracker = make_tracker(devices.eyetracker, display, screen, clock)
+            tracker = make_tracker(
+                devices.eyetracker, display, screen, clock, data_root=Path(rig_cfg.data_root)
+            )
         # A random calibration picture order comes from the session seed's own
         # stream: recoverable from the seed, and never a draw taken from the
         # trial order (core/rng.py). An optional capability (protocol.py): a

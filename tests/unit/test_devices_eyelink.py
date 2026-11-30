@@ -226,6 +226,27 @@ def guide_body(caplog: pytest.LogCaptureFixture, display: FakeDisplay) -> str:
 
 
 class TestConfigure:
+    def test_file_samples_ask_for_pupil_the_documented_token_not_raw(
+        self, fake_pylink, fake_psychopy
+    ):
+        # Review 2.3 (B1-13): "RAW" is not a file_sample_data token.
+        _, connection, _ = configured(fake_pylink)
+        (file_samples,) = [c for c in connection.commands if c.startswith("file_sample_data")]
+        fields = file_samples.split("=")[1].strip().split(",")
+        assert "PUPIL" in fields
+        assert "RAW" not in fields
+
+    def test_a_setup_command_the_host_refuses_stops_configure_and_is_named(
+        self, fake_pylink, fake_psychopy
+    ):
+        cfg = EyeTrackerConfig(backend="eyelink")
+        tracker = EyeLinkTracker(cfg, FakeDisplay(), SCREEN, FakeClock())
+        tracker.connect()
+        (connection,) = fake_pylink.connections
+        connection.commandResult = lambda: 1  # the Host PC's "unknown command"
+        with pytest.raises(TrackerError, match="did not take the command 'file_event_filter"):
+            tracker.configure(SCREEN, FakeClock())
+
     def test_manual_advance_turns_automatic_calibration_off(self, fake_pylink, fake_psychopy):
         _, connection, _ = configured(fake_pylink)
         assert "enable_automatic_calibration = NO" in connection.commands

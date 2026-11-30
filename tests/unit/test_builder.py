@@ -446,7 +446,7 @@ class TestAFailedBuildReleasesWhatItHeld:
 
         trackers: list[SpyTracker] = []
 
-        def make_tracker(cfg, display, screen, clock):
+        def make_tracker(cfg, display, screen, clock, **_):
             trackers.append(SpyTracker([], clock))
             return trackers[-1]
 

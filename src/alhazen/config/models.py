@@ -968,10 +968,16 @@ class EyeTrackerConfig(Model):
     validation_min_unique_samples: int = Field(default=5, ge=1)
     validation_min_valid_fraction: float = Field(default=0.8, gt=0, le=1, allow_inf_nan=False)
     # A drift correction is refused when the measured offset exceeds this.
-    # A drift is a small shift from a headrest settling or a camera nudge; an
-    # offset of several degrees is a calibration that no longer applies, and
-    # shifting the whole gaze model by it would only hide that.
-    drift_max_deg: float = 3.0
+    # A drift is a small shift from a headrest settling or a camera nudge; a
+    # larger offset is a calibration that no longer applies, and shifting
+    # the whole gaze model by it would only hide that: the refusal says to
+    # recalibrate. Left out (None), the limit is the accuracy limit,
+    # ``accuracy_max_deg`` (``drift_limit_deg``): an offset the validation
+    # would not have accepted is not absorbed either. Until review 2.3 the
+    # default was 3.0; a rig that wants that rule writes ``drift_max_deg:
+    # 3.0``, and a number written here means what it always did. The limit
+    # in force and where it came from go on every DRIFT_CORRECTION event.
+    drift_max_deg: float | None = Field(default=None, allow_inf_nan=False)
     edf_host_filename: str = "alhazen.EDF"  # what the EyeLink Host PC saves its recording as
     # Which eye the session reads. The TRACKPixx3 always images both eyes and
     # a GazeSample carries one position, so on it this is always stated rather
@@ -1099,7 +1105,7 @@ class EyeTrackerConfig(Model):
             raise ValueError("calibration_area must be in (0, 1] — a fraction of the screen")
         if self.accuracy_max_deg <= 0.0:
             raise ValueError("accuracy_max_deg must be > 0 (degrees of visual angle)")
-        if self.drift_max_deg <= 0.0:
+        if self.drift_max_deg is not None and self.drift_max_deg <= 0.0:
             raise ValueError("drift_max_deg must be > 0 (degrees of visual angle)")
         self._reject_other_backends_fields()
         self._valid_eye_choice()
@@ -1149,6 +1155,19 @@ class EyeTrackerConfig(Model):
             "worst_threshold_deg": self.accuracy_worst_limit_deg,
             "limit_rule": self.accuracy_limit_rule,
         }
+
+    @property
+    def drift_limit_deg(self) -> float:
+        """The largest offset a drift correction applies: ``drift_max_deg``,
+        or ``accuracy_max_deg`` when the rig does not say."""
+        if self.drift_max_deg is not None:
+            return self.drift_max_deg
+        return self.accuracy_max_deg
+
+    @property
+    def drift_limit_rule(self) -> str:
+        """Where the drift limit came from, for the record."""
+        return "drift_max_deg" if self.drift_max_deg is not None else "default accuracy_max_deg"
 
     @property
     def sample_gap_limit_s(self) -> float:

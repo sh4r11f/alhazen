@@ -689,7 +689,9 @@ def _measure_tracker_on_rig(
     # make_tracker builds the same backend a session would, and needs the same
     # four things a session hands it — the display included, because a real
     # tracker draws its calibration through the session's own window.
-    tracker = make_tracker(rig.devices.eyetracker, display, screen, clock)
+    tracker = make_tracker(
+        rig.devices.eyetracker, display, screen, clock, data_root=Path(rig.data_root)
+    )
     tracker.connect()
     tracker.configure(screen, clock)
     try:

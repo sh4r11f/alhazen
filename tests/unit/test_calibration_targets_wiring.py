@@ -384,7 +384,7 @@ def test_the_builder_hands_the_tracker_the_seeds_own_calibration_stream(tmp_path
         def connect(self):
             raise _Captured
 
-    def make_tracker(cfg, display, screen, clock):
+    def make_tracker(cfg, display, screen, clock, **_):
         seen["target"] = cfg.calibration_target
         return Tracker()
 

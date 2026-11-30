@@ -438,7 +438,8 @@ class EyeTrackerMonitor:
         self.calibration = result
         self._end_guide(ended_calibration, result, result.summary())
         log.log(logging.INFO if result.ok else logging.WARNING, result.summary())
-        if result.ok or self._calibration_was_cleared(result):
+        correction_reset = bool(result.ok or self._calibration_was_cleared(result))
+        if correction_reset:
             # The gaze model changed — a new fit, or none at all: a TRACKPixx3
             # walk stopped after it began has cleared the device. What was
             # measured against the old model says nothing about this one.
@@ -473,6 +474,10 @@ class EyeTrackerMonitor:
                 "eye": result.eye,
                 "advance": result.advance,
                 "note": result.note,
+                # The drift corrections were dropped with the old gaze model,
+                # at ``t_result``: what an offline reader resets on
+                # (analysis/io/drift.py). Absent when they were kept.
+                **({"correction_reset": True, "t_result": result.t} if correction_reset else {}),
                 # Whether the rig's calibration ledger holds it; absent for a
                 # session that keeps no ledger or a calibration that did not
                 # take, so those events are what they always were.

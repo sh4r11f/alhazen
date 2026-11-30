@@ -110,6 +110,21 @@ class FakeEyeLinkHost:
         self.stop_calls = 0
         self.isrecording_calls = 0
         self.closed = False
+        # Commands this Host PC does not know, by their first word: the
+        # command still goes over the link (sendCommand() answers 0), and
+        # commandResult() answers ``refused_code`` for it, as a Host PC does.
+        self.refused_commands: set[str] = set()
+        self.refused_code = 1
+        self.last_result = 0
+        # What openDataFile() answers: 0, or the Host PC's code for a file
+        # name it would not open.
+        self.open_error = 0
+        # How receiveDataFile() goes: "ok" writes the file and answers its
+        # size; "cancelled" answers 0 and writes nothing; "partial" writes
+        # half and answers the whole size; "nothing" answers the size and
+        # writes nothing.
+        self.transfer = "ok"
+        self.edf_bytes = b"EDF"
 
     # --- the ways a recording stops -------------------------------------
 
@@ -138,13 +153,23 @@ class FakeEyeLinkHost:
 
     # --- pylink.EyeLink -------------------------------------------------
 
-    def openDataFile(self, name: str) -> None:  # noqa: N802 - pylink's names
+    def openDataFile(self, name: str) -> int:  # noqa: N802 - pylink's names
         self._talk()
+        if self.open_error:
+            return self.open_error
         self.data_file = name
+        return 0
 
-    def sendCommand(self, text: str) -> None:  # noqa: N802
+    def sendCommand(self, text: str) -> int:  # noqa: N802
         self._talk()
         self.commands.append(text)
+        word = text.split()[0] if text.split() else ""
+        self.last_result = self.refused_code if word in self.refused_commands else 0
+        return 0
+
+    def commandResult(self) -> int:  # noqa: N802
+        self._talk()
+        return self.last_result
 
     def sendMessage(self, text: str) -> None:  # noqa: N802
         self._talk()
@@ -193,12 +218,20 @@ class FakeEyeLinkHost:
     def isConnected(self) -> int:  # noqa: N802
         return 1 if self.link_up else 0
 
-    def closeDataFile(self) -> None:  # noqa: N802
+    def closeDataFile(self) -> int:  # noqa: N802
         self._talk()
+        return 0
 
-    def receiveDataFile(self, source: str, destination: str) -> None:  # noqa: N802
+    def receiveDataFile(self, source: str, destination: str) -> int:  # noqa: N802
         self._talk()
-        Path(destination).write_bytes(b"EDF")
+        size = len(self.edf_bytes)
+        if self.transfer == "cancelled":
+            return 0
+        if self.transfer == "partial":
+            Path(destination).write_bytes(self.edf_bytes[: size // 2])
+        elif self.transfer == "ok":
+            Path(destination).write_bytes(self.edf_bytes)
+        return size
 
     def close(self) -> None:
         self.closed = True
