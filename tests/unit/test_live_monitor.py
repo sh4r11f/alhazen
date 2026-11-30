@@ -566,7 +566,12 @@ class TestRequestValidation:
         [
             ("led_intensity", 3, 202),
             ("led_intensity", 0, 400),
-            ("led_intensity", 9, 400),
+            # Past the human range: the server passes what the device's
+            # non-human-primate mode takes, and the session holds the value
+            # to its rig's species (test_tracker_settings_record.py).
+            ("led_intensity", 9, 202),
+            ("led_intensity", 15, 202),
+            ("led_intensity", 16, 400),
             ("pupil_threshold", 0, 202),
             ("pupil_threshold", 255, 202),
             ("pupil_threshold", 256, 400),

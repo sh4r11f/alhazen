@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,7 @@ from alhazen.devices.eyetracker.protocol import (
     HostShape,
     ProgressHook,
 )
+from alhazen.devices.eyetracker.settings import ReportedSettings
 from alhazen.display.backend import DisplayBackend
 from alhazen.display.screen import Screen
 from alhazen.errors import NoCameraImageYet, TrackerError
@@ -76,6 +78,45 @@ RECORDING_ENDED: dict[str, tuple[int, str]] = {
 # How long the Host PC is given to answer a command (commandResult()) before
 # the wait is over: it answers within a few milliseconds.
 COMMAND_REPLY_MS = 500
+
+# The Host PC variables read back for the run's record (reported_settings),
+# unless the rig names its own (``eyetracker.eyelink_read_variables``): the
+# sampling rate, the camera configuration and illuminator power, the
+# filters, the pupil and corneal-reflection modes, the eye, the parser, and
+# what the EDF and the link carry. Names as the Host PC's .INI files and
+# SR Research's manuals write them. Which of them a given Host PC answers a
+# read of has not been checked on hardware, and the first one it does not
+# answer ends the batch (reported_settings), so they are in the order they
+# matter to a methods section.
+READ_VARIABLES = (
+    "sample_rate",
+    "elcl_select_configuration",
+    "elcl_tt_power",
+    "heuristic_filter",
+    "pupil_size_diameter",
+    "use_ellipse_fitter",
+    "corneal_mode",
+    "binocular_enabled",
+    "active_eye",
+    "recording_parse_type",
+    "select_parser_configuration",
+    "saccade_velocity_threshold",
+    "saccade_acceleration_threshold",
+    "saccade_motion_threshold",
+    "saccade_pursuit_fixup",
+    "fixation_update_interval",
+    "file_event_filter",
+    "file_sample_data",
+    "link_event_filter",
+    "link_sample_data",
+    "calibration_type",
+    "enable_automatic_calibration",
+    "screen_pixel_coords",
+)
+# How long one read waits for the Host PC's answer (SR Research's own
+# examples wait 500 ms). At most one wait runs out per batch: the batch ends
+# there.
+READ_REPLY_MS = 500
 
 
 class EyeLinkCommandError(TrackerError):
@@ -918,6 +959,112 @@ class EyeLinkTracker:
         except Exception as e:  # noqa: BLE001 - not known is an answer
             log.warning("EyeLink did not report its version: %s", e)
             return {"device": None}
+
+    def reported_settings(self) -> ReportedSettings:
+        """What the Host PC says the tracker is set to.
+
+        Optional capability (protocol.py), for the run's record (settings.py).
+        Each variable (``eyetracker.eyelink_read_variables``, or
+        READ_VARIABLES) is asked for over the link and kept as the Host PC's
+        own text.
+
+        pylink's read is one request and one reply slot, with nothing that
+        ties a reply to its request (pylink 2.2.596: ``readRequest(text)``
+        returns 0 or a link error code and clears the slot;
+        ``readReply()`` returns the reply's text, or an empty string while
+        there is none, and goes on returning it until the next request). So
+        an answer that arrives after its wait ran out would be read as the
+        answer to the NEXT variable. The batch therefore ends at the first
+        variable that is not answered within READ_REPLY_MS: it and every
+        variable after it are listed as not reported, and none is asked. A
+        request the link did not send (a nonzero code) left nothing
+        outstanding, so the batch goes on after it. The Host PC must be
+        idle (offline), as it is before trial 1 and at teardown.
+        """
+        tracker, pylink = self._tracker, self._pylink
+        if tracker is None:
+            raise TrackerError("reported_settings() before connect(): no EyeLink link")
+        values: dict[str, Any] = {}
+        missing: dict[str, str] = {}
+        read_by: dict[str, str] = {}
+        try:
+            version = str(tracker.getTrackerVersionString()).strip()
+        except Exception as e:  # noqa: BLE001 - a record, never a failure
+            missing["tracker_version"] = f"getTrackerVersionString() failed: {e}"
+        else:
+            if version:
+                values["tracker_version"] = version
+                read_by["tracker_version"] = "getTrackerVersionString()"
+            else:
+                missing["tracker_version"] = "getTrackerVersionString() returned no text"
+        sdk = getattr(pylink, "__version__", None)
+        if sdk is not None:
+            values["pylink_version"] = str(sdk)
+            read_by["pylink_version"] = "pylink.__version__"
+        else:
+            missing["pylink_version"] = "this pylink has no __version__"
+        names = self._cfg.eyelink_read_variables
+        if names is None:
+            names = READ_VARIABLES
+        request = getattr(tracker, "readRequest", None)
+        reply = getattr(tracker, "readReply", None)
+        if request is None or reply is None:
+            for name in names:
+                missing[name] = "this pylink has no readRequest()/readReply()"
+            return ReportedSettings(values=values, not_reported=missing, read_by=read_by)
+        stopped: str | None = None
+        for name in names:
+            if stopped is not None:
+                missing[name] = f"not asked: {stopped}"
+                continue
+            try:
+                code = request(name)
+            except Exception as e:  # noqa: BLE001 - a record, never a failure
+                missing[name] = f"readRequest() failed: {e}"
+                stopped = f"the read of {name} failed on the link ({e})"
+                continue
+            if code:
+                # Not sent, so nothing is outstanding and the next read's
+                # reply can only be its own.
+                missing[name] = f"readRequest() returned link error code {code}; not sent"
+                continue
+            try:
+                text = self._await_read_reply(reply)
+            except Exception as e:  # noqa: BLE001 - a record, never a failure
+                missing[name] = f"readReply() failed: {e}"
+                stopped = f"the read of {name} failed on the link ({e})"
+                continue
+            if text is None:
+                missing[name] = (
+                    f"no answer from the Host PC within {READ_REPLY_MS} ms (a variable it "
+                    f"does not have, or a slow link)"
+                )
+                stopped = (
+                    f"{name} was not answered in time, and a late answer to it could not "
+                    f"be told from the answer to a later read"
+                )
+                continue
+            values[name] = text
+            read_by[name] = f"readRequest({name!r})"
+        return ReportedSettings(values=values, not_reported=missing, read_by=read_by)
+
+    def _await_read_reply(self, reply: Callable[[], Any]) -> str | None:
+        """The text of the reply to the read just requested, or None when
+        READ_REPLY_MS pass without one. Anything but non-blank text (None,
+        an empty string, a number) is no reply yet. Waits on pylink's own
+        clock (``currentTime``, ``msecDelay``) where it has one."""
+        now_ms = getattr(self._pylink, "currentTime", None)
+        delay = getattr(self._pylink, "msecDelay", None)
+        if now_ms is None or delay is None:
+            now_ms, delay = (lambda: time.monotonic() * 1000.0), (lambda ms: time.sleep(ms / 1e3))
+        deadline = now_ms() + READ_REPLY_MS
+        while True:
+            answer = reply()
+            if isinstance(answer, str) and answer.strip():
+                return answer.strip()
+            if now_ms() >= deadline:
+                return None
+            delay(1)
 
     def _result(
         self,

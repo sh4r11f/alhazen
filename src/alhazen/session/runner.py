@@ -107,6 +107,7 @@ from alhazen.session.identity import (
     RunIdentity,
     record_reward_delivered,
     record_run_status,
+    record_tracker_settings,
     utc_now,
     write_run_identity,
 )
@@ -731,6 +732,9 @@ class SessionRunner:
             log.info("devices: %s", self._devices_line())
             for note in self.setup_notes:
                 log.info("setup: %s", note)
+            # What the tracker was asked for and what it reports, into
+            # session.json before trial 1.
+            self._record_tracker_settings()
             if self._live_monitor is not None:
                 log.info("live monitor: %s", self._live_monitor.url)
                 self._note_stream_switches()
@@ -2236,6 +2240,9 @@ class SessionRunner:
             recording_path = (
                 self._paths.run_dir / f"{self._paths.base}.edf" if snapshot_written else None
             )
+            # The device's settings read once more while it is still held.
+            if snapshot_written:
+                self._record_tracker_settings_at_end()
             step("tracker.shutdown", lambda: tracker.shutdown(recording_path))
         if sync is not None:
             step("sync.close", sync.close)
@@ -2440,6 +2447,64 @@ class SessionRunner:
             record_run_status(self._paths.session_json_path, status, **fields)
 
         return record
+
+    def _record_tracker_settings(self) -> None:
+        """Write session.json's ``eyetracker`` before trial 1: the rig's
+        tracker settings, what the device reports, and each disagreement as
+        a warning in the log (devices/eyetracker/settings.py).
+
+        Bookkeeping: whatever goes wrong here is logged and the session
+        goes on. No tracker, or a caller's own monitor without the record,
+        writes nothing.
+        """
+        self._tracker_settings: dict[str, Any] | None = None
+        build = getattr(self._eyetracker, "settings_record", None)
+        if build is None:
+            return
+        try:
+            record = build(self._subject_kind, utc_now())
+            for warning in record["warnings"]:
+                log.warning("eye tracker settings: %s", warning)
+            reported = record["reported"]
+            log.info(
+                "eye tracker settings: %d reported by the device, %d it does not report "
+                "(session.json, eyetracker)",
+                len(reported["values"]),
+                len(reported["not_reported"]),
+            )
+            record_tracker_settings(self._paths.session_json_path, record)
+            self._tracker_settings = record
+        except Exception:  # noqa: BLE001 - a record, never a reason to stop
+            log.warning(
+                "the eye tracker's settings could not be recorded in session.json; the "
+                "session goes on",
+                exc_info=True,
+            )
+
+    def _record_tracker_settings_at_end(self) -> None:
+        """Add the device's settings as read at teardown, and what changed
+        since trial 1, to session.json's ``eyetracker``. Never raises."""
+        start = getattr(self, "_tracker_settings", None)
+        build = getattr(self._eyetracker, "settings_end_record", None)
+        if start is None or build is None:
+            return
+        try:
+            end = build(start, utc_now())
+            for name, change in end["changed"].items():
+                log.info(
+                    "eye tracker setting %s was %r before trial 1 and is %r at teardown",
+                    name,
+                    change["before_trial_1"],
+                    change["teardown"],
+                )
+            record_tracker_settings(
+                self._paths.session_json_path, {**start, "reported_at_end": end}
+            )
+        except Exception:  # noqa: BLE001 - a record, never a reason to fail the run
+            log.warning(
+                "the eye tracker's settings at teardown could not be recorded in session.json",
+                exc_info=True,
+            )
 
     def _write_data_quality_summary(self) -> None:
         """Write the session's eye-tracking data-quality summary, if it ran

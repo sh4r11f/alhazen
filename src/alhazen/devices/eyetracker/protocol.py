@@ -53,7 +53,17 @@ today, and must go on doing so without growing methods it has no use for.
   ``ValueError`` for a size outside the range and ``TrackerError`` when the
   device refuses it or holds something else.
 - ``led_intensity() -> int`` and ``set_led_intensity(level: int) -> int``: the
-  infrared illuminator level (TRACKPixx3, 1-8), with the same contract.
+  infrared illuminator level (TRACKPixx3, 1-8, or 1-15 for a declared
+  monkey on a rig whose ``species`` is ``nhp``), with the same contract.
+- ``reported_settings() -> ReportedSettings`` (settings.py): what the device
+  or its vendor library says the tracker is set to — the sampling rate, the
+  filters, the pupil and corneal-reflection modes, the parser, the
+  illuminator level, the firmware and library versions — with every setting
+  it cannot report named and the reason, and what the backend applied or
+  measured kept apart from what the device answered. The session writes it into
+  session.json before trial 1 and again at teardown. It reads the device and
+  must not raise for a setting that cannot be read: that setting goes in
+  ``not_reported``. The EyeLink and the TRACKPixx3 offer it.
 - ``pupil_threshold() -> int | None`` and ``set_pupil_threshold(value: int)
   -> int``: the fixed grey level under which the image may be pupil, 0 for
   automatic. The getter says what this tracker set, None when it set none.

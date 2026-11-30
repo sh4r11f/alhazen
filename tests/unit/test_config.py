@@ -263,7 +263,7 @@ class TestDeviceModels:
         assert {"eye", "monocular", "led_intensity", "host_ip"} <= set(tracker["mouse_sim"])
         assert "calibration_target" in tracker["scripted"]
         assert "calibration_target" not in tracker["mouse_sim"]
-        assert tracker["viewpixx"] == ["edf_host_filename", "host_ip"]
+        assert tracker["viewpixx"] == ["edf_host_filename", "eyelink_read_variables", "host_ip"]
         # A TRACKPixx3 rig moved to the mouse loads once those are gone.
         saved = {"backend": "viewpixx", "eye": "left", "led_intensity": 4, "calibration_area": 0.5}
         moved = {k: v for k, v in saved.items() if k not in tracker["mouse_sim"]}

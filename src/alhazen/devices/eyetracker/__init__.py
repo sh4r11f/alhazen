@@ -42,6 +42,7 @@ def make_tracker(
     clock: Clock,
     *,
     data_root: Path | None = None,
+    subject_kind: str | None = None,
 ) -> EyeTracker:
     """Construct the tracker a rig config names.
 
@@ -49,6 +50,11 @@ def make_tracker(
     left on the Host PC (``host_file_marker``), so that the next connect on
     this rig, whatever opens it, refuses to replace that file. Without it
     no marker is kept.
+
+    ``subject_kind`` is the session's subject as its task declares ("human",
+    "monkey"; None when undeclared, and for a caller with no session). A
+    TRACKPixx3 gives an IR level above the human range only to a declared
+    monkey on a rig that says ``species: nhp``.
 
     ``scripted`` is rejected here rather than quietly falling back: it is a
     test double whose trajectory can only be supplied in code, so a rig YAML
@@ -59,7 +65,7 @@ def make_tracker(
         guard = host_file_marker(data_root, cfg) if data_root is not None else None
         return EyeLinkTracker(cfg, display, screen, clock, host_file_guard=guard)
     if cfg.backend == "viewpixx":
-        return ViewPixxTracker(cfg, display, screen, clock)
+        return ViewPixxTracker(cfg, display, screen, clock, subject_kind=subject_kind)
     if cfg.backend == "mouse_sim":
         if display is None:
             raise ConfigError(

@@ -115,7 +115,7 @@ devices:
     # while paused) has no `drift_max_deg` here, so its limit is that same
     # accuracy limit: past it the refusal says to recalibrate. Before review
     # 2.3 the default was 3 deg; write `drift_max_deg: 3.0` to keep that.
-    # led_intensity: 5     # 1-8; omit to keep whatever VPixx's own tools set
+    # led_intensity: 5     # 1-8 (1-15 with species: nhp, for subject_kind: monkey); omit to keep whatever VPixx's own tools set
     # pupil_threshold: 0   # 1-255 fixed pupil grey level, 0 = automatic; omit to leave it
     #
     # NOTE: `host_ip` and `edf_host_filename` are EyeLink-only and are a

@@ -573,6 +573,20 @@ def record_reward_delivered(path: Path, totals: dict[str, Any]) -> None:
     replace_atomically(path, json.dumps(card, indent=2, ensure_ascii=False) + "\n")
 
 
+def record_tracker_settings(path: Path, record: dict[str, Any]) -> None:
+    """Set session.json's ``eyetracker``: what the rig asked of the eye
+    tracker and what the device reports (devices/eyetracker/settings.py).
+
+    Written before trial 1, once the card exists, and again at teardown with
+    the device's second read. Added without a schema bump: a new key, which
+    a reader of schema 1 ignores. A card without it is a run with no eye
+    tracker, or one recorded before the key existed.
+    """
+    card = json.loads(path.read_text(encoding="utf-8"))
+    card["eyetracker"] = record
+    replace_atomically(path, json.dumps(card, indent=2, ensure_ascii=False) + "\n")
+
+
 # How a run stands, in session.json's ``status``. "running" from before trial
 # 1 until teardown, so a card still saying it belongs to a session that is in
 # progress or died without a teardown; "recovered" is such a run after its

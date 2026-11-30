@@ -81,9 +81,9 @@ import numpy as np
 
 from alhazen.config.models import (
     IRIS_SIZE_RANGE_PX,
-    LED_INTENSITY_RANGE,
     PUPIL_THRESHOLD_RANGE,
     EyeTrackerConfig,
+    ir_refusal,
 )
 from alhazen.core.clock import Clock
 from alhazen.core.commands import DEFAULT_KEYMAP, Command
@@ -104,6 +104,7 @@ from alhazen.devices.eyetracker.protocol import (
     ProgressHook,
     TargetAcceptedHook,
 )
+from alhazen.devices.eyetracker.settings import ReportedSettings
 from alhazen.devices.eyetracker.trackpixx_clock import (
     FUTURE_TOLERANCE_S,
     RunningClockFit,
@@ -123,8 +124,11 @@ from alhazen.errors import TrackerError
 
 log = logging.getLogger(__name__)
 
-# Undocumented TPxSpecies mode values; unverified on hardware.
+# TPxSpecies(setter, mode) mode values. pypixxlib wraps the call without a
+# docstring and VPixx documents no values for it; unverified on hardware.
 _SPECIES_MODES = {"human": 0, "nhp": 1}
+# TPxGetLens / TPxSetLens lens types (pypixxlib's TPxSetLens docstring).
+_LENS_MM = {0: 25, 1: 50, 2: 75}
 
 # The TRACKPixx3 parks a coordinate at this magnitude when it could not find
 # the eye. VPixx's demos filter on the literal number rather than exposing a
@@ -1555,8 +1559,19 @@ class ViewPixxTracker:
         *,
         background_gaze: bool = True,
         calibration_rng: np.random.Generator | None = None,
+        subject_kind: str | None = None,
     ) -> None:
         self._cfg = cfg
+        # Who the session's subject is, as its task declares ("human",
+        # "monkey"), or None when nobody said. Only a declared monkey on a
+        # rig that says species: nhp may be given an IR level above the
+        # human range (config/models.py led_intensity_range); anyone else,
+        # the undeclared included, is held to it, at connect(), configure()
+        # and set_led_intensity().
+        self._subject_kind = subject_kind
+        # The species mode this tracker sent the device (TPxSpecies), None
+        # when it sent none: the rig named none, or the library has no call.
+        self._species_applied: str | None = None
         # How the calibration walk advances: the rig's setting until the live
         # monitor chooses otherwise (set_calibration_advance).
         self._advance: str = cfg.calibration_advance
@@ -1670,6 +1685,9 @@ class ViewPixxTracker:
 
     def connect(self) -> None:
         """Open the link to the DATAPixx3 and wake its tracker."""
+        # Before the device is opened: a rig's IR level this subject may not
+        # be given refuses the session with nothing sent.
+        self._refuse_ir_above_range(self._cfg.led_intensity)
         try:
             from pypixxlib import _libdpx as libdpx
             from pypixxlib.tracker import TRACKPixx3
@@ -1732,6 +1750,9 @@ class ViewPixxTracker:
         """
         self._screen = screen
         self._clock = clock
+        # Again, for a tracker connected by other means: before any setting
+        # is written.
+        self._refuse_ir_above_range(self._cfg.led_intensity)
         # The calibration target is checked first — that it fits the screen
         # at the outermost point, and every picture it may show decoded —
         # before the device is touched, so a bad choice is refused at session
@@ -2647,6 +2668,13 @@ class ViewPixxTracker:
             log.warning("%s", message)
         self._marker_problem = key
 
+    def _refuse_ir_above_range(self, level: int | None) -> None:
+        """Raise before anything is sent when ``level`` is outside what this
+        session's subject may be given. Never lowers the level instead."""
+        refusal = ir_refusal(self._cfg.species, self._subject_kind, level)
+        if refusal is not None:
+            raise TrackerError(f"TRACKPixx3 {refusal}")
+
     def _configure_species(self, species: str) -> None:
         set_species = getattr(self._libdpx, "TPxSpecies", None)
         if set_species is None:
@@ -2661,7 +2689,128 @@ class ViewPixxTracker:
             fault = dpx_fault(self._libdpx)
         if fault is not None:
             raise TrackerError(f"the TRACKPixx3 refused species {species}: {fault}")
-        log.info("TRACKPixx3 species %s requested (rig config; no device readback)", species)
+        self._species_applied = species
+        log.info(
+            "TRACKPixx3 species %s requested (rig config). libdpx cannot read the mode "
+            "back, so the run records it as asked for, not as reported",
+            species,
+        )
+
+    def reported_settings(self) -> ReportedSettings:
+        """What the device and the VPixx library say the tracker is set to.
+
+        Optional capability (protocol.py), for the run's record (settings.py).
+        Each register is read on its own: one that cannot be read, or that
+        this pypixxlib has no call for, is listed with the reason and the
+        rest are still read. The species optimization, the gaze vector mode
+        and the fixation and saccade detection have setters only in libdpx
+        (``TPxSpecies(setter, mode)`` returns nothing), so the device cannot
+        say them; they are listed as such, never filled in from the rig.
+        """
+        self._require_device("reported_settings()")
+        libdpx = self._libdpx
+        values: dict[str, Any] = {}
+        missing: dict[str, str] = {}
+        read_by: dict[str, str] = {}
+
+        def read(name: str, calls: tuple[str, ...], convert: Callable[[Any], Any]) -> None:
+            call = next((c for c in calls if getattr(libdpx, c, None) is not None), None)
+            if call is None:
+                missing[name] = f"this VPixx library has no {calls[0]}"
+                return
+            try:
+                raw = getattr(libdpx, call)()
+                fault = dpx_fault(libdpx)
+                value = None if fault is not None else convert(raw)
+            except Exception as e:  # noqa: BLE001 - a record, never a failure
+                dpx_fault(libdpx)
+                missing[name] = f"{call} failed: {e}"
+                return
+            if fault is not None:
+                missing[name] = f"{call} failed: {fault}"
+                return
+            values[name] = value
+            read_by[name] = call
+
+        with self._device_lock:
+            try:
+                libdpx.DPxUpdateRegCache()
+                refresh_fault = dpx_fault(libdpx)
+            except Exception as e:  # noqa: BLE001 - a record, never a failure
+                refresh_fault = str(e)
+            if refresh_fault is not None:
+                return ReportedSettings(
+                    not_reported={
+                        "all": f"the TRACKPixx3's registers could not be read: {refresh_fault}"
+                    }
+                )
+            read("led_intensity", ("TPxGetLEDIntensity",), int)
+            read("iris_size_px", ("TPxGetIrisExpectedSize",), int)
+            read("median_filter", ("TPxIsMedianFilterEnabled",), bool)
+            # pypixxlib names the wrapper TPxIsHDREnabledCall; the C call is
+            # TPxIsHDREnabled.
+            read("hdr", ("TPxIsHDREnabled", "TPxIsHDREnabledCall"), bool)
+            read("distance_cm", ("TPxGetDistance",), int)
+            read("lens", ("TPxGetLens",), int)
+            read(
+                "search_limits",
+                ("TPxGetSearchLimits",),
+                lambda both: {
+                    "left": [int(v) for v in both[0]],
+                    "right": [int(v) for v in both[1]],
+                },
+            )
+            # The DATAPixx3 that hosts the camera: the device every call here
+            # finds selected (HOST_DEVICE).
+            read("firmware_revision", ("DPxGetFirmwareRev",), int)
+            read("part_number", ("DPxGetPartNumber",), int)
+        if "lens" in values:
+            values["lens_mm"] = _LENS_MM.get(values["lens"])
+            read_by["lens_mm"] = "from lens (pypixxlib's TPxSetLens lens types)"
+        applied: dict[str, Any] = {}
+        measured: dict[str, Any] = {}
+        # Not readbacks, and never listed among them: what this session
+        # wrote to the device (``applied``) and what it worked out from the
+        # recording (``measured``).
+        if self._species_applied is not None:
+            applied["species"] = self._species_applied
+        if self._pupil_threshold is not None:
+            applied["pupil_threshold"] = self._pupil_threshold
+        missing["pupil_threshold"] = (
+            "the device cannot report whether its pupil threshold is fixed or automatic"
+            + (
+                "; this session set one (applied)"
+                if self._pupil_threshold is not None
+                else ", and this session set none"
+            )
+        )
+        missing["sampling_rate_hz"] = "libdpx has no call that reports it"
+        estimate = self._recorder.continuity.rate_estimate() if self._recorder is not None else None
+        if estimate is not None:
+            measured["sampling_rate_hz"] = estimate
+            missing["sampling_rate_hz"] += "; estimated from the recording (measured)"
+        try:
+            from importlib.metadata import version
+
+            values["pypixxlib_version"] = version("pypixxlib")
+        except Exception as e:  # noqa: BLE001 - a record, never a failure
+            missing["pypixxlib_version"] = f"not installed as a distribution ({e})"
+        setter_only = "libdpx only sets it ({call}); the device cannot report it"
+        missing["species"] = setter_only.format(call="TPxSpecies")
+        missing["gaze_vector_mode"] = setter_only.format(call="TPxTrackingMode")
+        missing["fixation_detection"] = setter_only.format(
+            call="TPxSetFixationSpeed, TPxSetFixationSamples"
+        )
+        missing["saccade_detection"] = setter_only.format(
+            call="TPxSetSaccadeSpeed, TPxSetSaccadeSamples"
+        )
+        return ReportedSettings(
+            values=values,
+            not_reported=missing,
+            read_by=read_by,
+            applied=applied,
+            measured=measured,
+        )
 
     def iris_size(self) -> int:
         """The expected iris size the device holds now, in camera px.
@@ -2708,7 +2857,8 @@ class ViewPixxTracker:
         return held
 
     def led_intensity(self) -> int:
-        """The infrared illuminator level the device holds now (1-8).
+        """The infrared illuminator level the device holds now (1-8; to 15
+        in the non-human-primate species mode, for a monkey).
 
         Optional capability (protocol.py), for the live monitor's camera panel.
         """
@@ -2728,11 +2878,11 @@ class ViewPixxTracker:
         other level is an error rather than a number on the page that is not
         the one in use.
         """
-        low, high = LED_INTENSITY_RANGE
-        if isinstance(level, bool) or not isinstance(level, int) or not low <= level <= high:
-            raise ValueError(
-                f"IR intensity must be a whole number in [{low}, {high}], got {level!r}"
-            )
+        if isinstance(level, bool) or not isinstance(level, int):
+            raise ValueError(f"IR intensity must be a whole number, got {level!r}")
+        refusal = ir_refusal(self._cfg.species, self._subject_kind, level)
+        if refusal is not None:
+            raise ValueError(refusal)
         self._require_device("set_led_intensity()")
         with self._device_lock:
             self._libdpx.TPxSetLEDIntensity(level)

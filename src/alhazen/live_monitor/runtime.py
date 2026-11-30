@@ -30,6 +30,7 @@ from urllib.parse import parse_qs
 from alhazen.config.models import (
     IRIS_SIZE_RANGE_PX,
     LED_INTENSITY_RANGE,
+    LED_INTENSITY_RANGE_NHP,
     PUPIL_THRESHOLD_RANGE,
     LiveMonitorConfig,
 )
@@ -70,7 +71,11 @@ SAVED_PAGE = "live_monitor.html"
 # reads the device back and says what it then holds.
 _TRACKER_SETTINGS = {
     "iris_size_px": IRIS_SIZE_RANGE_PX,
-    "led_intensity": LED_INTENSITY_RANGE,
+    # The widest the device takes (the non-human-primate species' range). The
+    # session holds a value to its own range (1-8 unless the rig says
+    # species: nhp and the subject is a declared monkey), sends the device
+    # nothing outside it, and answers on the page.
+    "led_intensity": (LED_INTENSITY_RANGE[0], LED_INTENSITY_RANGE_NHP[1]),
     "pupil_threshold": PUPIL_THRESHOLD_RANGE,
     # The calibration routine: 0 manual, 1 automated (session/eyetracker.py).
     "calibration_routine": (0, 1),

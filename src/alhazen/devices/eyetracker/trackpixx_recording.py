@@ -113,6 +113,8 @@ class Continuity:
 
     def __init__(self) -> None:
         self.period_s: float | None = None
+        # How many intervals between frames ``period_s`` is the median of.
+        self.period_intervals = 0
         self._last_t: float | None = None
         self._pending_steps: list[np.ndarray] = []
         self.frames = 0
@@ -148,6 +150,7 @@ class Continuity:
             held = np.concatenate(self._pending_steps)
             if len(held) >= PERIOD_MIN_STEPS:
                 self.period_s = float(np.median(held[:, 1]))
+                self.period_intervals = len(held)
                 self._pending_steps = []
                 self._count_gaps(held[:, 0], held[:, 1])
         else:
@@ -162,6 +165,37 @@ class Continuity:
         self.frames += len(kept)
         self._last_t = float(kept[-1])
         return in_order
+
+    def rate_estimate(self) -> dict[str, Any] | None:
+        """The sampling rate as the recorded samples' own timestamps give
+        it, or None before there are any intervals to measure.
+
+        ``period_s`` is the median step between the device timestamps of
+        the first frames read (the first batches, once they hold
+        PERIOD_MIN_STEPS steps): measured once, early, and then held as the
+        period gaps are counted against. The estimate says so, and how many
+        intervals it rests on; before the period is fixed it is the median
+        of the intervals read so far.
+        """
+        if self.period_s is not None:
+            intervals = self.period_intervals
+            period = self.period_s
+        else:
+            if not self._pending_steps:
+                return None
+            held = np.concatenate(self._pending_steps)
+            if len(held) < 2:
+                return None
+            intervals = len(held)
+            period = float(np.median(held[:, 1]))
+        if not period > 0:
+            return None
+        return {
+            "value": round(1.0 / period, 3),
+            "method": "1 / median interval between consecutive recorded samples' device timestamps",
+            "intervals": int(intervals),
+            "from": "the first samples of the schedule recording",
+        }
 
     def _count_gaps(self, starts: np.ndarray, steps: np.ndarray) -> None:
         period = self.period_s
@@ -186,6 +220,7 @@ class Continuity:
             held = np.concatenate(self._pending_steps)
             if len(held) >= 2:
                 self.period_s = float(np.median(held[:, 1]))
+                self.period_intervals = len(held)
                 self._pending_steps = []
                 self._count_gaps(held[:, 0], held[:, 1])
         period = self.period_s

@@ -513,7 +513,7 @@ The **Eye tracker** section of the panels holds:
   Two more settings sit under it, changed the same way and recorded the same
   way:
 
-  - **IR intensity** (1-8), the infrared illuminator. Lower it when extra
+  - **IR intensity** (1-8; 1-15 only for a `subject_kind: monkey` session on a rig with `species: nhp`), the infrared illuminator. Lower it when extra
     reflections appear on the eye (glasses, hard contact lenses) or the
     corneal reflection smears; the tracker needs little light. The session
     reads the device back. `eyetracker.led_intensity` sets it at the start.
@@ -1348,6 +1348,86 @@ tracker, and again after an SDK update:
       test above), within about the limit, with the next trial recording
       again once the cable is back.
 
+## Tracker settings on record
+
+Every run with an eye tracker writes what the tracker was set to into
+`session.json`, under `eyetracker`:
+
+```json
+"eyetracker": {
+  "schema_version": 1,
+  "backend": "viewpixx",
+  "configured": {"species": "nhp", "led_intensity": 10, "mean_threshold_deg": 1.0, "...": "..."},
+  "reported": {
+    "when": "before trial 1",
+    "read_utc": "2026-01-01T10:00:00+00:00",
+    "values": {"led_intensity": 10, "iris_size_px": 120, "firmware_revision": 27, "...": "..."},
+    "not_reported": {"species": "libdpx only sets it (TPxSpecies); the device cannot report it"},
+    "read_by": {"led_intensity": "TPxGetLEDIntensity"},
+    "applied": {"species": "nhp", "pupil_threshold": 40},
+    "measured": {"sampling_rate_hz": {"value": 2000.0, "method": "...", "intervals": 50}}
+  },
+  "reported_at_end": {"when": "teardown", "values": {"...": "..."}, "changed": {}},
+  "species": {"configured": "nhp", "reported": null, "subject_kind": "monkey", "agrees": true},
+  "led_intensity_range": [1, 15],
+  "warnings": []
+}
+```
+
+- **`configured`** is what the rig file asked for, in one place: the
+  accuracy limits and their rule, the drift limit and where it came from,
+  the validation targets, `sample_time`, `recording_path`, `message_tags`,
+  the species and the camera settings. The `tracker` block of
+  `<base>_data-quality.json` is this same record.
+- **`reported`** is what the device or its vendor library answered before
+  trial 1. `values` holds the answers, `read_by` the call each came from,
+  and `not_reported` every setting that has no answer, with the reason.
+  `values` holds device answers only. Two things that are not answers are
+  kept apart from them: `applied`, what this session wrote to the device
+  and the device cannot say back (the TRACKPixx3 species and pupil
+  threshold; each is also under `not_reported`), and `measured`, what the
+  backend estimated from its own data, with the method. Nothing in
+  `reported` is copied from the rig file. `read_utc` is when the device was
+  asked.
+- **`reported_at_end`** is the same read at teardown; `changed` lists each
+  setting whose value differs from the first read (`{before_trial_1,
+  teardown}`). A change made on the live monitor is also a
+  `TRACKER_SETTING` event with its time.
+- **`warnings`** names a species that does not suit the subject, and each
+  setting the rig asked for that the device reports another value of. Only
+  `values` are compared with the rig: an applied or measured value is never
+  treated as a readback.
+
+What is read:
+
+| | EyeLink | TRACKPixx3 |
+|---|---|---|
+| Sampling rate | `sample_rate` | not reported (no call reports it); `measured.sampling_rate_hz` is 1 / the median interval between the device timestamps of the first recorded samples, with the number of intervals |
+| Filters | `heuristic_filter` | `median_filter`, `hdr` |
+| Pupil and CR modes | `use_ellipse_fitter`, `pupil_size_diameter`, `corneal_mode` | not reported; `applied.pupil_threshold` is what this session set, if it set one |
+| Parser | `recording_parse_type`, `select_parser_configuration`, `saccade_*_threshold`, `saccade_pursuit_fixup`, `fixation_update_interval` | not reported (libdpx only sets the fixation and saccade detection) |
+| Species | not a setting of the device | not reported; `applied.species` is what this session sent |
+| IR level | `elcl_tt_power` (illuminator power) | `led_intensity` |
+| Camera | `elcl_select_configuration`, `binocular_enabled`, `active_eye` | `iris_size_px`, `distance_cm`, `lens`, `search_limits` |
+| Data | `file_event_filter`, `file_sample_data`, `link_event_filter`, `link_sample_data`, `calibration_type`, `enable_automatic_calibration`, `screen_pixel_coords` | |
+| Versions | `tracker_version` (the Host PC's), `pylink_version` | `firmware_revision` and `part_number` (of the DATAPixx3 that hosts the camera), `pypixxlib_version` |
+
+The EyeLink's values are the Host PC's own text, read one variable at a time
+over the link. pylink has one reply slot for reads and nothing that ties a
+reply to its request (`readRequest` clears the slot; `readReply` returns the
+reply's text, or an empty string while there is none), so an answer arriving
+after its wait ran out would be read as the next variable's. The read
+therefore **ends at the first variable not answered within 500 ms**: that
+variable and every one after it are listed under `not_reported`, and none of
+them is asked. A Host PC that lacks one of alhazen's names (the list is in
+the order of the table above) names the ones it has in
+`eyetracker.eyelink_read_variables`. Which variables a given Host PC answers
+has not been checked on hardware.
+
+A tracker that will not answer never stops a session: the read is a line in
+the record and a warning in `session.log`. Runs recorded before this have no
+`eyetracker` key.
+
 ## Configuration
 
 ```yaml
@@ -1380,7 +1460,10 @@ devices:
     camera_image: true             # TRACKPixx3 only: the live monitor's camera panel
     species: human                 # TRACKPixx3 only: human or nhp (non-human primate)
     iris_size_px: 120              # TRACKPixx3 only: expected iris size, camera px
-    led_intensity: 5               # TRACKPixx3 only: IR illuminator, 1-8
+    species_mismatch: warn         # TRACKPixx3 only: warn, or refuse a session whose subject_kind is the other species
+    led_intensity: 5               # TRACKPixx3 only: IR illuminator, 1-8 (1-15 with species: nhp, applied only for subject_kind: monkey)
+    # eyelink_read_variables: [sample_rate, heuristic_filter]   # EyeLink only: the Host PC variables read back
+                                   #   for session.json; left out: alhazen's own list
     pupil_threshold: 0             # TRACKPixx3 only: pupil grey level, 1-255; 0 = automatic
     max_sample_gap_ms: 100         # no new sample for this long mid-trial = a dropout
                                    #   (default: 50 on an EyeLink, 100 on a TRACKPixx3)
@@ -1391,13 +1474,64 @@ devices:
     recording_path: schedule       # TRACKPixx3 only: schedule, or legacy_csv (pypixxlib's writer)
 ```
 
+### Species and the IR illuminator (TRACKPixx3)
+
 Set `devices.eyetracker.species` to `human` or `nhp` in the rig YAML, or
-choose **Species** under **Eye tracker** in the rig's Settings. The request
-is sent at session setup, before calibration, and recorded in the run's rig
-snapshot. Omit it or select **Not set** to leave the device unchanged.
-Older VPixx libraries without `TPxSpecies` log a warning and leave the
-setting unchanged; the mode values are undocumented and have not been
-verified on hardware. Recalibrate after changing the mode.
+choose **Species** under **Eye tracker** in the rig's Settings. It is VPixx's
+*Species Optimizations* device setting
+([TRACKPixx3 device settings](https://docs.vpixx.com/labmaestro/trackpixx3-eye-tracker)):
+
+- `human`: the standard settings and algorithms. The infrared intensity is
+  limited to 0-8.
+- `nhp` (non-human primate): the allowed infrared intensity goes up to 15,
+  and the device relaxes its limit on the detected pupil size relative to
+  the iris width. VPixx: this mode "should not be used with human
+  participants".
+
+The request is sent at session setup, before calibration, and recorded in
+the run's rig snapshot and in `session.json`. Three limits on what that
+record means:
+
+- **The device cannot be asked.** libdpx has `TPxSpecies(setter, mode)` and
+  nothing that reads the mode back, so the run records the species as *asked
+  for*, never as reported.
+- **Left out, the mode is not known.** Omit `species` (or select **Not
+  set**) and alhazen sends nothing: the device stays in whatever mode
+  LabMaestro or an earlier session left it in, and the record says the
+  species is not stated. Name the species on every rig that tracks one.
+- **The mode values are not documented.** alhazen sends 0 for `human` and 1
+  for `nhp`; pypixxlib wraps the call without saying what the values are,
+  and they have not been verified on hardware. An older VPixx library
+  without `TPxSpecies` logs a warning and leaves the device unchanged.
+
+Recalibrate after changing the mode.
+
+`led_intensity` above 8 needs two things, both stated: the rig says
+`species: nhp`, and the session's task declares `subject_kind: monkey`.
+
+- The rig file accepts 1-8, or 1-15 with `species: nhp`. (0 turns the
+  illuminator off and is never accepted.)
+- A session applies a level above 8 only for a declared monkey. For a human,
+  and for a task that declares no `subject_kind`, a rig asking for more than
+  8 is **refused when the session is built, before the tracker is opened**:
+  nothing is sent to the device, and the level is not lowered to fit. Set
+  `led_intensity` to 8 or less for that subject.
+- The backend holds the same rule itself, at connect, at configure and in
+  its setter, and the live monitor's IR control offers 1-8 unless both
+  conditions hold. A change past the range is answered on the page and
+  nothing is sent or recorded.
+- `alhazen check-rig` and the measure modes have no subject, so they refuse
+  a rig whose `led_intensity` is above 8.
+
+`session.json` records the range the session had (`eyetracker.
+led_intensity_range`).
+
+A session whose task declares a `subject_kind` is checked against the
+species before trial 1: `nhp` with a human, or `human` with a monkey, is
+logged as a warning and written to `session.json` (`eyetracker.species`,
+`eyetracker.warnings`), and the session runs. Set `species_mismatch: refuse`
+to have such a session refused when it is built, before the tracker is
+opened. Nothing is checked when either is left unstated.
 
 Every field is checked when the rig loads: a layout the EyeLink does not
 accept, a limit of zero, or a TRACKPixx3-only field on an EyeLink rig fails

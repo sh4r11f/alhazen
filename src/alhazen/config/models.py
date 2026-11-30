@@ -522,9 +522,10 @@ class DatabaseConfig(Model):
 # the wrong backend is a config error, not a harmless extra: the experimenter
 # who wrote it believes they configured something, and nothing at runtime
 # would ever tell them otherwise. Fields absent from both maps are shared.
-EYELINK_ONLY_FIELDS = ("host_ip", "edf_host_filename")
+EYELINK_ONLY_FIELDS = ("host_ip", "edf_host_filename", "eyelink_read_variables")
 VIEWPIXX_ONLY_FIELDS = (
     "species",
+    "species_mismatch",
     "led_intensity",
     "camera_image",
     "iris_size_px",
@@ -542,9 +543,64 @@ VIEWPIXX_ONLY_FIELDS = (
 # and the live monitor server all check against these same bounds.
 IRIS_SIZE_RANGE_PX = (1, 512)
 
-# The TRACKPixx3 infrared illuminator, in its own levels. LabMaestro allows 0-8
-# for human tracking, but 0 turns the lamp off, which no session wants.
+# The TRACKPixx3 infrared illuminator, in its own levels. VPixx's TRACKPixx3
+# device settings (docs.vpixx.com, LabMaestro, "Infrared Intensity") give the
+# range per species optimization: 0-8 for humans, 0-15 for non-human
+# primates, whose mode "should not be used with human participants". 0 turns
+# the lamp off, which no session wants. LED_INTENSITY_RANGE is the human
+# range, and the one in force everywhere unless BOTH the rig says ``species:
+# nhp`` and the session's subject is declared a monkey (led_intensity_range).
 LED_INTENSITY_RANGE = (1, 8)
+LED_INTENSITY_RANGE_NHP = (1, 15)
+# The task's ``subject_kind`` (task/subject_kind.py) the non-human-primate
+# range is for. A string, not the enum: this module is below the task's.
+NHP_SUBJECT_KIND = "monkey"
+
+
+def led_intensity_rig_range(species: str | None) -> tuple[int, int]:
+    """The IR illuminator levels a rig FILE of this ``species`` may write.
+
+    What a file may say, not what a session may apply: a rig file does not
+    know who will sit in front of it (led_intensity_range does).
+    """
+    return LED_INTENSITY_RANGE_NHP if species == "nhp" else LED_INTENSITY_RANGE
+
+
+def led_intensity_range(species: str | None, subject_kind: str | None) -> tuple[int, int]:
+    """The IR illuminator levels a session may put on the device.
+
+    Above the human range only when the rig says ``species: nhp`` AND the
+    session's subject is declared a monkey. A human, and a subject whose
+    kind nobody declared, get the human range whatever the rig says.
+    """
+    if species == "nhp" and subject_kind == NHP_SUBJECT_KIND:
+        return LED_INTENSITY_RANGE_NHP
+    return LED_INTENSITY_RANGE
+
+
+def ir_refusal(species: str | None, subject_kind: str | None, level: int | None) -> str | None:
+    """Why this session may not put IR ``level`` on the device, or None when
+    it may (or the rig asks for none)."""
+    if level is None:
+        return None
+    low, high = led_intensity_range(species, subject_kind)
+    if low <= level <= high:
+        return None
+    _, human_high = LED_INTENSITY_RANGE
+    if level > human_high and level <= LED_INTENSITY_RANGE_NHP[1]:
+        who = (
+            f"the subject_kind is {subject_kind}"
+            if subject_kind is not None
+            else "the task declares no subject_kind"
+        )
+        rig = "the rig says species: nhp" if species == "nhp" else f"the rig's species is {species}"
+        return (
+            f"IR intensity {level} is above the human range (1-{human_high}) and is allowed "
+            f"only when the rig says species: nhp and the task's subject_kind is "
+            f"{NHP_SUBJECT_KIND}; here {rig} and {who}. Nothing was sent to the device."
+        )
+    return f"IR intensity must be a whole number in [{low}, {high}], got {level!r}"
+
 
 # The TRACKPixx3 fixed pupil threshold, LabMaestro's "pupil black level
 # threshold": the grey level under which the camera image may be pupil. 0 means
@@ -979,6 +1035,14 @@ class EyeTrackerConfig(Model):
     # in force and where it came from go on every DRIFT_CORRECTION event.
     drift_max_deg: float | None = Field(default=None, allow_inf_nan=False)
     edf_host_filename: str = "alhazen.EDF"  # what the EyeLink Host PC saves its recording as
+    # EyeLink: the Host PC variables read back for the run's record of the
+    # tracker's settings (session.json, ``eyetracker.reported``), in order.
+    # None reads alhazen's own list (devices/eyetracker/eyelink.py
+    # READ_VARIABLES). The first variable the Host PC does not answer ends
+    # the read, because a late answer could not be told from the next
+    # variable's; a Host PC that lacks one of the default names lists the
+    # ones it has here. An empty list reads none.
+    eyelink_read_variables: tuple[str, ...] | None = None
     # Which eye the session reads. The TRACKPixx3 always images both eyes and
     # a GazeSample carries one position, so on it this is always stated rather
     # than guessed; "average" needs both eyes tracked (devices/eyetracker/
@@ -1003,9 +1067,25 @@ class EyeTrackerConfig(Model):
     #     analysis/io/viewpixx.py refuses to read that eye.
     # False (the default) leaves both trackers exactly as before.
     monocular: bool = False
-    # TRACKPixx3 species optimization. None leaves the device setting alone.
+    # TRACKPixx3 species optimization: "human" is the standard mode; "nhp"
+    # (non-human primate) widens the IR illuminator range from 0-8 to 0-15
+    # and relaxes the device's limit on pupil size relative to iris width,
+    # and VPixx says it "should not be used with human participants". None
+    # leaves the device in whatever mode it is in, which this library cannot
+    # read back (TPxSpecies only sets): the run's record then says the mode
+    # is not known (session.json, ``eyetracker``).
     species: Literal["human", "nhp"] | None = None
-    # TRACKPixx3 IR illuminator, 1-8. None leaves whatever VPixx's own tools
+    # What a session does when ``species`` and the task's ``subject_kind``
+    # disagree (nhp with a human, human with a monkey). "warn": logged as a
+    # warning before trial 1 and recorded in session.json, and the session
+    # runs. "refuse": the session does not start. Decided when the session
+    # is built, never once it runs.
+    species_mismatch: Literal["warn", "refuse"] = "warn"
+    # TRACKPixx3 IR illuminator: 1-8, or 1-15 on a rig that says ``species:
+    # nhp``. A level above 8 is applied only in a session whose task
+    # declares ``subject_kind: monkey`` (led_intensity_range); any other
+    # session on such a rig is refused before the tracker is opened, and the
+    # level is never lowered for it. None leaves whatever VPixx's own tools
     # set on the device — the same division of labour as the EyeLink, whose
     # camera setup lives on its Host PC and not in this file.
     led_intensity: int | None = None
@@ -1291,10 +1371,14 @@ class EyeTrackerConfig(Model):
                 f"for the viewpixx backend — use one of "
                 f"{', '.join(SELF_DRIVEN_CALIBRATION_TYPES)}"
             )
-        led_low, led_high = LED_INTENSITY_RANGE
+        led_low, led_high = led_intensity_rig_range(self.species)
         if self.led_intensity is not None and not led_low <= self.led_intensity <= led_high:
+            _, nhp_high = LED_INTENSITY_RANGE_NHP
             raise ValueError(
                 f"led_intensity must be in {led_low}-{led_high} (the TRACKPixx3 illuminator range)"
+                if self.species == "nhp"
+                else f"led_intensity must be in {led_low}-{led_high} (the TRACKPixx3 "
+                f"illuminator range for humans; up to {nhp_high} only with species: nhp)"
             )
         th_low, th_high = PUPIL_THRESHOLD_RANGE
         if self.pupil_threshold is not None and not th_low <= self.pupil_threshold <= th_high:

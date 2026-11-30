@@ -41,6 +41,7 @@ from alhazen.config.models import (
     RewardPulses,
     RigConfig,
     SessionInfo,
+    ir_refusal,
     resolve_refresh,
 )
 from alhazen.config.reward_calibration import load_reward_calibration, ul_per_pulse_on
@@ -63,6 +64,7 @@ from alhazen.devices.eyetracker import EyeTracker, TrackerMessageSubscriber, mak
 from alhazen.devices.eyetracker.messages import MessageMap
 from alhazen.devices.eyetracker.procedures import GazeCorrection
 from alhazen.devices.eyetracker.protocol import CalibrationResult
+from alhazen.devices.eyetracker.settings import species_disagreement
 from alhazen.devices.recording import make_recording
 from alhazen.devices.response import ResponseDevice, make_response
 from alhazen.devices.reward import (
@@ -1069,9 +1071,38 @@ def build_session(
         # rather than one handed in (a scripted replay, simulate's autopilot):
         # only the rig's own real tracker is asked to calibrate before trial 1.
         tracker_from_rig = tracker is None and devices.eyetracker is not None
+        rig_tracker = devices.eyetracker
+        kind = subject_kind_of(task_params)
+        subject_kind_name = kind.value if kind is not None else None
+        if tracker is None and rig_tracker is not None:
+            # Both before the tracker is made, so before anything is opened
+            # or sent. An IR level above the human range is for a declared
+            # monkey on a rig that says species: nhp and for nobody else:
+            # the session is refused, the level never lowered. A species
+            # mode that does not suit the subject is said now, and refuses
+            # the session only on a rig that asked for that
+            # (species_mismatch); the runner records it in session.json.
+            refusal = ir_refusal(rig_tracker.species, subject_kind_name, rig_tracker.led_intensity)
+            if refusal is not None:
+                raise ConfigError(
+                    f"eyetracker.led_intensity: {refusal} The session is not started. Set "
+                    f"led_intensity to 8 or less for this subject."
+                )
+            mismatch = species_disagreement(rig_tracker, subject_kind_name)
+            if mismatch is not None and rig_tracker.species_mismatch == "refuse":
+                raise ConfigError(
+                    f"{mismatch} The session is not started (eyetracker.species_mismatch: refuse)."
+                )
+            if mismatch is not None:
+                log.warning("eye tracker settings: %s", mismatch)
         if tracker is None and devices.eyetracker is not None:
             tracker = make_tracker(
-                devices.eyetracker, display, screen, clock, data_root=Path(rig_cfg.data_root)
+                devices.eyetracker,
+                display,
+                screen,
+                clock,
+                data_root=Path(rig_cfg.data_root),
+                subject_kind=subject_kind_name,
             )
         # A random calibration picture order comes from the session seed's own
         # stream: recoverable from the seed, and never a draw taken from the
@@ -1200,6 +1231,7 @@ def build_session(
                     else EyeTrackerConfig(backend="scripted")
                 ),
                 poll_keys=commands.poll_raw_keys,
+                subject_kind=subject_kind_name,
             )
             if task is not None:
                 # Refused here, before the session starts, if the task's

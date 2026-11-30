@@ -125,6 +125,45 @@ class FakeEyeLinkHost:
         # writes nothing.
         self.transfer = "ok"
         self.edf_bytes = b"EDF"
+        # What the Host PC answers a read of (readRequest / readReply), by
+        # variable name, in its own text. A name not here is never answered.
+        self.variables: dict[str, str] = {
+            "sample_rate": f"{rate_hz:.2f}",
+            "elcl_select_configuration": "MTABLER",
+            "elcl_tt_power": "2",
+            "heuristic_filter": "1 2",
+            "pupil_size_diameter": "NO",
+            "use_ellipse_fitter": "NO",
+            "corneal_mode": "YES",
+            "binocular_enabled": "NO",
+            "active_eye": "LEFT",
+            "recording_parse_type": "GAZE",
+            "select_parser_configuration": "0",
+            "saccade_velocity_threshold": "30",
+            "saccade_acceleration_threshold": "8000",
+            "saccade_motion_threshold": "0.1",
+            "saccade_pursuit_fixup": "60",
+            "fixation_update_interval": "0",
+            "file_event_filter": "LEFT,RIGHT,FIXATION,SACCADE,BLINK,MESSAGE,BUTTON,INPUT",
+            "file_sample_data": "LEFT,RIGHT,GAZE,HREF,PUPIL,AREA,GAZERES,BUTTON,STATUS,INPUT",
+            "link_event_filter": "LEFT,RIGHT,FIXATION,SACCADE,BLINK,BUTTON,FIXUPDATE,INPUT",
+            "link_sample_data": "LEFT,RIGHT,GAZE,GAZERES,AREA,STATUS,INPUT",
+            "calibration_type": "HV5",
+            "enable_automatic_calibration": "NO",
+            "screen_pixel_coords": "0 0 1919 1079",
+        }
+        # As pylink: one reply slot for reads. readRequest() empties it and
+        # returns 0 (or ``read_request_code``, a link error, sending
+        # nothing); readReply() returns the slot's text, an empty string
+        # while there is none, and the same text again until the next
+        # request. ``read_delay_s`` holds an answer back by that much
+        # simulated time, by variable name: it lands in the slot when it
+        # arrives, whatever was asked since.
+        self.read_requests: list[str] = []
+        self.read_request_code = 0
+        self.read_delay_s: dict[str, float] = {}
+        self._read_slot = ""
+        self._read_pending: list[tuple[float, str]] = []
 
     # --- the ways a recording stops -------------------------------------
 
@@ -170,6 +209,25 @@ class FakeEyeLinkHost:
     def commandResult(self) -> int:  # noqa: N802
         self._talk()
         return self.last_result
+
+    def readRequest(self, name: str) -> int:  # noqa: N802
+        self._talk()
+        if self.read_request_code:
+            return self.read_request_code
+        self.read_requests.append(name)
+        self._read_slot = ""
+        if name in self.variables:
+            arrives = self.clock.now() + self.read_delay_s.get(name, 0.0)
+            self._read_pending.append((arrives, self.variables[name]))
+        return 0
+
+    def readReply(self) -> str:  # noqa: N802
+        self._talk()
+        now = self.clock.now()
+        for arrives, text in [p for p in self._read_pending if p[0] <= now]:
+            self._read_slot = text
+            self._read_pending.remove((arrives, text))
+        return self._read_slot
 
     def sendMessage(self, text: str) -> None:  # noqa: N802
         self._talk()
@@ -262,6 +320,7 @@ def install_fake_pylink(monkeypatch: Any, clock: FakeClock, rate_hz: float = 100
     module.openGraphicsEx = lambda graphics: None  # type: ignore[attr-defined]
     module.pumpDelay = lambda ms: clock.advance(ms / 1000.0)  # type: ignore[attr-defined]
     module.msecDelay = lambda ms: clock.advance(ms / 1000.0)  # type: ignore[attr-defined]
+    module.currentTime = lambda: clock.now() * 1000.0  # type: ignore[attr-defined]
     for name, value in {
         "LEFT_EYE": LEFT_EYE,
         "RIGHT_EYE": RIGHT_EYE,
@@ -454,7 +513,35 @@ class FakeLibdpx:
     def TPxGetLEDIntensity(self) -> int:  # noqa: N802 - vendor's name
         return self.led_level
 
+    # What the device reports of its camera setup (the run's settings record).
+    median_filter = 1
+    hdr = 0
+    distance_cm = 60
+    lens = 1
+    search_limits = ([0, 0, 0, 0], [0, 0, 0, 0])
+    part_number = 3410
+
+    def TPxIsMedianFilterEnabled(self) -> int:  # noqa: N802 - vendor's name
+        return self.median_filter
+
+    def TPxIsHDREnabledCall(self) -> int:  # noqa: N802 - pypixxlib's name for it
+        return self.hdr
+
+    def TPxGetDistance(self) -> int:  # noqa: N802 - vendor's name
+        return self.distance_cm
+
+    def TPxGetLens(self) -> int:  # noqa: N802 - vendor's name
+        return self.lens
+
+    def TPxGetSearchLimits(self) -> tuple[list[int], list[int]]:  # noqa: N802 - vendor's name
+        return self.search_limits
+
+    def DPxGetPartNumber(self) -> int:  # noqa: N802 - vendor's name
+        return self.part_number
+
     def TPxSetLEDIntensity(self, level: int) -> None:  # noqa: N802 - vendor's name
+        # Every level the library was asked to write, clamped or not.
+        self.__dict__.setdefault("led_calls", []).append(int(level))
         self.led_level = min(int(level), self.led_register_max)
 
     def _set_fixed_pupil_threshold(self, value: int) -> None:
@@ -1106,6 +1193,7 @@ class FakeTrackPixx:
             self.libdpx.DPxClearError()
 
     def setLEDintensity(self, value: int) -> None:  # noqa: N802 - vendor's name
+        self.libdpx.__dict__.setdefault("led_calls", []).append(int(value))
         self.led_intensity = value
 
     def setUpDataRecording(self, folder: str) -> str:  # noqa: N802 - vendor's name

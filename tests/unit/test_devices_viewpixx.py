@@ -2544,7 +2544,7 @@ class TestIrIntensity:
     def test_a_level_outside_the_range_never_reaches_the_device(self, fake_pypixxlib, value):
         tracker = connected()
         before = fake_pypixxlib.libdpx.led_level
-        with pytest.raises(ValueError, match="IR intensity must be a whole number"):
+        with pytest.raises(ValueError, match="IR intensity"):
             tracker.set_led_intensity(value)
         assert fake_pypixxlib.libdpx.led_level == before
 

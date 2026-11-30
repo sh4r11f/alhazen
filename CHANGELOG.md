@@ -30,6 +30,41 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Changed
 
+- Tracker settings on record (scientific review 2.4). See "Tracker settings
+  on record" and "Species and the IR illuminator" in docs/eye-tracker.md.
+  Not yet checked on an EyeLink or a TRACKPixx3.
+  - New: `session.json` has an `eyetracker` key: the rig's tracker settings
+    (`configured`), what the device reports before trial 1 and at teardown
+    (`reported`, `reported_at_end` with what changed), each setting it
+    cannot report and why, and warnings. The EyeLink is read over the link
+    (`readRequest`), the TRACKPixx3 through libdpx. A read that fails is
+    recorded and the session runs. No schema bump; older cards have no such
+    key.
+  - `<base>_data-quality.json`'s `tracker` block is that `configured`
+    record: the keys it had are unchanged, and it gains the rest (the drift
+    limit and rule, `sample_time`, `recording_path`, `message_tags`, the
+    species and camera settings).
+  - New: the TRACKPixx3 `species` is checked against the task's
+    `subject_kind` before trial 1; a mismatch is a warning in the log and
+    in `session.json`. New key `eyetracker.species_mismatch: refuse` refuses
+    such a session when it is built (default `warn`).
+  - `eyetracker.led_intensity` accepts 9-15 in a rig file with `species:
+    nhp` (VPixx's range for non-human primates), and a level above 8 is
+    applied only in a session whose task declares `subject_kind: monkey`.
+    For a human or an undeclared subject such a rig is refused when the
+    session is built, before the tracker is opened; the level is never
+    lowered. The backend and the live monitor's control hold the same rule.
+    Without `species: nhp` the limit stays 1-8.
+  - EyeLink readback ends at the first variable the Host PC does not answer
+    in 500 ms, since pylink cannot tie a late reply to its request. New key
+    `eyetracker.eyelink_read_variables` names the variables to read.
+  - `reported.values` holds device answers only. What the session wrote and
+    cannot read back (TRACKPixx3 species, pupil threshold) is under
+    `reported.applied`; the TRACKPixx3 sampling rate, estimated from the
+    recorded samples' timestamps, is under `reported.measured`.
+  - Documentation: what `species` does, that the device cannot report it,
+    and that leaving it out leaves the device's mode unknown.
+
 - Drift correction and EyeLink commands (scientific review 2.3). See
   "Validation and drift correction" and "A command the Host PC does not
   take" in docs/eye-tracker.md. Not yet checked on an EyeLink or a

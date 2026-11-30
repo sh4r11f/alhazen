@@ -46,6 +46,8 @@ from alhazen.config.models import (
     LED_INTENSITY_RANGE,
     PUPIL_THRESHOLD_RANGE,
     EyeTrackerConfig,
+    ir_refusal,
+    led_intensity_range,
 )
 from alhazen.core.clock import Clock
 from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets
@@ -61,6 +63,7 @@ from alhazen.devices.eyetracker.procedures import (
     validate,
 )
 from alhazen.devices.eyetracker.protocol import CalibrationResult, CameraFrame, EyeTracker
+from alhazen.devices.eyetracker.settings import configured_settings, end_record, settings_record
 from alhazen.display.backend import DisplayBackend
 from alhazen.display.screen import Screen
 from alhazen.errors import NoCameraImageYet, SessionError, TrackerError
@@ -308,8 +311,12 @@ class EyeTrackerMonitor:
         cfg: EyeTrackerConfig,
         *,
         poll_keys: Callable[[], list[str]],
+        subject_kind: str | None = None,
     ) -> None:
         self._tracker = tracker
+        # The session's subject as its task declares, None when undeclared:
+        # what the IR control's range is cut to (setting_bounds).
+        self._subject_kind = subject_kind
         self._display = display
         self._screen = screen
         self._clock = clock
@@ -607,19 +614,38 @@ class EyeTrackerMonitor:
         """The session's eye-tracking data quality (data_quality.py): every
         validation's accuracy in nominal and physical degrees, precision and
         data loss per target, and what the tracker was set to."""
-        cfg = self._cfg
+        # The rig's settings as session.json records them (settings_record):
+        # one record, written in both files, not two lists kept in step.
         return session_summary(
             self.validations,
-            tracker={
-                "backend": cfg.backend,
-                "calibration_type": cfg.calibration_type,
-                "calibration_area": cfg.calibration_area,
-                "validation_targets": cfg.validation_targets,
-                "eye": cfg.eye,
-                "px_per_deg": self._screen.px_per_deg,
-                **cfg.accuracy_limits(),
-            },
+            tracker=configured_settings(self._cfg, self._screen.px_per_deg),
         )
+
+    def settings_record(self, subject_kind: str | None, utc: str) -> dict[str, Any]:
+        """session.json's ``eyetracker`` before trial 1: what the rig asked
+        of the tracker, what the device reports, and whether its species
+        mode suits the subject (devices/eyetracker/settings.py). Reads the
+        device; never raises for one that will not answer."""
+        return settings_record(
+            self._cfg,
+            self._tracker,
+            subject_kind=subject_kind,
+            px_per_deg=self._screen.px_per_deg,
+            utc=utc,
+        )
+
+    def settings_end_record(self, start: dict[str, Any], utc: str) -> dict[str, Any]:
+        """The device read again at teardown, and what changed since
+        ``start`` (``settings_record``'s return)."""
+        return end_record(start, self._tracker, utc)
+
+    def setting_bounds(self, setting: TrackerSetting) -> tuple[int, int]:
+        """The range the page may ask for: the setting's own, or for the IR
+        intensity what this session's subject may be given (1-15 only for a
+        declared monkey on a rig that says ``species: nhp``)."""
+        if setting.name == LED_INTENSITY_SETTING:
+            return led_intensity_range(self._cfg.species, self._subject_kind)
+        return setting.bounds
 
     def drift_correct(self) -> DriftResult:
         """Measure the offset on a centre target and apply it if it is a drift."""
@@ -970,7 +996,7 @@ class EyeTrackerMonitor:
             value = self.setting_values.get(setting.name)
             if value is not None:
                 data["stats"].append({"label": setting.lower, "value": setting.show(value)})
-            low, high = setting.bounds
+            low, high = self.setting_bounds(setting)
             control: dict[str, Any] = {
                 "setting": setting.name,
                 "label": setting.label,
@@ -1059,6 +1085,13 @@ class EyeTrackerMonitor:
         if setting not in self.available_settings():
             log.error("a %s change was asked for, but this eye tracker has no such setting", noun)
             return f"This eye tracker has no {noun} setting; nothing changed."
+        if setting.name == LED_INTENSITY_SETTING and isinstance(value, int):
+            # Held here too, before the tracker is asked: a backend that
+            # does not know the subject must not be the only gate.
+            refusal = ir_refusal(self._cfg.species, self._subject_kind, value)
+            if refusal is not None:
+                log.error("%s not changed: %s", noun, refusal)
+                return f"{setting.label} not changed: {refusal}"
         if setting.name in self.setting_values:
             previous = self.setting_values[setting.name]
         else:
