@@ -93,6 +93,15 @@ def load_run(run_dir: Path | str, verify: bool = True) -> RunData:
         raise DataError(f"not a run directory: {run_dir}")
 
     trials_files = sorted(run_dir.glob("*_trials.csv"))
+    if not trials_files and any(run_dir.glob("*_journal.jsonl")):
+        # A session that died without a teardown: its records are in the
+        # journal. Rebuilding them writes into the run, so it is asked for
+        # rather than done by a reader.
+        raise DataError(
+            f"{run_dir} holds a journal and no *_trials.csv — its session ended without a "
+            f"teardown (a crash, a kill, a power cut). Rebuild its tables first: "
+            f"`alhazen recover --run {run_dir}` (alhazen.session.recover.recover_run)"
+        )
     if not trials_files:
         raise DataError(
             f"{run_dir} holds no *_trials.csv — it is not an alhazen run directory "

@@ -33,6 +33,25 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 - TRACKPixx3 rigs can request human or non-human primate (`nhp`) species
   optimization in the rig YAML or Eye tracker settings. Leaving it unset
   preserves the device setting.
+- A session that dies without a teardown (a killed process, a segfault, a
+  power cut) now loses at most the trial in progress. Each run writes
+  `<base>_journal.jsonl` beside its tables: every trial's row, events and
+  frame intervals are forced onto the disk between trials, and reward events
+  as they are recorded. `alhazen recover --run <dir>`
+  (`alhazen.session.recover.recover_run`) rebuilds `trials.csv`, `events.csv`,
+  `frames.csv` and `reward.delivered` from it and marks the run `recovered`.
+- `session.json` gains `status` (`running` before trial 1, then `complete`,
+  `stopped`, `cancelled`, `failed` or `recovered`), `status_reason`, `started`
+  and `ended`.
+
+### Changed
+
+- `trials.csv`, `events.csv` and `frames.csv` are written under a temporary
+  name and renamed into place, so a failure while writing one never leaves a
+  partial table. Their contents are unchanged.
+- A session an operator quit ends as `stopped`, with where it was quit, in
+  `session.json`, `session.log`, the experiment database and the live
+  monitor. It used to be reported as `complete`.
 
 ### Fixed
 

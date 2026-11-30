@@ -522,7 +522,8 @@ class TestThroughASession:
         harness.runner.run()
         assert harness.recorder.trials == []
         assert _acks(harness) == [("quit", "applied")]
-        assert queue.states[-1]["status"] in ("complete", "cancelled")
+        # The operator ended it: neither the scheduler's finish nor a pre-trial cancel.
+        assert queue.states[-1]["status"] == "stopped"
 
     def test_a_reward_click_on_a_rig_without_a_pump_is_refused_while_paused(self, tmp_path: Path):
         queue = ScriptedQueue([[], [("manual_reward", "paused")], [("resume", "paused")]])

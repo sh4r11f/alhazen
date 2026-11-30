@@ -1956,7 +1956,7 @@ class TestTheQuitKeyAsksFirst:
         assert any("a second ESC quits" in m for m in messages)
         assert any("Quit not confirmed" in m for m in messages)
         # The second ESC quit: the pause ended the session, and no trial ran after it.
-        assert [s["status"] for s in live_monitor.states][-2:] == ["stopping", "complete"]
+        assert [s["status"] for s in live_monitor.states][-2:] == ["stopping", "stopped"]
         assert harness.recorder.trials == []
 
     def test_the_pages_quit_is_not_asked_again(self, tmp_path: Path):

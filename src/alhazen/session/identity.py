@@ -61,6 +61,7 @@ import logging
 import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -564,6 +565,34 @@ def record_reward_delivered(path: Path, totals: dict[str, Any]) -> None:
     card = json.loads(path.read_text(encoding="utf-8"))
     card.setdefault("reward", {})["delivered"] = totals
     replace_atomically(path, json.dumps(card, indent=2, ensure_ascii=False) + "\n")
+
+
+# How a run stands, in session.json's ``status``. "running" from before trial
+# 1 until teardown, so a card still saying it belongs to a session that is in
+# progress or died without a teardown; "recovered" is such a run after its
+# tables were rebuilt from the journal (session/recover.py).
+RUN_STATUSES = ("running", "complete", "stopped", "cancelled", "failed", "recovered")
+
+
+def record_run_status(path: Path, status: str, **fields: Any) -> None:
+    """Set session.json's ``status`` (one of RUN_STATUSES) and any fields
+    that go with it (``started``, ``ended``, ``status_reason``, ``journal``),
+    replacing the file atomically.
+
+    Added without a schema bump: new keys, which a reader of schema 1
+    ignores. A card without ``status`` was written before there was one.
+    """
+    if status not in RUN_STATUSES:
+        raise ValueError(f"unknown run status {status!r}")
+    card = json.loads(path.read_text(encoding="utf-8"))
+    card["status"] = status
+    card.update(fields)
+    replace_atomically(path, json.dumps(card, indent=2, ensure_ascii=False) + "\n")
+
+
+def utc_now() -> str:
+    """The moment, in UTC, as session.json writes one."""
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def session_card(

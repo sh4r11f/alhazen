@@ -435,7 +435,8 @@ class TestRecorder:
         recorder = DataRecorder(trials_path, events_path)
         with pytest.raises(OSError) as error:
             recorder.write()
-        assert error.value.filename == str(trials_path)
+        # Written under a temporary name and renamed onto the target.
+        assert error.value.filename2 == str(trials_path)
         assert "_write_trials" in caplog.text
         assert "_write_events" in caplog.text
 

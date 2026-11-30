@@ -160,6 +160,13 @@ class SessionPaths:
         return self.run_dir / f"{self.base}_frames.csv"
 
     @property
+    def journal_path(self) -> Path:
+        """The append-only record written while the session runs, from which
+        the three tables above are rebuilt if the session never reaches its
+        teardown (data/journal.py)."""
+        return self.run_dir / f"{self.base}_journal.jsonl"
+
+    @property
     def paradigm_path(self) -> Path:
         """Where a scheduler's end-of-session summary lands (an adaptive fit,
         per-cell counts). Written only when the scheduler has one."""

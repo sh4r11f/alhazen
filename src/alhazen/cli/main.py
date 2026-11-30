@@ -189,6 +189,17 @@ def main(argv: list[str] | None = None) -> int:
         "--out", default=None, help="directory to write into (default: the run's figures/)"
     )
 
+    recover = sub.add_parser(
+        "recover",
+        help="rebuild the tables of a run whose session crashed, from its journal",
+    )
+    recover.add_argument("--run", required=True, help="path to a run directory")
+    recover.add_argument(
+        "--force",
+        action="store_true",
+        help="rebuild even though session.json does not say the run is still 'running'",
+    )
+
     report = sub.add_parser("report", help="summarise a finished run, and align it to a recording")
     report.add_argument("--run", required=True, help="path to a run directory")
     report.add_argument(
@@ -495,6 +506,30 @@ def _report(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     # Non-zero when the manifest failed or an alignment was refused, so
     # this is usable in a pipeline that must not carry on past bad data.
     return 0 if session_report.ok else 1
+
+
+def _recover(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """Rebuild a crashed run's trials, events, frames and reward totals."""
+    from alhazen.errors import DataError
+    from alhazen.session.recover import recover_run
+
+    try:
+        found = recover_run(args.run, force=args.force)
+    except (DataError, OSError, ValueError) as e:
+        print(f"CANNOT RECOVER RUN: {e}", file=sys.stderr)
+        return 1
+    print(
+        f"recovered {found.run_dir}: {found.n_trials} trial rows, {found.n_events} events, "
+        f"{found.n_frames} frame intervals"
+    )
+    if found.reward is not None:
+        print(
+            f"reward: {found.reward['deliveries']} deliveries, {found.reward['pulses']} pulses, "
+            f"{found.reward['failed']} failed"
+        )
+    for problem in found.problems:
+        print(f"note: {problem}")
+    return 0
 
 
 def _figures(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
@@ -2187,6 +2222,7 @@ _COMMANDS: dict[str, Handler] = {
     "monitor": _monitor,
     "report": _report,
     "figures": _figures,
+    "recover": _recover,
     "check-rig": _check_rig,
     "sim-sorter": lambda args, parser: _sim_sorter(args),
 }

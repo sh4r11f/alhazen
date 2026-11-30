@@ -56,6 +56,7 @@ data/
                 ├── sub-01_ses-001_run-01_20260928_trials.csv
                 ├── sub-01_ses-001_run-01_20260928_events.csv
                 ├── sub-01_ses-001_run-01_20260928_frames.csv
+                ├── sub-01_ses-001_run-01_20260928_journal.jsonl
                 ├── session.log
                 ├── figures/
                 └── manifest.yaml
@@ -89,9 +90,10 @@ the experimenter's own, given on the command line; alhazen does not count it.
 | `rig-source.yaml` | before trial 1 | The rig file the session was started with, byte for byte. Absent when the rig was built in code, and from runs recorded by 2.16 or earlier (their `rig.yaml` is this file). | You want what a person wrote, comments and all. |
 | `rig-merged.yaml` | before trial 1 | For a rig file that `extends` one of alhazen's shared rigs: that file merged over the shared one, only the settings the two files write. `rig.yaml` holds all of it and the defaults too; this is still written so that no file a script looks for disappears outside a major version. Absent for a rig that extends nothing. | Reading a run from 2.16 or earlier, whose `rig.yaml` is only the experiment's half. |
 | `params.yaml` | before trial 1 | The params file the session was started with, byte for byte. Absent when the task ran on its params model's defaults. | Same, for the task's parameters. |
-| `<base>_trials.csv` | teardown | One row per trial that produced a measurement; every row carries `experiment_version`. | Analysing behavior. |
-| `<base>_events.csv` | teardown | Every event, stamped with the flip that showed it. | Timing, alignment. |
-| `<base>_frames.csv` | teardown | Every frame interval, and which were dropped. | Display quality. |
+| `<base>_trials.csv` | teardown (atomically) | One row per trial that produced a measurement; every row carries `experiment_version`. | Analysing behavior. |
+| `<base>_events.csv` | teardown (atomically) | Every event, stamped with the flip that showed it. | Timing, alignment. |
+| `<base>_frames.csv` | teardown (atomically) | Every frame interval, and which were dropped. | Display quality. |
+| `<base>_journal.jsonl` | throughout: after every trial, and at every reward event | The same trial rows, events and frame intervals as the three tables above, one JSON object per line under a schema-version line, forced onto the disk between trials. The tables stay the canonical export; the journal is what they are rebuilt from when a session never reaches its teardown (below). | A session crashed, was killed or lost power. |
 | `<base>_paradigm.csv` | teardown | A scheduler's end-of-session state (an adaptive fit, per-cell counts), when it has one. | Adaptive designs. |
 | `session.log` | throughout | The session's structure: start, the experiment and version, devices, every trial, the end. | Something looks wrong. |
 | `figures/` | teardown | The live monitor's final state, when the monitor ran: `live_monitor_state.json`, and `live_monitor.html`, the page with that state baked in (before 2.0: `dashboard_state.json`, `dashboard.html`). | Looking back at the session as it was watched. |
@@ -160,6 +162,37 @@ as written, with its comments, is `rig-source.yaml`.
 `rig.yaml` is the rig file byte for byte. For one that extends a shared rig,
 `rig-merged.yaml` is the whole rig without the defaults; a run's
 `config_snapshot.yaml` (`config.rig`) has every value, in any version.
+
+### A run that never reached its teardown
+
+The three tables are written at teardown, so a session that dies without one
+(a killed process, a segfault, a power cut) leaves none of them. It leaves
+`<base>_journal.jsonl` instead, and a `session.json` whose `status` is still
+`running`. Every trial that finished before the crash is in the journal: its
+row, its events and its frame intervals are forced onto the disk before the
+next trial starts, and each reward event (`REWARD`, `REWARD_DELIVERED`,
+`REWARD_FAILED`, `REWARD_CANCELLED`, the manual ones included) is written as
+it is recorded, so the fluid record includes the trial that was in progress.
+What is lost is that trial's row and its other events.
+
+```bash
+alhazen recover --run <run directory>
+```
+
+or `alhazen.session.recover.recover_run(run_dir)`, rebuilds the three tables
+and `reward.delivered` from the journal, ignores a last line the crash cut
+short, sets `status` to `recovered` and writes the manifest. A run whose
+status is not `running` is refused unless `--force` is given. A run whose
+`session.json` has a `journal_error` (the journal could not be written part-way
+through, and the teardown wrote the tables from memory) is always refused: its
+tables hold more than its journal. The analysis
+reader (`alhazen.analysis.io.session.load_run`) refuses a folder with a
+journal and no trials table, and names this command.
+
+`session.json` `status` is one of `running`, `complete` (the scheduler reached
+its finish), `stopped` (an operator quit; `status_reason` says where),
+`cancelled` (before the first trial), `failed` and `recovered`, with `started`
+and `ended` wall-clock stamps. Cards written before this have no `status`.
 
 ## 3. `session.json`
 

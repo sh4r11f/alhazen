@@ -1,5 +1,10 @@
 """DataRecorder: accumulates trials and events in memory, writes at teardown.
 
+While the session runs, the same records also go to the run's journal
+(``alhazen.data.journal``) at the end of every trial, and reward events as
+they happen, so a process that dies without a teardown loses at most the
+trial in progress. The CSVs written at teardown are still built from memory.
+
 Two tables, two truths:
 
 - ``trials.csv`` — one row per trial *attempt* that produced a record.
@@ -17,40 +22,23 @@ only if some row actually populated it.
 
 from __future__ import annotations
 
-import csv
 import json
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from alhazen.core.events import Event
+from alhazen.data.atomic import replace_atomically
+from alhazen.data.journal import _LEADING as _LEADING
+from alhazen.data.journal import RunJournal, events_csv_text, trials_csv_text
+from alhazen.data.journal import ordered_trial_columns as ordered_trial_columns
 
 log = logging.getLogger(__name__)
 
-# `fault` leads beside `abort_reason`: whether the rig failed on a trial is
-# read next to how the trial ended, not somewhere in the alphabetical middle.
-# `fault_detail` follows it, so what the device said sits beside the fault it
-# describes.
-_LEADING = (
-    "trial_index",
-    "attempt",
-    "outcome",
-    "completed",
-    "success",
-    "abort_reason",
-    "fault",
-    "fault_detail",
-)
-
-
-def ordered_trial_columns(rows: list[dict[str, Any]]) -> list[str]:
-    present: set[str] = set()
-    for row in rows:
-        present.update(k for k, v in row.items() if v is not None)
-    leading = [c for c in _LEADING if c in present]
-    trailing = sorted(c for c in present if c.startswith("t_"))
-    middle = sorted(present - set(leading) - set(trailing))
-    return leading + middle + trailing
+# Written to the journal as they are recorded rather than at the trial's end:
+# what reached the valve is the one record a crash must never take.
+_REWARD_EVENTS = frozenset({"REWARD", "REWARD_DELIVERED", "REWARD_FAILED", "REWARD_CANCELLED"})
 
 
 class DataRecorder:
@@ -59,6 +47,13 @@ class DataRecorder:
         self._events_path = events_path
         self._trials: list[dict[str, Any]] = []
         self._events: list[dict[str, Any]] = []
+        self._journal: RunJournal | None = None
+        # How much of each list the journal already holds, and the reward
+        # events it was given ahead of their turn.
+        self._journalled_trials = 0
+        self._journalled_events = 0
+        self._journalled_frames = 0
+        self._journalled_early: set[int] = set()
 
     @property
     def trials(self) -> list[dict[str, Any]]:
@@ -78,14 +73,60 @@ class DataRecorder:
     def on_event(self, event: Event) -> None:
         """EventBus subscriber. Payload is JSON-encoded so a consumer parses
         it with ``json.loads`` instead of eyeballing a Python repr."""
-        self._events.append(
-            {
-                "trial_index": event.trial_index,
-                "event": event.name,
-                "t": event.t,
-                "payload_json": json.dumps(event.payload, sort_keys=True),
-            }
+        row = {
+            "trial_index": event.trial_index,
+            "event": event.name,
+            "t": event.t,
+            "payload_json": json.dumps(event.payload, sort_keys=True),
+        }
+        self._events.append(row)
+        if self._journal is not None and event.name in _REWARD_EVENTS:
+            index = len(self._events) - 1
+            self._journalled_early.add(index)
+            self._journal.reward_event(index, row)
+
+    def attach_journal(self, journal: RunJournal) -> None:
+        """Start journalling, beginning with whatever was recorded before the
+        run folder existed to hold a journal."""
+        self._journal = journal
+        self.commit()
+
+    def commit(self, frames: Sequence[Any] = ()) -> None:
+        """Write what the journal does not hold yet and force it onto the
+        disk. Called between trials, never while frames are being drawn.
+
+        ``frames`` are the frame records since the last commit
+        (``FrameMonitor.records_since(recorder.journalled_frames)``).
+        """
+        journal = self._journal
+        if journal is None:
+            return
+        start = self._journalled_events
+        pending = [
+            (index, row)
+            for index, row in enumerate(self._events[start:], start=start)
+            if index not in self._journalled_early
+        ]
+        for index, row in pending:
+            journal.events(index, [row])
+        self._journalled_events = len(self._events)
+        self._journalled_early.clear()
+        journal.frames(
+            self._journalled_frames,
+            [(r.trial_index, r.t, r.interval_s, r.dropped) for r in frames],
         )
+        self._journalled_frames += len(frames)
+        # The row last: a crash that cuts this batch short then loses the row
+        # with it, never a row whose events or frame intervals are missing.
+        for index in range(self._journalled_trials, len(self._trials)):
+            journal.trial(index, self._trials[index])
+        self._journalled_trials = len(self._trials)
+        journal.commit()
+
+    @property
+    def journalled_frames(self) -> int:
+        """How many frame records the journal holds."""
+        return self._journalled_frames
 
     def write(self) -> None:
         """Write both tables. Called from the runner's teardown, which
@@ -104,15 +145,7 @@ class DataRecorder:
             raise errors[0]
 
     def _write_trials(self) -> None:
-        columns = ordered_trial_columns(self._trials)
-        with self._trials_path.open("w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=columns, extrasaction="ignore")
-            writer.writeheader()
-            for row in self._trials:
-                writer.writerow({k: v for k, v in row.items() if v is not None})
+        replace_atomically(self._trials_path, trials_csv_text(self._trials), newline="")
 
     def _write_events(self) -> None:
-        with self._events_path.open("w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=["trial_index", "event", "t", "payload_json"])
-            writer.writeheader()
-            writer.writerows(self._events)
+        replace_atomically(self._events_path, events_csv_text(self._events), newline="")

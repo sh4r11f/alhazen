@@ -23,7 +23,6 @@ milliseconds that the display will round anyway.
 
 from __future__ import annotations
 
-import csv
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,6 +31,8 @@ from typing import Any
 import numpy as np
 
 from alhazen.config.models import FrameQAConfig
+from alhazen.data.atomic import replace_atomically
+from alhazen.data.journal import frames_csv_text
 from alhazen.data.percents import compared_percents
 from alhazen.errors import FrameQAError
 
@@ -288,12 +289,13 @@ class FrameMonitor:
         for the policies where analysis is meant to see per-trial drops."""
         return self._cfg.policy in ("mark_trial", "recycle_trial", "abort_run")
 
+    def records_since(self, offset: int) -> list[FrameRecord]:
+        """Copy only the records appended since a consumer's last read."""
+        return self._records[offset:]
+
     def save(self, path: Path) -> None:
-        with path.open("w", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f)
-            writer.writerow(["trial_index", "t", "interval_s", "dropped"])
-            for r in self._records:
-                writer.writerow([r.trial_index, f"{r.t:.6f}", f"{r.interval_s:.6f}", r.dropped])
+        text = frames_csv_text((r.trial_index, r.t, r.interval_s, r.dropped) for r in self._records)
+        replace_atomically(path, text, newline="")
 
 
 @dataclass(frozen=True)

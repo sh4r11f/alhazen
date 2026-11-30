@@ -66,6 +66,7 @@ from alhazen.core.trial import (
     Outcome,
     TrialContext,
 )
+from alhazen.data.journal import RunJournal, sync_directory
 from alhazen.data.manifest import write_manifest
 from alhazen.data.participants import check_participant, ensure_participant
 from alhazen.data.paths import SessionPaths
@@ -93,7 +94,13 @@ from alhazen.live_monitor.trial_state import TrialStateFeed
 from alhazen.paradigms.base import Condition, TrialSource
 from alhazen.session.database import ExperimentDatabase, FrameInputBuffer
 from alhazen.session.eyetracker import PROCEDURE_STATUS, EyeTrackerMonitor, eye_markers
-from alhazen.session.identity import RunIdentity, record_reward_delivered, write_run_identity
+from alhazen.session.identity import (
+    RunIdentity,
+    record_reward_delivered,
+    record_run_status,
+    utc_now,
+    write_run_identity,
+)
 from alhazen.session.operator_commands import (
     KEYBOARD_COMMAND_NAMES,
     Capabilities,
@@ -530,6 +537,10 @@ class SessionRunner:
         # recorded status="complete" for a run with zero trials —
         # indistinguishable from one that ran and produced nothing.
         self._cancelled = False
+        # Why the session stopped before its scheduler was done (an operator's
+        # quit), or None. Such a run is "stopped", never "complete".
+        self._stop_reason: str | None = None
+        self._journal: RunJournal | None = None
 
         self._trial_index = 0
         self._attempt_counts: Counter = Counter()
@@ -594,6 +605,9 @@ class SessionRunner:
             # be written ends with a "session end: FAILED" line in this run's
             # own log rather than only on a terminal.
             file_handler = self._attach_file_logging()
+            # From here on the run is recoverable: the journal is open and
+            # session.json says "running" until teardown says how it ended.
+            self._start_journal()
             # Which external recording this run pairs with, before trial 1, so
             # a session that crashes still says; the manifest hashes the
             # pointer with everything else. Written here, after the snapshot,
@@ -695,8 +709,13 @@ class SessionRunner:
                 # Answered: the page's buttons are a trial's again.
                 self._publish_live_monitor("running")
             elif not self._require_tracker_calibration():
+                self._stop_reason = "operator quit at the calibration pause before trial 1"
                 return
             while True:
+                # Whatever happened since the last trial's commit (a pause, a
+                # manual reward, a calibration) is on the disk before the
+                # next trial starts.
+                self._commit_journal()
                 condition = self._source.next()
                 if condition is None:
                     break  # the scheduler's definition of "session done"
@@ -706,7 +725,12 @@ class SessionRunner:
                 take_break = getattr(self._source, "take_block_break", None)
                 pending = take_break() if take_break is not None else None
                 if pending is not None and not self._block_break(*pending):
+                    self._stop_reason = "operator quit at a block break"
                     break
+                if pending is not None:
+                    # The break's own events (a validation, its pause and
+                    # resume) are on the disk before the trial after it.
+                    self._commit_journal()
 
                 # Attempts are keyed by condition identity so a re-served
                 # condition increments the same counter, never restarts it.
@@ -729,6 +753,8 @@ class SessionRunner:
                     # recording and then reports no usable eye), and the
                     # finally below is what stops it again.
                     self._start_tracker_trial(ctx, attempt)
+                    if self._journal is not None:
+                        self._journal.in_trial = True
                     result = self._engine.run_trial(ctx, phases)
                     # Every mid-trial drop finishes and is counted before
                     # anything else: before the outcome's own pay, so the two
@@ -740,8 +766,11 @@ class SessionRunner:
                     self._engine.settle_rewards(ctx)
                 except QuitRequested:
                     log.info("session terminated by experimenter on trial %d", self._trial_index)
+                    self._stop_reason = f"operator quit during trial {self._trial_index}"
                     break
                 finally:
+                    if self._journal is not None:
+                        self._journal.in_trial = False
                     # Guaranteed, however the trial ended (outcome, quit, a
                     # bug, a hardware fault): a tracker left believing it is
                     # still recording writes the next trial's samples into
@@ -806,6 +835,10 @@ class SessionRunner:
                     if self._score is not None:
                         record = self._score(record)
                     self._recorder.add_trial(record)
+                    # On the disk before anything else is done with it: the
+                    # row, the trial's events and its frame intervals. From
+                    # here a crash cannot take this trial.
+                    self._commit_journal()
                     # The live analysis runs between trials, after the row is
                     # written and before the live monitor publish — so the
                     # panels it contributes to that publish already include
@@ -817,6 +850,9 @@ class SessionRunner:
                     # both by the time it redraws.
                     self._publish_trial_result(record)
                     self._publish_live_monitor("running")
+                else:
+                    # No row, but the attempt's events and frames are kept.
+                    self._commit_journal()
 
                 # Training hears about the trial after the row is written,
                 # and moves the subject only here — between trials, never
@@ -849,6 +885,9 @@ class SessionRunner:
                     # actually completed.
                     fault = "REWARD FAILURE — check the pump" if reward_failed else None
                     if not self._pauses.handle(result.record, fault=fault):
+                        self._stop_reason = (
+                            f"operator quit at the pause after trial {self._trial_index}"
+                        )
                         break
                     continue  # the pause menu already gave all the time needed; skip ITI
 
@@ -861,6 +900,9 @@ class SessionRunner:
                     heading = dropout_streak.heading()
                     self._streaks.dropout_pause_raised()
                     if not self._pauses.handle(result.record, fault=heading):
+                        self._stop_reason = (
+                            f"operator quit at the pause after trial {self._trial_index}"
+                        )
                         break
                     continue
 
@@ -872,6 +914,9 @@ class SessionRunner:
                         threshold_percent(self._frame_monitor.dropped_fraction_budget)
                     )
                     if not self._pauses.handle(result.record, fault=fault):
+                        self._stop_reason = (
+                            f"operator quit at the pause after trial {self._trial_index}"
+                        )
                         break
                     continue
 
@@ -941,7 +986,9 @@ class SessionRunner:
                 exc,
             )
             return
-        status = "cancelled" if self._cancelled else "complete"
+        status = self._terminal_status(teardown_failed=False)
+        if self._stop_reason is not None and status == "stopped":
+            status = f"stopped ({self._stop_reason})"
         log.info(
             "session end: %s — %d trials served, %d rows recorded (%s)",
             status,
@@ -1810,6 +1857,9 @@ class SessionRunner:
         if self._last_ctx is not None:
             last_ctx = self._last_ctx
             step("reward.settle", lambda: self._engine.settle_rewards(last_ctx))
+        # The journal first, so it holds everything the tables below do even
+        # if writing one of them fails.
+        record_step("journal.commit", self._commit_journal)
         record_step("recorder.write", self._recorder.write)
         # What reached the valve, in session.json (reward.delivered): written
         # from the same events the live monitor's juice panel draws.
@@ -1833,6 +1883,9 @@ class SessionRunner:
             step("training.restore_base", training.restore_base)
         record_step("paradigm.summary", self._write_paradigm_summary)
         record_step("frames.save", lambda: self._frame_monitor.save(self._paths.frames_path))
+        # Closed once the three tables are written, and kept beside them.
+        if self._journal is not None:
+            step("journal.close", self._journal.close)
         # The live analysis finishes BEFORE the final live monitor publish (so
         # the saved live monitor shows the flushed, final maps), before the
         # spike source closes (finishing drains it one last time), and
@@ -1924,6 +1977,10 @@ class SessionRunner:
         if file_handler is not None:
             handler = file_handler
             step("log.close", lambda: self._detach_file_logging(handler))
+        # session.json stops saying "running": how the run ended, why, and
+        # when. Before the manifest, which hashes the card.
+        if self._journal is not None:
+            record_step("session.status", self._record_terminal_status(bool(failed_steps)))
         record_step(
             "manifest.write",
             lambda: write_manifest(
@@ -2009,11 +2066,63 @@ class SessionRunner:
         """How this session ended, in one word, for the mirror, the saved
         live monitor and session.log's closing line. "cancelled" is its own
         answer: a run abandoned before the first trial is not a run that
-        completed with no data. ``teardown_failed`` is whether a teardown
-        step has failed or been interrupted so far; either fails the run."""
+        completed with no data, and so is "stopped": a run an operator quit
+        (``_stop_reason`` says where) did not reach its scheduler's finish.
+        ``teardown_failed`` is whether a teardown step has failed or been
+        interrupted so far; either fails the run."""
         if sys.exc_info()[0] is not None or teardown_failed:
             return "failed"
-        return "cancelled" if self._cancelled else "complete"
+        if self._cancelled:
+            return "cancelled"
+        return "stopped" if self._stop_reason is not None else "complete"
+
+    def _start_journal(self) -> None:
+        """Open the run's journal and mark session.json "running"."""
+        journal = RunJournal(
+            self._paths.journal_path,
+            {
+                # What a recovery needs to total the fluid as teardown would.
+                "reward": self._reward is not None,
+                "ul_per_pulse": {str(k): v for k, v in sorted(self._juice_ul.items())},
+            },
+        )
+        self._journal = journal
+        self._recorder.attach_journal(journal)
+        record_run_status(
+            self._paths.session_json_path,
+            "running",
+            started=utc_now(),
+            journal=self._paths.journal_path.name,
+        )
+        # Both names, not only both files' contents, survive a power cut.
+        sync_directory(self._paths.run_dir)
+
+    def _commit_journal(self) -> None:
+        """Everything recorded so far, onto the disk. Between trials only."""
+        self._recorder.commit(self._frame_monitor.records_since(self._recorder.journalled_frames))
+
+    def _record_terminal_status(self, teardown_failed: bool) -> Callable[[], None]:
+        # The status is read here, while the session's own exception (if any)
+        # is still propagating, rather than when the step runs.
+        status = self._terminal_status(teardown_failed=teardown_failed)
+        exc = sys.exc_info()[1]
+        if exc is not None:
+            reason: str | None = f"{type(exc).__name__}: {exc}"
+        elif status == "failed":
+            reason = "a teardown step did not finish (see session.log)"
+        elif status == "cancelled":
+            reason = "cancelled before the first trial"
+        else:
+            reason = self._stop_reason
+        journal_error = self._journal.error if self._journal is not None else None
+
+        def record() -> None:
+            fields: dict[str, Any] = {"ended": utc_now(), "status_reason": reason}
+            if journal_error is not None:
+                fields["journal_error"] = journal_error
+            record_run_status(self._paths.session_json_path, status, **fields)
+
+        return record
 
     def _write_paradigm_summary(self) -> None:
         """Write the scheduler's end-of-session state, if it has one — an

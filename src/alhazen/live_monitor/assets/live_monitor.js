@@ -4715,7 +4715,7 @@ let confirmingQuit = false;
 const ACKNOWLEDGEMENTS_SHOWN = 3;
 /** How many the page remembers: the session's own record length. */
 const ACKNOWLEDGEMENT_MEMORY = 20;
-const TERMINAL_STATUSES = ['complete', 'failed', 'cancelled', 'stopping'];
+const TERMINAL_STATUSES = ['complete', 'stopped', 'failed', 'cancelled', 'stopping'];
 
 /** A rig key as printed on the key: a letter or symbol as it is, a named key
  *  in sentence case ("Space", "Esc", "Ctrl-C"), not shouted in capitals. */

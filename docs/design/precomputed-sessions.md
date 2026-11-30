@@ -69,7 +69,10 @@ run layout, which needs alhazen 2.0; (3) storage — modest for parameters
   amodal-averaging's demo re-renders its figure each frame (19–107 ms), and
   scenes rasterise a whole image per frame.
 - **Data waits in memory until teardown.** `DataRecorder` and
-  `FrameInputBuffer` write only at the end, so a crash loses every row.
+  `FrameInputBuffer` write their tables only at the end. Since this was
+  written the recorder also journals every trial as it ends (docs/data.md §2),
+  so a crash loses the trial in progress; `FrameInputBuffer` still loses
+  every row.
 - **Frame-indexed playback exists but is unused.** `FrameTimeline` and
   `FrameSequence` replay a frame-indexed schedule; no experiment uses them.
   This proposal generalises what they already state: "frame 3" is what
