@@ -20,6 +20,7 @@ import dataclasses
 import functools
 import inspect
 import logging
+import math
 import time
 from collections.abc import Callable, Collection, Sequence
 from contextlib import ExitStack
@@ -382,6 +383,31 @@ def _iti_error_timeout(value: Any, refresh_hz: float) -> dict[str, Any]:
         "iti_error_timeout_s": timeout.duration.seconds(refresh_hz),
         "iti_error_timeout_after": timeout.after,
     }
+
+
+def task_validation_points(task: Task) -> tuple[tuple[float, float], ...]:
+    """The task's validation points (Task.validation_points_deg), checked:
+    each one [x, y] in finite degrees. A task written before the method
+    existed, or one that does not inherit Task, has none."""
+    declared = getattr(task, "validation_points_deg", None)
+    if declared is None:
+        return ()
+    points = []
+    for point in declared():
+        try:
+            x, y = (float(value) for value in point)
+        except (TypeError, ValueError) as e:
+            raise ConfigError(
+                f"task {task.name!r}: validation_points_deg() returned {point!r}, which is not "
+                f"an [x, y] position in degrees"
+            ) from e
+        if not (math.isfinite(x) and math.isfinite(y)):
+            raise ConfigError(
+                f"task {task.name!r}: validation_points_deg() returned {point!r}, which is not "
+                f"a finite position"
+            )
+        points.append((x, y))
+    return tuple(points)
 
 
 def build_session(
@@ -1173,6 +1199,10 @@ def build_session(
                 ),
                 poll_keys=commands.poll_raw_keys,
             )
+            if task is not None:
+                # Refused here, before the session starts, if the task's
+                # points are not positions.
+                eyetracker.task_validation_points_deg = task_validation_points(task)
         # The calibration request before trial 1, for the rig's own real
         # tracker with somebody at the keyboard (session/startup_calibration.py).
         # Every calibration it takes is recorded in the rig's ledger, under the

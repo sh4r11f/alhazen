@@ -557,6 +557,9 @@ PUPIL_THRESHOLD_RANGE = (0, 255)
 # it drives (viewpixx). The EyeLink accepts more of them, but its Host PC
 # owns the grid, so alhazen never has to enumerate the positions.
 SELF_DRIVEN_CALIBRATION_TYPES = ("HV5", "HV9", "HV13")
+# The layout a viewpixx rig with `species: human` gets when it names none
+# (EyeTrackerConfig._fill_in_the_sample_gap). Every other rig keeps HV5.
+HUMAN_VIEWPIXX_CALIBRATION_TYPE = "HV13"
 # The layouts the EyeLink Host PC accepts for its ``calibration_type``
 # command. Checked at load time: the Host PC would otherwise report the bad
 # name on its own screen, in another room, with the subject already seated.
@@ -947,6 +950,21 @@ class EyeTrackerConfig(Model):
     # drift correction is applied from it. Raise the count on a fast display
     # with a long window; lower either only for a subject who cannot hold a
     # fixation that long, and say so in the methods.
+    # Where a validation's targets go (devices/eyetracker/procedures.py
+    # validation_plan). "calibration", the default and the rule before the
+    # key existed: the calibration's own grid, which measures the fit where
+    # it was fitted. "held_out": eight points inside the calibrated field
+    # that no HV5, HV9 or HV13 calibration uses (data_quality.py), so the
+    # error is the fit's between its points and comparable across layouts.
+    # "HV5", "HV9", "HV13": that layout, whatever the calibration walked.
+    # The accuracy limits above are held to whichever set is chosen, and
+    # every VALIDATION event says which it was and, per target, whether the
+    # calibration used that point.
+    validation_targets: Literal["calibration", "held_out", "HV5", "HV9", "HV13"] = "calibration"
+    # More validation points, in degrees from the screen centre (x right, y
+    # up), measured after the set above: where the task shows its stimuli.
+    # A task's own (Task.validation_points_deg) are added after these.
+    validation_extra_points_deg: tuple[tuple[float, float], ...] = ()
     validation_min_unique_samples: int = Field(default=5, ge=1)
     validation_min_valid_fraction: float = Field(default=0.8, gt=0, le=1, allow_inf_nan=False)
     # A drift correction is refused when the measured offset exceeds this.
@@ -1062,7 +1080,17 @@ class EyeTrackerConfig(Model):
         if isinstance(data, dict):
             backend = data.get("backend")
             if backend in DEFAULT_MAX_SAMPLE_GAP_MS and data.get("max_sample_gap_ms") is None:
-                return {**data, "max_sample_gap_ms": DEFAULT_MAX_SAMPLE_GAP_MS[backend]}
+                data = {**data, "max_sample_gap_ms": DEFAULT_MAX_SAMPLE_GAP_MS[backend]}
+            # The layout a TRACKPixx3 rig gets when it names none: HV13 for
+            # a rig that declares `species: human`, HV5 (the field default)
+            # otherwise. Written in here so the snapshot records the layout
+            # the session ran with. A rig that names a layout keeps it.
+            if (
+                backend == "viewpixx"
+                and data.get("species") == "human"
+                and data.get("calibration_type") is None
+            ):
+                data = {**data, "calibration_type": HUMAN_VIEWPIXX_CALIBRATION_TYPE}
         return data
 
     @model_validator(mode="after")
@@ -1080,6 +1108,12 @@ class EyeTrackerConfig(Model):
             self._valid_eyelink_layout()
         if self.backend == "viewpixx":
             self._valid_viewpixx()
+        for point in self.validation_extra_points_deg:
+            if not all(math.isfinite(v) for v in point):
+                raise ValueError(
+                    f"validation_extra_points_deg: {point!r} is not a position — each point is "
+                    f"[x, y] in degrees from the screen centre"
+                )
         if self.backend == "mouse_sim" and self.calibration_type not in MOUSE_SIM_CALIBRATION_TYPES:
             # The mouse walks its own grid (mouse_sim.py), laid out as the
             # viewpixx backend lays out its: checked here, not at the key.

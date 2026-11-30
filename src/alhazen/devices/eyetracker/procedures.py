@@ -72,12 +72,19 @@ import logging
 import math
 import statistics
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from alhazen.config.models import SELF_DRIVEN_CALIBRATION_TYPES, EyeTrackerConfig
 from alhazen.core.clock import Clock
 from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets, TargetPresenter
+from alhazen.devices.eyetracker.data_quality import (
+    SOURCE_FRAME_READS,
+    held_out_targets,
+    measure_quality,
+    native_quality,
+    physical_angle_deg,
+)
 from alhazen.devices.eyetracker.protocol import (
     EyeTracker,
     ProgressHook,
@@ -179,6 +186,16 @@ class TargetError:
     valid_fraction: float | None = None
     sample_span: tuple[float, float] | None = None
     reason: str = ""
+    # The angle at the eye between target and gaze (data_quality.py), beside
+    # the nominal ``error_deg`` the limits are held to. None for a miss.
+    physical_error_deg: float | None = None
+    # Where the point came from (``PlannedTarget.source``) and whether the
+    # calibration used it; None where that is not known.
+    source: str = ""
+    in_calibration: bool | None = None
+    # Precision and data loss over the measurement window, and the sample
+    # stream they were computed from (data_quality.measure_quality).
+    quality: dict[str, Any] | None = field(default=None, compare=False)
 
     def availability(self) -> dict[str, Any]:
         """The data-availability numbers, as an event carries them."""
@@ -216,6 +233,22 @@ class ValidationResult:
     # stalled, the recording died); such a result is also ``aborted``: what
     # was measured is kept, and there is no verdict.
     fault: str = ""
+    # Which points were validated (eyetracker.validation_targets, plus
+    # "+extra" / "+task" when more were added); "" for a caller's own list.
+    target_set: str = ""
+    # Why precision and data loss are from the walk's reads where the
+    # tracker's own samples were asked for and not had.
+    quality_note: str = ""
+
+    @property
+    def mean_physical_error_deg(self) -> float | None:
+        errors = [t.physical_error_deg for t in self.targets if t.physical_error_deg is not None]
+        return sum(errors) / len(errors) if errors else None
+
+    @property
+    def max_physical_error_deg(self) -> float | None:
+        errors = [t.physical_error_deg for t in self.targets if t.physical_error_deg is not None]
+        return max(errors) if errors else None
 
     @property
     def worst_limit_deg(self) -> float:
@@ -299,6 +332,13 @@ class ValidationResult:
             "limit_rule": self.limit_rule or None,
             "mean_error_deg": self.mean_error_deg,
             "max_error_deg": self.max_error_deg,
+            # The same errors as angles at the eye; the limits are held to
+            # the nominal ones above.
+            "mean_physical_error_deg": self.mean_physical_error_deg,
+            "max_physical_error_deg": self.max_physical_error_deg,
+            "t": self.t,
+            "target_set": self.target_set or None,
+            "quality_note": self.quality_note or None,
             "n_targets": len(self.targets),
             "n_missed": self.n_missed,
             "targets": [
@@ -306,6 +346,10 @@ class ValidationResult:
                     "target_px": list(target.target_px),
                     "gaze_px": list(target.gaze_px) if target.gaze_px is not None else None,
                     "error_deg": target.error_deg,
+                    "physical_error_deg": target.physical_error_deg,
+                    "source": target.source or None,
+                    "in_calibration": target.in_calibration,
+                    "quality": target.quality,
                     "n_samples": target.n_samples,
                     **target.availability(),
                 }
@@ -438,6 +482,70 @@ def validation_targets(cfg: EyeTrackerConfig, screen: Screen) -> list[tuple[floa
         )
         layout = "HV5"
     return calibration_targets(layout, screen, cfg.calibration_area)
+
+
+@dataclass(frozen=True)
+class PlannedTarget:
+    """One validation point: where (centered px), where it came from
+    ("calibration", "held_out", a layout's name, "extra" for the rig's
+    ``validation_extra_points_deg``, "task" for the task's own) and whether
+    the calibration used it — None where alhazen cannot say (the EyeLink's
+    Host PC lays out its own calibration grid)."""
+
+    position: tuple[float, float]
+    source: str
+    in_calibration: bool | None
+
+
+def _same_point(a: tuple[float, float], b: tuple[float, float]) -> bool:
+    return math.dist(a, b) < 0.5  # px: the same drawn position
+
+
+def validation_plan(
+    cfg: EyeTrackerConfig,
+    screen: Screen,
+    task_points_deg: Sequence[tuple[float, float]] = (),
+) -> tuple[str, list[PlannedTarget]]:
+    """(the target set's name, every point of it) for a validation.
+
+    ``eyetracker.validation_targets`` chooses the set — the calibration's
+    own grid unless the rig says otherwise — then the rig's
+    ``validation_extra_points_deg`` and the task's points follow, a point
+    already in the walk left out. Each point says whether the calibration
+    used it, which is what tells a validation that measured the fit where
+    it was fitted from one that measured it elsewhere.
+    """
+    from alhazen.devices.eyetracker.viewpixx import calibration_targets
+
+    calibrated: list[tuple[float, float]] | None = None
+    if cfg.backend != "eyelink" and cfg.calibration_type in SELF_DRIVEN_CALIBRATION_TYPES:
+        calibrated = calibration_targets(cfg.calibration_type, screen, cfg.calibration_area)
+
+    def used(position: tuple[float, float]) -> bool | None:
+        if calibrated is None:
+            return None
+        return any(_same_point(position, point) for point in calibrated)
+
+    choice = cfg.validation_targets
+    if choice == "calibration":
+        base = validation_targets(cfg, screen)
+    elif choice == "held_out":
+        base = held_out_targets(screen, cfg.calibration_area)
+    else:
+        base = calibration_targets(choice, screen, cfg.calibration_area)
+    plan = [PlannedTarget(position, choice, used(position)) for position in base]
+    name: str = choice
+    for source, points in (("extra", cfg.validation_extra_points_deg), ("task", task_points_deg)):
+        added = False
+        for x_deg, y_deg in points:
+            position = (screen.deg2px(float(x_deg)), screen.deg2px(float(y_deg)))
+            if any(_same_point(position, planned.position) for planned in plan):
+                continue
+            plan.append(PlannedTarget(position, source, used(position)))
+            added = True
+        if added:
+            name += f"+{source}"
+    return name, plan
 
 
 def _mean(points: Sequence[tuple[float, float]]) -> tuple[float, float]:
@@ -679,7 +787,15 @@ class _Walk:
     def _missed(
         self, position: tuple[float, float], window: list[_Read], reason: str
     ) -> TargetError:
-        return TargetError(position, None, None, 0, *_availability(window), reason)
+        return TargetError(
+            position,
+            None,
+            None,
+            0,
+            *_availability(window),
+            reason,
+            quality=_frame_quality(window, self._screen) if window else None,
+        )
 
     def _result(self, position: tuple[float, float], window: list[_Read]) -> TargetError:
         """The median of the unique samples in the window, or a missed target.
@@ -714,13 +830,64 @@ class _Walk:
             )
         centre = _median(points)
         error = self._screen.px2deg(math.dist(position, centre))
-        return TargetError(position, centre, error, len(points), *_availability(window))
+        return TargetError(
+            position,
+            centre,
+            error,
+            len(points),
+            *_availability(window),
+            physical_error_deg=physical_angle_deg(position, centre, self._screen),
+            quality=_frame_quality(window, self._screen),
+        )
 
 
 def _fresh(window: Sequence[_Read]) -> list[tuple[float, float]]:
     """The positions of the window's unique samples: each sample once, at
     its first read."""
     return [read.gaze for read in window if read.fresh and read.gaze is not None]
+
+
+def _frame_quality(window: Sequence[_Read], screen: Screen) -> dict[str, Any]:
+    """Precision and data loss from the walk's own reads: each new sample
+    once, a read with no position as a lost one. One read per display frame,
+    so this is the display's rate and says so (``frame_reads``); the
+    tracker's own samples replace it where the backend hands them over."""
+    kept = [read for read in window if read.fresh or read.gaze is None]
+    nan = float("nan")
+    xs = [read.gaze[0] if read.gaze is not None else nan for read in kept]
+    ys = [read.gaze[1] if read.gaze is not None else nan for read in kept]
+    quality = measure_quality(xs, ys, screen, source=SOURCE_FRAME_READS)
+    quality["window_t"] = [window[0].now, window[-1].now]
+    return quality
+
+
+def _native_quality(
+    tracker: EyeTracker, measured: Sequence[TargetError], screen: Screen
+) -> tuple[list[TargetError], str]:
+    """``measured`` with each target's precision and data loss taken from
+    the tracker's own samples over its window, where the tracker has them
+    (the optional ``native_samples`` capability); and why not, when it was
+    asked and could not say. Never raises: this is bookkeeping after the
+    measurement, and the measurement stands without it."""
+    fetch = getattr(tracker, "native_samples", None)
+    spans = [target.sample_span for target in measured if target.sample_span is not None]
+    if fetch is None or not spans:
+        return list(measured), ""
+    try:
+        samples = fetch(min(span[0] for span in spans), max(span[1] for span in spans))
+    except Exception as error:  # a bookkeeping read must not cost the validation
+        note = f"native samples not read ({type(error).__name__}: {error})"
+        log.warning("validation precision is from frame reads: %s", note)
+        return list(measured), note
+    if samples is None:
+        return list(measured), "the tracker had no native samples for the validation's windows"
+    out: list[TargetError] = []
+    for target in measured:
+        quality = None
+        if target.sample_span is not None:
+            quality = native_quality(samples, *target.sample_span, screen)
+        out.append(target if quality is None else replace(target, quality=quality))
+    return out, ""
 
 
 def _availability(
@@ -889,11 +1056,17 @@ def validate(
     progress: ProgressHook | None = None,
     on_target_accepted: Callable[[int], bool | None] | None = None,
     timing: ProcedureTiming = DEFAULT_TIMING,
+    task_points_deg: Sequence[tuple[float, float]] = (),
 ) -> ValidationResult:
     """Measure gaze error on every calibration target; see the module doc.
 
     ``advance`` defaults to the rig's ``calibration_advance``; ``targets``
-    to the calibration's own grid (centered px). The target drawn is the
+    (centered px) to the rig's validation plan — the calibration's own grid
+    unless ``eyetracker.validation_targets`` says otherwise, then the rig's
+    extra points and ``task_points_deg`` (:func:`validation_plan`). Each
+    target also gets its physical-angle error, and precision and data loss
+    over its window from the tracker's native samples where it has them
+    (data_quality.py). The target drawn is the
     calibration's: ``calibration_targets`` is the tracker's own (its picture
     deck carries on), else one made from ``cfg.calibration_target``;
     ``make_target`` replaces it altogether (a test's). The result is
@@ -905,7 +1078,12 @@ def validate(
     """
     advance = cfg.calibration_advance if advance is None else advance
     timing = rig_timing(cfg, timing)
-    positions = list(targets) if targets is not None else validation_targets(cfg, screen)
+    if targets is not None:
+        target_set = ""
+        plan = [PlannedTarget((float(p[0]), float(p[1])), "", None) for p in targets]
+    else:
+        target_set, plan = validation_plan(cfg, screen, task_points_deg)
+    positions = [planned.position for planned in plan]
     target = _ProcedureTarget(display, screen, clock, cfg, make_target, calibration_targets)
     walk = _Walk(
         tracker=tracker,
@@ -940,6 +1118,20 @@ def validate(
         close()
         display.flip()  # the last target off the screen, whatever happened
     style, shown = target.record()
+    # After the segment closed: a backend's native samples are the ones its
+    # recording just took in.
+    measured, quality_note = _native_quality(tracker, measured, screen)
+    by_position = {planned.position: planned for planned in plan}
+    measured = [
+        replace(
+            entry,
+            source=by_position[entry.target_px].source,
+            in_calibration=by_position[entry.target_px].in_calibration,
+        )
+        if entry.target_px in by_position
+        else entry
+        for entry in measured
+    ]
     result = ValidationResult(
         targets=tuple(measured),
         threshold_deg=cfg.accuracy_max_deg,
@@ -951,6 +1143,8 @@ def validate(
         worst_threshold_deg=cfg.accuracy_worst_limit_deg,
         limit_rule=cfg.accuracy_limit_rule,
         fault=fault,
+        target_set=target_set,
+        quality_note=quality_note,
     )
     if fault:
         log.error(result.summary())
@@ -1123,6 +1317,7 @@ __all__ = [
     "REDO_KEY",
     "DriftResult",
     "GazeCorrection",
+    "PlannedTarget",
     "ProcedureTiming",
     "TargetError",
     "ValidationResult",
@@ -1130,5 +1325,6 @@ __all__ = [
     "target_maker",
     "target_record",
     "validate",
+    "validation_plan",
     "validation_targets",
 ]

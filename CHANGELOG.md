@@ -30,6 +30,27 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Changed
 
+- Validation targets, precision and data loss (scientific review 2.2). See
+  "Validation and drift correction" in docs/eye-tracker.md. Not yet checked
+  on an EyeLink or a TRACKPixx3.
+  - Changed default: a TRACKPixx3 rig with `species: human` that names no
+    `calibration_type` now calibrates with HV13 (it was HV5). A rig that
+    names a layout keeps it, and every other rig keeps HV5. To keep the old
+    behaviour write `calibration_type: HV5`.
+  - New rig key `validation_targets` (`calibration` by default, as before;
+    `held_out`, `HV5`, `HV9`, `HV13`), `validation_extra_points_deg`, and
+    `Task.validation_points_deg()` for a task's stimulus positions. The
+    pass rule and limits are unchanged and apply to the points walked.
+  - VALIDATION events gain `target_set`, `t`, `mean_physical_error_deg`,
+    `max_physical_error_deg`, `quality_note`, and per target
+    `physical_error_deg`, `source`, `in_calibration` and `quality`
+    (`rms_s2s_deg`, `sd_deg`, `data_loss`, `sample_source`). Nothing was
+    removed or renamed.
+  - Precision and data loss come from the TRACKPixx3's recorded 2 kHz
+    frames on the schedule recording path, and from the once-per-frame
+    reads, labelled `frame_reads`, everywhere else.
+  - New run file `<base>_data-quality.json`, for a session that ran a
+    validation.
 - Calibration reuse and acceptance (scientific review 2.1). See
   "Validation" and "Reusing a calibration" in docs/eye-tracker.md. Not yet
   checked on an EyeLink or a TRACKPixx3.

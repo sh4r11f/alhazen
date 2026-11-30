@@ -41,6 +41,7 @@ earned and paying it (session/reward_payer.py), and resolving a pause
 
 from __future__ import annotations
 
+import json
 import logging
 import sys
 import time
@@ -2184,6 +2185,7 @@ class SessionRunner:
             # second session from treating this one's last stage as its base.
             step("training.restore_base", training.restore_base)
         record_step("paradigm.summary", self._write_paradigm_summary)
+        record_step("data_quality.summary", self._write_data_quality_summary)
         record_step("frames.save", lambda: self._frame_monitor.save(self._paths.frames_path))
         # Closed once the three tables are written, and kept beside them.
         if self._journal is not None:
@@ -2438,6 +2440,20 @@ class SessionRunner:
             record_run_status(self._paths.session_json_path, status, **fields)
 
         return record
+
+    def _write_data_quality_summary(self) -> None:
+        """Write the session's eye-tracking data-quality summary, if it ran
+        a validation: every validation's accuracy (nominal and physical
+        degrees), precision and data loss per target. No tracker, or no
+        validation, writes no file."""
+        monitor = self._eyetracker
+        # getattr: a caller's own monitor (a test's, an experiment package's)
+        # written before this record existed keeps none.
+        if monitor is None or not getattr(monitor, "validations", None):
+            return
+        self._paths.data_quality_path.write_text(
+            json.dumps(monitor.data_quality_summary(), indent=2) + "\n", encoding="utf-8"
+        )
 
     def _write_paradigm_summary(self) -> None:
         """Write the scheduler's end-of-session state, if it has one — an

@@ -105,6 +105,13 @@ and the TRACKPixx3:
   program would, and say what was done. ``alhazen check-rig`` only: it is
   how the check proves ``recording_fault`` sees a real stop.
 
+- ``native_samples(t_start, t_end) -> NativeSamples | None``: the tracker's
+  own samples between two session-clock times, at its native rate, with a
+  NaN position where a sample carried none (data_quality.py). A validation
+  computes each target's precision and data loss from these where a backend
+  has them (the TRACKPixx3's schedule recording), and from its own
+  once-per-frame reads, said as such, where not. None: nothing to hand over.
+
 ``is_recording()`` itself is a flag the backend keeps — True from
 ``start_trial`` to ``stop_trial`` — and asks no device anything. That is
 what procedures.py relies on to tell whether a segment is already open, and

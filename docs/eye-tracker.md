@@ -297,6 +297,52 @@ in the VALIDATION event carries `n_unique_samples`, `valid_fraction`,
 `miss_reason`; the DRIFT_CORRECTION event carries the first three for its
 one fixation.
 
+**Which points a validation measures** is `eyetracker.validation_targets`
+(scientific review 2.2):
+
+| Value | Points | What the error says |
+|---|---|---|
+| `calibration` (default, the rule before the key) | the calibration's own grid | the fit where it was fitted |
+| `held_out` | eight points no HV5, HV9 or HV13 calibration uses: half eccentricity on the axes, three quarters on the diagonals, all inside `calibration_area` | the fit between its points; the same eight whatever the calibration layout |
+| `HV5`, `HV9`, `HV13` | that layout | depends on which points the calibration shared |
+
+`validation_extra_points_deg` adds points in degrees from the screen centre
+(x right, y up), and a task adds its own by overriding
+`Task.validation_points_deg()`; both are measured after the set above, and
+a task's are checked before the session starts. The accuracy limits are held
+to whichever points were walked, so a rig that moves from `calibration` to
+`held_out` should expect larger errors against the same limits. The
+VALIDATION event's `target_set` names the set (`held_out+extra+task`), and
+each target carries `source` and `in_calibration` (null on an EyeLink, whose
+Host PC lays out its own calibration grid).
+
+**Each target's error is given as two angles.** `error_deg` is the nominal
+one, pixels over the screen's px-per-degree, the model that placed the
+stimuli and the one the limits are held to. `physical_error_deg` is the
+angle between the lines of sight to the target and to the gaze, for an eye
+on the screen's normal through its centre. They agree at the centre; at 20°
+a nominal degree is about 0.88 physical degrees. The event carries the mean
+and worst of both.
+
+**Each target also has its precision and data loss** (`quality`), over its
+measurement window: `rms_s2s_deg` (RMS of the sample-to-sample distances,
+counted only between two neighbouring samples that both hold a position;
+`rms_s2s_physical_deg` is the same as angles at the eye), `sd_deg` (square
+root of the summed x and y population variances) and `data_loss` (of the
+`n_expected` samples, the share that never arrived or held no position).
+`sample_source` says which samples: on a TRACKPixx3 recording through the
+schedule with device sample time, the recording's own 2 kHz frames
+(`trackpixx_schedule`, read once after the walk); otherwise the walk's
+once-per-frame reads (`frame_reads`), which are at the display's rate and
+are not comparable with a native-rate figure. An EyeLink's native samples
+are in its EDF only, so its live figures are `frame_reads`. If the native
+read fails the validation stands and `quality_note` says why.
+
+**The session's data-quality summary** is `<base>_data-quality.json`, written
+at teardown by a session that ran at least one validation: every validation
+in order, with both angles, the points' sources, and precision and data loss
+per target.
+
 **A tracker that stops delivering ends the procedure as a tracker fault.**
 Every frame of a validation or drift correction asks what a trial's health
 check asks (is a recording open, and the backend's own dropout check), and a
@@ -1253,6 +1299,7 @@ devices:
     eye: left
     monocular: false               # true: track only `eye` (both trackers; see "Tracking one eye")
     calibration_type: HV5          # H3 · HV3 · HV5 · HV9 · HV13 (EyeLink); HV5 · HV9 · HV13 (TRACKPixx3)
+                                   # left out: HV5, or HV13 on a TRACKPixx3 with species: human
     calibration_area: 0.6          # fraction of the screen the grid spans
     calibration_advance: manual    # or auto; the live monitor can switch it during a session
     calibration_auto_fixation_ms: 500   # automated routine: fixation that moves the target on (100-5000)
@@ -1266,6 +1313,8 @@ devices:
     calibration_reuse_max_age_h: 12     # left out: no age limit on a reused calibration
     device_id: tracker-1           # which tracker, free text; left out: not compared
     tracking_mode: pupil-CR 1000 Hz     # how it tracks, free text; left out: not compared
+    validation_targets: calibration     # or held_out · HV5 · HV9 · HV13: which points a validation walks
+    validation_extra_points_deg: [[8, 0], [-8, 0]]   # more points, degrees from centre; left out: none
     validation_min_unique_samples: 5    # new samples a validation or drift target needs
     validation_min_valid_fraction: 0.8  # ...and the share of its window holding a position
     drift_max_deg: 3.0             # largest offset a drift correction will apply

@@ -88,6 +88,7 @@ from alhazen.config.models import (
 from alhazen.core.clock import Clock
 from alhazen.core.commands import DEFAULT_KEYMAP, Command
 from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets, TargetPresenter
+from alhazen.devices.eyetracker.data_quality import NativeSamples
 from alhazen.devices.eyetracker.guide import GUIDE_TITLE, calibration_guide
 from alhazen.devices.eyetracker.procedures import ABORT_KEY, ACCEPT_KEYS, REDO_KEY
 from alhazen.devices.eyetracker.protocol import (
@@ -129,6 +130,12 @@ _SPECIES_MODES = {"human": 0, "nhp": 1}
 # the eye. VPixx's demos filter on the literal number rather than exposing a
 # named constant, so it is named here instead.
 TRACKING_LOST_PX = 9000.0
+# The newest recorded frames kept in memory for native_samples(): two
+# minutes at 2 kHz, five numbers each. Older ones are only in the file.
+NATIVE_KEEP_FRAMES = 240_000
+# Where a schedule frame holds each eye's gaze (trackpixx_recording.py
+# CSV_HEADER): the device's time, then left x, y and right x, y.
+_NATIVE_COLUMNS = (0, 1, 2, 4, 5)
 
 # VPixx's own order for every per-eye array the TRACKPixx3 hands back — the
 # gaze report and its raw eye vectors, the pupil sizes, the calibration's raw
@@ -1598,6 +1605,9 @@ class ViewPixxTracker:
             RunningClockFit() if cfg.sample_time == "device" else None
         )
         self._ages = SampleAgeLog()
+        # The newest drained frames (_NATIVE_COLUMNS of each), oldest first,
+        # for native_samples(); at most NATIVE_KEEP_FRAMES in all.
+        self._native: list[np.ndarray] = []
         # One entry per message: the session clock just before the device was
         # asked its time, and that device time on the session clock by the
         # running fit (None without one).
@@ -3307,6 +3317,7 @@ class ViewPixxTracker:
             # libdpx's free functions do not raise: a read the device did not
             # answer shows only here, and what it returned is not samples.
             raise TrackerError(f"the TRACKPixx3 did not answer the drain ({fault})")
+        self._keep_native(batches)
         try:
             recorder.write(batches)
         except OSError as e:
@@ -3320,6 +3331,66 @@ class ViewPixxTracker:
                 recorder.path,
                 e,
             )
+
+    def _keep_native(self, batches: list[np.ndarray]) -> None:
+        """Keep the gaze columns of the frames just drained, dropping the
+        oldest batches past NATIVE_KEEP_FRAMES."""
+        for batch in batches:
+            if len(batch):
+                self._native.append(batch[:, _NATIVE_COLUMNS].copy())
+        total = sum(len(batch) for batch in self._native)
+        while len(self._native) > 1 and total - len(self._native[0]) >= NATIVE_KEEP_FRAMES:
+            total -= len(self._native.pop(0))
+
+    def native_samples(self, t_start: float, t_end: float) -> NativeSamples | None:
+        """Optional capability (protocol.py): the recording's own samples
+        between two session-clock times, for the configured eye, at the
+        device's rate.
+
+        The frames are the schedule recording's, drained now so the window
+        is complete, and their device timestamps are mapped to the session
+        clock by the running fit. None when there is nothing to hand over:
+        the legacy recording path (no frames pass through alhazen), no clock
+        fit (``sample_time: read``), or no calibration.
+        """
+        fit = self._clock_fit
+        state = fit.state if fit is not None else None
+        if self._recorder is None or state is None or self._calibrated is False:
+            return None
+        self._drain_buffer()
+        if not self._native:
+            return None
+        frames = np.concatenate(self._native)
+        t = state.slope * frames[:, 0] + state.intercept
+        inside = (t >= t_start) & (t <= t_end)
+        frames, t = frames[inside], t[inside]
+        lx, ly, rx, ry = frames[:, 1], frames[:, 2], frames[:, 3], frames[:, 4]
+
+        def lost(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+            # is_tracking_lost, over arrays.
+            return (
+                np.isnan(x)
+                | np.isnan(y)
+                | (np.abs(x) >= TRACKING_LOST_PX)
+                | (np.abs(y) >= TRACKING_LOST_PX)
+            )
+
+        eye = self._cfg.eye
+        if eye == "left":
+            x, y, gone = lx, ly, lost(lx, ly)
+        elif eye == "right":
+            x, y, gone = rx, ry, lost(rx, ry)
+        else:  # average: both eyes or no position, as select_eye
+            x, y, gone = (lx + rx) / 2.0, (ly + ry) / 2.0, lost(lx, ly) | lost(rx, ry)
+        period = self._recorder.continuity.period_s
+        return NativeSamples(
+            t=t,
+            x=np.where(gone, np.nan, x),
+            y=np.where(gone, np.nan, y),
+            rate_hz=(1.0 / period) if period else None,
+            time_base=TIME_BASE_DEVICE_SAMPLE,
+            source="trackpixx_schedule",
+        )
 
     def _write_messages(self, destination: Path) -> None:
         """Write the two-clock message record beside the samples."""

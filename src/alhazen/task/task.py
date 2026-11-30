@@ -278,6 +278,13 @@ class Task:
         task must write."""
         raise NotImplementedError(f"{type(self).__name__} must implement build_trial")
 
+    def validation_points_deg(self) -> list[tuple[float, float]]:
+        """Where this task shows what the subject must look at, in degrees
+        from the screen centre (x right, y up): added to every eye-tracker
+        validation's targets, after the rig's own, so the calibration is
+        measured where the task needs it. None by default."""
+        return []
+
     # ------------------------------------------------------------------
     # What every session shows before trial one
     # ------------------------------------------------------------------

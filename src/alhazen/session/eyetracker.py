@@ -49,6 +49,7 @@ from alhazen.config.models import (
 )
 from alhazen.core.clock import Clock
 from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets
+from alhazen.devices.eyetracker.data_quality import session_summary
 from alhazen.devices.eyetracker.guide import TARGET_COUNTS
 from alhazen.devices.eyetracker.procedures import (
     Advance,
@@ -327,6 +328,13 @@ class EyeTrackerMonitor:
         self.correction = GazeCorrection()
         self.calibration: CalibrationResult | None = None
         self.validation: ValidationResult | None = None
+        # Every validation this session ran, as its event payload, in order:
+        # what the per-session data-quality summary is written from.
+        self.validations: list[dict[str, Any]] = []
+        # The task's own validation points, degrees from the screen centre
+        # (Task.validation_points_deg), set by the builder; measured after
+        # the rig's on every validation.
+        self.task_validation_points_deg: tuple[tuple[float, float], ...] = ()
         self.drift: DriftResult | None = None
         self.publisher: Publisher | None = None
         self.emit: Emitter | None = None
@@ -565,8 +573,11 @@ class EyeTrackerMonitor:
             calibration_targets=self.calibration_targets,
             progress=self._on_progress,
             on_target_accepted=accept_target if on_target is not None else None,
+            task_points_deg=self.task_validation_points_deg,
         )
         self.validation = result
+        payload = result.payload()
+        self.validations.append(payload)
         self._end_guide(ended_validation, result, result.summary())
         # The procedure logged its verdict; the per-target errors follow it
         # here, in the log as well as the event payload. For an experiment
@@ -582,10 +593,28 @@ class EyeTrackerMonitor:
             "validation per target: %s",
             per_target or "none measured",
         )
-        self._emit("VALIDATION", result.payload())
+        self._emit("VALIDATION", payload)
         if target_failure is not None:
             raise target_failure
         return result
+
+    def data_quality_summary(self) -> dict[str, Any]:
+        """The session's eye-tracking data quality (data_quality.py): every
+        validation's accuracy in nominal and physical degrees, precision and
+        data loss per target, and what the tracker was set to."""
+        cfg = self._cfg
+        return session_summary(
+            self.validations,
+            tracker={
+                "backend": cfg.backend,
+                "calibration_type": cfg.calibration_type,
+                "calibration_area": cfg.calibration_area,
+                "validation_targets": cfg.validation_targets,
+                "eye": cfg.eye,
+                "px_per_deg": self._screen.px_per_deg,
+                **cfg.accuracy_limits(),
+            },
+        )
 
     def drift_correct(self) -> DriftResult:
         """Measure the offset on a centre target and apply it if it is a drift."""

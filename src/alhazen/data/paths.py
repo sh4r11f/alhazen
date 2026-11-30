@@ -167,6 +167,13 @@ class SessionPaths:
         return self.run_dir / f"{self.base}_journal.jsonl"
 
     @property
+    def data_quality_path(self) -> Path:
+        """The session's eye-tracking data-quality summary: every validation's
+        accuracy, precision and data loss (devices/eyetracker/data_quality.py).
+        Written only by a session that ran a validation."""
+        return self.run_dir / f"{self.base}_data-quality.json"
+
+    @property
     def paradigm_path(self) -> Path:
         """Where a scheduler's end-of-session summary lands (an adaptive fit,
         per-cell counts). Written only when the scheduler has one."""
