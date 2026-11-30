@@ -75,6 +75,9 @@ class MouseSimTracker:
     gaze to *disappear* (the blink rule) use ScriptedTracker instead.
     """
 
+    # A fake implementation: a session on it measures nothing (devices/stand_ins.py).
+    is_stand_in = True
+
     # The live monitor's Trial view says this in place of a camera image.
     camera_while_recording = "The mouse stand-in for an eye tracker has no camera."
 

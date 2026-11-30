@@ -410,6 +410,7 @@ class TestModeRules:
 # ----------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestTrainingSession:
     def test_juice_goes_out_on_exactly_the_stage_success(self, tmp_path, daq):  # noqa: F811
         built = run_stage(tmp_path, "saccade")
@@ -470,6 +471,7 @@ class TestTrainingSession:
 # ----------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestHistory:
     def test_tally_counts_the_stage_success_among_finished_trials(self):
         rows = [
@@ -580,6 +582,7 @@ def run_py(tmp_path: Path, *argv: str, capsys=None) -> int:
     )
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestCommandLine:
     def test_a_stage_runs_from_run_py_without_task_or_params(self, tmp_path, daq, recwarn):  # noqa: F811
         code = run_py(
@@ -759,8 +762,10 @@ class TestAStageWithStandIns:
         card = self.card(tmp_path)
         # The mode is still the one asked for; what was simulated is beside it.
         assert card["mode"] == "training"
+        # The display too: --headless builds the simulated one, and the record
+        # names every device that was a stand-in, not only those asked for.
         assert card["simulated"] == {
-            "devices": ["tracker", "reward", "sync", "recording", "spikes"],
+            "devices": ["display", "tracker", "reward", "sync", "recording", "spikes"],
             "gaze": "autopilot",
         }
         assert card["training"]["stage"] == "saccade"

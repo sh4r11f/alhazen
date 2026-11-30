@@ -46,6 +46,9 @@ class NullResponse:
     """A rig with nothing for the subject to press (an unattended simulated
     session). Reports nothing, forever."""
 
+    # No device at all, and so not a stand-in for one (devices/stand_ins.py).
+    is_stand_in = False
+
     def poll(self) -> ResponseSample:
         return ResponseSample()
 
@@ -57,6 +60,9 @@ class SubjectKeyboard:
     rather than as two devices the builder would have to merge. A rig with no
     wheel simply reports 0.0 every frame.
     """
+
+    # Real hardware, also when handed to build_session as an object (devices/stand_ins.py).
+    is_stand_in = False
 
     def __init__(
         self,

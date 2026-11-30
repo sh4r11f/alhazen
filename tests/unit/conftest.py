@@ -38,3 +38,22 @@ def memory_keyring(monkeypatch: pytest.MonkeyPatch) -> Any:
     store = MemoryKeyring()
     monkeypatch.setattr(credential_vault, "secure_backend", lambda: store)
     return store
+
+
+@pytest.fixture
+def bench_rig(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the simulated devices pass for a bench's hardware.
+
+    Run and training mode refuse a stand-in the launch did not choose
+    (alhazen.devices.stand_ins, docs/rigs.md §5), and no test here has a
+    monitor, a tracker or a DAQ. A test that is about what those modes do
+    once they are running — and not about the refusal — asks for this, which
+    makes every device read as real for its duration. Never for a test of
+    the gate itself.
+    """
+    from alhazen.devices import stand_ins
+
+    monkeypatch.setattr(
+        stand_ins, "STAND_IN_BACKENDS", {device: frozenset() for device in stand_ins.RIG_DEVICES}
+    )
+    monkeypatch.setattr(stand_ins, "_declares_stand_in", lambda device, obj: False)

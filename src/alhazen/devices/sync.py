@@ -52,6 +52,9 @@ class SimulatedSync:
     could only ever disagree with it.
     """
 
+    # A fake implementation: a session on it measures nothing (devices/stand_ins.py).
+    is_stand_in = True
+
     def __init__(self, event_lines: dict[str, str]) -> None:
         self._lines = set(event_lines.values())
         self.pulses: list[str] = []
@@ -80,6 +83,9 @@ class NullSync:
     reader could mistake for evidence that a line fired.
     """
 
+    # No device at all, and so not a stand-in for one (devices/stand_ins.py).
+    is_stand_in = False
+
     def pulse(self, line: str) -> None:
         log.debug("sync disabled; not pulsing %s", line)
 
@@ -89,6 +95,9 @@ class NullSync:
 
 class NidaqSync:
     """One digital-output task per configured line, pulsed on demand."""
+
+    # Real hardware, also when handed to build_session as an object (devices/stand_ins.py).
+    is_stand_in = False
 
     def __init__(self, cfg: SyncHwConfig) -> None:
         try:
@@ -215,6 +224,9 @@ class DatapixxSync:
       on the rig) — measure it on the bench before aligning neural data to
       these lines rather than NI-DAQ ones.
     """
+
+    # Real hardware, also when handed to build_session as an object (devices/stand_ins.py).
+    is_stand_in = False
 
     def __init__(self, cfg: SyncHwConfig) -> None:
         bits = {line: datapixx_sync_bit(line) for line in sorted(set(cfg.event_lines.values()))}

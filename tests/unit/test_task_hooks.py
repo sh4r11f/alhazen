@@ -336,6 +336,7 @@ class TestBuildSessionShowsThem:
         assert no_run_was_written(tmp_path)
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestEveryEntryPointShowsThem:
     """The same task, started each way a session can be started."""
 
@@ -457,6 +458,7 @@ class TestSimulateStartsByItself:
         assert "session end: complete" in log
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestRunModeNamesATaskThatNeverSaid:
     """A run-mode session is the one a subject sits through. A task that
     never said what that subject reads gets a WARNING naming the method,
@@ -724,6 +726,7 @@ class TestWhereATaskSaysItsParamsAre:
         assert f"declares {hook} as {said}" in str(refused.value)
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestEveryEntryPointUsesTheTasksParamsFile:
     """`alhazen run` used to ignore the experiment's params file entirely:
     with no --params it ran the params model's defaults, which for one
@@ -1138,6 +1141,7 @@ class TestTheTasksParamsHook:
         assert seen["params"] == Params()
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestTheLiveMonitorAddressIsPrinted:
     """The runner logs the live monitor's address at INFO, which reaches
     only the run's session.log: the console never said where the page was.
@@ -1210,6 +1214,7 @@ class TestTheLiveMonitorAddressIsPrinted:
         assert "live monitor:" not in capsys.readouterr().out
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestTheSeedIsPrinted:
     """A session given no --seed draws a fresh one, which its snapshot and
     session.log record — both read after the session. The console now names

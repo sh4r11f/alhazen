@@ -23,7 +23,8 @@ driven, and that is why the same rig file serves all three. A rig file
 describes the machine; the mode decides what to do with it (``rig_for_mode``):
 
 - ``run`` drives the rig exactly as written — and refuses a development rig,
-  one whose settings say ``real_data: false``, before anything is written.
+  one whose settings say ``real_data: false``, and a rig that names a
+  stand-in for any device, before anything is written.
 - ``test`` puts a person in the chair. On a rig with no tracker — a laptop —
   their mouse cursor stands in for gaze; ``--mouse`` asks for that on a rig
   whose tracker is switched off.
@@ -59,6 +60,7 @@ from alhazen.config.rigs import RigRef
 from alhazen.core.rng import resolve_seed
 from alhazen.data import naming
 from alhazen.data.paths import session_dir
+from alhazen.devices.stand_ins import device_identities, stand_in_refusal
 from alhazen.errors import ConfigError
 from alhazen.modes import Mode, flag_refusal, real_data_refusal
 from alhazen.modes.rehearsal import Reduction, rehearsal_root, shrink_params
@@ -494,7 +496,12 @@ def build_mode_session(
     mode on a development rig, one whose settings say ``real_data: false``
     (:func:`alhazen.modes.real_data_refusal`, docs/rigs.md §5), naming the
     rig ``sources`` names when it names one — unless something is simulated,
-    which is a rehearsal and what a development rig is for.
+    which is a rehearsal and what a development rig is for. And so does run
+    or training mode on a rig that itself names a stand-in for any device
+    (``display.backend: simulated``, an eye tracker ``mouse_sim``, a
+    ``simulated`` reward, sync, recorder or spike source) when the launch
+    simulates nothing on purpose: the rig file naming a fake is not a
+    decision to rehearse (:func:`alhazen.devices.stand_ins.stand_in_refusal`).
 
     The run is filed under its experiment's version — the one the
     ``pyproject.toml`` above ``task``'s class declares, unless
@@ -541,7 +548,15 @@ def build_mode_session(
     # The rig as this mode drives it — real hardware stood down for simulate,
     # the mouse standing in for a missing tracker in test — decided before
     # anything else, so a flag the mode refuses is refused first.
+    as_configured = device_identities(rig)
     rig, notes = rig_for_mode(mode, rig, headless=headless, mouse=mouse, simulate=simulate)
+    # The stand-ins the line above put there, for the session's record: the
+    # launch chose those, the rig file did not name them.
+    substituted = [
+        name
+        for name, identity in device_identities(rig).items()
+        if identity.stand_in and not as_configured[name].stand_in
+    ]
     # What is simulated, with the older spellings read as choices, and so
     # whether this is a rehearsal: every later decision asks these two, never
     # the mode's name.
@@ -564,6 +579,22 @@ def build_mode_session(
                 "one: in test mode, or with --simulate."
             ],
         )
+    )
+    if refusal is not None:
+        raise ConfigError(refusal)
+    # And run or training mode on a rig that itself names a stand-in — a
+    # simulated display, the mouse for a tracker, a simulated reward, sync,
+    # recorder or spike source — which no flag asked for: refused here too,
+    # before anything is found, numbered, built or written, because the
+    # session would be filed as measured data (devices/stand_ins.py,
+    # docs/rigs.md §5). Asked of the rig as it will be built, just above.
+    # build_session asks again, of the objects handed to it and of the
+    # devices it constructs.
+    refusal = stand_in_refusal(
+        mode.value,
+        device_identities(rig),
+        rig_file=(sources or {}).get("rig"),
+        chosen=bool(choice),
     )
     if refusal is not None:
         raise ConfigError(refusal)
@@ -683,6 +714,8 @@ def build_mode_session(
     # when something was.
     if choice:
         stage_record["simulated"] = {"devices": choice.names(), "gaze": choice.gaze}
+    if substituted:
+        stage_record["substituted"] = substituted
     runner = build_session(
         rig=rig,
         subject=subject,

@@ -90,6 +90,7 @@ from alhazen.config.rigs import (
 )
 from alhazen.data.atomic import replace_atomically
 from alhazen.data.participants import check_participant
+from alhazen.devices.stand_ins import device_identities, stand_in_refusal
 from alhazen.errors import AlhazenError, ConfigError
 from alhazen.modes import Mode, flag_refusal, real_data_refusal
 from alhazen.modes.rehearsal import rehearsal_root
@@ -2676,6 +2677,23 @@ class Workspace:
                     ref,
                     instead=lambda: _real_data_instead(root, shared),
                 )
+            if refusal is not None:
+                raise ValueError(refusal)
+            # Likewise a rig that names a stand-in for a device, when the
+            # launch simulates nothing on purpose (`--simulate` in the extra
+            # arguments): the child refuses it (alhazen.devices.stand_ins),
+            # and refused here it leaves no failed run in the history for
+            # the next launch to take its rig settings from.
+            simulates = any(
+                token.split("=", 1)[0] == "--simulate"
+                for token in _extra_arguments(request.extra_args, frozenset())
+            )
+            refusal = stand_in_refusal(
+                request.mode,
+                device_identities(checked),
+                rig_file=str(ref.path),
+                chosen=simulates,
+            )
             if refusal is not None:
                 raise ValueError(refusal)
         self._check_registered_initials(root, request, checked)

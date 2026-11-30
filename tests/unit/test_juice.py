@@ -202,6 +202,7 @@ class TestIncrementalLedger:
         assert parsed == [e for e in EVENTS if e["event"] in ("REWARD", "REWARD_DELIVERED")]
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestAWholeSession:
     def test_fault_and_outcome_payouts_match_what_the_pump_was_told(self, tmp_path):
         pump = SimulatedReward()

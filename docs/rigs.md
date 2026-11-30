@@ -263,6 +263,58 @@ CANNOT RUN: run mode records real data, and alhazen/laptop (alhazen's shared rig
   To record real data on this machine on purpose, give the experiment its own configs/rig-laptop.yaml saying `extends: laptop` and `real_data: true` (docs/rigs.md §5).
 ```
 
+### A rig that names a stand-in
+
+`real_data` is what a rig says about itself. What its devices are is a second
+question, answered from the rig file's backends and not from that line: a rig
+that says `real_data: true` (or says nothing, which means the same) and names
+a fake backend for any device would otherwise file a session on that fake
+under the real data root, with nothing in `session.json` saying so.
+
+So run and training mode — the modes that drive a real subject on the rig as
+written — also refuse a rig in which **any device is a stand-in**, unless the
+launch itself chose to simulate (`--simulate`), which makes it a rehearsal
+filed under the rehearsal root. Which values count:
+
+| Device | Rig key | Stand-in (refused) | Real | Absent (not a stand-in) |
+|---|---|---|---|---|
+| display | `display.backend` | `simulated` | `psychopy` | — |
+| eye tracker | `devices.eyetracker.backend` | `mouse_sim`, `scripted` | `eyelink`, `viewpixx` | no `eyetracker` entry |
+| reward | `devices.reward.backend` | `simulated` | `nidaq`, `datapixx` | no `reward` entry |
+| sync | `devices.sync.backend` | `simulated` | `nidaq`, `datapixx` | no `sync` entry, or `none` |
+| recording | `devices.recording.backend` | `simulated` | `spikeglx` | no `recording` entry |
+| spikes | `devices.spikes.backend` | `simulated` | `spikeglx`, `sorted_stream` | no `spikes` entry |
+
+A device a rig simply does not have is **absent**, not a stand-in: a human
+booth with no reward line, a rig with no recorder, `sync.backend: none`. Only
+a fake implementation is refused. A fake backend is refused whether or not
+this session would open the device (a `simulated` reward line under a human
+task included): take the entry out of the rig, which is what "this rig has
+none" is written as.
+
+The same rule covers devices that are not named in the rig file at all.
+`build_session` takes a tracker, reward dispenser, sync output, spike source
+or response device as an object in the rig's place; in run or training mode
+such an object is a stand-in unless its class says `is_stand_in = False`
+(alhazen's hardware classes do). And once the devices are constructed, the
+builder asks again of what it actually built: a device that says
+`is_stand_in = True`, or a display whose `kind` is `simulated`, is refused
+whatever the rig file named, and the run folder it had made is removed (see
+below).
+
+```text
+CANNOT RUN: run mode records real data, and this device is a stand-in in the rig file configs/rig-booth.yaml: eyetracker (devices.eyetracker.backend: mouse_sim). A session on a stand-in would be filed as measured data. Nothing was started and nothing was written.
+  To rehearse on it, use --mode test, or add --simulate (naming what to stand in for) to keep this mode: the data then goes to the rehearsal root and session.json records what was simulated.
+  To record real data, fix the rig: name the real backend for the device, or remove a device this rig does not have (docs/rigs.md §5).
+```
+
+The check is made where the development-rig check is made — the command line
+as soon as the rig is read, `build_mode_session`, and `build_session` before
+the run folder exists — by one function (`alhazen.devices.stand_ins`), which
+is also what writes the session's record (§7). There is no override: the
+explicit way to run on a stand-in is `--simulate` or test mode, and both are
+recorded.
+
 ### Collecting on a development machine, on purpose
 
 A real pilot on the laptop — a keyboard-only task, say — is still possible,
@@ -312,6 +364,9 @@ build itself writes no file at all.
 | Refusal | Where | Before | Now |
 |---|---|---|---|
 | run mode on a development rig | the command line, before params | (new) | nothing written |
+| run or training mode on a rig that names a stand-in | the command line, before params | (new) | nothing written |
+| run or training mode handed a stand-in object | `build_session`, before the run folder | (new) | nothing written |
+| run or training mode whose constructed device is a stand-in | `build_session`, after the run folder | (new) | removed |
 | a flag the mode refuses, a missing `--task`/`--sub`, an invalid rig or params file | the command line | nothing written | nothing written |
 | no version to file under, a database from a newer alhazen, other initials for the subject, mid-trial reward with no dispenser, a simulated clock on a real display | `build_session`, before the run folder | nothing written | nothing written |
 | the window refused (a framebuffer that is not the rig's size, Windows display scaling), a refresh rate that disagrees, a rig naming an event the task does not declare, a tracker or spike source that will not connect, a scheduler that refuses, `validate_after_break` with no tracker | `build_session`, after the run folder | an empty run folder, its number spent (with the pointer in it on a rig with a recorder, which then refused the number outright) | removed |
@@ -357,6 +412,38 @@ The config snapshot's `sources` records the rig's **file** under `rig`, as it
 always has, and beside it the rig's `rig_name` and its `rig_source`
 (`experiment` or `alhazen`). The snapshot's `config.rig` is the merged rig, so
 a session that ran on an extending rig is fully described without either file.
+
+`session.json` records what each device of the session was, under `devices`:
+
+```json
+"devices": {
+  "display":    {"backend": "psychopy",  "role": "real",     "source": "rig", "implementation": "PsychoPyDisplay"},
+  "eyetracker": {"backend": "mouse_sim", "role": "stand-in", "source": "rig", "implementation": "MouseSimTracker"},
+  "reward":     {"backend": null,        "role": "absent",   "source": null,  "implementation": null}
+}
+```
+
+Code that calls `build_session` itself (an experiment's test harness, a
+script) has no `--simulate` to give. It declares the same decision with
+`build_session(..., rehearsal=True)`: the session is not refused in any mode,
+its data goes to the rehearsal root (`<data_root>-rehearsal`) and not the
+rig's, and `simulated` lists its stand-ins. A session built with no `mode`
+(`mode=None`, recorded as `"mode": null`) is never refused, because the rule
+only knows `run` and `training` as modes that drive a subject; it is filed
+where the caller's rig says, and its stand-ins are recorded in `devices` and
+`simulated` like any other's.
+
+`role` is `real`, `stand-in`, `absent`, or `unused` (configured, but never
+opened by this session: a human session's reward line). `source` is `rig`,
+`launch` (a stand-in the launch put in the rig's place: `--simulate`, simulate
+mode, `--headless`, `--mouse`), `builder` (the subject's keyboard) or `handed in` (an object passed to
+`build_session`, whose `backend` is its class name). The top-level
+`simulated` is set from it: every device whose role is `stand-in` is listed
+there, together with what `--simulate` chose, so a test- or simulate-mode
+session on a rig that names a fake says so even when no flag did. `simulated`
+is `null` only when no device was a stand-in. A session recorded before this
+has `devices: null` (or no such key) and a `simulated` that reflects flags
+only.
 
 ## 8. Calibrations and measurements of a shared rig
 

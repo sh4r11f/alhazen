@@ -682,6 +682,7 @@ class TestNextRunNumber:
         assert next_run(root, "s02", 1, experiment_version="0.1.0") == 1
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestRunCommand:
     """The happy path through `alhazen run`, and the prompts it falls back to."""
 

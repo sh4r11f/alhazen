@@ -171,6 +171,9 @@ class SimulatedReward:
     """Records deliveries instead of touching hardware — dev machines, tests,
     and any dry run that must exercise trial timing without rewarding."""
 
+    # A fake implementation: a session on it measures nothing (devices/stand_ins.py).
+    is_stand_in = True
+
     def __init__(self) -> None:
         self.deliveries: list[RewardPulses] = []
 
@@ -186,6 +189,9 @@ class SimulatedReward:
 
 class NidaqReward:
     """Delivers reward as a finite buffered analog-output waveform."""
+
+    # Real hardware, also when handed to build_session as an object (devices/stand_ins.py).
+    is_stand_in = False
 
     def __init__(self, cfg: RewardHwConfig) -> None:
         try:
@@ -980,6 +986,9 @@ class DatapixxReward:
     builder does so): pypixxlib's TRACKPixx3() would otherwise open the
     device a second time, and the tracker refuses that.
     """
+
+    # Real hardware, also when handed to build_session as an object (devices/stand_ins.py).
+    is_stand_in = False
 
     def __init__(self, cfg: RewardHwConfig) -> None:
         if cfg.backend != "datapixx" or cfg.polarity is None:

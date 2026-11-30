@@ -49,6 +49,7 @@ from alhazen.config.rigs import (
     resolve_rig,
     rig_extends,
 )
+from alhazen.devices.stand_ins import device_identities, stand_in_refusal
 from alhazen.errors import AlhazenError, ConfigError, DataError, DisplayError, SessionError
 from alhazen.modes import Mode, flag_refusal, real_data_refusal
 from alhazen.modes.simulation import ALL, GAZE_SOURCES, SIMULATABLE, SimulateChoice
@@ -1065,6 +1066,21 @@ def _run_session(
         else real_data_refusal(
             mode, rig, args.rig_ref, instead=lambda: _real_data_instead(args, root)
         )
+    )
+    if refusal is not None:
+        print(f"CANNOT RUN: {refusal}", file=sys.stderr)
+        return 2
+    # Likewise run or training mode on a rig that names a stand-in for any
+    # device (a simulated display, the mouse for a tracker, a simulated
+    # reward, sync, recorder or spike source) with nothing simulated on
+    # purpose: its session would be filed as measured data. The same rule
+    # build_mode_session applies, made here for the same reason as the one
+    # above — before the params hook. docs/rigs.md §5.
+    refusal = stand_in_refusal(
+        mode.value,
+        device_identities(rig),
+        rig_file=args.rig,
+        chosen=bool(args.simulate_choice),
     )
     if refusal is not None:
         print(f"CANNOT RUN: {refusal}", file=sys.stderr)

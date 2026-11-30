@@ -16,11 +16,12 @@ free of hardware.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import inspect
 import logging
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
@@ -49,7 +50,7 @@ from alhazen.core.rng import named_stream, resolve_seed, spawn_streams
 from alhazen.core.trial import FAULT_TRACKER_STOPPED, HealthFault, InputFrame, TrialContext
 from alhazen.data import naming
 from alhazen.data.participants import check_participant
-from alhazen.data.paths import SessionPaths
+from alhazen.data.paths import SessionPaths, rehearsal_root
 from alhazen.devices.eyetracker import EyeTracker, TrackerMessageSubscriber, make_tracker
 from alhazen.devices.eyetracker.messages import MessageMap
 from alhazen.devices.eyetracker.procedures import GazeCorrection
@@ -58,6 +59,12 @@ from alhazen.devices.recording import make_recording
 from alhazen.devices.response import ResponseDevice, SubjectKeyboard
 from alhazen.devices.reward import QueuedReward, RewardDispenser, make_reward
 from alhazen.devices.spikes import SpikeSource, make_spikes
+from alhazen.devices.stand_ins import (
+    device_identities,
+    devices_record,
+    simulated_record,
+    stand_in_refusal,
+)
 from alhazen.devices.sync import SyncOutput, make_sync, make_sync_subscriber
 from alhazen.display.backend import DisplayBackend
 from alhazen.display.frames import FrameMonitor
@@ -366,6 +373,8 @@ def build_session(
     training_stage: dict[str, Any] | None = None,
     simulated: dict[str, Any] | None = None,
     rig_origin: dict[str, Any] | None = None,
+    substituted: Collection[str] = (),
+    rehearsal: bool = False,
 ) -> SessionRunner:
     """Wire one runnable session.
 
@@ -389,7 +398,24 @@ def build_session(
 
     ``mode`` is the mode that started the session (``"run"``, ``"test"``,
     ``"simulate"``), recorded in the run's session.json; None for a session
-    built here directly.
+    built here directly. A mode that drives a real subject (``"run"``,
+    ``"training"``) is refused, before anything is written or connected, when
+    any device is a stand-in — a fake backend named in the rig, or an object
+    handed in here that does not say ``is_stand_in = False`` — unless
+    ``simulated`` says the launch chose to rehearse (devices/stand_ins.py,
+    docs/rigs.md §5). Every session records what each device was, in
+    session.json's ``devices``, and ``simulated`` is set from it.
+    ``rehearsal=True`` is that same decision for code that calls this
+    directly (a test harness, a script): the session is a rehearsal whatever
+    ``mode`` says, so it is not refused, its data goes to the rehearsal root
+    (``<data_root>-rehearsal``, modes/rehearsal.py) and not the rig's, and
+    session.json's ``simulated`` lists its stand-ins. ``build_mode_session``
+    does not pass it: it has moved the data root already. ``mode=None`` (a
+    session built here with no mode named) drives no subject as far as this
+    rule knows and is never refused; its stand-ins are recorded all the same.
+    ``substituted`` names the devices whose stand-in backend the launch put
+    in ``rig`` (modes/session.py, rig_for_mode), so the record says the
+    launch chose it and not the rig file.
 
     ``experimenter`` is who ran the session, recorded in session.json and
     session.log (`session.identity.Experimenter`); None records null.
@@ -468,6 +494,9 @@ def build_session(
     so that pairing is refused before a run directory is created.
     """
     rig_cfg = rig if isinstance(rig, RigConfig) else load_rig(rig)
+    if rehearsal:
+        # Declared a rehearsal by the caller: filed apart from the rig's data.
+        rig_cfg = rig_cfg.model_copy(update={"data_root": rehearsal_root(rig_cfg.data_root)})
     if live_monitor is not None or open_live_monitor is not None:
         live_monitor_cfg = rig_cfg.live_monitor.model_copy(
             update={
@@ -702,6 +731,34 @@ def build_session(
     # one, the two files merged (rig-merged.yaml), both made now for the same
     # reason the files are read now; and the command line, its program made
     # relative to the experiment's folder.
+    #
+    # And what each device of this session is — real, a stand-in, absent —
+    # from the rig as it will be built and the objects handed in in its
+    # place (devices/stand_ins.py). A mode that drives a real subject refuses
+    # a stand-in the launch did not choose, here, before the run folder
+    # exists or anything is connected; the devices actually constructed are
+    # checked again below. Every session records the answer.
+    handed_in: dict[str, object | None] = {
+        "eyetracker": tracker,
+        "reward": reward,
+        "sync": sync,
+        "spikes": spikes,
+        "response": response,
+    }
+    unused_devices = (
+        ("reward",)
+        if rig_cfg.devices.reward is not None and not opens_reward_line(task_params)
+        else ()
+    )
+    device_ids = device_identities(
+        rig_cfg, handed_in=handed_in, unused=unused_devices, substituted=substituted
+    )
+    named_rig_file = str(rig_file.path) if rig_file is not None else None
+    refusal = stand_in_refusal(
+        mode, device_ids, rig_file=named_rig_file, chosen=rehearsal or bool(simulated)
+    )
+    if refusal is not None:
+        raise ConfigError(refusal)
     identity = RunIdentity(
         experiment=experiment,
         mode=mode,
@@ -713,7 +770,8 @@ def build_session(
         experimenter=experimenter,
         demographics=demographics,
         training=dict(training_stage) if training_stage is not None else None,
-        simulated=dict(simulated) if simulated is not None else None,
+        simulated=simulated_record(device_ids, simulated),
+        devices=devices_record(device_ids),
         rig_origin=dict(rig_origin) if rig_origin is not None else None,
     )
 
@@ -996,6 +1054,38 @@ def build_session(
         # scripted test supplies its inputs directly.
         if response is None and display.kind != "simulated":
             response = SubjectKeyboard(window=display.window)
+        # The second check, on the devices as constructed: a device the rig
+        # file named with a real backend that came out as a stand-in is one,
+        # and is refused like one the rig file named (the failure path above
+        # releases what was built and removes the unused run folder). The
+        # session's record is rewritten from the same answer, so session.json
+        # names the classes that ran. Before the reward is wrapped for
+        # mid-trial delivery below, so it is the device itself that is asked.
+        device_ids = device_identities(
+            rig_cfg,
+            handed_in=handed_in,
+            built={
+                "display": display,
+                "eyetracker": tracker,
+                "reward": reward,
+                "sync": sync,
+                "recording": recording,
+                "spikes": spikes,
+                "response": response,
+            },
+            unused=unused_devices,
+            substituted=substituted,
+        )
+        refusal = stand_in_refusal(
+            mode, device_ids, rig_file=named_rig_file, chosen=rehearsal or bool(simulated)
+        )
+        if refusal is not None:
+            raise ConfigError(refusal)
+        identity = dataclasses.replace(
+            identity,
+            simulated=simulated_record(device_ids, simulated),
+            devices=devices_record(device_ids),
+        )
         eyetracker: EyeTrackerMonitor | None = None
         if tracker is not None:
             # Connected above, before the reward and sync lines.

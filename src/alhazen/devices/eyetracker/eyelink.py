@@ -103,6 +103,9 @@ class EyeLinkTracker:
     sequence and nothing more.
     """
 
+    # Real hardware, also when handed to build_session as an object (devices/stand_ins.py).
+    is_stand_in = False
+
     # What the live monitor's Trial view says in place of a live camera image
     # (session/eyetracker.py EyeTrackerMonitor.trial_camera). The EyeLink
     # sends its camera image over the link only in camera setup (pylink's

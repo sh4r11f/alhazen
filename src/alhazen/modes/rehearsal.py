@@ -23,22 +23,17 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
+# The rehearsal root's name and the function that gives it live in
+# alhazen.data.paths, where build_session (a layer below this one) can reach
+# them too; they are this module's names as they always were.
+from alhazen.data.paths import REHEARSAL_SUFFIX as REHEARSAL_SUFFIX
+from alhazen.data.paths import rehearsal_root as rehearsal_root
 from alhazen.errors import ConfigError
 from alhazen.paradigms.config import SchedulerConfig
-
-# What a rehearsal root is called, appended to the real one's directory name.
-# A sibling rather than a subdirectory of ``data_root``: an analysis that
-# walks ``data_root`` for runs (``data.paths.find_runs``, a glob of
-# ``data_root/v*/sub-*``) finds nothing of a rehearsal either way, but a
-# sibling is also obvious in a file listing, and a directory nobody can see is
-# a directory somebody eventually analyses by accident. Inside it the layout is
-# the real root's, version folders and all.
-REHEARSAL_SUFFIX = "-rehearsal"
 
 # Generic over the params model, so a reduced AmodalAveragingParams is still
 # an AmodalAveragingParams to the type checker and can go straight back into
@@ -56,12 +51,6 @@ class Reduction:
 
     def __str__(self) -> str:
         return f"{self.where}: {self.was} -> {self.now}"
-
-
-def rehearsal_root(data_root: Path | str) -> Path:
-    """Where a rehearsal's data goes, given the rig's real data root."""
-    root = Path(data_root)
-    return root.parent / f"{root.name}{REHEARSAL_SUFFIX}"
 
 
 def _scheduler_paths(model: BaseModel, prefix: str = "") -> Iterator[str]:

@@ -359,6 +359,9 @@ class SpikeGLXLiveSource:
     ``start()`` then begins the background fetch loop.
     """
 
+    # Real hardware, also when handed to build_session as an object (devices/stand_ins.py).
+    is_stand_in = False
+
     def __init__(
         self,
         cfg: SpikeSourceConfig,
@@ -642,6 +645,9 @@ class SortedStreamSource:
       ``heartbeat_timeout_ms`` is a fault, re-raised on the session thread
       from ``drain()`` like every other device fault.
     """
+
+    # Real hardware, also when handed to build_session as an object (devices/stand_ins.py).
+    is_stand_in = False
 
     def __init__(
         self,
@@ -1062,6 +1068,9 @@ class SimulatedSpikeSource:
     Between stimuli every channel ticks along at its baseline rate. Seeded,
     so a test can assert the recovered map's peak, not just its existence.
     """
+
+    # A fake implementation: a session on it measures nothing (devices/stand_ins.py).
+    is_stand_in = True
 
     def __init__(self, cfg: SpikeSourceConfig) -> None:
         self._cfg = cfg

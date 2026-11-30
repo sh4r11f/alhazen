@@ -398,3 +398,19 @@ def _runs_of_subject(subject_folder: Path, version: str | None) -> Iterator[RunF
                 run=run,
                 task=naming.parse_run_task(run_folder.name),
             )
+
+
+# What a rehearsal root is called, appended to the real one's directory name.
+# A sibling rather than a subdirectory of ``data_root``: an analysis that
+# walks ``data_root`` for runs (``data.paths.find_runs``, a glob of
+# ``data_root/v*/sub-*``) finds nothing of a rehearsal either way, but a
+# sibling is also obvious in a file listing, and a directory nobody can see is
+# a directory somebody eventually analyses by accident. Inside it the layout is
+# the real root's, version folders and all.
+REHEARSAL_SUFFIX = "-rehearsal"
+
+
+def rehearsal_root(data_root: Path | str) -> Path:
+    """Where a rehearsal's data goes, given the rig's real data root."""
+    root = Path(data_root)
+    return root.parent / f"{root.name}{REHEARSAL_SUFFIX}"

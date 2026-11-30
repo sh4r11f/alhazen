@@ -90,6 +90,9 @@ class SimulatedRecording:
     than leave the question open.
     """
 
+    # A fake implementation: a session on it measures nothing (devices/stand_ins.py).
+    is_stand_in = True
+
     def __init__(self, cfg: RecordingConfig | None = None) -> None:
         self._cfg = cfg
         self.annotations: list[tuple[SessionInfo, Path]] = []
@@ -117,6 +120,9 @@ class SpikeGLXRecording:
     happens — a network share that did not mount, discovered after a session
     rather than before.
     """
+
+    # Real hardware, also when handed to build_session as an object (devices/stand_ins.py).
+    is_stand_in = False
 
     def __init__(self, cfg: RecordingConfig) -> None:
         self._cfg = cfg

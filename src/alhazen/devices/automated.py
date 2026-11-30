@@ -20,6 +20,9 @@ class AutomatedGazeTracker:
     demo participant independent of any one task's pixel geometry.
     """
 
+    # A fake implementation: a session on it measures nothing (devices/stand_ins.py).
+    is_stand_in = True
+
     # The live monitor's Trial view says this in place of a camera image.
     camera_while_recording = "The automated participant has no camera."
 
@@ -91,6 +94,9 @@ class AutomatedResponse:
     the right tool for pacing a demonstration; it is the wrong one for
     stamping data, and nothing here stamps data.
     """
+
+    # A fake implementation: a session on it measures nothing (devices/stand_ins.py).
+    is_stand_in = True
 
     def __init__(self, delay_s: float = 0.35) -> None:
         self._delay_s = delay_s

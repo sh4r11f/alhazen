@@ -53,6 +53,35 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   `session.json`, `session.log`, the experiment database and the live
   monitor. It used to be reported as `complete`.
 
+### Changed
+
+- Run and training mode refuse a rig that names a stand-in for any device
+  (`display.backend: simulated`; an eye tracker `mouse_sim` or `scripted`; a
+  `simulated` reward, sync, recorder or spike source), before anything is
+  written or connected, unless the launch simulates on purpose (`--simulate`,
+  a rehearsal). Until now such a session was filed under the real data root
+  with `simulated: null` (audit finding E-02). A device a rig does not have,
+  and `sync.backend: none`, are absent and not refused. `build_session`
+  applies the same rule to a device handed in as an object (a stand-in unless
+  its class says `is_stand_in = False`) and to the devices it constructs.
+  docs/rigs.md §5.
+- `session.json` records what each device was under a new `devices` key
+  (backend, role `real`/`stand-in`/`absent`/`unused`, source, class), and
+  `simulated` now lists every device that was a stand-in, including one named
+  in the rig file or handed in, not only those `--simulate` chose. A test- or
+  simulate-mode session on a rig that names a fake backend, which used to
+  record `simulated: null`, now names it. No schema bump: a new key.
+- **Migrating** code that calls `build_session` directly with `mode="run"` or
+  `mode="training"` and a simulated display, a `mouse_sim`/`scripted` tracker
+  or an injected fake (a test harness passing `tracker=SimulatedParticipant()`):
+  it is now refused. Declare the rehearsal with the new keyword,
+  `build_session(..., mode="training", rehearsal=True)`. The session is then
+  not refused, its data goes to `<data_root>-rehearsal` instead of
+  `data_root` (so a harness that reads the run back looks there), and
+  `session.json` lists the stand-ins under `simulated`. A call with no
+  `mode` (`mode=None`) is unaffected. A custom hardware class handed in for a
+  real session declares `is_stand_in = False`.
+
 ### Fixed
 
 - Clearing TRACKPixx3 species removes the setting in both rig editors. The

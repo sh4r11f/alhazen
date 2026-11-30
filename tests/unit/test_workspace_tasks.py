@@ -326,6 +326,7 @@ class TestTheSchemaPerTask:
             workspace.schema(key, "other")
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestEveryLaunchNamesItsTask:
     """Every session names its task (the owner's rule, 2026-10-02), so every
     mode launch the workspace builds carries `--task` — the Task menu's

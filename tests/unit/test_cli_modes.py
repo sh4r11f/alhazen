@@ -219,6 +219,7 @@ class TestABadCurriculumIsInvalid:
         assert str(missing) in err
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestARefusalFromWhatIsOnDiskIsReported:
     def test_a_database_from_before_2_0_stops_the_session_with_its_path(self, tmp_path, capsys):
         """The builder refuses an experiment database it cannot write before
@@ -426,6 +427,7 @@ class TestParamsHook:
         assert "--task" in capsys.readouterr().err
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestInitials:
     """`--initials` (alhazen 2.0): the subject's initials, 1 to 5 letters,
     recorded uppercase. Required by `run` and `test` — prompted for like

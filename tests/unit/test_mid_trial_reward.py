@@ -1557,6 +1557,7 @@ class TestRehearsalModes:
         assert seen["rig"].devices.reward == RewardHwConfig(backend="simulated")
         assert "drops are logged, not pumped" in built.describe()
 
+    @pytest.mark.usefixtures("bench_rig")
     def test_run_mode_does_not_invent_a_dispenser(self, tmp_path):
         seen = {}
 

@@ -1286,6 +1286,9 @@ class ViewPixxTracker:
     those are tested.
     """
 
+    # Real hardware, also when handed to build_session as an object (devices/stand_ins.py).
+    is_stand_in = False
+
     # What the live monitor's Trial view says in place of a live camera image
     # (session/eyetracker.py EyeTrackerMonitor.trial_camera). camera_frame()
     # could be called mid-trial, but it is a register read on the device that

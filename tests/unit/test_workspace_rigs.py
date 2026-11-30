@@ -307,6 +307,7 @@ class TestARigSayingDashboard:
         assert rig_argument(self.command(workspace, mode="demo.preview")).endswith("rig-sim.yaml")
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestARunOnADevelopmentRig:
     """docs/rigs.md §5: a Run launch on a rig that says `real_data: false` is
     refused by the workspace, in the session's own words and naming the Rig
@@ -383,6 +384,39 @@ class TestARunOnADevelopmentRig:
         own.write_text("# A keyboard pilot, on purpose.\nextends: mac\nreal_data: true\n")
         request = launch(workspace, "configs/rig-mac.yaml", mode="run", subject="01", initials="HD")
         assert rig_argument(workspace._command(request, workspace.directory)) == str(own)
+
+
+class TestARunOnARigThatNamesAStandIn:
+    """Run mode on a rig whose file names a stand-in (the experiment's sim
+    rig: a simulated display) is refused by the workspace as the session
+    itself would refuse it, before a run is filed: a failed run in the
+    history would offer its rig settings to the next launch."""
+
+    def test_it_is_refused_before_a_run_is_filed(self, workspace):
+        with pytest.raises(ValueError, match="display.backend: simulated") as refused:
+            workspace.start(
+                launch(workspace, "configs/rig-sim.yaml", mode="run", subject="01", initials="HD")
+            )
+        assert "is a stand-in in the rig file" in str(refused.value)
+        assert workspace.runs == {}
+        assert list((workspace.directory / "runs").iterdir()) == []
+
+    def test_a_launch_that_simulates_on_purpose_is_the_sessions_to_judge(self, workspace):
+        request = launch(
+            workspace,
+            "configs/rig-sim.yaml",
+            mode="run",
+            subject="01",
+            initials="HD",
+            extra_args="--simulate reward",
+        )
+        assert "--simulate" in workspace._command(request, workspace.directory)
+
+    def test_test_mode_launches_there(self, workspace):
+        request = launch(
+            workspace, "configs/rig-sim.yaml", mode="test", subject="01", initials="HD"
+        )
+        assert rig_argument(workspace._command(request, workspace.directory))
 
 
 class TestTheSummary:

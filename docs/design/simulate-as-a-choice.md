@@ -98,6 +98,9 @@ allowed only with `--gaze autopilot`, because a person needs a window.
    rehearsal folder (`<data_root>-rehearsal`, or the training folder's
    rehearsal sibling), the development-rig refusal does not apply, and the
    list of stand-ins is written into `session.json` and the snapshot.
+   A stand-in the rig file names, which no flag chose, is not a launch's
+   decision: run and training mode refuse it, and every other mode records
+   it in the same list (`docs/rigs.md` §5).
 3. **The mode keeps its meaning.** `run` is the full session, `test` the
    short one, `training` one stage. Simulation no longer changes trial counts.
 4. **A stand-in never calibrates.** A simulated measurement is reported as

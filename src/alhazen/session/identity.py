@@ -249,10 +249,16 @@ class RunIdentity:
     experimenter: Experimenter | None = None
     demographics: SubjectDemographics | None = None
     training: dict[str, Any] | None = None
-    # What the launch stood in for ({devices: [...], gaze: ...};
-    # alhazen.modes.simulation.SimulateChoice), or None when every device
-    # was the rig's own: the card's ``simulated`` is then null.
+    # What the session stood in for ({devices: [...], gaze: ...}): the
+    # launch's choice (alhazen.modes.simulation.SimulateChoice) together with
+    # every device that was in fact a stand-in (``devices`` below), or None
+    # when no device was one: the card's ``simulated`` is then null.
     simulated: dict[str, Any] | None = None
+    # What each device of the session was ({display: {backend, role, source,
+    # implementation}, eyetracker: ..., ...}; alhazen.devices.stand_ins), or
+    # None for a RunIdentity built by hand: the card's ``devices`` is then
+    # null.
+    devices: dict[str, Any] | None = None
     # Where the rig came from when the experiment workspace launched the
     # session on its machine rig (``--rig-origin``): the machine, its file
     # and hash, what this session changed, where its event lines came from.
@@ -643,11 +649,20 @@ def session_card(
         "training": identity.training,
         # The devices this session stood in for and who supplied gaze
         # ({devices: ["tracker", ...], gaze: "autopilot" | "mouse" | null}),
-        # or null when every device was the rig's own. Anything here means
-        # the run is a rehearsal, whatever ``mode`` says. Added in 2.15.0
+        # or null when no device was a stand-in: what the launch chose
+        # together with every stand-in the rig file named or the caller
+        # handed in (``devices`` below). Anything here means the run is a
+        # rehearsal, whatever ``mode`` says. Added in 2.15.0
         # without a schema bump, like ``command``: a new key, which a reader
         # of schema 1 ignores.
         "simulated": identity.simulated,
+        # What each device was: {backend, role, source, implementation} per
+        # device, ``role`` one of "real", "stand-in", "absent" or "unused"
+        # (alhazen.devices.stand_ins; docs/rigs.md §5). ``simulated`` above
+        # names every device whose role is "stand-in", whether the launch
+        # chose it or the rig file named it. A new key without a schema bump,
+        # like ``command``; null in a run recorded before it existed.
+        "devices": identity.devices,
         # Initials are recorded here and in the registry, never in a path.
         # Age (years, a number) and sex (a SUBJECT_SEXES code) beside them,
         # null when not recorded; added after 2.11.0 without a schema bump,

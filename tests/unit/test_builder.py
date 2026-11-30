@@ -1071,6 +1071,7 @@ class TestTheExperimentRevisionIsTheExperiments:
         assert self._recorded(tmp_path / "d") == head
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestTheExperimentVersionFilesTheRun:
     """alhazen 2.0: build_session files the run under its experiment's
     version — found from the task's own project, given explicitly, or

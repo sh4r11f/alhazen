@@ -361,6 +361,7 @@ def declare_stimuli(root: Path) -> None:
     )
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestLaunches:
     def test_preview_images_draws_the_declared_stimuli_in_a_real_process(self, workspace):
         """The whole path: the page's request, the project's interpreter
@@ -618,6 +619,7 @@ class TestLaunches:
         assert paths == ["clip.mp4", "frames/first.png"]
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestCommandContract:
     """The launcher hand-builds run.py's flags; ``add_mode_arguments`` is the
     parser that has to accept them. A flag renamed in cli/main.py would
@@ -1029,6 +1031,7 @@ class TestTheNoBrowserFlag:
             no_browser_flag(version)
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestInitials:
     """The subject's initials (alhazen 2.0), beside the subject ID: required
     for run and test, held to the command line's rule in its words, passed
@@ -1097,6 +1100,7 @@ class TestInitials:
         assert "'Subject initials are required for run and test modes'" in script
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestExtraArguments:
     """Free-form run.py arguments ride at the end of a mode's command, exactly
     as they do for a standalone script. Without them an experiment that ships

@@ -130,6 +130,7 @@ class TestDescribe:
         assert "not one of TASKS" in described["ladders_error"]
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestCommand:
     def test_training_sends_the_ladder_and_stage_and_no_params_or_task(self, workspace):
         command = workspace._command(launch(workspace), workspace.directory / "job")
@@ -193,6 +194,7 @@ class TestCommand:
             workspace._command(launch(workspace), workspace.directory / "job")
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestRunRecord:
     def test_the_run_keeps_the_stage(self, workspace):
         run = workspace.start(launch(workspace))

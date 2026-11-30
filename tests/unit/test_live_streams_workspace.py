@@ -33,6 +33,7 @@ def _takes_them(workspace, monkeypatch) -> dict:  # noqa: F811
     return project
 
 
+@pytest.mark.usefixtures("bench_rig")
 class TestTheCommand:
     @pytest.mark.parametrize("mode", ["run", "test", "simulate", "measure"])
     def test_a_mode_with_a_live_monitor_gets_both_flags(self, workspace, monkeypatch, mode):  # noqa: F811
