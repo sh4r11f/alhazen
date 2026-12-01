@@ -133,9 +133,15 @@
     /* The file's own values over the task's defaults; what was changed for this run comes first. */
     const file = ps.params ? K.need(`/api/config?project=${encodeURIComponent(proj.id)}&path=${encodeURIComponent(ps.params)}`) : {values: {}};
     if (!file) return {waits: true, title: `Task parameters “${ps.label}”`, what: 'Reading the parameter file…', wide: true, body: '<p class="muted">Reading the parameter file…</p>', right: [cancel('Close')]};
+    /* The fields are the chosen set's own task's: the page was loaded with the schema of the experiment's default
+     * task only, so a set of another task asks for that task's schema and never draws or saves the default task's fields. */
+    const own = (proj.tasks || []).some((t) => t.name === ps.task) && ps.task !== proj.default_task;
+    const schema = own ? K.need(`/api/schema?project=${encodeURIComponent(proj.id)}&task=${encodeURIComponent(ps.task)}`) : fx.task_schema;
+    if (!schema) return {waits: true, title: `Task parameters “${ps.label}”`, what: 'Reading the task’s parameter choices…', wide: true, body: '<p class="muted">Reading the task’s parameter choices…</p>', right: [cancel('Close')]};
+    if (schema.error || !schema.properties) return nothing(`Task parameters “${ps.label}”`, `The parameter choices of the task ${ps.task} could not be read${schema.error ? ': ' + schema.error : '.'}`);
     const temp = K.tempParams && K.tempParamsOf === ps.label ? K.tempParams : null;
-    const f = form('par', O.task(), Object.assign(O.taskDefaults(), clone(temp || file.values || {})));
-    if (temp) f.saved = Object.assign(O.taskDefaults(), clone(file.values || {}));
+    const f = form('par', O.task(schema), Object.assign(O.taskDefaults(schema), clone(temp || file.values || {})));
+    if (temp) f.saved = Object.assign(O.taskDefaults(schema), clone(file.values || {}));
     return editorSpec(f, view, {search: 'Search parameters…', writes: !file.error, title: `Task parameters “${ps.label}”`, what: `Changes what the task <span class="mono">${esc(ps.task)}</span> runs with, kept in <span class="mono">${esc(ps.params)}</span>. ${K.illus('Values: the task’s defaults')}`, kind: 'parameter set', copyName: ps.label + ' copy', nameRule: 'The name shown in the Task parameters list.', updated: `“${ps.label}” updated`, arg: 'par:' + ps.label}); };
 
   /* ---- Measure rig ---- */

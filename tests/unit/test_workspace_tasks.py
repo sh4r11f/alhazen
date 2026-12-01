@@ -558,3 +558,76 @@ class TestTheSchemaNamesItsTask:
         # The key --task takes, not the class's own name.
         assert workspace.schema(key, "b")["x-alhazen-task"] == "b"
         assert workspace.schema(key)["x-alhazen-task"] == "a", "no name: the first declared"
+
+
+class TestTaskSettingsOfATaskThatIsNotTheDefault:
+    """What Task settings is answered for a parameter set of a task other than
+    run.py's default: that task's own schema (its reward block), and a save
+    that writes that task's file and leaves the default task's alone."""
+
+    RUN_PY = (
+        "from pydantic import BaseModel, ConfigDict\n"
+        "from alhazen.task.reward_policy import RewardPolicy\n"
+        "class PlainParams(BaseModel):\n"
+        "    model_config = ConfigDict(extra='forbid')\n"
+        "    plain_only: int = 1\n"
+        "class PaidParams(BaseModel):\n"
+        "    model_config = ConfigDict(extra='forbid')\n"
+        "    paid_only: int = 5\n"
+        "    reward: RewardPolicy = RewardPolicy()\n"
+        "class Plain:\n    params_model = PlainParams\n"
+        "class Paid:\n    params_model = PaidParams\n"
+        'TASKS = {"plain": (Plain, "configs/task-plain.yaml"), '
+        '"paid": (Paid, "configs/task-paid.yaml")}\n'
+        'if __name__ == "__main__":\n'
+        '    run_experiment(tasks=TASKS, default_task="plain")\n'
+    )
+
+    def project(self, workspace) -> tuple[str, Path]:
+        root = Path(workspace.projects[0]["path"])
+        write_run_py(root, self.RUN_PY)
+        (root / "configs/task-plain.yaml").write_text("plain_only: 3\n", encoding="utf-8")
+        (root / "configs/task-paid.yaml").write_text("paid_only: 7\n", encoding="utf-8")
+        return workspace.projects[0]["id"], root
+
+    def test_the_named_tasks_schema_has_its_reward_and_the_default_does_not(self, workspace):
+        key, _ = self.project(workspace)
+        assert set(workspace.schema(key)["properties"]) == {"plain_only"}
+        paid = workspace.schema(key, "paid")
+        assert set(paid["properties"]) == {"paid_only", "reward"}
+        assert "pay_recycled_once" in paid["$defs"]["RewardPolicy"]["properties"]
+
+    def test_a_save_writes_its_own_file_and_leaves_the_default_tasks(self, workspace):
+        key, root = self.project(workspace)
+        described = workspace.describe(key)
+        assert described["default_task"] == "plain"
+        label = next(e["label"] for e in described["parameter_sets"] if e["task"] == "paid")
+        before = (root / "configs/task-plain.yaml").read_bytes()
+        workspace.task_settings(
+            {
+                "project": key,
+                "action": "update",
+                "selected": label,
+                "values": {"paid_only": 9, "reward": {"pay_recycled_once": True}},
+                "sha256": workspace.config(key, "configs/task-paid.yaml")["sha256"],
+            }
+        )
+        assert (root / "configs/task-plain.yaml").read_bytes() == before
+        saved = workspace.config(key, "configs/task-paid.yaml")["values"]
+        assert saved == {"paid_only": 9, "reward": {"pay_recycled_once": True}}
+
+    def test_the_default_tasks_fields_are_refused_in_the_other_tasks_file(self, workspace):
+        """What the page sent before it read the chosen task's schema."""
+        key, root = self.project(workspace)
+        before = (root / "configs/task-paid.yaml").read_bytes()
+        with pytest.raises(ValueError, match="plain_only"):
+            workspace.task_settings(
+                {
+                    "project": key,
+                    "action": "update",
+                    "selected": "paid",
+                    "values": {"plain_only": 1, "paid_only": 7},
+                    "sha256": workspace.config(key, "configs/task-paid.yaml")["sha256"],
+                }
+            )
+        assert (root / "configs/task-paid.yaml").read_bytes() == before
