@@ -251,11 +251,16 @@ def _render_evidence(result: CheckResult) -> list[str]:
         said = "nothing wrong" if returned is None else returned
         return [f"{e.get('data_dir')} (exists: {e.get('exists')}) — recorder said: {said}"]
     if result.name == "spikes" and e.get("backend") == "sorted_stream":
-        lag = "unknown" if e.get("lag_ms") is None else f"{e['lag_ms']} ms"
+        lag = (
+            f"unknown ({e.get('lag_unknown_because')})"
+            if e.get("lag_ms") is None
+            else f"{e['lag_ms']} ± {e.get('lag_uncertainty_ms')} ms"
+        )
         return [
             f"{e.get('address')}: listened {e.get('listened_s')} s, publishing="
             f"{e.get('publishing')}, units announced={e.get('units_announced')}, "
-            f"units={e.get('units')}, lag={lag}, dropped={e.get('dropped_messages')}"
+            f"units={e.get('units')}, lag={lag}, last message {e.get('message_age_ms')} ms "
+            f"ago, dropped={e.get('dropped_messages')}"
         ]
     if result.name == "eyetracker" and e.get("connect_ms") is not None:
         return [f"answered in {e['connect_ms']} ms", *_render_dropout(e.get("dropout"))]

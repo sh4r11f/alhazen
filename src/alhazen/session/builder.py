@@ -111,6 +111,7 @@ from alhazen.session.identity import (
     complete_rig,
     merged_rig,
     record_recording,
+    record_spikes,
     record_visual_trigger,
     recorded_command,
     source_file,
@@ -1285,6 +1286,14 @@ def build_session(
             )
         if spikes is None and devices.spikes is not None:
             spikes = make_spikes(devices.spikes)
+        spikes_summary: tuple[tuple[str, Callable[[], None]], ...] = ()
+        if spikes is not None and callable(getattr(spikes, "summary", None)):
+            summarised: Any = spikes
+
+            def write_spikes_summary() -> None:
+                record_spikes(paths.session_json_path, summarised.summary())
+
+            spikes_summary = (("spikes.summary", write_spikes_summary),)
         if spikes is not None:
             # The source holds a connection and a background thread once
             # connect()/start() below have run. Registered before them because
@@ -1697,6 +1706,7 @@ def build_session(
                 *((("tracker_messages.close", messages.close),) if messages is not None else ()),
                 *visual_trigger_summary,
                 *recording_summary,
+                *spikes_summary,
             ),
             reward_policy=reward_policy,
             training=training,

@@ -121,8 +121,10 @@ week's, not to replace looking.
     alhazen only subscribes; a separate real-time spike-sorter process must
     already be publishing sorted units on the configured ZeroMQ address
     (`tcp://host:port`) before this check runs. The check listens for a
-    `units` re-announcement and reports OK with the lag ("how far behind
-    real time the sorter's output is") on success. On failure it
+    `units` re-announcement and reports OK on success, with the lag ("how
+    far behind the acquisition the sorter's output is") when the rig names
+    a `delay_reference` to measure it against, and `lag unknown` with the
+    reason when it does not. On failure it
     distinguishes two cases in the message: nothing published at all within
     the heartbeat timeout ("is the sorter running?") vs. something is
     publishing but never re-announced `units` ("the sorter is alive but the
@@ -165,7 +167,7 @@ ways the contract names:
 
 | `--fault` | what check-rig says |
 |---|---|
-| `none` | `OK spikes: ... N units @ 30000 Hz, 0 dropped, lag 15 ms` |
+| `none` | `OK spikes: ... N units @ 30000 Hz, 0 dropped, lag unknown (no independent reference is configured ...)` |
 | `no_seq` | `OK`, but `drops undetectable (no seq)` — the sorter sends no sequence numbers, so a dropped message cannot be noticed at all |
 | `silent` | `FAIL ... is the real-time sorter running and publishing?` — nothing on that endpoint |
 | `announce_once` | `FAIL ... the sorter never re-announced units` — it is running and publishing, and announced its units only at startup |
@@ -178,10 +180,14 @@ is also the bug a lab writing its own sorter is most likely to ship, because
 it works perfectly for whoever watched the sorter start and is invisible to
 everyone else.
 
-The lag in the `OK` line tracks how often the sorter publishes coverage
-(`--heartbeat-ms`), and it is the number that decides whether a
-between-trials decode can finish in time. Compare it against the real
-sorter's.
+The lag is the sorter's delay: how long after a sample was acquired the
+sorter's word that it is covered reaches this machine. It is the number that
+decides whether a between-trials decode can finish in time, and it is
+measured only against the rig's `devices.spikes.delay_reference`
+([live-spikes.md](live-spikes.md#the-sorters-delay)). A rehearsal has no
+acquisition to ask, so it reads `lag unknown`; the record's `message_age_ms`
+is how long ago the last message arrived, which tracks `--heartbeat-ms` and
+is not the delay.
 
 **What a clean rehearsal proves, and what it does not.** It proves the
 config, the data root, the device construction, the pulse code paths and the

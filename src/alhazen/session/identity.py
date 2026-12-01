@@ -597,6 +597,29 @@ def record_recording(path: Path, summary: dict[str, Any]) -> None:
     replace_atomically(path, json.dumps(card, indent=2, ensure_ascii=False) + "\n")
 
 
+def record_spikes(path: Path, summary: dict[str, Any]) -> None:
+    """Set session.json's ``spikes`` at teardown: what the live spike source
+    missed (gaps, or that it could not see them) and, for a sorter, its
+    delay over the session, measured or not (devices/sorter_delay.py). A
+    new key, no schema bump; a card without it is a run with no live
+    source, or one that keeps no such account."""
+    delay = summary.get("sorter_delay") or {}
+    gaps = summary.get("gaps", 0)
+    log.log(
+        logging.WARNING if gaps or not summary.get("gaps_known") else logging.INFO,
+        "live spikes: %s gap(s)%s; sorter delay measured for %s message(s), unknown for %s",
+        gaps,
+        "" if summary.get("gaps_known") else " seen, and gaps could not be seen throughout",
+        delay.get("measured_messages", 0),
+        delay.get("unmeasured_messages", 0),
+    )
+    if not path.exists():
+        return
+    card = json.loads(path.read_text(encoding="utf-8"))
+    card["spikes"] = summary
+    replace_atomically(path, json.dumps(card, indent=2, ensure_ascii=False) + "\n")
+
+
 def record_visual_trigger(path: Path, summary: dict[str, int]) -> None:
     """Set session.json's ``visual_trigger`` at teardown: ``words`` raised
     and marks ``missing`` (VISUAL_TRIGGER_MISSING rows). A new key, no

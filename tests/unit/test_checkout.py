@@ -220,7 +220,12 @@ class TestWhatTheRecordSaysEachDeviceDid:
         assert tracker["backend"] == "mouse_sim" and tracker["connected"] is None
         assert spikes["publishing"] is True and spikes["units_announced"] is True
         assert spikes["units"] > 0
-        assert isinstance(spikes["lag_ms"], float)
+        # This rig names no delay reference, so the sorter's delay is not
+        # measured and the record says so and why; the age of the last
+        # message is a number, under its own name.
+        assert spikes["lag_ms"] is None
+        assert "delay_reference" in spikes["lag_unknown_because"]
+        assert isinstance(spikes["message_age_ms"], float)
         assert spikes["address"].startswith("tcp://127.0.0.1:")
 
     def test_it_records_the_rig_file_the_revision_and_when(self, clean):

@@ -2019,6 +2019,7 @@ SORTED_STREAM_FIELDS = (
     "address",
     "fetch_interval_ms",
     "heartbeat_timeout_ms",
+    "delay_reference",
 )
 BACKEND_FIELDS = {
     "spikeglx": SPIKEGLX_FIELDS,
@@ -2035,6 +2036,42 @@ _ZMQ_ADDRESS_RE = r"^(tcp|ipc|inproc|pgm|epgm)://.+$"
 # "0:383", "0:127,256:383", "5,9,12". Validated at load time so a malformed
 # list fails with the file open, not mid-session.
 _CHANNELS_RE = r"^(all|\d+(:\d+)?(,\d+(:\d+)?)*)$"
+
+
+class SorterDelayReferenceConfig(Model):
+    """What a sorter's delay is measured against (devices/sorter_delay.py).
+
+    The sorter says which sample its output is complete up to. How long ago
+    that sample was acquired cannot be learned from the sorter's own
+    messages, nor from when they arrive: it needs the acquisition's own
+    position, asked of the acquisition. ``spikeglx`` asks SpikeGLX's command
+    server for the stream's sample count, which places that stream's sample
+    clock on the session clock independently of the sorter. ``stream`` must
+    be the stream the sorter's sample indices count, and the sorter must
+    name it in its messages. Without this section the delay is reported as
+    unknown.
+    """
+
+    source: Literal["spikeglx"] = "spikeglx"
+    host: str = "127.0.0.1"
+    port: int = 4142
+    stream: str = "imec0"
+    poll_ms: float = 200.0
+
+    @model_validator(mode="after")
+    def _valid(self) -> SorterDelayReferenceConfig:
+        if not self.host.strip():
+            raise ValueError("spikes delay_reference host must not be blank")
+        if not 1024 <= self.port <= 65535:
+            raise ValueError("spikes delay_reference port must be between 1024 and 65535")
+        if not re.match(r"^(imec\d+|nidq|obx\d+)$", self.stream):
+            raise ValueError(
+                f"spikes delay_reference stream {self.stream!r} must be 'imec<N>', "
+                f"'obx<N>' or 'nidq'"
+            )
+        if not (math.isfinite(self.poll_ms) and self.poll_ms > 0):
+            raise ValueError("spikes delay_reference poll_ms must be > 0")
+        return self
 
 
 class SpikeSourceConfig(Model):
@@ -2109,6 +2146,9 @@ class SpikeSourceConfig(Model):
     # quiet", so the contract asks it to heartbeat at least every 200 ms and
     # this is the ten-fold margin on that.
     heartbeat_timeout_ms: float = 2000.0
+    # What the sorter's delay is measured against. None, the default: the
+    # delay is reported as unknown, never estimated from message arrival.
+    delay_reference: SorterDelayReferenceConfig | None = None
 
     @model_validator(mode="after")
     def _valid(self) -> SpikeSourceConfig:

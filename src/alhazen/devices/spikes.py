@@ -40,6 +40,8 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from collections import Counter
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import numpy as np
@@ -47,6 +49,13 @@ import numpy as np
 from alhazen.config.models import SpikeSourceConfig
 from alhazen.core.clock import Clock
 from alhazen.core.events import Event
+from alhazen.devices.sorter_delay import (
+    NO_REFERENCE,
+    DelayReference,
+    SorterDelay,
+    Unmeasurable,
+    unknown_delay,
+)
 from alhazen.errors import SpikeSourceError
 from alhazen.neural.detect import CAR_MIN_CHANNELS, SpikeDetector
 from alhazen.neural.timebase import StreamTimebase
@@ -82,6 +91,42 @@ UNITS_REANNOUNCE_PERIOD_MS = 1000.0
 UNITS_GRACE_MS = 2.0 * UNITS_REANNOUNCE_PERIOD_MS
 
 
+@dataclass(frozen=True)
+class SpikeGap:
+    """A stretch of the stream the live source knows it did not get.
+
+    ``kind`` is ``dropped_messages`` (a sorter's sequence numbers skipped),
+    ``sequence_restarted`` (they went back: how much is missing is not
+    known) or ``ring_buffer`` (the recorder's buffer moved past the fetch
+    cursor). ``start_sample`` to ``end_sample`` is where the missing data
+    lies in the stream, ``start`` to ``end`` the same on the session clock.
+    ``count`` is how many ``unit`` (messages or samples) are missing, or
+    None when that is not known. The recording on disk is unaffected.
+    """
+
+    kind: str
+    start_sample: int
+    end_sample: int
+    start: float
+    end: float
+    count: int | None
+    unit: str
+
+    def overlaps(self, start: float, end: float) -> bool:
+        return self.start < end and start < self.end
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "start_sample": self.start_sample,
+            "end_sample": self.end_sample,
+            "start": self.start,
+            "end": self.end,
+            "count": self.count,
+            "unit": self.unit,
+        }
+
+
 class SpikeBatch:
     """What one ``drain()`` returns: spikes on the session clock.
 
@@ -93,10 +138,27 @@ class SpikeBatch:
     a row back to its hardware id for labelling. ``covered_until`` is the
     session time up to which detection is complete — None while the stream
     has produced nothing yet.
+
+    ``gaps`` are the gaps the source learned of since the previous drain,
+    carried whether or not this batch has spikes. ``gaps_known`` says
+    whether the source can see gaps at all: False is "cannot tell", with
+    ``gaps_unknown_reason``, and an empty ``gaps`` then says nothing. It is
+    the default, so a source that does not speak of gaps claims none.
+
+    ``delay`` is how far behind the acquisition a sorter's output is
+    (``devices/sorter_delay.py``): None for a source with no sorter in it,
+    otherwise measured or explicitly unknown.
     """
 
     def __init__(
-        self, times: np.ndarray, channels: np.ndarray, covered_until: float | None
+        self,
+        times: np.ndarray,
+        channels: np.ndarray,
+        covered_until: float | None,
+        gaps: tuple[SpikeGap, ...] = (),
+        gaps_known: bool = False,
+        gaps_unknown_reason: str | None = None,
+        delay: SorterDelay | None = None,
     ) -> None:
         if times.shape != channels.shape:
             raise ValueError(
@@ -105,9 +167,21 @@ class SpikeBatch:
         self.times = times
         self.channels = channels
         self.covered_until = covered_until
+        self.gaps = tuple(gaps)
+        self.gaps_known = gaps_known
+        self.gaps_unknown_reason = (
+            None if gaps_known else gaps_unknown_reason or "this spike source does not report gaps"
+        )
+        self.delay = delay
 
     def __len__(self) -> int:
         return int(self.times.size)
+
+
+def _gaps_between(
+    gaps: list[SpikeGap], known: bool, start: float, end: float
+) -> tuple[SpikeGap, ...] | None:
+    return tuple(gap for gap in gaps if gap.overlaps(start, end)) if known else None
 
 
 @runtime_checkable
@@ -437,6 +511,11 @@ class SpikeGLXLiveSource:
         self._pending: list[tuple[np.ndarray, np.ndarray]] = []  # (session times, channels)
         self._covered: float | None = None
         self._fault: BaseException | None = None
+        # Ring-buffer losses: new since the last drain, and every one of
+        # the session.
+        self._new_gaps: list[SpikeGap] = []
+        self._all_gaps: list[SpikeGap] = []
+        self._fetched = False
 
     @property
     def n_channels(self) -> int:
@@ -556,10 +635,26 @@ class SpikeGLXLiveSource:
                     1000.0 * lost / self._rate,
                 )
                 detector.reset()
+            lost_from = self._cursor if head > self._cursor else None
             samples, channel_rows = detector.process(chunk, head)
             self._cursor = head + chunk.shape[0]
             with self._lock:
+                self._fetched = True
                 timebase.note_fetch(self._cursor, t_after)
+                if lost_from is not None:
+                    # Carried to the consumer, not only logged: a window
+                    # that spans it holds fewer spikes than the brain fired.
+                    gap = SpikeGap(
+                        "ring_buffer",
+                        lost_from,
+                        head,
+                        timebase.sample_to_session(lost_from),
+                        timebase.sample_to_session(head),
+                        head - lost_from,
+                        "samples",
+                    )
+                    self._new_gaps.append(gap)
+                    self._all_gaps.append(gap)
                 if samples.size:
                     # Mapped to session seconds here, with the offset the
                     # timebase holds *now*. Channel values stay ROW indices
@@ -583,12 +678,39 @@ class SpikeGLXLiveSource:
                 )
             batches, self._pending = self._pending, []
             covered = self._covered
+            gaps, self._new_gaps = tuple(self._new_gaps), []
+            # Before the first fetch nothing has been read, and "no gaps"
+            # would be a claim about data that was never asked for.
+            said: dict[str, Any] = {
+                "gaps": gaps,
+                "gaps_known": self._fetched,
+                "gaps_unknown_reason": "nothing has been fetched from the stream yet",
+            }
         if not batches:
-            return SpikeBatch(np.empty(0, dtype=np.float64), np.empty(0, dtype=np.int32), covered)
+            return SpikeBatch(
+                np.empty(0, dtype=np.float64), np.empty(0, dtype=np.int32), covered, **said
+            )
         times = np.concatenate([t for t, _ in batches])
         channels = np.concatenate([c for _, c in batches])
         order = np.argsort(times, kind="stable")
-        return SpikeBatch(times[order], channels[order], covered)
+        return SpikeBatch(times[order], channels[order], covered, **said)
+
+    def gaps_between(self, start: float, end: float) -> tuple[SpikeGap, ...] | None:
+        """Every gap of the session, drained or not yet, that touches the
+        session-time window; None while nothing has been fetched."""
+        with self._lock:
+            return _gaps_between(self._all_gaps, self._fetched, start, end)
+
+    def summary(self) -> dict[str, Any]:
+        """For session.json: what the live source missed."""
+        with self._lock:
+            return {
+                "backend": "spikeglx",
+                "gaps_known": self._fetched,
+                "gaps": len(self._all_gaps),
+                "samples_lost": sum(gap.count or 0 for gap in self._all_gaps),
+                "sorter_delay": None,
+            }
 
     def describe(self) -> str:
         return (
@@ -703,8 +825,16 @@ class SortedStreamSource:
         self,
         cfg: SpikeSourceConfig,
         subscriber_factory: Callable[[], Any] | None = None,
+        reference_connection_factory: Callable[[], Any] | None = None,
     ) -> None:
         self._cfg = cfg
+        # What the sorter's delay is measured against; None, the default,
+        # and the delay is unknown (devices/sorter_delay.py).
+        self._reference: DelayReference | None = (
+            DelayReference(cfg.delay_reference, reference_connection_factory)
+            if cfg.delay_reference is not None
+            else None
+        )
         # Injectable for tests only, exactly as the SpikeGLX backend injects
         # its connection: the seam is the socket, so the loop above it — the
         # row map, the timebase, the watchdog, the fault path — is tested
@@ -732,6 +862,23 @@ class SortedStreamSource:
         self._last_seq: int | None = None
         self._seq_seen = False
         self._dropped = 0
+        # Gaps: new since the last drain, and every one of the session.
+        # _seq_lost is why gaps stopped being visible, once they have.
+        self._new_gaps: list[SpikeGap] = []
+        self._all_gaps: list[SpikeGap] = []
+        self._seq_lost: str | None = None
+        self._last_covered_sample: int | None = None
+        self._timed_heard = 0
+        # Delay: the stream the sorter names, the newest message's delay
+        # (seconds, half-width) or why it has none, what was measured since
+        # the last drain, and the session's.
+        self._stream_named: str | None = None
+        self._delay_latest: tuple[float, float] | None = None
+        self._delay_reason: str | None = None
+        self._delays_new: list[float] = []
+        self._unmeasured_new = 0
+        self._delays_all: list[float] = []
+        self._unmeasured_reasons: Counter[str] = Counter()
 
     # -- the SpikeSource surface ---------------------------------------
 
@@ -771,6 +918,21 @@ class SortedStreamSource:
 
     def configure(self, clock: Clock) -> None:
         self._clock = clock
+        if self._reference is not None:
+            self._reference.configure(clock)
+
+    def poll_reference_once(self) -> None:
+        """One query of the delay reference, for a caller that polls by
+        hand (check-rig, tests). Nothing happens without a reference."""
+        if self._reference is not None:
+            self._reference.poll_once()
+
+    def message_age_s(self, now: float) -> float | None:
+        """How long ago the last message arrived. Not the sorter's delay:
+        a sorter a second behind that publishes every 200 ms reads 0.2 s
+        here at most."""
+        with self._lock:
+            return None if self._last_heard is None else now - self._last_heard
 
     def connect(self) -> None:
         # Note what a SUB socket can and cannot prove: connect() succeeds
@@ -791,6 +953,8 @@ class SortedStreamSource:
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="alhazen-sorted", daemon=True)
         self._thread.start()
+        if self._reference is not None:
+            self._reference.start()
 
     def _run(self) -> None:
         interval_s = self._cfg.fetch_interval_ms / 1000.0
@@ -875,6 +1039,10 @@ class SortedStreamSource:
                 f"is not a JSON header ({error})"
             ) from error
         kind = header.get("type")
+        named = header.get("stream") if isinstance(header, dict) else None
+        if isinstance(named, str) and named.strip():
+            with self._lock:
+                self._stream_named = named.strip()
         if kind == "units":
             self._handle_units(header, now)
             self._replay_deferred()
@@ -938,13 +1106,16 @@ class SortedStreamSource:
 
         with self._lock:
             self._note_heard(now)
-            self._note_sequence(header.get("seq"))
             try:
                 timebase.note_fetch(covered, now)
             except ValueError as error:
                 raise SpikeSourceError(
                     f"the sorted stream at {self._cfg.address}: {error}"
                 ) from error
+            self._note_sequence(header.get("seq"), covered, timebase)
+            self._note_delay(covered, now, timebase.rate_hz)
+            self._last_covered_sample = covered
+            self._timed_heard += 1
             self._covered = timebase.sample_to_session(covered)
             if samples is not None and units is not None and samples.size:
                 rows = np.fromiter(
@@ -1018,29 +1189,179 @@ class SortedStreamSource:
         if self._last_heard is None or now > self._last_heard:
             self._last_heard = now
 
-    def _note_sequence(self, seq: Any) -> None:
-        """Count messages the publisher's sequence numbers say went missing.
+    def _note_sequence(self, seq: Any, covered: int, timebase: StreamTimebase) -> None:
+        """Record what the publisher's sequence numbers say went missing.
 
         Optional in the contract, and the only way to notice a drop at all:
         a PUB socket discards for a slow subscriber without telling either
         end, and a lost 'spikes' message would otherwise just undercount a
-        decoder's features. Caller holds the lock.
+        decoder's features. A skip is a gap between the coverage of the
+        last message heard and this one's, and it is kept for the next
+        drain whether or not that drain has spikes. Caller holds the lock.
         """
         if seq is None:
+            if self._seq_seen and self._seq_lost is None:
+                self._seq_lost = (
+                    "the sorter stopped numbering its messages (seq), so drops can no "
+                    "longer be seen"
+                )
+                log.warning("sorted stream at %s: %s", self._cfg.address, self._seq_lost)
             return
-        value = int(seq)
-        if self._last_seq is not None and value > self._last_seq + 1:
-            missing = value - self._last_seq - 1
-            self._dropped += missing
-            log.warning(
-                "sorted stream at %s dropped %d message(s) (seq %d -> %d)",
-                self._cfg.address,
-                missing,
-                self._last_seq,
-                value,
+        if isinstance(seq, bool) or not isinstance(seq, (int, float)) or seq != int(seq):
+            raise SpikeSourceError(
+                f"the sorted stream at {self._cfg.address} sent seq={seq!r}; it must be a "
+                f"whole number that goes up by one per message (see docs/live-spikes.md)"
             )
+        value = int(seq)
+        self._seq_lost = None
+        last, since = self._last_seq, self._last_covered_sample
+        if last is not None and since is not None and value != last + 1:
+            if value > last + 1:
+                missing: int | None = value - last - 1
+                kind = "dropped_messages"
+                self._dropped += value - last - 1
+                log.warning(
+                    "sorted stream at %s dropped %d message(s) (seq %d -> %d)",
+                    self._cfg.address,
+                    missing,
+                    last,
+                    value,
+                )
+            else:
+                # The numbers went back or repeated: the publisher restarted
+                # or renumbered. Something may be missing between the two
+                # messages, and how much is not known.
+                missing, kind = None, "sequence_restarted"
+                log.warning(
+                    "sorted stream at %s: seq went from %d to %d; what was lost between "
+                    "them is not known",
+                    self._cfg.address,
+                    last,
+                    value,
+                )
+            gap = SpikeGap(
+                kind,
+                since,
+                covered,
+                timebase.sample_to_session(since),
+                timebase.sample_to_session(covered),
+                missing,
+                "messages",
+            )
+            self._new_gaps.append(gap)
+            self._all_gaps.append(gap)
         self._seq_seen = True
         self._last_seq = value
+
+    def _note_delay(self, covered: int, arrived: float, rate: float) -> None:
+        """Measure this message's delay against the reference, or record
+        why it cannot be. Never from the message's arrival alone, and never
+        from anything the sorter says about time. Caller holds the lock."""
+        try:
+            reference = self._reference
+            if reference is None:
+                raise Unmeasurable(NO_REFERENCE)
+            if self._stream_named is None:
+                raise Unmeasurable(
+                    f"the sorter has not named the stream its samples count (a 'stream' "
+                    f"key), so they cannot be compared with {reference.stream}"
+                )
+            if self._stream_named != reference.stream:
+                raise Unmeasurable(
+                    f"the sorter's samples count {self._stream_named} and the reference "
+                    f"is {reference.stream}"
+                )
+            self._delay_latest = reference.measure(covered, arrived, rate)
+        except Unmeasurable as why:
+            self._delay_latest, self._delay_reason = None, str(why)
+            self._unmeasured_new += 1
+            self._unmeasured_reasons[str(why)] += 1
+            return
+        self._delay_reason = None
+        self._delays_new.append(self._delay_latest[0])
+        self._delays_all.append(self._delay_latest[0])
+
+    def _gaps_said(self) -> dict[str, Any]:
+        """What a batch says of gaps. Caller holds the lock."""
+        gaps, self._new_gaps = tuple(self._new_gaps), []
+        reason = self._gaps_unknown_reason()
+        return {"gaps": gaps, "gaps_known": reason is None, "gaps_unknown_reason": reason}
+
+    def _gaps_unknown_reason(self) -> str | None:
+        if self._seq_lost is not None:
+            return self._seq_lost
+        if self._seq_seen:
+            return None
+        if not self._timed_heard:
+            return "no timed message has been heard yet"
+        return "the sorter sends no sequence numbers (seq), so drops cannot be seen"
+
+    def _delay_said(self, drained: bool) -> SorterDelay:
+        """The delay as of now. ``drained`` empties the since-last-drain
+        counts. Caller holds the lock."""
+        measured, unmeasured = list(self._delays_new), self._unmeasured_new
+        if drained:
+            self._delays_new, self._unmeasured_new = [], 0
+        if self._delay_latest is None:
+            reason = self._delay_reason or (
+                NO_REFERENCE if self._reference is None else "no timed message has been heard yet"
+            )
+            return unknown_delay(reason, len(measured), unmeasured)
+        delay, half = self._delay_latest
+        assert self._reference is not None
+        return SorterDelay(
+            True,
+            delay_ms=round(delay * 1000.0, 3),
+            uncertainty_ms=round(half * 1000.0, 3),
+            worst_ms=round(max(measured, default=delay) * 1000.0, 3),
+            messages=len(measured),
+            unmeasured=unmeasured,
+            provenance={**self._reference.provenance(), "sorter_stream": self._stream_named},
+        )
+
+    @property
+    def sorter_delay(self) -> SorterDelay:
+        """The newest timed message's delay, measured or unknown, without
+        draining anything."""
+        with self._lock:
+            return self._delay_said(drained=False)
+
+    def gaps_between(self, start: float, end: float) -> tuple[SpikeGap, ...] | None:
+        """Every gap of the session, drained or not yet, that touches the
+        session-time window; None when gaps cannot be seen."""
+        with self._lock:
+            return _gaps_between(self._all_gaps, self._gaps_unknown_reason() is None, start, end)
+
+    def summary(self) -> dict[str, Any]:
+        """For session.json: the sorter's delay over the session and what
+        the live source missed."""
+        with self._lock:
+            delays = np.asarray(self._delays_all, dtype=np.float64) * 1000.0
+            unmeasured = sum(self._unmeasured_reasons.values())
+            reason = self._gaps_unknown_reason()
+            return {
+                "backend": "sorted_stream",
+                "gaps_known": reason is None,
+                "gaps_unknown_reason": reason,
+                "gaps": len(self._all_gaps),
+                "dropped_messages": self._dropped if self._seq_seen else None,
+                "sequence_restarts": sum(
+                    gap.kind == "sequence_restarted" for gap in self._all_gaps
+                ),
+                "sorter_delay": {
+                    "measured_messages": int(delays.size),
+                    "unmeasured_messages": unmeasured,
+                    "min_ms": round(float(delays.min()), 3) if delays.size else None,
+                    "median_ms": round(float(np.median(delays)), 3) if delays.size else None,
+                    "max_ms": round(float(delays.max()), 3) if delays.size else None,
+                    "unmeasured_because": dict(self._unmeasured_reasons),
+                    "provenance": (
+                        {**self._reference.provenance(), "sorter_stream": self._stream_named}
+                        if self._reference is not None
+                        else None
+                    ),
+                },
+            }
 
     def _row_for(self, unit: int) -> int:
         """The row for a unit id, assigning the next one on first sight.
@@ -1070,27 +1391,43 @@ class SortedStreamSource:
                 )
             batches, self._pending = self._pending, []
             covered = self._covered
+            # Gaps and delay ride on every batch, an empty one included: a
+            # drop between two silent heartbeats is still a hole in the
+            # window a consumer is about to count.
+            said = {**self._gaps_said(), "delay": self._delay_said(drained=True)}
         if not batches:
-            return SpikeBatch(np.empty(0, dtype=np.float64), np.empty(0, dtype=np.int32), covered)
+            return SpikeBatch(
+                np.empty(0, dtype=np.float64), np.empty(0, dtype=np.int32), covered, **said
+            )
         times = np.concatenate([t for t, _ in batches])
         rows = np.concatenate([r for _, r in batches])
         # The offset estimate moves between fetches, so batches appended
         # later can carry earlier session times. Sorting here is what makes
         # the batch's time order true rather than merely usual.
         order = np.argsort(times, kind="stable")
-        return SpikeBatch(times[order], rows[order], covered)
+        return SpikeBatch(times[order], rows[order], covered, **said)
 
     def describe(self) -> str:
+        return self._describe(with_delay=True)
+
+    def _describe(self, with_delay: bool) -> str:
         with self._lock:
             rate = self._timebase.rate_hz if self._timebase is not None else None
             units = len(self._ids)
             dropped = self._dropped if self._seq_seen else None
             waiting = self._awaiting_units_since is not None
+            delay = self._delay_said(drained=False)
         if rate is None:
             state = "publishing, waiting for it to re-announce units" if waiting else "connected"
             return f"sorted_stream at {self._cfg.address} — {state}, no units message yet"
         drops = f"{dropped} dropped" if dropped is not None else "drops undetectable (no seq)"
-        return f"sorted_stream at {self._cfg.address} — {units} units @ {rate:g} Hz, {drops}"
+        stream = f"sorted_stream at {self._cfg.address} — {units} units @ {rate:g} Hz, {drops}"
+        return f"{stream}, {delay.describe()}" if with_delay else stream
+
+    def describe_stream(self) -> str:
+        """``describe()`` without the delay, for a caller that states the
+        delay itself."""
+        return self._describe(with_delay=False)
 
     def close(self) -> None:
         self._stop.set()
@@ -1099,6 +1436,8 @@ class SortedStreamSource:
             thread.join(timeout=2.0)
             if thread.is_alive():  # pragma: no cover - a hung socket
                 log.error("sorted stream reader did not stop within 2 s; abandoning it")
+        if self._reference is not None:
+            self._reference.close()
         subscriber, self._subscriber = self._subscriber, None
         if subscriber is not None:
             subscriber.close()
@@ -1222,11 +1561,12 @@ class SimulatedSpikeSource:
         self._future_times, self._future_channels = held_times, held_channels
 
         if not times_parts:
-            return SpikeBatch(np.empty(0, np.float64), np.empty(0, np.int32), now)
+            return SpikeBatch(np.empty(0, np.float64), np.empty(0, np.int32), now, gaps_known=True)
         times = np.concatenate(times_parts)
         channels = np.concatenate(channel_parts)
         order = np.argsort(times, kind="stable")
-        return SpikeBatch(times[order], channels[order], now)
+        # Generated here, so nothing can have been lost on the way.
+        return SpikeBatch(times[order], channels[order], now, gaps_known=True)
 
     def describe(self) -> str:
         return (

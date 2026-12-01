@@ -412,10 +412,13 @@ class TestSortedStreamSpikes:
         result = by_name(check_rig(rig))["spikes"]
         assert result.ok, result.detail
         assert "3 units" in result.detail
-        # The held heartbeats were placed once the rate arrived, so coverage
-        # is known: a lag of "unknown" here would mean they were thrown away.
-        assert "lag unknown" not in result.detail
-        assert "lag" in result.detail
+        # The held heartbeats were placed once the rate arrived. The lag is
+        # the sorter's delay, and this rig has nothing to measure it
+        # against: it is unknown, by name, and no number stands in for it.
+        assert "lag unknown (no independent reference is configured" in result.detail
+        assert result.evidence["lag_ms"] is None
+        assert result.evidence["message_age_ms"] is not None
+        assert result.evidence["gaps_known"] is False  # these heartbeats carry no seq
 
     def test_a_sorter_that_never_re_announces_units_fails_by_name(self, monkeypatch, tmp_path):
         # The stream is alive and talking, so "nothing is publishing" would
@@ -475,7 +478,7 @@ class TestSortedStreamSpikes:
             result = by_name(check_rig(rig))["spikes"]
             assert result.ok, result.detail
             assert "3 units" in result.detail
-            assert "lag" in result.detail
+            assert "lag unknown" in result.detail
         finally:
             stop.set()
             thread.join(timeout=2.0)

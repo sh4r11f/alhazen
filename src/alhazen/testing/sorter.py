@@ -293,6 +293,9 @@ class SortedSpikePublisher:
             "unit_ids": list(self._cfg.unit_ids),
             "labels": ["good"] * self._cfg.n_units,
             "sample_rate_hz": self._cfg.sample_rate_hz,
+            # Which stream the sample indices count: what lets a consumer
+            # compare them with the acquisition's own position.
+            "stream": "imec0",
         }
         return [json.dumps(header).encode()]
 
@@ -363,7 +366,8 @@ def describe_fault(fault: Fault) -> str:
     """One line per fault, for the CLI banner: what the experimenter should
     expect check-rig to say when pointed at this publisher."""
     return {
-        "none": "conformant — check-rig should report OK with a lag in milliseconds",
+        "none": "conformant — check-rig should report OK (lag unknown unless the rig "
+        "names a delay_reference)",
         "silent": "bound but publishing nothing — check-rig should FAIL with 'is the "
         "real-time sorter running and publishing?'",
         "announce_once": "announces units only at startup, never again — a late-joining "

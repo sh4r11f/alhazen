@@ -398,7 +398,8 @@ class TestAgainstTheRealCheck:
             pub.close()
         assert result.ok, result.detail
         assert "units @ 30000 Hz" in result.detail
-        assert "lag" in result.detail
+        assert "lag unknown" in result.detail and result.evidence["lag_ms"] is None
+        assert result.evidence["gaps_known"] is True
 
     def test_a_silent_sorter_fails_as_a_sorter_that_is_not_running(self, tmp_path):
         # Nothing is published, so nothing distinguishes this from a dead

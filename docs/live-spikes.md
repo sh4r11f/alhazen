@@ -34,7 +34,9 @@ chunk-boundary-safe), and `alhazen.neural.timebase` places them on the
 **session clock**. The consumer's contract is `drain()`: everything
 detected since the last drain, plus `covered_until` — the session time up
 to which detection is *complete*, so a consumer counting spikes in a
-window can wait rather than silently undercount the newest events. A
+window can wait rather than silently undercount the newest events. The
+batch also says what the source knows it did not get (see
+[Gaps](#gaps-what-a-batch-says-it-did-not-get)). A
 fault in the fetch thread re-raises from the next `drain()` on the
 session's own thread: a silently dead stream would read as "the neurons
 stopped responding", which is a scientific claim, not a connection
@@ -158,9 +160,15 @@ quietly:
 - **`seq` is optional but strongly recommended.** A `PUB` socket discards
   messages for a slow subscriber without telling either end, so a lost
   `spikes` message would otherwise just undercount a decoder's features.
-  Given a sequence number, the source counts the gap, logs it, and reports
-  it in `describe()`; without one it says `drops undetectable (no seq)`,
-  because "no drops seen" and "cannot see drops" are different claims.
+  Given a sequence number, the source counts the gap, logs it, reports it
+  in `describe()` and hands it to the consumer on the next batch (see
+  [Gaps](#gaps-what-a-batch-says-it-did-not-get)); without one it says
+  `drops undetectable (no seq)` and the batch says `gaps_known: False`,
+  because "no drops seen" and "cannot see drops" are different claims. It
+  must be a whole number that goes up by one per timed message.
+- **`stream` names the SpikeGLX stream the sample indices count**
+  (`imec0`), on `units` or on any timed message. Optional, and needed for
+  the delay to be measured (below).
 - **`n` must match the array frames.** A header disagreeing with its own
   payload is refused rather than truncated.
 
@@ -169,8 +177,97 @@ the socket: a SUB socket connects successfully to an endpoint nobody is
 publishing on, so a connect-only check would give a dead sorter a clean
 bill of health. It waits for a `units` message — a *re-announcement*, since
 it is a late joiner by construction — and reports the unit count, the
-sample rate and the covered-until lag, which is the number that decides
-whether a between-trials decode can finish in time.
+sample rate and the lag: the sorter's delay, measured as below, or
+`lag unknown` and why.
+
+### The sorter's delay
+
+How far behind the acquisition the sorter's output is decides whether a
+between-trials decode can finish in time. It is the time between a sample
+being acquired and the sorter's `covered_until_sample` for it arriving
+here. Two numbers that look like it are not, and are never reported as it:
+
+- **The age of the last message.** The live timebase places the sorter's
+  samples on the session clock by when its own messages arrive, so a sorter
+  that is always 300 ms behind reads as 0 ms behind. (check-rig's `lag`
+  used to be this; its record keeps the number as `message_age_ms`.)
+- **A time the sorter stamps on its messages.** That is the sorter's word
+  about itself, on the sorter's clock. The contract has no such field and
+  one that is sent is ignored.
+
+Measuring it takes the acquisition's own position, asked of the
+acquisition:
+
+```yaml
+devices:
+  spikes:
+    backend: sorted_stream
+    address: tcp://127.0.0.1:5556
+    delay_reference:
+      source: spikeglx      # SpikeGLX's command server
+      host: 127.0.0.1
+      port: 4142
+      stream: imec0         # the stream the sorter's sample indices count
+      poll_ms: 200
+```
+
+A separate thread asks SpikeGLX for the stream's sample count
+(`getStreamSampleCount`) and reads the session clock on either side of each
+query. That places the stream's sample clock on the session clock with
+nothing from the sorter in it; the least-late query in a sliding window is
+used, and its round trip is the uncertainty. Then
+`delay = arrival of the message − acquisition of the sample it covers`,
+both on the session clock.
+
+The delay is **unknown**, with the reason, and no number is given, when:
+no `delay_reference` is set (the default); the reference cannot be reached,
+its bindings are missing, SpikeGLX is not acquiring or the stream has no
+samples; its last reading is older than the message by three poll periods
+(2 s at least); the sorter has not named its `stream` or names another; the
+sample rates differ by more than 0.1%; or the sorter covers a sample the
+acquisition had not reached (not the same sample count). A failing
+reference never faults the spike source.
+
+It is reported on every batch (`batch.delay`: `known`, `delay_ms`,
+`uncertainty_ms`, `worst_ms` and the counts of messages measured and not
+since the last drain, `reason`, `provenance`), in `describe()`, by
+check-rig (`lag_ms`, `lag_uncertainty_ms`, `lag_provenance`, or
+`lag_unknown_because`), and for the session in `session.json` under
+`spikes.sorter_delay` (messages measured and not, min/median/max, the
+reasons, the provenance).
+
+Limits. The measurement assumes the sorter counts samples of the named
+stream from the start of the same SpikeGLX run; that is the sorter's
+statement, checked only so far as a sorter ahead of the acquisition is
+refused. Where spikes are placed on the session clock is unchanged: they
+are still placed by message arrival, so their session times are late by
+about the delay's steady part. Not checked on hardware.
+
+### Gaps: what a batch says it did not get
+
+Every `SpikeBatch`, with or without spikes, carries:
+
+- `gaps`: the gaps the source learned of since the previous drain. Each has
+  a `kind`, the sample range (`start_sample`, `end_sample`) and the same on
+  the session clock (`start`, `end`), and a `count` with its `unit`.
+  - `dropped_messages` (sorted stream): `seq` skipped; the gap runs from the
+    coverage of the last message heard to that of the next, and `count` is
+    the number of messages missing.
+  - `sequence_restarted` (sorted stream): `seq` went back or repeated;
+    `count` is `None`, because how much is missing is not known.
+  - `ring_buffer` (SpikeGLX): the recorder's buffer moved past the fetch
+    cursor; `count` is samples.
+- `gaps_known`: whether the source can see gaps at all. False, with
+  `gaps_unknown_reason`, when the sorter sends no `seq` or stops sending
+  it, before the first timed message or fetch, and for any source that
+  does not speak of gaps. An empty `gaps` then means nothing.
+
+A gap is handed over once. To ask about a window later,
+`source.gaps_between(start, end)` returns every gap of the session touching
+it, or `None` when gaps cannot be seen. `session.json` gets the totals
+under `spikes` (`gaps_known`, `gaps`, `dropped_messages`,
+`sequence_restarts`, or `samples_lost`). The live `heatmap` panel does not
+yet mark gaps. The recording on disk is unaffected by any of this.
 
 If subscriber setup fails, its socket is closed immediately; the shared
 ZeroMQ context remains available to other users in the process.

@@ -703,8 +703,16 @@ def _check_spikes(rig: RigConfig) -> CheckResult:
         "simulated": cfg.backend == "simulated",
         "connected": False,
         "units": None,
+        # The sorter's delay, measured against the rig's delay_reference;
+        # None is "unknown", with the reason in lag_unknown_because. Never
+        # the age of its last message, which is message_age_ms.
         "lag_ms": None,
+        "lag_uncertainty_ms": None,
+        "lag_unknown_because": None,
+        "lag_provenance": None,
+        "message_age_ms": None,
         "dropped_messages": None,
+        "gaps_known": None,
         "listened_s": None,
         "publishing": None,
         "units_announced": None,
@@ -740,6 +748,11 @@ def check_spikes(rig: RigConfig) -> CheckResult:
     return _check_spikes(rig)
 
 
+# How long check-rig keeps listening, past the units announcement, for a
+# timed message whose delay the reference can measure.
+_DELAY_LISTEN_S = 1.0
+
+
 def _listen_for_units(source: Any, cfg: Any, evidence: dict[str, Any]) -> str:
     """Wait for the sorter to announce ``units``, then report the lag.
 
@@ -757,9 +770,11 @@ def _listen_for_units(source: Any, cfg: Any, evidence: dict[str, Any]) -> str:
     configured heartbeat timeout, since a stream that has not said anything
     within its own silence budget is by definition not publishing.
 
-    The covered-until lag is the number the phase-2 bring-up gate is about:
-    it is how far behind real time the sorter's output is, and therefore how
-    long a consumer will wait for a window to close.
+    The lag is the number the phase-2 bring-up gate is about: how far
+    behind the acquisition the sorter's output is, and therefore how long a
+    consumer will wait for a window to close. It is the sorter's delay
+    measured against the rig's ``delay_reference``
+    (devices/sorter_delay.py), and unknown without one.
 
     Raises ``SpikeSourceError`` for every failure, including nothing
     arriving at all, so the caller has one path to report rather than a
@@ -780,6 +795,7 @@ def _listen_for_units(source: Any, cfg: Any, evidence: dict[str, Any]) -> str:
     started = time.monotonic()
     budget_s = silence_budget_s
     while time.monotonic() < started + budget_s:
+        source.poll_reference_once()
         source.poll_once()
         if source.n_channels:
             break
@@ -810,20 +826,35 @@ def _listen_for_units(source: Any, cfg: Any, evidence: dict[str, Any]) -> str:
             f"no units message from the sorted stream at {cfg.address} within "
             f"{silence_budget_s:g} s — is the real-time sorter running and publishing?"
         )
-    # One more poll so a heartbeat that arrived just after the units message
-    # has a chance to set coverage; without it the lag reads as unknown on a
-    # stream that is working perfectly well.
-    covered = source.drain().covered_until
-    if covered is None:
+    # The lag is the sorter's delay: how long after a sample was acquired
+    # the sorter's word that it is covered arrives here. It is measured
+    # against the rig's delay_reference or it is unknown; what the arrival
+    # of the sorter's own messages gives is their age, reported under that
+    # name. With a reference, listen a little longer for a timed message
+    # that can be measured: the first ones may precede its first reading.
+    delay = source.sorter_delay
+    measure_until = time.monotonic() + (_DELAY_LISTEN_S if cfg.delay_reference is not None else 0)
+    while not delay.known and time.monotonic() < measure_until:
+        time.sleep(0.02)
+        source.poll_reference_once()
         source.poll_once()
-        covered = source.drain().covered_until
-    lag = "lag unknown (no timed message yet)"
-    if covered is not None:
-        evidence["lag_ms"] = round(1000.0 * (clock.now() - covered), 1)
-        lag = f"lag {evidence['lag_ms']:.0f} ms"
+        delay = source.sorter_delay
+    if delay.known:
+        evidence["lag_ms"] = delay.delay_ms
+        evidence["lag_uncertainty_ms"] = delay.uncertainty_ms
+        evidence["lag_provenance"] = delay.provenance
+        lag = f"lag {delay.delay_ms:.0f} ± {delay.uncertainty_ms:.0f} ms"
+    else:
+        evidence["lag_unknown_because"] = delay.reason
+        lag = f"lag unknown ({delay.reason})"
+    age = source.message_age_s(clock.now())
+    if age is not None:
+        evidence["message_age_ms"] = round(1000.0 * age, 1)
+    batch = source.drain()
     evidence["units"] = source.n_channels
     evidence["dropped_messages"] = source.dropped_messages
-    return f"{source.describe()}, {lag}"
+    evidence["gaps_known"] = batch.gaps_known
+    return f"{source.describe_stream()}, {lag}"
 
 
 def format_result(result: CheckResult) -> str:

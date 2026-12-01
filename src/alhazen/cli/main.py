@@ -374,8 +374,7 @@ def main(argv: list[str] | None = None) -> int:
         "--heartbeat-ms",
         type=float,
         default=200.0,
-        help="how often to publish coverage; this is what sets the lag check-rig reports "
-        "(default: %(default)s)",
+        help="how often to publish coverage (default: %(default)s)",
     )
     sorter.add_argument(
         "--seed", type=int, default=0, help="spike-train seed (default: %(default)s)"
