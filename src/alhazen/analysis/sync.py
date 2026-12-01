@@ -23,7 +23,7 @@ from __future__ import annotations
 import logging
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -84,6 +84,74 @@ _SCORE_CHUNK = 1_000_000
 # earlier "line<digits>" — a device path under a directory called "baseline5"
 # would resolve to bit 5, putting every pulse on a wire nobody chose.
 _LINE_NUMBER = re.compile(r"line\s*(\d+)\s*$", re.IGNORECASE)
+# A DATAPixx3 digital output, as devices.sync writes it: "DATAPIXX3/dout7".
+_DOUT_NUMBER = re.compile(r"/\s*dout\s*(\d+)\s*$", re.IGNORECASE)
+# Past these a fit is still returned when no limit was set, with a warning
+# on the record: a session fit this loose, or clocks this far apart, is
+# worth a look. They refuse nothing; AcceptanceLimits does.
+ADVISORY_RESIDUAL_RMS_MS = 1.0
+ADVISORY_DRIFT_PPM = 500.0
+
+
+@dataclass(frozen=True)
+class AcceptanceLimits:
+    """How loose a fit may be and still be accepted. None: no limit on that
+    number. With every field None nothing is refused, which is how alignment
+    behaved before these existed."""
+
+    max_residual_rms_ms: float | None = None
+    max_residual_max_ms: float | None = None
+    max_drift_ppm: float | None = None
+
+    def __post_init__(self) -> None:
+        for name, value in self.to_dict().items():
+            if value is not None and not (math.isfinite(value) and value > 0):
+                raise DataError(f"{name} must be a positive number, got {value!r}")
+
+    def to_dict(self) -> dict[str, float | None]:
+        return {
+            "max_residual_rms_ms": self.max_residual_rms_ms,
+            "max_residual_max_ms": self.max_residual_max_ms,
+            "max_drift_ppm": self.max_drift_ppm,
+        }
+
+    def exceeded(self, rms_ms: float, max_ms: float, drift_ppm: float) -> list[str]:
+        """Each limit this fit is past, in words; empty when it is inside."""
+        checks = (
+            ("residual rms", rms_ms, self.max_residual_rms_ms, "ms"),
+            ("largest residual", max_ms, self.max_residual_max_ms, "ms"),
+            ("clock drift", abs(drift_ppm), self.max_drift_ppm, "ppm"),
+        )
+        return [
+            f"{label} {value:.3f} {unit} is past the limit of {limit:g} {unit}"
+            for label, value, limit, unit in checks
+            if limit is not None and value > limit
+        ]
+
+    def check(self, what: str, rms_ms: float, max_ms: float, drift_ppm: float) -> None:
+        """Refuse a fit past any limit that was set."""
+        over = self.exceeded(rms_ms, max_ms, drift_ppm)
+        if over:
+            raise DataError(
+                f"{what} is refused: {'; '.join(over)}. The limits are the caller's "
+                f"(--max-residual-ms, --max-drift-ppm); a fit past them is not used."
+            )
+
+
+def advisories(rms_ms: float, drift_ppm: float) -> tuple[str, ...]:
+    """What is worth a look in a fit that no limit refused."""
+    notes = []
+    if rms_ms > ADVISORY_RESIDUAL_RMS_MS:
+        notes.append(
+            f"residual {rms_ms:.3f} ms rms is above {ADVISORY_RESIDUAL_RMS_MS:g} ms; no "
+            f"limit was set, so the fit was not refused"
+        )
+    if abs(drift_ppm) > ADVISORY_DRIFT_PPM:
+        notes.append(
+            f"clock drift {drift_ppm:.0f} ppm is above {ADVISORY_DRIFT_PPM:g} ppm; no "
+            f"limit was set, so the fit was not refused"
+        )
+    return tuple(notes)
 
 
 @dataclass(frozen=True)
@@ -100,6 +168,21 @@ class AlignmentFit:
     residual_rms_ms: float
     residual_max_ms: float
     residuals_ms: np.ndarray = field(repr=False, default_factory=lambda: np.empty(0))
+    # The acceptance limits the fit was checked against (None: none given),
+    # and what is worth a look in a fit that passed.
+    limits: AcceptanceLimits | None = None
+    warnings: tuple[str, ...] = ()
+    # The recording's digital-word bit the pulses were read from, and what
+    # said so ("sync.recorded_bits", "--sync-bit", or the line's own number).
+    bit: int | None = None
+    bit_source: str | None = None
+    # Which recording's clock "neural time" is: the identity key of the NI
+    # binary the pulses were read from (spikeglx.RecordingIdentity: its
+    # fingerprint and sample clock, not its name). None: the fit was made
+    # from arrays and nothing says; such a fit is not chained with a
+    # probe's map. ``recording_name`` is the file's base name, for display.
+    recording: str | None = None
+    recording_name: str | None = None
 
     # -- using it ------------------------------------------------------
 
@@ -138,6 +221,20 @@ class AlignmentFit:
     # -- keeping it ----------------------------------------------------
 
     def to_dict(self) -> dict[str, Any]:
+        data = self._fit_dict()
+        # Added keys; a file without them was written before they existed
+        # (no limit was applied, the bit was the line's own number).
+        data["limits"] = self.limits.to_dict() if self.limits is not None else None
+        data["warnings"] = list(self.warnings)
+        if self.bit is not None:
+            data["bit"] = int(self.bit)
+            data["bit_source"] = self.bit_source
+        if self.recording is not None:
+            data["recording"] = self.recording
+            data["recording_name"] = self.recording_name
+        return data
+
+    def _fit_dict(self) -> dict[str, Any]:
         return {
             "schema_version": 1,
             "written": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -184,16 +281,23 @@ class AlignmentFit:
 
 
 def bit_index_for_line(line: str) -> int:
-    """The digital-word bit a rig-config line string refers to."""
-    match = _LINE_NUMBER.search(line)
+    """The digital-word bit a rig-config line string refers to, when
+    nothing says which recorder input the line is wired to: the line's own
+    number ("Dev1/port0/line3" and "DATAPIXX3/dout3" are both bit 3)."""
+    match = _LINE_NUMBER.search(line) or _DOUT_NUMBER.search(line)
     if not match:
         raise DataError(
             f"cannot read a line number from {line!r} — expected something like "
-            f"'Dev1/port0/line0'. This string comes from the run's own sync.event_lines."
+            f"'Dev1/port0/line0' or 'DATAPIXX3/dout0'. This string comes from the run's "
+            f"own sync.event_lines."
         )
     bit = int(match.group(1))
     if not 0 <= bit <= 15:
-        raise DataError(f"line {line!r} is bit {bit}, outside the 16-bit digital word")
+        raise DataError(
+            f"line {line!r} is bit {bit}, outside the 16-bit digital word. Say which "
+            f"recorder bit it is wired to: devices.sync.recorded_bits in the rig file, "
+            f"or --sync-bit EVENT=BIT"
+        )
     return bit
 
 
@@ -215,12 +319,66 @@ def event_bit_map(event_lines: dict[str, str]) -> dict[str, int]:
     return mapping
 
 
+def recorded_bit_map(
+    run: RunData, overrides: dict[str, int] | None = None
+) -> dict[str, tuple[int, str]]:
+    """Event name → (digital-word bit of the recording, what said so), from
+    the run's own snapshot.
+
+    An event reaches the recording on a pulsed line (``sync.event_lines``,
+    NI-DAQ or DATAPixx3) or on a bit of the latched word
+    (``sync.visual_trigger.event_bits``). Which recorder input that output
+    is wired to is, in order: ``overrides`` (--sync-bit), the run's
+    ``sync.recorded_bits``, and failing both the output's own number, which
+    is the convention alignment has always used for NI lines. Two events on
+    one recorded bit would be indistinguishable, so that is refused.
+    """
+    lines = run.sync_event_lines
+    word_bits = run.visual_trigger_event_bits
+    declared = run.sync_recorded_bits
+    overrides = dict(overrides or {})
+    unknown = sorted(set(overrides) - set(lines) - set(word_bits))
+    if unknown:
+        raise DataError(
+            f"--sync-bit names {unknown}, which this run did not wire to a sync output "
+            f"(wired: {sorted({*lines, *word_bits})})"
+        )
+    mapping: dict[str, tuple[int, str]] = {}
+    for name in sorted({*lines, *word_bits}):
+        if name in overrides:
+            mapping[name] = (int(overrides[name]), "--sync-bit")
+        elif name in declared:
+            mapping[name] = (int(declared[name]), "sync.recorded_bits")
+        elif name in lines:
+            mapping[name] = (bit_index_for_line(lines[name]), "the line's own number")
+        else:
+            dout = int(word_bits[name])
+            mapping[name] = (
+                bit_index_for_line(f"DATAPIXX3/dout{dout}"),
+                "the DOUT's own number",
+            )
+    seen: dict[int, str] = {}
+    for name, (bit, _) in mapping.items():
+        if bit < 0:
+            raise DataError(f"event {name!r} is given recorded bit {bit}; bits start at 0")
+        if bit in seen:
+            raise DataError(
+                f"events {seen[bit]!r} and {name!r} are both wired to bit {bit}; their "
+                f"pulses would be indistinguishable in the recording"
+            )
+        seen[bit] = name
+    return mapping
+
+
 def align_run(
     run: RunData,
     neural_run_dir: Path | str,
     event: str | None = None,
     tolerance_s: float = DEFAULT_TOLERANCE_S,
     min_matched_fraction: float = DEFAULT_MIN_MATCHED,
+    *,
+    limits: AcceptanceLimits | None = None,
+    sync_bits: dict[str, int] | None = None,
 ) -> AlignmentFit:
     """Fit this run's clock to a recording's, using one event's pulse train.
 
@@ -228,13 +386,13 @@ def align_run(
     the session: more pulses is a better-conditioned fit, and the trial-start
     line usually wins.
     """
-    lines = run.sync_event_lines
-    if not lines:
+    if not run.sync_event_lines and not run.visual_trigger_event_bits:
         raise DataError(
             f"{run.run_dir} recorded no sync line map — this session was not run with "
             f"sync configured, so there is nothing to align to"
         )
-    bits = event_bit_map(lines)
+    recorded = recorded_bit_map(run, sync_bits)
+    bits = {name: bit for name, (bit, _) in recorded.items()}
 
     if event is None:
         # Chosen by what the session actually emitted, not by name: an event
@@ -258,12 +416,21 @@ def align_run(
     )
     behavior = run.event_times(event)
     log.info("aligning on %s: %d events, %d pulses", event, len(behavior), len(pulses))
-    return fit_alignment(
+    fit = fit_alignment(
         event,
         behavior,
         pulses,
         tolerance_s=tolerance_s,
         min_matched_fraction=min_matched_fraction,
+        limits=limits,
+    )
+    identity = spikeglx.recording_identity(files["bin_path"], files["meta_path"])
+    return replace(
+        fit,
+        bit=bits[event],
+        bit_source=recorded[event][1],
+        recording=identity.key,
+        recording_name=identity.name,
     )
 
 
@@ -273,6 +440,10 @@ def fit_alignment(
     pulse_times_s: Any,
     tolerance_s: float = DEFAULT_TOLERANCE_S,
     min_matched_fraction: float = DEFAULT_MIN_MATCHED,
+    *,
+    limits: AcceptanceLimits | None = None,
+    recording: str | None = None,
+    recording_name: str | None = None,
 ) -> AlignmentFit:
     """Fit the clock map from one event's two records of itself.
 
@@ -299,6 +470,10 @@ def fit_alignment(
     transform that is confidently wrong. Refuses too when a different pairing
     explains as many events about as closely — a train so regular that a
     one-trial shift fits as well, where either answer could be the wrong one.
+
+    ``limits`` refuses a fit whose residuals or clock drift are past them.
+    None, the default, refuses nothing more than the above; a fit past the
+    advisory values then carries a warning instead.
     """
     pulses = np.sort(np.asarray(pulse_times_s, dtype=float))
     behavior = np.asarray(behavior_times_s, dtype=float)
@@ -409,6 +584,14 @@ def fit_alignment(
 
     predicted = offset + scale * relative[matched]
     residuals_ms = (pulses[matches[matched]] - predicted) * 1000.0
+    rms_ms = float(np.sqrt(np.mean(residuals_ms**2)))
+    max_ms = float(np.max(np.abs(residuals_ms)))
+    drift_ppm = (float(scale) - 1.0) * 1e6
+    if limits is not None:
+        limits.check(f"the alignment on {event!r}", rms_ms, max_ms, drift_ppm)
+    notes = advisories(rms_ms, drift_ppm) if limits is None else ()
+    for note in notes:
+        log.warning("alignment on %s: %s", event, note)
     return AlignmentFit(
         event=event,
         offset_s=float(offset),
@@ -417,9 +600,13 @@ def fit_alignment(
         n_behavior=len(behavior),
         n_pulses=len(pulses),
         n_matched=n_matched,
-        residual_rms_ms=float(np.sqrt(np.mean(residuals_ms**2))),
-        residual_max_ms=float(np.max(np.abs(residuals_ms))),
+        residual_rms_ms=rms_ms,
+        residual_max_ms=max_ms,
         residuals_ms=residuals_ms,
+        limits=limits,
+        warnings=notes,
+        recording=recording,
+        recording_name=recording_name,
     )
 
 

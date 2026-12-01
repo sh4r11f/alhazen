@@ -61,6 +61,24 @@ class RunData:
         return dict(sync.get("event_lines") or {})
 
     @property
+    def _sync(self) -> dict[str, Any]:
+        devices = self.config.get("rig", {}).get("devices") or {}
+        return dict(devices.get("sync") or {})
+
+    @property
+    def visual_trigger_event_bits(self) -> dict[str, int]:
+        """Event → DOUT bit of the latched word (``sync.visual_trigger``);
+        empty for a run without one, which is every run before it existed."""
+        trigger = self._sync.get("visual_trigger") or {}
+        return {str(k): int(v) for k, v in (trigger.get("event_bits") or {}).items()}
+
+    @property
+    def sync_recorded_bits(self) -> dict[str, int]:
+        """Event → the recording's digital-word bit its output is wired to
+        (``sync.recorded_bits``); empty when the rig file did not say."""
+        return {str(k): int(v) for k, v in (self._sync.get("recorded_bits") or {}).items()}
+
+    @property
     def photodiode_events(self) -> list[str]:
         display = self.config.get("rig", {}).get("display") or {}
         photodiode = display.get("photodiode") or {}

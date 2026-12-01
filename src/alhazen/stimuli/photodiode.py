@@ -29,14 +29,28 @@ the end) has no later flip in the trial and is not flashed.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from alhazen.config.models import PhotodiodeConfig
-from alhazen.core.engine import UpcomingFlip
 from alhazen.display.backend import DisplayBackend
 from alhazen.display.screen import Screen
 
 Corner = Literal["tl", "tr", "bl", "br"]
+
+
+class UpcomingFlip(Protocol):
+    """What this patch reads of the engine's ``core.engine.UpcomingFlip``.
+    Declared here because stimuli sits below core and may not import it."""
+
+    @property
+    def events(self) -> tuple[str, ...]: ...
+
+    @property
+    def earlier(self) -> tuple[str, ...]: ...
+
+    @property
+    def blank(self) -> bool: ...
+
 
 # The event recording a flash for events that have no flip of their own.
 FLASH_EVENT = "PHOTODIODE_FLASH"

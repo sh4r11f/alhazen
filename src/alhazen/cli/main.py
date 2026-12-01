@@ -269,6 +269,67 @@ def main(argv: list[str] | None = None) -> int:
         default=0,
         help="which analog channel carries the photodiode (default: %(default)s)",
     )
+    report.add_argument(
+        "--max-residual-ms",
+        type=float,
+        default=None,
+        help="refuse an alignment whose rms residual is above this (default: no limit)",
+    )
+    report.add_argument(
+        "--max-residual-peak-ms",
+        type=float,
+        default=None,
+        help="refuse an alignment whose largest residual is above this (default: no limit)",
+    )
+    report.add_argument(
+        "--max-drift-ppm",
+        type=float,
+        default=None,
+        help="refuse an alignment whose clock drift is above this (default: no limit)",
+    )
+    report.add_argument(
+        "--sync-bit",
+        action="append",
+        default=[],
+        metavar="EVENT=BIT",
+        help="the recording's digital-word bit an event's sync output is wired to, "
+        "over the run's own sync.recorded_bits (repeatable)",
+    )
+    report.add_argument(
+        "--probes",
+        action="store_true",
+        help="also map each probe stream to the NI stream by the shared sync wave",
+    )
+    report.add_argument(
+        "--catgt",
+        default=None,
+        metavar="DIR",
+        help="take each stream's sync edges from CatGT's output in DIR (implies --probes)",
+    )
+    report.add_argument(
+        "--catgt-edges",
+        action="append",
+        default=[],
+        metavar="STREAM=FILE",
+        help="the CatGT file holding a stream's sync-wave edges, where CatGT's output "
+        "does not say which it is, e.g. nidq=run_g0_tcat.nidq.xd_8_0_500.txt (repeatable)",
+    )
+    report.add_argument(
+        "--tprime",
+        action="append",
+        default=[],
+        metavar="STREAM=IN,OUT",
+        help="a probe's TPrime conversion: a file of times in the probe's clock and "
+        "TPrime's output for it, e.g. imec0=sync_in.txt,sync_out.txt (repeatable)",
+    )
+    report.add_argument(
+        "--tprime-tostream",
+        default=None,
+        metavar="FILE",
+        help="the NI sync-edge file TPrime was given as -tostream; with --neural it is "
+        "checked against the raw NI binary, and only then is a TPrime map chained "
+        "with the session fit",
+    )
 
     check = sub.add_parser("check-rig", help="smoke-test a rig's devices before a session")
     check.add_argument("--rig", required=True, help=RIG_HELP)
@@ -548,9 +609,52 @@ def _new(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
 def _report(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     """Summarise a finished run, and align it to a recording when given one."""
     from alhazen.analysis.report import build_report
+    from alhazen.analysis.sync import AcceptanceLimits
 
+    sync_bits: dict[str, int] = {}
+    for item in args.sync_bit:
+        name, _, bit = item.partition("=")
+        if not name or not bit.strip().isdigit():
+            parser.error(f"--sync-bit takes EVENT=BIT, got {item!r}")
+        sync_bits[name.strip()] = int(bit)
+    tprime: dict[str, tuple[Path | str, Path | str]] = {}
+    for item in args.tprime:
+        name, _, files = item.partition("=")
+        in_path, _, out_path = files.partition(",")
+        if not name or not in_path or not out_path:
+            parser.error(f"--tprime takes STREAM=IN,OUT, got {item!r}")
+        tprime[name.strip()] = (in_path.strip(), out_path.strip())
+    catgt_files: dict[str, Path | str] = {}
+    for item in args.catgt_edges:
+        name, _, file = item.partition("=")
+        if not name or not file:
+            parser.error(f"--catgt-edges takes STREAM=FILE, got {item!r}")
+        catgt_files[name.strip()] = file.strip()
+    if args.tprime_tostream and not args.tprime:
+        parser.error("--tprime-tostream needs --tprime")
+    wanted = (args.max_residual_ms, args.max_residual_peak_ms, args.max_drift_ppm)
     try:
-        session_report = build_report(args.run, args.neural, analog_channel=args.analog_channel)
+        limits = (
+            None
+            if all(value is None for value in wanted)
+            else AcceptanceLimits(
+                max_residual_rms_ms=args.max_residual_ms,
+                max_residual_max_ms=args.max_residual_peak_ms,
+                max_drift_ppm=args.max_drift_ppm,
+            )
+        )
+        session_report = build_report(
+            args.run,
+            args.neural,
+            analog_channel=args.analog_channel,
+            limits=limits,
+            sync_bits=sync_bits or None,
+            probes=args.probes,
+            catgt_dir=args.catgt,
+            catgt_files=catgt_files or None,
+            tprime=tprime or None,
+            tprime_tostream=args.tprime_tostream,
+        )
     except AlhazenError as e:
         # A run that cannot be read at all is not a report with problems,
         # it is a path that is wrong.

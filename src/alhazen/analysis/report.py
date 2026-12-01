@@ -24,8 +24,19 @@ import yaml
 
 from alhazen.analysis.io import spikeglx
 from alhazen.analysis.io.session import RunData, load_run
-from alhazen.analysis.photodiode import PhotodiodeReport, measure_from_recording
-from alhazen.analysis.sync import AlignmentFit, align_run, event_bit_map
+from alhazen.analysis.photodiode import (
+    EdgePairing,
+    PhotodiodeReport,
+    diode_against_ttl,
+    measure_from_recording,
+)
+from alhazen.analysis.streams import (
+    StreamMap,
+    align_streams,
+    disagreement_ms,
+    map_from_tprime,
+)
+from alhazen.analysis.sync import AcceptanceLimits, AlignmentFit, align_run, recorded_bit_map
 from alhazen.data.manifest import add_to_manifest
 from alhazen.errors import AlhazenError
 
@@ -45,6 +56,13 @@ class SessionReport:
     manifest_problems: list[str]
     alignment: AlignmentFit | None = None
     photodiode: PhotodiodeReport | None = None
+    # Diode minus TTL per armed event, both read from the NI stream: no
+    # clock fit and no software time in it.
+    photodiode_ttl: dict[str, EdgePairing] = field(default_factory=dict)
+    # Each probe's map to the NI stream; empty unless probes were asked for.
+    streams: dict[str, StreamMap] = field(default_factory=dict)
+    # How far each probe's map is from TPrime's own conversion, in ms.
+    tprime_disagreement_ms: dict[str, float] = field(default_factory=dict)
     # Events emitted vs pulses recorded, for EVERY line the rig mapped — not
     # only the one the alignment happened to fit on. A line that was wired
     # but never pulsed is a rig fault, and it is invisible in a report that
@@ -71,6 +89,14 @@ class SessionReport:
             data["alignment"] = self.alignment.to_dict()
         if self.photodiode is not None:
             data["photodiode"] = self.photodiode.to_dict()
+        if self.photodiode_ttl:
+            data["photodiode_ttl"] = {
+                event: pairing.to_dict() for event, pairing in self.photodiode_ttl.items()
+            }
+        if self.streams:
+            data["streams"] = {name: found.to_dict() for name, found in self.streams.items()}
+        if self.tprime_disagreement_ms:
+            data["tprime_disagreement_ms"] = dict(self.tprime_disagreement_ms)
         if self.sync_lines:
             data["sync_lines"] = self.sync_lines
         return data
@@ -115,6 +141,33 @@ class SessionReport:
                 f"matched ({fit.n_extra_pulses} extra pulses), drift {fit.drift_ppm:.0f} ppm, "
                 f"residual {fit.residual_rms_ms:.3f} ms rms / {fit.residual_max_ms:.3f} ms max"
             )
+            for note in fit.warnings:
+                lines.append(f"    warning: {note}")
+        for name, found in sorted(self.streams.items()):
+            lines.append(
+                f"  {name} to {found.reference} ({found.method}): {found.n_matched}/"
+                f"{found.n_from} sync edges paired, drift {found.drift_ppm:.1f} ppm, "
+                f"residual {found.residual_rms_ms:.4f} ms rms / "
+                f"{found.residual_max_ms:.4f} ms max"
+            )
+            for note in found.warnings:
+                lines.append(f"    warning: {note}")
+            lines.append(
+                f"    reference clock: "
+                f"{'verified' if found.reference_verified else 'UNVERIFIED, standalone'}: "
+                f"{found.reference_note}"
+            )
+            lines.append(
+                f"    input clock: "
+                f"{'verified' if found.input_clock.verified else 'not verified'}: "
+                f"{found.input_clock.note}"
+            )
+            lines.append(f"    cannot be detected: {found.not_detectable}")
+            if name in self.tprime_disagreement_ms:
+                lines.append(
+                    f"    differs from TPrime's conversion by at most "
+                    f"{self.tprime_disagreement_ms[name]:.4f} ms"
+                )
         for event, counts in sorted(self.sync_lines.items()):
             pulses = counts.get("n_pulses")
             recorded = "unreadable" if pulses is None else str(pulses)
@@ -128,6 +181,20 @@ class SessionReport:
                 f"  display latency: {diode.median_latency_ms:.1f} ms median "
                 f"(± {diode.jitter_ms:.1f} ms), from {diode.n_matched} of {diode.n_events} "
                 f"marked events"
+            )
+        for event, pairing in sorted(self.photodiode_ttl.items()):
+            summary = pairing.to_dict()
+            if summary["median_ms"] is None:
+                lines.append(
+                    f"  photodiode minus TTL on {event}: not measured (no diode edge within "
+                    f"{pairing.max_abs_ms:g} ms of any of {pairing.n_ttl} TTL edges)"
+                )
+                continue
+            lines.append(
+                f"  photodiode minus TTL on {event}: {summary['median_ms']:+.2f} ms median "
+                f"(± {summary['mad_ms']:.2f} ms, {summary['min_ms']:+.2f} to "
+                f"{summary['max_ms']:+.2f}), {pairing.n_matched} of {pairing.n_ttl} TTL edges "
+                f"paired, {pairing.ambiguous} ambiguous"
             )
         for problem in self.problems:
             lines.append(f"  problem: {problem}")
@@ -155,12 +222,32 @@ def build_report(
     run_dir: Path | str,
     neural_run_dir: Path | str | None = None,
     analog_channel: int = 0,
+    *,
+    limits: AcceptanceLimits | None = None,
+    sync_bits: dict[str, int] | None = None,
+    probes: bool = False,
+    catgt_dir: Path | str | None = None,
+    catgt_files: dict[str, Path | str] | None = None,
+    tprime: dict[str, tuple[Path | str, Path | str]] | None = None,
+    tprime_tostream: Path | str | None = None,
 ) -> SessionReport:
     """Read a run and describe it.
 
     A missing or failed alignment is recorded as a problem rather than
     raised: the rest of the report is still worth having, and a caller that
     needs the run to be aligned checks ``ok``.
+
+    ``limits`` refuses a session fit or a probe map past them. ``sync_bits``
+    says which recorded bit an event's output is wired to, over the run's
+    own ``sync.recorded_bits``. ``probes`` maps each probe stream to the NI
+    stream (from ``catgt_dir``'s edge files when given, ``catgt_files`` naming
+    a stream's file where CatGT's output does not say, else the binaries),
+    and ``tprime`` (stream → a file of times in the probe's clock and
+    TPrime's output for it) is compared with that map, or used as the map
+    when ``probes`` is off. A CatGT or TPrime map is chained with the session
+    fit only when its NI reference is shown to be the raw NI binary's clock
+    (``tprime_tostream``: the edge file TPrime was given as ``-tostream``);
+    otherwise it is saved as a map of its own and reported as standalone.
     """
     run = load_run(run_dir)
     report = SessionReport(
@@ -172,9 +259,9 @@ def build_report(
     )
 
     if neural_run_dir is not None:
-        report.sync_lines = _sync_line_counts(run, neural_run_dir)
+        report.sync_lines = _sync_line_counts(run, neural_run_dir, sync_bits)
         try:
-            report.alignment = align_run(run, neural_run_dir)
+            report.alignment = align_run(run, neural_run_dir, limits=limits, sync_bits=sync_bits)
             report.alignment.save(run.run_dir)
         except AlhazenError as error:
             # Refusing to align is a finding, not a crash: the report should
@@ -189,10 +276,68 @@ def build_report(
             except AlhazenError as error:
                 report.problems.append(f"photodiode reconciliation failed: {error}")
 
+        if run.photodiode_events:
+            # Independent of the session fit: both edge trains are in the NI
+            # stream, so this is measured even when the alignment was refused.
+            try:
+                bits = {name: bit for name, (bit, _) in recorded_bit_map(run, sync_bits).items()}
+                report.photodiode_ttl = diode_against_ttl(
+                    run, neural_run_dir, bits, analog_channel=analog_channel
+                )
+            except AlhazenError as error:
+                log.warning("photodiode against TTL not measured: %s", error)
+
+    if probes or catgt_dir is not None or catgt_files:
+        if neural_run_dir is None and catgt_dir is None and not catgt_files:
+            report.problems.append("probe alignment asked for with no recording to read")
+        else:
+            try:
+                report.streams = align_streams(
+                    neural_run_dir,
+                    catgt_dir=catgt_dir,
+                    catgt_files=catgt_files,
+                    limits=limits,
+                )
+            except AlhazenError as error:
+                report.problems.append(f"probe alignment refused: {error}")
+    for name, (in_path, out_path) in sorted((tprime or {}).items()):
+        try:
+            imported = map_from_tprime(
+                name,
+                in_path,
+                out_path,
+                limits=limits,
+                tostream_path=tprime_tostream,
+                neural_run_dir=neural_run_dir,
+            )
+        except AlhazenError as error:
+            report.problems.append(f"TPrime import for {name} refused: {error}")
+            continue
+        if name in report.streams:
+            try:
+                report.tprime_disagreement_ms[name] = disagreement_ms(
+                    report.streams[name], imported
+                )
+            except AlhazenError as error:
+                report.problems.append(f"TPrime comparison for {name} refused: {error}")
+        else:
+            report.streams[name] = imported
+    for name, found in sorted(report.streams.items()):
+        found.save(run.run_dir)
+        if report.alignment is not None:
+            # A map that cannot be chained with this session's fit is a
+            # finding: it is kept, as a map of its own, and said to be one.
+            try:
+                found.require_same_clock(report.alignment)
+            except AlhazenError as error:
+                report.problems.append(f"{name} is standalone: {error}")
+
     return report
 
 
-def _sync_line_counts(run: RunData, neural_run_dir: Path | str) -> dict[str, dict[str, Any]]:
+def _sync_line_counts(
+    run: RunData, neural_run_dir: Path | str, sync_bits: dict[str, int] | None = None
+) -> dict[str, dict[str, Any]]:
     """Events emitted against pulses recorded, line by line.
 
     Every mapped line, not just the one the alignment fits on: a line that
@@ -201,19 +346,21 @@ def _sync_line_counts(run: RunData, neural_run_dir: Path | str) -> dict[str, dic
     read records its own reason instead of taking the report down with it.
     """
     lines = run.sync_event_lines
-    if not lines:
+    word_bits = run.visual_trigger_event_bits
+    if not lines and not word_bits:
         return {}
     try:
-        bits = event_bit_map(lines)
+        recorded = recorded_bit_map(run, sync_bits)
         files = spikeglx.find_run_files(neural_run_dir)
     except AlhazenError as error:
         log.warning("cannot count sync pulses: %s", error)
         return {}
     counts: dict[str, dict[str, Any]] = {}
-    for event, bit in sorted(bits.items()):
+    for event, (bit, said_by) in sorted(recorded.items()):
         entry: dict[str, Any] = {
-            "line": lines[event],
+            "line": lines.get(event) or f"visual_trigger dout{word_bits[event]}",
             "bit": bit,
+            "bit_source": said_by,
             "n_events": len(run.event_times(event)),
         }
         try:

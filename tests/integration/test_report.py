@@ -9,10 +9,11 @@ import pytest
 import yaml
 
 from alhazen import Duration, build_session
+from alhazen.analysis.io import spikeglx
 from alhazen.analysis.io.session import load_run
 from alhazen.analysis.photodiode import find_edges, measure_latency
 from alhazen.analysis.report import build_report
-from alhazen.analysis.sync import fit_alignment
+from alhazen.analysis.sync import AcceptanceLimits, fit_alignment
 from alhazen.cli.main import main
 from alhazen.config.models import (
     DevicesConfig,
@@ -26,7 +27,7 @@ from alhazen.core.events import EventSchema
 from alhazen.errors import DataError
 from alhazen.paradigms.base import Condition, SimpleSequence
 from alhazen.task.plan import TrialPlan
-from fixtures_neural import write_nidq
+from fixtures_neural import write_imec, write_nidq
 from support import COMPLETED, MONITOR, RunForFrames
 
 # The line map the session runs with, and that the analysis must read back
@@ -333,3 +334,142 @@ class TestReportCli:
     def test_an_unreadable_run_says_so_rather_than_reporting(self, tmp_path, capsys):
         assert main(["report", "--run", str(tmp_path)]) == 1
         assert "CANNOT READ RUN" in capsys.readouterr().err
+
+
+def write_recording_with_probe(tmp_path, run_dir):
+    """The matching recording, with the run's sync wave on NI bit 7 and one
+    probe whose clock started 2 ms after NI's."""
+    run = load_run(run_dir)
+    starts = np.asarray(run.event_times("TRIAL_START"))
+    stims = np.asarray(run.event_times("STIM_ON"))
+    to_recording = lambda times: 4.25 + 1.00003 * (times - starts[0])  # noqa: E731
+    duration = float(to_recording(stims.max())) + 5.0
+    sync_wave = np.arange(0.5, duration - 1.0, 1.0)
+    write_nidq(
+        tmp_path / "neural_g0",
+        pulses={0: list(to_recording(starts)), 1: list(to_recording(stims)), 7: list(sync_wave)},
+        duration_s=duration,
+        pulse_width_s=0.0005,
+        analog_high_s=0.001,
+        analog_edges=list(to_recording(stims) + PLANTED_LATENCY_S),
+        saved_counts=True,
+        extra_meta=["syncSourceIdx=1", "syncSourcePeriod=1", "syncNiChanType=0", "syncNiChan=7"],
+    )
+    write_imec(tmp_path / "neural_g0", list(sync_wave - 0.002), duration_s=duration, high_s=0.1)
+    return to_recording
+
+
+class TestOfflineAlignmentInTheReport:
+    def test_without_new_options_the_report_is_what_it_was(self, tmp_path):
+        run_dir = run_session(tmp_path)
+        write_matching_recording(tmp_path, run_dir)
+        report = build_report(run_dir, tmp_path / "neural_g0")
+        assert report.ok
+        assert report.streams == {}
+        assert not list(run_dir.glob("alignment_spikeglx_*"))
+        stored = yaml.safe_load((run_dir / "alignment_spikeglx.yaml").read_text())
+        assert stored["limits"] is None
+        assert stored["bit_source"] == "the line's own number"
+
+    def test_each_probe_is_mapped_and_its_map_saved_and_listed(self, tmp_path):
+        run_dir = run_session(tmp_path)
+        to_recording = write_recording_with_probe(tmp_path, run_dir)
+        report = build_report(run_dir, tmp_path / "neural_g0", probes=True)
+        assert report.ok, report.problems
+        probe = report.streams["imec0"]
+        assert probe.n_matched == probe.n_from
+        # A session event, in the probe's own seconds: 2 ms before NI's.
+        run = load_run(run_dir)
+        stim = run.event_times("STIM_ON")[3]
+        assert probe.session_to_stream(report.alignment, stim) == pytest.approx(
+            float(to_recording(np.array([stim]))[0]) - 0.002, abs=1e-4
+        )
+        assert (run_dir / "alignment_spikeglx_imec0.yaml").exists()
+        assert "imec0 to nidq (edges)" in report.render()
+        assert "cannot be detected: a pairing shifted by a whole number" in report.render()
+        assert load_run(run_dir).manifest_problems == []
+
+    def catgt_for(self, tmp_path, run_dir, shift=0.0):
+        """CatGT edge files for the recording write_recording_with_probe
+        wrote, named for its run; ``shift`` moves their time origin."""
+        write_recording_with_probe(tmp_path, run_dir)
+        raw = spikeglx.find_run_files(tmp_path / "neural_g0")
+        ni = spikeglx.sync_wave_edges(raw["bin_path"], raw["meta_path"])
+        out = tmp_path / "catgt_sim_g0"
+        out.mkdir()
+        np.savetxt(out / "sim_g0_tcat.nidq.xd_2_7_500.txt", ni + shift, fmt="%.6f")
+        np.savetxt(out / "sim_g0_tcat.imec0.ap.xd_3_6_500.txt", ni + shift - 0.002, fmt="%.6f")
+        return out
+
+    def test_catgt_on_the_raw_ni_clock_is_verified_and_the_report_is_ok(self, tmp_path):
+        run_dir = run_session(tmp_path)
+        out = self.catgt_for(tmp_path, run_dir)
+        report = build_report(run_dir, tmp_path / "neural_g0", catgt_dir=out)
+        assert report.ok, report.problems
+        probe = report.streams["imec0"]
+        assert probe.method == "catgt" and probe.reference_verified
+        assert probe.reference_recording == report.alignment.recording
+        assert "reference clock: verified" in report.render()
+
+    def test_catgt_with_a_moved_origin_is_kept_standalone_and_not_ok(self, tmp_path):
+        run_dir = run_session(tmp_path)
+        out = self.catgt_for(tmp_path, run_dir, shift=-0.3)
+        report = build_report(run_dir, tmp_path / "neural_g0", catgt_dir=out)
+        assert not report.ok
+        assert any("imec0 is standalone" in problem for problem in report.problems)
+        stored = yaml.safe_load((run_dir / "alignment_spikeglx_imec0.yaml").read_text())
+        assert stored["reference_clock"]["verified"] is False
+        assert "UNVERIFIED, standalone" in report.render()
+
+    def test_a_limit_refuses_the_fit_and_the_report_is_not_ok(self, tmp_path):
+        run_dir = run_session(tmp_path)
+        write_matching_recording(tmp_path, run_dir)
+        report = build_report(
+            run_dir, tmp_path / "neural_g0", limits=AcceptanceLimits(max_residual_max_ms=1e-6)
+        )
+        assert not report.ok
+        assert any("largest residual" in problem for problem in report.problems)
+        assert not (run_dir / "alignment_spikeglx.yaml").exists()
+
+    def test_the_cli_takes_limits_probes_and_bits(self, tmp_path, capsys):
+        run_dir = run_session(tmp_path)
+        write_recording_with_probe(tmp_path, run_dir)
+        neural = str(tmp_path / "neural_g0")
+        base = ["report", "--run", str(run_dir), "--neural", neural]
+        assert main([*base, "--probes", "--max-residual-ms", "1", "--max-drift-ppm", "5000"]) == 0
+        out = capsys.readouterr().out
+        assert "imec0 to nidq" in out
+        assert "photodiode minus TTL on STIM_ON: +12.0" in out
+        assert main([*base, "--max-residual-peak-ms", "0.000001"]) == 1
+        assert "alignment refused" in capsys.readouterr().out
+        # Told the events are wired to each other's bits, the counts follow.
+        assert main([*base, "--sync-bit", "STIM_ON=0", "--sync-bit", "TRIAL_START=1"]) in (0, 1)
+        stored = yaml.safe_load((run_dir / "report.yaml").read_text())
+        assert stored["sync_lines"]["STIM_ON"]["bit"] == 0
+        assert stored["sync_lines"]["STIM_ON"]["bit_source"] == "--sync-bit"
+
+    def test_the_diode_is_compared_with_the_ttl_in_one_stream(self, tmp_path):
+        run_dir = run_session(tmp_path)
+        write_matching_recording(tmp_path, run_dir)
+        report = build_report(run_dir, tmp_path / "neural_g0")
+        pairing = report.photodiode_ttl["STIM_ON"]
+        assert pairing.n_matched == pairing.n_ttl == 8
+        assert pairing.to_dict()["median_ms"] == pytest.approx(PLANTED_LATENCY_S * 1000, abs=0.1)
+
+    def test_a_recording_that_saved_no_digital_word_is_refused(self, tmp_path):
+        run_dir = run_session(tmp_path)
+        run = load_run(run_dir)
+        stims = np.asarray(run.event_times("STIM_ON"))
+        # Only the analog channels were saved; the diode trace is the last one.
+        write_nidq(
+            tmp_path / "neural_g0",
+            pulses={},
+            analog_channels=1,
+            analog_edges=list(4.25 + stims - stims[0]),
+            analog_high_s=0.001,
+            save_digital_word=False,
+            saved_counts=True,
+        )
+        report = build_report(run_dir, tmp_path / "neural_g0")
+        assert report.alignment is None
+        assert any("saved no digital word" in problem for problem in report.problems)

@@ -1804,9 +1804,31 @@ class SyncHwConfig(Model):
     event_lines: dict[str, str] = {}
     # None, the default: no hardware-latched word; event_lines pulse as before.
     visual_trigger: VisualTriggerConfig | None = None
+    # Which bit of the recording's digital word each event's output is wired
+    # to, for offline alignment only (analysis/sync.py); nothing in a session
+    # reads it. Empty, the default: the output's own number is assumed.
+    recorded_bits: dict[str, int] = {}
 
     @model_validator(mode="after")
     def _valid(self) -> SyncHwConfig:
+        outputs = set(self.event_lines)
+        if self.visual_trigger is not None:
+            outputs |= set(self.visual_trigger.event_bits)
+        unknown = sorted(set(self.recorded_bits) - outputs)
+        if unknown:
+            raise ValueError(
+                f"sync.recorded_bits names {', '.join(unknown)}, which no sync output "
+                f"carries (sync.event_lines, sync.visual_trigger.event_bits)"
+            )
+        bad = sorted(name for name, bit in self.recorded_bits.items() if not 0 <= bit <= 127)
+        if bad:
+            raise ValueError(f"sync.recorded_bits of {', '.join(bad)} must be 0 or more")
+        taken = sorted(self.recorded_bits.values())
+        if len(set(taken)) != len(taken):
+            raise ValueError(
+                "sync.recorded_bits gives two events the same bit; their pulses would "
+                "be indistinguishable in the recording"
+            )
         if self.pulse_ms <= 0:
             raise ValueError("pulse_ms must be > 0")
         trigger = self.visual_trigger

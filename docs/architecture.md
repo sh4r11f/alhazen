@@ -2152,6 +2152,135 @@ graph LR
 - **The fit is an artifact.** `alignment_<system>.yaml` beside the data,
   because an alignment recomputed next year with a different tolerance is a
   different alignment.
+- **Acceptance limits are the caller's.** `AcceptanceLimits` (rms residual,
+  largest residual, drift in ppm; `--max-residual-ms`,
+  `--max-residual-peak-ms`, `--max-drift-ppm`) refuse a fit past them. With
+  none given nothing more is refused, as before they existed; the artifact
+  then says `limits: null`, and a fit past 1 ms rms or 500 ppm carries a
+  warning. A session fit and a probe's map take the same limits.
+- **Which bit an event reached** (`recorded_bit_map`) is read from the run's
+  snapshot: `sync.event_lines` (an NI line or a `DATAPIXX3/dout<N>`) and the
+  latched word's `sync.visual_trigger.event_bits`. The recorder input an
+  output is wired to is, in order, `--sync-bit EVENT=BIT`, the run's
+  `sync.recorded_bits`, and failing both the output's own number. The
+  artifact records the bit and which of the three said so.
+- **The digital word is located from the meta's own layout**
+  (`spikeglx.stream_layout`), never taken to be the last channel. SpikeGLX
+  can acquire the word and save only analog channels, and the last channel
+  is then a voltage whose bits would be read as sync lines. The saved counts
+  (`snsMnMaXaDw`; `snsApLfSy` on a probe; `snsXaDwSy` on a OneBox), the
+  acquired counts (`acq...`), `snsSaveChanSubset` and `nSavedChans` must
+  agree with each other. A word is asked for by its place in the *acquired*
+  stream and found through the saved subset; one that was not saved is
+  refused, not replaced by the next. A field that is present and damaged is
+  refused, never read as absent. A meta with only acquired counts (an old or
+  hand-written file) is accepted when they add up to `nSavedChans`.
+
+### 7.2a Each probe's own clock
+
+The session fit ends at the NI stream. Spike times are in a probe's seconds,
+and each probe runs on its own clock, so `analysis/streams.py` gives every
+probe a `StreamMap` to NI time from the one signal all streams record: the
+run's sync square wave. Where the wave is comes from each stream's meta
+(`spikeglx.sync_source`), following SpikeGLX's own use of the fields
+(Metadata_Help; `Sync.cpp`, `ConfigCtl.cpp`, `CniCfg::vToInt16`):
+
+| Stream | Where the wave is |
+|---|---|
+| probe, OneBox | bit 6 of its SY word |
+| NI, `syncNiChanType=0` | acquired digital line `syncNiChan`: word `// 16`, bit `% 16` |
+| NI, `syncNiChanType=1` | acquired channel `syncNiChan` (an MA or XA channel), rising through `syncNiThresh` volts |
+
+The analog threshold is converted to counts as SpikeGLX does
+(`counts = V * gain * niMaxInt / niAiRangeMax`, gain `niMAGain` on an MA
+channel and 1 on XA). Without `syncNiThresh`, the range or the gain the wave
+is not read: the trace's midpoint is not SpikeGLX's threshold. Three sources,
+one result:
+
+| Source | Flag | What is read |
+|---|---|---|
+| edges | `--probes` | the wave's rising edges in each binary |
+| CatGT | `--catgt DIR` | CatGT's extracted edge files (`*.xd_<word>_<bit>_<ms>.txt`, `*.xa_<word>_<ms>.txt`) |
+| TPrime | `--tprime imec0=IN,OUT` | a file of times in the probe's clock and TPrime's output for it |
+
+Edges are paired one to one, within a quarter period. The map is piecewise
+linear through the pairs, as TPrime's is; the straight line through them
+gives the drift and residuals the limits apply to. With both `--probes` and
+`--tprime`, the edge map is kept and the report says how far TPrime's
+conversion is from it. Each map is written as
+`alignment_<system>_<stream>.yaml` with the paired times beside it
+(`..._edges.csv`), both listed in the manifest.
+`StreamMap.stream_to_session(fit, spike_times)` takes a probe's times to
+session time through both maps.
+
+A pulse width alone does not make a CatGT file the sync wave. Per stream,
+the file is the one the caller names (`--catgt-edges nidq=FILE`), else the
+one CatGT's fyi file names (`sync_imec0=...`), else the one whose name puts
+it on the wave's channel: bit 6 of the SY word, whose column comes from the
+probe's or OneBox's own meta (bit 6 of some other word is not evidence), and
+for NI the word and bit (or analog channel) the NI meta gives. None or two of these is
+refused, as is a pulse width that is not half `syncSourcePeriod`.
+
+Files whose names say they come from different runs, gates or triggers
+(`<run>_g<N>_t<M>`) are refused, for binaries and CatGT files alike.
+
+**Which clock a map refers to.** The session fit is made against the raw NI
+binary, and records which one (`recording`). A recording is identified by
+`spikeglx.RecordingIdentity`, never by its name and length, since two
+recordings can share both.
+
+It is a digest of the exact file as it is on this machine (resolved path,
+device, inode, size, modification time), joined with the metadata that
+defines the sample clock (rate, channel count, sample count, `firstSample`).
+Nothing is read from the binary. The base name is kept beside it for
+display (`recording_name`); only the digest is written, so no directory
+reaches an artifact.
+
+The key matches only the same unmodified file. **A copy, a move or a
+rewrite is a different recording**: a session fit made from one copy and a
+probe map made from another do not chain, and a map saved before the files
+were moved does not match a fit made after. Make the fit and the maps from
+the same files in one `alhazen report` call. That is the conservative
+direction; the other is spikes assigned to the wrong session.
+
+The meta's `fileSHA1` is not used for this. It is what the sidecar says the
+checksum is; a copied or stale meta beside a different binary of the same
+size says the same, and checking it would mean reading the whole binary. It
+is kept on the identity as `stated_sha1`, advisory only.
+
+A probe map is chained with that fit (`stream_to_session`,
+`session_to_stream`) only when its reference times are *shown* to be in
+that same binary's seconds:
+
+| Map from | Reference clock |
+|---|---|
+| the binaries | the NI binary itself: verified |
+| CatGT | verified when CatGT's NI edges are the raw binary's own: the same count, each within two samples |
+| TPrime | verified when the edge file TPrime was given as `-tostream` (`--tprime-tostream FILE`) passes that same check |
+
+Concatenated or re-extracted output is not assumed to keep the raw file's
+time origin, even under the same run name. A map that fails the check, or
+has nothing to be checked against, is kept and saved as a map of its own
+(`reference_clock: {verified: false}`), reported as standalone, and refused
+by every chaining call.
+
+The input side is recorded the same way and separately (`input_clock`):
+which probe binary's seconds the map takes. It is known for a map read from
+the binaries, and for CatGT's or TPrime's probe edges only when they are
+that binary's own sync edges. A verified NI reference says nothing about
+it. Two maps are compared (`disagreement_ms`) only when they are maps of
+the same stream and both sides of both are verified and equal. Chaining
+does not check the input side: that the spike times handed over are in the
+map's input clock is for whoever sorted them to know. Files that name a different run or
+gate than the raw NI binary are refused outright. For TPrime the check shows
+that the named file is the raw NI clock; that TPrime was run with it is the
+caller's word.
+
+A pairing shifted by whole periods cannot be seen: the wave is periodic, and
+the pairing assumes the streams of one run started within a quarter period
+of each other, which SpikeGLX arranges. Every map says so
+(`not_detectable` in its yaml, "cannot be detected" in the report), however
+good its fit.
 
 ### 7.3 Measured display latency
 
@@ -2161,7 +2290,16 @@ through the alignment and taking the first edge at or after it gives display
 latency — measured, not assumed. Reported as a median with a
 median-absolute deviation, so one mismatched edge cannot double the apparent
 jitter, and never matched backwards, since the screen cannot change before
-the flip that changed it.
+the flip that changed it. An edge is given to the earliest event that can
+claim it and to no other: two armed events on neighbouring flips light the
+patch once, and the second measured against the first one's edge would read
+a frame short.
+
+Beside it the report gives **photodiode minus TTL** for each armed event
+whose TTL is in the recording (`diode_against_ttl`): both edge trains from
+the NI stream, so no clock fit and no software time, paired by the signed,
+bounded, one-to-one rule (`pair_edges`). A diode edge before its TTL is a
+negative number, not a missing match.
 
 Before measuring anything, the loop checks that the channel is plausibly the
 diode's: the patch flashes once per armed event, so a channel carrying more
@@ -2180,6 +2318,9 @@ answer about a wire nobody chose.
 
 ```
 alhazen report --run <run_dir> [--neural <spikeglx_run_dir>]
+               [--max-residual-ms MS] [--max-residual-peak-ms MS] [--max-drift-ppm PPM]
+               [--sync-bit EVENT=BIT] [--probes] [--catgt DIR] [--catgt-edges STREAM=FILE]
+               [--tprime STREAM=IN,OUT] [--tprime-tostream FILE]
 ```
 
 Prints and writes `report.yaml`: identity and seed, trial counts per outcome,

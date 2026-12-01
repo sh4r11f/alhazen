@@ -816,6 +816,23 @@ written, and `suspect` is set when that is more than a frame and a half.
 - Not yet run on a DATAPixx3: `monitor.photon` (docs/measure-rig.md) is the
   check that the word leads the light by what the panel explains.
 
+**Which recorder input an output is wired to** is `recorded_bits`, read only
+by offline alignment (`alhazen report --neural`); nothing in a session uses
+it:
+
+```yaml
+devices:
+  sync:
+    backend: datapixx
+    event_lines: {STIM_ON: DATAPIXX3/dout17}
+    recorded_bits: {STIM_ON: 1}   # dout17 goes to the recorder's digital input 1
+```
+
+Without it an output's own number is taken (`line3` and `dout3` are bit 3),
+and a DOUT above 15 is refused with a request for this entry.
+`alhazen report --sync-bit STIM_ON=1` says the same for one report, for a
+run recorded before the entry existed.
+
 The photodiode patch is drawn black on the blank that ends a trial, so it
 is black through the gap between trials. An armed event with no flip of its
 own (`TRIAL_START`, a mid-trial `REWARD`) flashes the first flip after it in

@@ -106,6 +106,11 @@ def measure_latency(
     before an event are never matched backwards: the screen cannot change
     before the flip that changed it, and allowing that would let a stray
     edge produce a negative latency that looks like a clock error.
+
+    One to one: an edge is given to the earliest event that can claim it and
+    to no other. Two armed events on neighbouring flips light the patch
+    once, and the second event measured against the first one's edge would
+    read a latency a frame too short.
     """
     events = np.sort(np.asarray(event_times_s, dtype=float))
     edges = np.sort(np.asarray(edge_times_s, dtype=float))
@@ -116,11 +121,15 @@ def measure_latency(
 
     expected = alignment.to_neural(events)
     latencies_ms: list[float] = []
+    claimed = -1  # the last edge an earlier event took
     for moment in expected:
         # The first edge at or after the flip. searchsorted gives exactly
         # that index without scanning.
         index = int(np.searchsorted(edges, moment, side="left"))
         if index >= len(edges):
+            continue
+        if index <= claimed:
+            # An earlier event's edge: this event has none of its own.
             continue
         latency_ms = (edges[index] - moment) * 1000.0
         # An edge implausibly far after its event is a different event's
@@ -128,6 +137,7 @@ def measure_latency(
         # match failed.
         if 0.0 <= latency_ms <= max_latency_ms:
             latencies_ms.append(latency_ms)
+            claimed = index
 
     if not latencies_ms:
         raise DataError(
@@ -275,6 +285,42 @@ def pair_edges(
         ambiguous=sum(1 for i in pairs if i in crowded),
         max_abs_ms=float(max_abs_ms),
     )
+
+
+def diode_against_ttl(
+    run: Any,
+    neural_run_dir: Path | str,
+    bits: dict[str, int],
+    *,
+    analog_channel: int = 0,
+    max_abs_ms: float = 50.0,
+) -> dict[str, EdgePairing]:
+    """Diode minus TTL for every armed event whose TTL the recording holds.
+
+    ``bits`` is event → digital-word bit (``sync.recorded_bit_map``). Both
+    edge trains are read from the NI stream, so the numbers hold no clock
+    fit and no software time: signed, bounded and one to one (``pair_edges``).
+    An armed event with no recorded bit is left out, since there is no TTL
+    to compare with.
+
+    Every armed event flashes the same patch, so the diode edges of the
+    other armed events are unmatched here by construction; ``unmatched_diode``
+    counts them and is not a fault.
+    """
+    files = spikeglx.find_run_files(neural_run_dir)
+    trace, rate = spikeglx.analog_channel(
+        files["bin_path"], files["meta_path"], channel=analog_channel
+    )
+    diode = find_edges(trace, rate)
+    pairings: dict[str, EdgePairing] = {}
+    for name in run.photodiode_events:
+        if name not in bits:
+            continue
+        ttl = spikeglx.digital_word_edges(
+            files["bin_path"], files["meta_path"], bit_index=bits[name]
+        )
+        pairings[name] = pair_edges(ttl, diode, max_abs_ms=max_abs_ms)
+    return pairings
 
 
 def photon_timing_from_recording(

@@ -30,8 +30,15 @@ def write_nidq(
     analog_edges: list[float] | None = None,
     analog_high_s: float = 0.01,
     name: str = "sim_g0_t0",
+    save_digital_word: bool = True,
+    saved_counts: bool = False,
+    extra_meta: list[str] | None = None,
 ) -> dict[str, Path]:
     """Write a ``.nidq.bin``/``.meta`` pair with pulses at known times.
+
+    ``save_digital_word=False`` is a recording that acquired the word and
+    saved only its analog channels, so the last column is analog.
+    ``saved_counts`` writes ``snsMnMaXaDw`` as SpikeGLX itself does.
 
     ``pulses`` maps a digital-word bit to the times, in seconds, at which
     that line goes high. ``analog_edges`` optionally plants square pulses on
@@ -41,7 +48,7 @@ def write_nidq(
     run_dir = Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
     n_samples = int(duration_s * rate_hz)
-    n_channels = analog_channels + 1  # + the digital word
+    n_channels = analog_channels + (1 if save_digital_word else 0)
 
     data = np.zeros((n_samples, n_channels), dtype=SAMPLE_DTYPE)
 
@@ -56,7 +63,8 @@ def write_nidq(
     # The word is stored in the same int16 samples as everything else, so a
     # bit-15 pulse would read as a negative number; view rather than cast so
     # the bits survive the trip.
-    data[:, -1] = word.view(np.int16)
+    if save_digital_word:
+        data[:, -1] = word.view(np.int16)
 
     # -- an optional photodiode trace -----------------------------------
     if analog_edges:
@@ -78,6 +86,103 @@ def write_nidq(
                 f"acqMnMaXaDw=0,0,{analog_channels},1",
                 f"fileTimeSecs={duration_s}",
                 "typeThis=nidq",
+                *(
+                    [
+                        f"snsMnMaXaDw=0,0,{analog_channels},{1 if save_digital_word else 0}",
+                        "snsSaveChanSubset="
+                        + ("all" if save_digital_word else f"0:{analog_channels - 1}"),
+                    ]
+                    if saved_counts
+                    else []
+                ),
+                *(extra_meta or []),
+            ]
+        )
+        + "\n"
+    )
+    return {"bin_path": bin_path, "meta_path": meta_path}
+
+
+IMEC_RATE_HZ = 30000.0
+
+
+def write_stream(
+    bin_path: Path, columns: list[np.ndarray], meta: list[str], rate_key: str, rate_hz: float
+) -> dict[str, Path]:
+    """Write a binary from explicit columns (int16 samples, or uint16 words)
+    and exactly these meta lines: for layouts the other writers do not make."""
+    bin_path = Path(bin_path)
+    bin_path.parent.mkdir(parents=True, exist_ok=True)
+    data = np.zeros((len(columns[0]), len(columns)), dtype=SAMPLE_DTYPE)
+    for index, column in enumerate(columns):
+        column = np.asarray(column)
+        data[:, index] = column.view(np.int16) if column.dtype == np.uint16 else column
+    data.tofile(bin_path)
+    meta_path = bin_path.with_suffix(".meta")
+    lines = [f"{rate_key}={rate_hz}", f"nSavedChans={len(columns)}", *meta]
+    meta_path.write_text("\n".join(lines) + "\n")
+    return {"bin_path": bin_path, "meta_path": meta_path}
+
+
+def word_with(n_samples: int, rate_hz: float, pulses: dict[int, list[float]], high_s: float):
+    """A 16-bit word whose bits go high for ``high_s`` at the given times."""
+    word = np.zeros(n_samples, dtype=np.uint16)
+    width = max(int(high_s * rate_hz), 1)
+    for bit, times in pulses.items():
+        for time in times:
+            start = int(round(time * rate_hz))
+            word[start : start + width] |= np.uint16(1 << bit)
+    return word
+
+
+def analog_with(n_samples: int, rate_hz: float, pulses: list[tuple[float, int]], high_s: float):
+    """An analog trace that sits at ``counts`` for ``high_s`` at each time."""
+    trace = np.zeros(n_samples, dtype=SAMPLE_DTYPE)
+    width = max(int(high_s * rate_hz), 1)
+    for time, counts in pulses:
+        start = int(round(time * rate_hz))
+        trace[start : start + width] = counts
+    return trace
+
+
+def write_imec(
+    run_dir: Path,
+    sync_edges: list[float],
+    probe: int = 0,
+    duration_s: float = 10.0,
+    rate_hz: float = IMEC_RATE_HZ,
+    high_s: float = 0.5,
+    ap_channels: int = 3,
+    name: str = "sim_g0_t0",
+    save_sync: bool = True,
+) -> dict[str, Path]:
+    """Write a probe's ``.imecN.ap.bin``/``.meta`` whose SY word (bit 6)
+    goes high at ``sync_edges``, in the probe's own seconds."""
+    probe_dir = Path(run_dir) / f"{name.rsplit('_t', 1)[0]}_imec{probe}"
+    probe_dir.mkdir(parents=True, exist_ok=True)
+    n_samples = int(duration_s * rate_hz)
+    n_channels = ap_channels + (1 if save_sync else 0)
+    data = np.zeros((n_samples, n_channels), dtype=SAMPLE_DTYPE)
+    if save_sync:
+        word = np.zeros(n_samples, dtype=np.uint16)
+        width = max(int(high_s * rate_hz), 1)
+        for time in sync_edges:
+            start = int(round(time * rate_hz))
+            word[start : start + width] |= np.uint16(1 << 6)
+        data[:, -1] = word.view(np.int16)
+    bin_path = probe_dir / f"{name}.imec{probe}.ap.bin"
+    data.tofile(bin_path)
+    meta_path = probe_dir / f"{name}.imec{probe}.ap.meta"
+    meta_path.write_text(
+        "\n".join(
+            [
+                f"imSampRate={rate_hz}",
+                f"nSavedChans={n_channels}",
+                f"snsApLfSy={ap_channels},0,{1 if save_sync else 0}",
+                f"fileTimeSecs={duration_s}",
+                "typeThis=imec",
+                "syncSourceIdx=1",
+                "syncSourcePeriod=1",
             ]
         )
         + "\n"
