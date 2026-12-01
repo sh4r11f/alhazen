@@ -220,7 +220,7 @@
     drawViewer();
     const tr = L.view, rep = L.finalReport() || (L.report && L.report.available ? L.report : null), done = rep ? rep.trials || 0 : 0;
     /* An older monitor does not say that it is ending; the session's report does. */
-    if (L.report && ['complete', 'failed', 'cancelled', 'stopping'].includes(L.report.status)) mon.released = true;
+    if (L.report && ['complete', 'stopped', 'failed', 'cancelled', 'stopping'].includes(L.report.status)) mon.released = true;
     drawMonitor();
     const count = L.trialCount(rep, L.total);
     set('trials', count.line); set('trials-n', count.value); set('trials-k', count.label);

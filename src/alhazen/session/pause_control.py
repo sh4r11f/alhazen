@@ -85,6 +85,9 @@ PROCEDURE_ACTIONS = ("calibrate", "validate", "drift_correct")
 # is looking at the subject's eye; the image is the point of the tab.
 CAMERA_REFRESH_S = 1.0
 
+# What a quit from the pause menu's acknowledgement says, whoever asked.
+QUIT_NOTE = "the session ends; the data so far is saved"
+
 
 def _validation_shortfall(validation: ValidationResult) -> str:
     """How a validation that did not pass fell short, as a heading says it:
@@ -171,6 +174,7 @@ class PauseController:
         confirm_quit: Callable[[], bool] | None = None,
         reward_latch: RewardFaultLatch | None = None,
         note_reward_fault: Callable[[], object] | None = None,
+        record_intervention: Callable[[str, str, Result, str], None] | None = None,
     ) -> None:
         """``on_pause`` is the blocking keyboard strategy, None for an
         unattended run. ``rest_resume_after_s`` is how long a rest waits for
@@ -191,7 +195,12 @@ class PauseController:
         ``note_reward_fault`` is the runner's record of a latch
         (REWARD_FAULT_LATCHED, once per latch): called when a reward given
         from this menu latches the queue, and before a reset, so a latch set
-        and reset inside one pause is still on record."""
+        and reset inside one pause is still on record.
+        ``record_intervention(name, source, result, note)`` is the runner's
+        record of a command no page sent (an OPERATOR_COMMAND event, as a
+        page's acknowledgement is): every menu row a key at the rig picked
+        (``source`` "keyboard"), and the pause a fault opened ("fault").
+        None records neither, as before there was one."""
         if live_monitor is not None and operator is None:
             raise ValueError("a live monitor's pauses need its OperatorCommands to read clicks")
         self._display = display
@@ -213,10 +222,28 @@ class PauseController:
         self._confirm_quit = confirm_quit
         self._reward_latch = reward_latch
         self._note_reward_fault = note_reward_fault
+        self._record_intervention = record_intervention
         # Whether the menu last built offers the reward row as the fault
         # reset. The row acts as what it said: a latch set since the menu was
         # drawn is never reset by a press that asked for a reward.
         self._menu_offers_reset = False
+
+    def _record_key(self, action: str, result: Result, note: str) -> None:
+        """A menu row a key at the rig picked, on the record as the page's
+        click on the same row is."""
+        if self._record_intervention is not None:
+            self._record_intervention(action, "keyboard", result, note)
+
+    def _acknowledge(
+        self, sent: LiveMonitorCommand | None, action: str, result: Result, note: str
+    ) -> None:
+        """What became of one menu action: the page's acknowledgement for a
+        command the page sent, the keyboard's record for a key at the rig."""
+        if sent is not None:
+            assert self._operator is not None
+            self._operator.acknowledge(sent, result, note)
+        else:
+            self._record_key(action, result, note)
 
     def _pause_menu(
         self,
@@ -304,6 +331,10 @@ class PauseController:
         notice = "Paused — browser controls are enabled."
         if fault is not None:
             notice = f"{fault} — browser controls are enabled."
+            # Nobody asked for this pause: on the record as the session's
+            # own, with the fault that opened it.
+            if self._record_intervention is not None:
+                self._record_intervention("pause", "fault", "applied", fault)
         elif rest is not None:
             notice = f"{rest.capitalize()} — resume when the subject is ready."
         if _owes_validation(due):
@@ -380,21 +411,26 @@ class PauseController:
                 if keyed and self._confirm_quit is not None and not self._confirm_quit():
                     self._show_pause_menu(menu)
                     continue
+                self._record_key("quit", "applied", QUIT_NOTE)
                 return False
             if action == "resume":
                 if not _owes_validation(due):
+                    self._record_key("resume", "applied", "resumed")
                     return self._resumed()
                 assert due is not None  # owed implies a pause that asked for one
-                self._validate_before_resuming()
+                outcome = self._validate_before_resuming()
                 if due.passed:
+                    self._record_key("resume", "applied", f"{outcome} — resumed")
                     return self._resumed()
+                self._record_key("resume", "applied", f"{outcome} — still paused")
                 # Did not pass, or abandoned with ESC: the menu comes back as
                 # it does after V — headed by how the validation fell short
                 # (SPACE then resumes on it), or with the pause's own heading
                 # after an ESC, when the next SPACE validates again.
                 menu = self._menu_after_procedure("validate", fault=fault, rest=rest, due=due)
                 continue
-            self._apply_pause_action(action)
+            result, _line, note = self._apply_pause_action(action)
+            self._record_key(action, result, note)
             if action == "manual_reward":
                 # The reward row says what it does next: a reward again after
                 # a reset, the reset after a reward that latched the queue.
@@ -708,8 +744,7 @@ class PauseController:
                     return self._resumed_by_itself(resume_after_s or 0.0, due)
             for index, (action, sent) in enumerate(actions):
                 if action == "resume" and not _owes_validation(due):
-                    if sent is not None:
-                        operator.acknowledge(sent, "applied", "resumed")
+                    self._acknowledge(sent, action, "applied", "resumed")
                     self._publish("running", "Resumed.")
                     return self._resumed()
                 if action == "quit":
@@ -720,10 +755,7 @@ class PauseController:
                         self._publish("paused", "Quit not confirmed at the rig; still paused.")
                         published_at = self._clock.now()
                         continue
-                    if sent is not None:
-                        operator.acknowledge(
-                            sent, "applied", "the session ends; the data so far is saved"
-                        )
+                    self._acknowledge(sent, action, "applied", QUIT_NOTE)
                     self._publish("stopping", "Quit requested.")
                     return False
                 # The procedure this action runs, if any: its own name, or,
@@ -735,17 +767,14 @@ class PauseController:
                     assert due is not None  # owed implies a pause that asked for one
                     message = self._validate_before_resuming()
                     if due.passed:
-                        if sent is not None:
-                            operator.acknowledge(sent, "applied", f"{message} — resumed")
+                        self._acknowledge(sent, action, "applied", f"{message} — resumed")
                         self._publish("running", f"{message} — resumed.")
                         return self._resumed()
-                    if sent is not None:
-                        operator.acknowledge(sent, "applied", f"{message} — still paused")
+                    self._acknowledge(sent, action, "applied", f"{message} — still paused")
                     procedure = "validate"
                 else:
                     result, message, note = self._apply_pause_action(action)
-                    if sent is not None:
-                        operator.acknowledge(sent, result, note)
+                    self._acknowledge(sent, action, result, note)
                 # Every non-terminal action redraws the menu, because
                 # _apply_pause_action may have put a calibration screen over
                 # it, and a menu that vanishes after one keypress looks like

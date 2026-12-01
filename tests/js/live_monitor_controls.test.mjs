@@ -119,6 +119,17 @@ describe('the operator controls', () => {
     }
   });
 
+  it('list a pause a fault opened as the session\'s own, with the fault', async () => {
+    const live_monitor = await livePage({
+      state: running({ commands: [{ request_id: 'fault-1', name: 'pause', source: 'fault',
+        result: 'applied', note: 'REWARD FAILURE — check the pump', t: 3 }] }),
+      command: () => response({ status: 202 }),
+    });
+    const item = live_monitor.byId('controls').querySelector('.command-log').querySelector('li');
+    assert.equal(item.querySelector('.command-name').textContent, 'Pause (fault)');
+    assert.equal(item.querySelector('.command-note').textContent, 'applied · REWARD FAILURE — check the pump');
+  });
+
   it('fill every controls host on the page, not only the sidebar', async () => {
     const live_monitor = await livePage({ state: running(), command: () => response({ status: 202 }) });
     const host = live_monitor.document.createElement('div');

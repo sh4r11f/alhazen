@@ -4892,9 +4892,10 @@ function fillControlsHost(host) {
   acknowledgements.slice(-ACKNOWLEDGEMENTS_SHOWN).reverse().forEach((record) => {
     const item = htmlEl('li', null, null, log);
     item.dataset.result = record.result;
-    /* A rig key the session refused is listed too, so the page says why the
-     * key did nothing (session/operator_commands.py record_keyboard). */
-    const from = record.source === 'keyboard' ? ' (key at the rig)' : '';
+    /* A key at the rig is listed too, so the page says what the key did or
+     * why it did nothing, and so is a pause a fault opened
+     * (session/operator_commands.py record_keyboard, record_fault). */
+    const from = record.source === 'keyboard' ? ' (key at the rig)' : record.source === 'fault' ? ' (fault)' : '';
     htmlEl('span', 'command-name', commandLabel(record.name) + from, item);
     htmlEl('span', 'command-note', record.result + ' · ' + record.note, item);
   });

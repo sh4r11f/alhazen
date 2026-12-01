@@ -908,6 +908,7 @@ class TestRunnerIntegration:
             "source": "keyboard",
             "result": "refused",
             "note": "Calibrate works only while the task is paused; pause it first",
+            "timing": "software_record",
         }
         assert "calibrate key during a trial refused" in caplog.text
         assert names.count("TRIAL_END") == 1  # one trial, run to its end

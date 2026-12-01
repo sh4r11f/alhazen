@@ -163,6 +163,35 @@ reads "applied" without waiting for the trial to end. The page shows a
 clicked button as sent until its acknowledgement arrives, and lists the
 newest acknowledgements under the buttons.
 
+**The rig's keys and a fault's pause leave the same trail.** Every command
+key the session reads at the rig is recorded as an `OPERATOR_COMMAND` too,
+with `source: keyboard` and a `request_id` of the session's own
+(`keyboard-<n>`), on a session with or without a live monitor:
+
+| Where | Keys recorded | `result` |
+| --- | --- | --- |
+| During a trial | P, ESC (skip), R, Ctrl+C (quit), the stage keys | `applied`; `refused` for C (above) and for a stage key with no curriculum; `discarded` for a key read on the same frame as one that ended the trial |
+| On the pause menu | SPACE, C, V, D, R, the stage keys, Q/ESC once confirmed | what the row did: `applied`, `refused` or `failed`, with the same note a click on that row gets |
+
+A pause nobody asked for, opened by a fault (a reward failure, a latched
+reward line, a run of tracker dropouts or of failed trials), is recorded as
+`name: pause`, `source: fault`, `request_id: fault-<n>`, with the fault's
+heading as the `note`. With a live monitor both kinds are listed under the
+page's buttons, as *(key at the rig)* and *(fault)*.
+
+These events carry `timing: software_record`: their `t` is the session
+clock when the session recorded the command (the frame a trial's key was
+read on; for a pause-menu row, once the row had been acted on). It is not
+when the key went down, which alhazen does not measure for command keys. A
+manual reward's own event (`REWARD`, `REWARD_FAILED`, `REWARD_CANCELLED`)
+remains the record of what the valve did. Not recorded as `OPERATOR_COMMAND`:
+the keys of the instructions screen and of the calibration request before
+trial 1 (`CALIBRATION_CHOICE` and `QUIT_CONFIRMATION` record those answers),
+the keys inside an eye-tracker procedure's walk, a quit key that was not
+confirmed (`QUIT_CONFIRMATION`), and a pause that resumed with nobody there.
+A run recorded before this has `OPERATOR_COMMAND` events for the page's
+commands and a refused C only.
+
 **Stale commands are discarded, and say so.** A command is acted on only in
 the status it was accepted in. A Resume accepted a moment before the keyboard
 resumed never fires in the next trial; a Reward or Pause queued as a trial

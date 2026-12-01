@@ -135,6 +135,8 @@ class TestTheAllowSets:
                     "source": "keyboard",
                     "result": "refused",
                     "note": note,
+                    # A key's time is the session's record of it, said so.
+                    "timing": "software_record",
                 },
             )
         ]
@@ -357,11 +359,13 @@ def _names(harness) -> list[str]:
     return [event.name for event in harness.collector.events]
 
 
-def _acks(harness) -> list[tuple[str, str]]:
+def _acks(harness, source: str = "live_monitor") -> list[tuple[str, str]]:
+    """What became of each command from ``source``: the page's by default
+    (a key at the rig is on the same record since the keyboard's trail)."""
     return [
         (event.payload["name"], event.payload["result"])
         for event in harness.collector.events
-        if event.name == "OPERATOR_COMMAND"
+        if event.name == "OPERATOR_COMMAND" and event.payload["source"] == source
     ]
 
 

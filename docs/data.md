@@ -1,8 +1,8 @@
 # Data on disk
 
 *Where a session's data goes, what each file in a run folder is for, how the
-experiment's version decides the folder, and what changed in alhazen 2.0 and
-2.14.*
+experiment's version decides the folder, what changed in alhazen 2.0 and
+2.14, and how to share a pseudonymized copy.*
 
 Every session that runs trials (`run`, `test`, `simulate`) writes one **run
 folder**. The run folder is the record: the database and the live monitor are
@@ -215,9 +215,15 @@ reader (`alhazen.analysis.io.session.load_run`) refuses a folder with a
 journal and no trials table, and names this command.
 
 `session.json` `status` is one of `running`, `complete` (the scheduler reached
-its finish), `stopped` (an operator quit; `status_reason` says where),
+its finish), `stopped` (an operator quit, or an interrupt: the dashboard's
+Stop run or Ctrl+C; `status_reason` says which and where, for example
+`stopped from the dashboard during or after trial 12`),
 `cancelled` (before the first trial), `failed` and `recovered`, with `started`
 and `ended` wall-clock stamps. Cards written before this have no `status`.
+An interrupted run was `failed` until this change, with `KeyboardInterrupt`
+as its reason; such cards are still read, and a reader that wants every
+interrupted run looks for both. A crash is `failed`, and so is a stopped run
+whose teardown did not finish.
 
 ## 3. `session.json`
 
@@ -452,3 +458,151 @@ administrator.
 - The task of a run is in its folder's name
   (`alhazen.data.naming.parse_run_task`), in `session.json` and in the trials
   table, as before.
+
+## 8. Sharing data: the pseudonymized export
+
+A data root is written for the lab that recorded it. Folder and file names
+carry the subject's id; `session.json` holds initials, age, the experimenter,
+dates and where files were on the rig; `session.log` repeats it in prose.
+`alhazen export` writes a second tree without them. The data root is only
+read.
+
+**The copy is pseudonymized, not anonymous.** The identifiers alhazen knows
+are removed or coarsened; it cannot find every one (see "What it does not
+do"). Read the copy before it leaves the lab. The export folder is created
+for its owner alone (no access for the group or others on Linux and macOS,
+and the export checks that), so opening it to others is a step you take.
+
+On Windows there are no file modes and alhazen does not check access lists,
+so it cannot say who can read the export or the key. The export refuses
+there unless you pass `--accept-unverified-permissions`, having made the
+folders of `--out` and of the key private yourself; `export.json` and the
+command's output then say the permissions were not checked.
+
+```
+alhazen export --data-root data --out share/export
+```
+
+or `alhazen.analysis.export.export_deidentified(data_root, out)`.
+
+**What is written.** The same layout as the data root, so `find_runs` and
+`load_run` read it:
+
+```
+share/export/
+├── participants.tsv                  participant_id, age_range, sex
+├── export.json                       what was removed, left out and not checked
+└── v0.5.0/sub-P001/ses-001/run-01_task-saccade-bias/
+    ├── session.json                  cleaned
+    ├── config_snapshot.yaml          the rig and the params as run, cleaned
+    ├── sub-P001_ses-001_run-01_trials.csv
+    ├── sub-P001_ses-001_run-01_events.csv
+    ├── sub-P001_ses-001_run-01_frames.csv
+    └── manifest.yaml                 new hashes, of the exported files
+share/export-key.tsv                  subject -> export id; owner-only, keep it private
+```
+
+**The key file** is the one file that undoes the export.
+
+- It is never inside the export or the data root; a `--key` there is refused.
+- It is written owner-only (mode 0600 on Linux and macOS) and replaced
+  whole, never edited in place. On Windows it gets its folder's
+  permissions, unchecked (above).
+- A file already at the key's path is read only if it is a key: a regular
+  file, not a symbolic link, yours, readable by nobody else, holding only a
+  `subject` / `export_id` table whose export ids are ones alhazen hands out
+  (`P001` to `P999`, then `P1000` to `P999999`). Anything else is refused
+  and left as it is, before anything is created: an export id becomes a
+  folder name, so an id of any other shape is not used. A key that others
+  can read is refused with the `chmod 600` to run; alhazen does not change
+  its permissions for you.
+- A later export with the same key keeps each subject's id and adds the new
+  subjects.
+- Exports that share a key take turns. Each holds a lock from reading the
+  key until it has written it (the empty file `.<key name>.lock` beside the
+  key, which stays there), so two exports started together neither hand
+  out one id twice nor drop each other's new subjects. One that waits more
+  than ten minutes gives up without writing.
+- The lock is between exports. Another program that writes the key is not
+  held off by it. The export looks at the key again just before replacing
+  it and refuses if it is not the file it read; a write made in the instant
+  between that look and the replacement is not caught. Do not edit the key
+  while an export runs.
+- A new key is created with a hard link, which fails if a file has appeared
+  at its path. On a filesystem without hard links the export refuses; keep
+  the key somewhere else.
+
+| In the data root | In the export |
+| --- | --- |
+| Subject id (`sub-01`, in every path) | An export id (`P001`), handed out in random order. The key file maps one to the other; a later export reads it, so a subject keeps its id. It is never inside the export. |
+| Initials, experimenter, the command line | Removed. |
+| Age | A range: `20-24` by default (`--age-bin`), `90+` at the top. |
+| Dates and times (`date`, `created`, `started`, `ended`, the date in file names) | Removed; a run keeps `duration_s`. Times inside the tables are seconds on the session clock and are kept. |
+| File paths, network addresses, `data_root` | Removed from the copied metadata. |
+| Table columns named like an identifier (`subject`, `initials`, `name`, `age`, `sex`, `date`, …; `--drop-column` adds more) | Dropped; `export.json` lists them. |
+| `session.json` keys this export does not know | Left out and listed, so a key a later alhazen adds is not shared unseen. |
+| `session.log`, `rig.yaml`, `rig-source.yaml`, `rig-merged.yaml`, `params.yaml`, `figures/`, `recording_pointer.yaml`, the database, training state | Not exported. The cleaned snapshot holds the rig and the params as run. |
+| `<base>_journal.jsonl` (every frame's gaze input) | Only with `--include-journal`, cleaned like the tables. |
+| The eye tracker's own recording (`.edf` and the like) | Only with `--include-recordings`, copied as it is: alhazen cannot read inside it, and it can hold its own date and messages. |
+
+`--keep-subject-ids` (animal ids, say) and `--keep-dates` keep those two;
+`--subject` exports only the subjects named.
+
+**The check.** After writing, every text file of the export is searched for
+each original `sub-<id>`, each experimenter's name and id, and the data
+root's path. A hit refuses the export: `--out` is not created, the key is
+not written, and the tree is left in the owner-only folder it was written
+in, which the message names (`<out>.<random>.partial`). Delete it when you
+have looked. A subject's initials found as a word are a warning, since two
+capitals also occur innocently. Passing the check does not mean the copy
+holds no identifier.
+
+**Nothing already there is deleted or written over.** Each export writes in
+a new folder of its own beside `--out` and renames it at the end. An older
+`.partial` folder, another export running at the same time, or an `--out`
+that something else filled meanwhile are left as they are; in the last case
+the finished export stays in its own folder and the message says where.
+Every folder and file name made from the data (an export id, a subject id
+that is kept, a version, a task) is checked to be one name inside the export
+before anything is written.
+
+**What it does not do.** It does not read free text for names (a task's own
+string column, an event's payload), and it cannot judge whether the
+measurements themselves identify somebody. `export.json` says so (`status`
+and `not_checked`). Whoever shares the data reads it first and decides
+whether it may be shared.
+
+### The BIDS layout
+
+`--layout bids` writes a minimal [BIDS](https://bids-specification.readthedocs.io)
+dataset over the same cleaned folders:
+
+```
+share/bids/
+├── dataset_description.json · README · participants.tsv · participants.json
+├── sub-P001/ses-001/beh/
+│   ├── sub-P001_ses-001_task-saccadebias_run-01_beh.tsv      the trials table
+│   ├── sub-P001_ses-001_task-saccadebias_run-01_beh.json     every column described; the cleaned session.json
+│   ├── sub-P001_ses-001_task-saccadebias_run-01_events.tsv   onset, duration, trial_type, trial_index, payload_json
+│   └── sub-P001_ses-001_task-saccadebias_run-01_events.json
+└── sourcedata/alhazen/               the pseudonymized export above
+```
+
+- **Times are software times.** `onset` and the `t_<event>` columns are
+  seconds on the alhazen session clock: the flip's software timestamp for a
+  stimulus event, the moment the session recorded it otherwise. The sidecars
+  say they are not hardware-measured onsets. `duration` is `n/a`.
+- **Labels.** BIDS labels are alphanumeric, so a task `saccade-bias` is
+  `task-saccadebias`. When the export holds more than one experiment
+  version, each file also carries `acq-v<version>` (run numbers count
+  within a version).
+- **Not converted:** eye-tracking samples, frame intervals, the data-quality
+  summary and the configuration. They stay in `sourcedata/alhazen/`.
+- **Yours to add:** `Authors`, `License` and the like in
+  `dataset_description.json`, which a repository will ask for.
+- No new dependency: the files are TSV and JSON.
+
+**NWB is not written.** An NWB file needs `pynwb` and HDF5, and a mapping of
+this lab's neural recordings that no planned publication has yet asked for.
+The BIDS layout, or the pseudonymized folders, are the hand-over until one
+does.

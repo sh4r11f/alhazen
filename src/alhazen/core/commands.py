@@ -155,6 +155,12 @@ class KeyboardCommands:
         return [key for key, _ in self._get_keys(None)]
 
 
+# Where a poll's commands came from (``MergedCommands.last_source``). A
+# source that says nothing is the keyboard: every other one is local.
+LOCAL_SOURCE = "keyboard"
+REMOTE_SOURCE = "live_monitor"
+
+
 class MergedCommands:
     """The keyboard and a second, remote source of commands, as one source.
 
@@ -178,13 +184,21 @@ class MergedCommands:
     def __init__(self, local: CommandSource, remote: Callable[[], Command | None]) -> None:
         self._local = local
         self._remote = remote
+        # Where the last poll's commands came from: LOCAL_SOURCE (the
+        # keyboard) or REMOTE_SOURCE. The engine reads it to tell whoever
+        # records commands which were keys at the rig.
+        self.last_source = LOCAL_SOURCE
 
     def poll(self) -> list[Command]:
         commands = self._local.poll()
         if commands:
+            self.last_source = LOCAL_SOURCE
             return commands
         remote = self._remote()
-        return [remote] if remote is not None else []
+        if remote is None:
+            return []
+        self.last_source = REMOTE_SOURCE
+        return [remote]
 
     def poll_raw_keys(self) -> list[str]:
         return self._local.poll_raw_keys()

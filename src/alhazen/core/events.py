@@ -108,7 +108,10 @@ RESERVED_EVENTS = frozenset(
         # refused, failed or discarded) and a ``note``. On the record because
         # a pause, a skipped trial or a reward that came from the browser must
         # be told apart afterwards from one nobody asked for, and a click the
-        # session discarded from one it acted on.
+        # session discarded from one it acted on. A command key read at the
+        # rig (``source`` "keyboard") and a pause a fault opened ("fault")
+        # are recorded the same way, with ``timing: software_record``: their
+        # ``t`` is when the session recorded them, not when a key went down.
         "OPERATOR_COMMAND",
         # A quit key asked first (session/pause.py QuitConfirmation): ``where``
         # it was pressed, whether a second ESC confirmed it (``quit``), and the

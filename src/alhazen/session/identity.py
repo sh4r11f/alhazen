@@ -611,6 +611,12 @@ def record_tracker_settings(path: Path, record: dict[str, Any]) -> None:
 # tables were rebuilt from the journal (session/recover.py).
 RUN_STATUSES = ("running", "complete", "stopped", "cancelled", "failed", "recovered")
 
+# Who a stop came from, when the launcher knows: the dashboard sets this for
+# the runs it starts, since its Stop run reaches the process as the same
+# interrupt a Ctrl+C at the keyboard does. Read by the console's last line
+# (cli/main.py) and by session.json's ``status_reason`` (session/runner.py).
+STOPPED_BY_ENV = "ALHAZEN_STOPPED_BY"
+
 
 def record_run_status(path: Path, status: str, **fields: Any) -> None:
     """Set session.json's ``status`` (one of RUN_STATUSES) and any fields

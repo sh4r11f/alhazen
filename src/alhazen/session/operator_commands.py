@@ -117,10 +117,46 @@ _TRIAL_NOTES = {
     "hold_stage": "stage hold toggled",
 }
 
+# The same for a key at the rig (session/runner.py records it). The reward
+# differs: the key's delivery can fail after this is said, and its own event
+# (REWARD, REWARD_FAILED or REWARD_CANCELLED) is the record of the valve.
+KEYBOARD_TRIAL_NOTES = {
+    **_TRIAL_NOTES,
+    "manual_reward": "manual reward requested; the reward event that follows says what "
+    "the valve did",
+}
+
 _TRACKER_COMMANDS = frozenset({"calibrate", "validate", "drift_correct"})
 
 # The statuses whose commands go to the blocking screen that offered them.
 OFFERED_STATUSES = frozenset({"waiting", "calibrating"})
+
+
+# What an OPERATOR_COMMAND's ``t`` is when no page sent the command: the
+# session clock as the session recorded it — on the frame a trial's key was
+# read, or once a pause-menu row had been acted on — never when the key went
+# down, which this event does not measure.
+TIMING_SOFTWARE_RECORD = "software_record"
+# The sources the session records by itself: a key at the rig, and a fault.
+SESSION_SOURCES = frozenset({"keyboard", "fault"})
+
+
+def command_payload(
+    name: str, request_id: str, source: str, result: str, note: str
+) -> dict[str, Any]:
+    """An OPERATOR_COMMAND event's payload. A command the session recorded
+    by itself (``SESSION_SOURCES``) also says what its time is (``timing``);
+    a page's command is as it has always been."""
+    payload = {
+        "name": name,
+        "request_id": request_id,
+        "source": source,
+        "result": result,
+        "note": note,
+    }
+    if source in SESSION_SOURCES:
+        payload["timing"] = TIMING_SOFTWARE_RECORD
+    return payload
 
 
 @dataclass(frozen=True)
@@ -138,6 +174,8 @@ class Offer:
 
 
 _STAGE_COMMANDS = frozenset({"promote_stage", "demote_stage", "hold_stage"})
+# The same, for the runner's record of the rig's stage keys.
+STAGE_COMMANDS = _STAGE_COMMANDS
 
 
 class _CommandQueue(Protocol):
@@ -481,14 +519,21 @@ class OperatorCommands:
         self._record(command.name, command.request_id, "live_monitor", result, note)
 
     def record_keyboard(self, name: str, request_id: str, result: Result, note: str) -> None:
-        """Record a rig-keyboard command the session refused (today: the
-        calibrate key during a trial), exactly as a page command's
-        acknowledgement: the OPERATOR_COMMAND event with ``source:
-        keyboard``, and an entry in the record the page lists under its
-        buttons, so the operator watching the page sees why the key did
-        nothing. ``request_id`` is the session's own (``keyboard-<n>``): no
-        page sent it."""
+        """Record a rig-keyboard command — one the session acted on (pause,
+        skip, reward, quit, a pause-menu row) or refused (the calibrate key
+        during a trial) — exactly as a page command's acknowledgement: the
+        OPERATOR_COMMAND event with ``source: keyboard``, and an entry in
+        the record the page lists under its buttons, so the operator
+        watching the page sees what the key did. ``request_id`` is the
+        session's own (``keyboard-<n>``): no page sent it."""
         self._record(name, request_id, "keyboard", result, note)
+
+    def record_fault(self, name: str, request_id: str, result: Result, note: str) -> None:
+        """Record what the session did by itself because of a fault (today:
+        the pause a fault opens), as ``record_keyboard`` records a key:
+        ``source: fault``, ``request_id`` ``fault-<n>``, the fault as the
+        ``note``."""
+        self._record(name, request_id, "fault", result, note)
 
     def _record(self, name: str, request_id: str, source: str, result: Result, note: str) -> None:
         if self._emit is None or self._clock is None:
@@ -497,16 +542,7 @@ class OperatorCommands:
             # acknowledgement that silently went nowhere would leave the page
             # waiting on a command the session took.
             raise RuntimeError("OperatorCommands.acknowledge before bind()")
-        self._emit(
-            "OPERATOR_COMMAND",
-            {
-                "name": name,
-                "request_id": request_id,
-                "source": source,
-                "result": result,
-                "note": note,
-            },
-        )
+        self._emit("OPERATOR_COMMAND", command_payload(name, request_id, source, result, note))
         self._recent.append(
             {
                 "request_id": request_id,

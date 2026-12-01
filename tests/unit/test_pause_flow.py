@@ -167,9 +167,19 @@ class TestTheProceduresRunFromTheMenu:
 
         events = harness.collector.events
         names = [event.name for event in events]
-        refused = [e for e in events if e.name == "OPERATOR_COMMAND"]
+        recorded = [e for e in events if e.name == "OPERATOR_COMMAND"]
+        refused = [e for e in recorded if e.payload["result"] == "refused"]
         assert [(e.payload["name"], e.payload["source"], e.payload["result"]) for e in refused] == [
             ("calibrate", "keyboard", "refused")
+        ]
+        # Every other key is on the same record, as applied: P, then the
+        # menu's C, V, D and SPACE.
+        assert [e.payload["name"] for e in recorded if e.payload["result"] == "applied"] == [
+            "pause",
+            "calibrate",
+            "validate",
+            "drift_correct",
+            "resume",
         ]
         assert refused[0].payload["note"] == (
             "Calibrate works only while the task is paused; pause it first"
@@ -177,7 +187,14 @@ class TestTheProceduresRunFromTheMenu:
         # The refused C did not pause: the trial went on (its next frame's
         # FIX_ON came after the refusal), and the one pause is the P's, with
         # no calibrate action attached.
-        assert names[:4] == ["TRIAL_START", "OPERATOR_COMMAND", "FIX_ON", "PAUSED"]
+        # The P is recorded as the engine takes it, just before its PAUSED.
+        assert names[:5] == [
+            "TRIAL_START",
+            "OPERATOR_COMMAND",
+            "FIX_ON",
+            "OPERATOR_COMMAND",
+            "PAUSED",
+        ]
         (paused,) = [e for e in events if e.name == "PAUSED"]
         assert paused.payload == {}
         # On the pause menu the three procedures ran.

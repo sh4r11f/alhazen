@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 import time
 from collections import Counter, deque
@@ -60,7 +61,7 @@ from alhazen.config.models import (
 )
 from alhazen.config.reward_calibration import load_reward_calibration
 from alhazen.core.clock import Clock
-from alhazen.core.commands import Command, CommandSource
+from alhazen.core.commands import LOCAL_SOURCE, Command, CommandSource
 from alhazen.core.engine import QuitRequested, TrialEngine, TrialResult
 from alhazen.core.events import Event, EventBus
 from alhazen.core.trial import (
@@ -104,6 +105,7 @@ from alhazen.paradigms.base import Condition, TrialSource
 from alhazen.session.database import ExperimentDatabase, FrameInputBuffer
 from alhazen.session.eyetracker import PROCEDURE_STATUS, EyeTrackerMonitor, eye_markers
 from alhazen.session.identity import (
+    STOPPED_BY_ENV,
     RunIdentity,
     record_reward_delivered,
     record_run_status,
@@ -113,10 +115,13 @@ from alhazen.session.identity import (
 )
 from alhazen.session.operator_commands import (
     KEYBOARD_COMMAND_NAMES,
+    KEYBOARD_TRIAL_NOTES,
+    STAGE_COMMANDS,
     Capabilities,
     Offer,
     OperatorCommands,
     Result,
+    command_payload,
 )
 from alhazen.session.pause import PauseMenu, QuitConfirmation
 from alhazen.session.pause_control import PauseController
@@ -526,8 +531,9 @@ class SessionRunner:
         # rendering display): what the instruction screen's offer to the
         # live monitor needs, since an auto-start never reads it.
         self._on_pause_attended = on_pause is not None
-        # How many rig keys this session refused (their request ids).
-        self._keyboard_refusals = 0
+        # How many commands this session recorded by itself, by source
+        # (their request ids: ``keyboard-<n>``, ``fault-<n>``).
+        self._recorded_by_source: Counter = Counter()
         if operator_commands is not None:
             operator_commands.bind(
                 emit=self._emit_session_event,
@@ -539,6 +545,11 @@ class SessionRunner:
                 ),
                 clock=clock,
             )
+        # The rig's keys during a trial, on the record as the page's buttons
+        # are (``_on_engine_command``). getattr: a stand-in engine has none.
+        observe = getattr(engine, "observe_commands", None)
+        if observe is not None:
+            observe(self._on_engine_command)
         # The live spike stream and the analysis consuming it. The runner
         # owns their *lifecycle* only — the analysis is driven between
         # trials, and both are released in teardown — exactly as it owns the
@@ -584,6 +595,7 @@ class SessionRunner:
             operator=self._operator,
             reward_latch=self._reward_latch,
             note_reward_fault=self._note_reward_fault,
+            record_intervention=self._record_intervention,
             confirm_quit=(
                 (lambda: confirmation.ask("the pause menu"))
                 if (confirmation := quit_confirmation) is not None
@@ -1199,7 +1211,7 @@ class SessionRunner:
         counts = Counter(str(row.get("outcome")) for row in rows)
         outcomes = ", ".join(f"{name} {count}" for name, count in sorted(counts.items()))
         exc = sys.exc_info()[1]
-        if exc is not None:
+        if exc is not None and not isinstance(exc, KeyboardInterrupt):
             log.error(
                 "session end: FAILED on trial %d after %d rows (%s) — %s: %s",
                 self._trial_index,
@@ -1210,8 +1222,9 @@ class SessionRunner:
             )
             return
         status = self._terminal_status(teardown_failed=False)
-        if self._stop_reason is not None and status == "stopped":
-            status = f"stopped ({self._stop_reason})"
+        reason = self._interrupt_reason() or self._stop_reason
+        if reason is not None and status == "stopped":
+            status = f"stopped ({reason})"
         log.info(
             "session end: %s — %d trials served, %d rows recorded (%s)",
             status,
@@ -1547,22 +1560,8 @@ class SessionRunner:
             # logged, written to events.csv as OPERATOR_COMMAND from the
             # keyboard, and listed under the page's buttons. Never drawn on
             # the rig's screen: during a trial that is the subject's screen.
-            self._keyboard_refusals += 1
-            request_id = f"keyboard-{self._keyboard_refusals}"
             log.warning("%s key during a trial refused: %s", name, refusal)
-            if self._operator is not None:
-                self._operator.record_keyboard(name, request_id, "refused", refusal)
-            else:
-                self._emit_session_event(
-                    "OPERATOR_COMMAND",
-                    {
-                        "name": name,
-                        "request_id": request_id,
-                        "source": "keyboard",
-                        "result": "refused",
-                        "note": refusal,
-                    },
-                )
+            self._record_intervention(name, "keyboard", "refused", refusal)
             return
         if self._training is None:
             log.info("ignoring %s: this session has no curriculum", command)
@@ -1575,6 +1574,50 @@ class SessionRunner:
             held = self._training.toggle_hold()
             self._display.show_message(
                 "stage transitions held" if held else "stage transitions resumed"
+            )
+
+    def _on_engine_command(self, command: Command, source: str, acted: bool) -> None:
+        """A command the engine took off its source during a trial
+        (``TrialEngine.observe_commands``). A key at the rig goes on the
+        record here, as the page's click on the same button did when it was
+        taken off the queue (``OperatorCommands.take_for_trial``): which key,
+        and whether the engine acted on it. Said before the engine acts, as
+        the page's acknowledgement is. A manual reward's own event (REWARD,
+        REWARD_FAILED, REWARD_CANCELLED) says what the valve did."""
+        if source != LOCAL_SOURCE:
+            return  # the page's: acknowledged as it was taken
+        name = KEYBOARD_COMMAND_NAMES.get(command)
+        if name is None or status_refusal(name, "running") is not None:
+            return  # refused, and recorded, in on_session_command
+        if not acted:
+            self._record_intervention(
+                name,
+                "keyboard",
+                "discarded",
+                "read on the same frame as a key that ended the trial; not acted on",
+            )
+        elif name in STAGE_COMMANDS and self._training is None:
+            self._record_intervention(
+                name, "keyboard", "refused", "this session runs no curriculum"
+            )
+        else:
+            self._record_intervention(name, "keyboard", "applied", KEYBOARD_TRIAL_NOTES[name])
+
+    def _record_intervention(self, name: str, source: str, result: Result, note: str) -> None:
+        """Record a command no page sent — a key at the rig, or what a fault
+        made the session do — as an OPERATOR_COMMAND event, and, with a live
+        monitor, in the record the page lists under its buttons. The
+        ``request_id`` is the session's own: ``<source>-<n>``."""
+        self._recorded_by_source[source] += 1
+        request_id = f"{source}-{self._recorded_by_source[source]}"
+        if self._operator is not None:
+            record = (
+                self._operator.record_fault if source == "fault" else self._operator.record_keyboard
+            )
+            record(name, request_id, result, note)
+        else:
+            self._emit_session_event(
+                "OPERATOR_COMMAND", command_payload(name, request_id, source, result, note)
             )
 
     def _log_fault_trial(
@@ -2386,14 +2429,37 @@ class SessionRunner:
         live monitor and session.log's closing line. "cancelled" is its own
         answer: a run abandoned before the first trial is not a run that
         completed with no data, and so is "stopped": a run an operator quit
-        (``_stop_reason`` says where) did not reach its scheduler's finish.
+        (``_stop_reason`` says where) or interrupted (the dashboard's Stop
+        run, Ctrl+C: ``_interrupt_reason``) did not reach its scheduler's
+        finish, and did not crash either. Any other exception fails the run.
         ``teardown_failed`` is whether a teardown step has failed or been
-        interrupted so far; either fails the run."""
-        if sys.exc_info()[0] is not None or teardown_failed:
+        interrupted so far; either fails the run, a stopped one included:
+        what it was writing may not be whole."""
+        exc = sys.exc_info()[1]
+        if teardown_failed:
+            return "failed"
+        if isinstance(exc, KeyboardInterrupt):
+            return "stopped"
+        if exc is not None:
             return "failed"
         if self._cancelled:
             return "cancelled"
         return "stopped" if self._stop_reason is not None else "complete"
+
+    def _interrupt_reason(self) -> str | None:
+        """Why the session is ending, when it is ending on an interrupt: who
+        sent it (the launcher says, ``STOPPED_BY_ENV``; a Ctrl+C otherwise)
+        and where the session was. None when no interrupt is propagating."""
+        if not isinstance(sys.exc_info()[1], KeyboardInterrupt):
+            return None
+        who = os.environ.get(STOPPED_BY_ENV)
+        how = f"stopped from {who}" if who else "interrupted from the keyboard (Ctrl+C)"
+        where = (
+            f"during or after trial {self._trial_index}"
+            if self._trial_index
+            else "before the first trial"
+        )
+        return f"{how} {where}"
 
     def _start_journal(self) -> None:
         """Open the run's journal and mark session.json "running"."""
@@ -2441,8 +2507,11 @@ class SessionRunner:
         # is still propagating, rather than when the step runs.
         status = self._terminal_status(teardown_failed=teardown_failed)
         exc = sys.exc_info()[1]
-        if exc is not None:
-            reason: str | None = f"{type(exc).__name__}: {exc}"
+        interrupted = self._interrupt_reason()
+        if status == "stopped" and interrupted is not None:
+            reason: str | None = interrupted
+        elif exc is not None:
+            reason = f"{type(exc).__name__}: {exc}"
         elif status == "failed":
             reason = "a teardown step did not finish (see session.log)"
         elif status == "cancelled":

@@ -45,6 +45,7 @@ from typing import Any, Protocol
 
 from alhazen.core.clock import Clock
 from alhazen.core.commands import (
+    LOCAL_SOURCE,
     Command,
     CommandSource,
     paused_only_refusal,
@@ -274,6 +275,9 @@ class TrialEngine:
         # of what a curriculum is; the runner decides what they mean and
         # when they take effect.
         self._on_session_command = on_session_command
+        # Told of every command a poll produced, as it is taken
+        # (``observe_commands``); None until somebody asks.
+        self._command_observer: Callable[[Command, str, bool], None] | None = None
         self._on_frame_input = on_frame_input
         # Where ctx.request_reward's requests go. None unless the task
         # declared mid_trial_reward (the builder refuses such a task on a rig
@@ -830,10 +834,32 @@ class TrialEngine:
     # Commands
     # ------------------------------------------------------------------
 
+    def observe_commands(self, observer: Callable[[Command, str, bool], None] | None) -> None:
+        """Tell ``observer(command, source, acted)`` of every command a poll
+        produces: just before the engine acts on it (``acted`` True), or, for
+        one that shared a poll with an earlier command that ended the trial,
+        as it is dropped (False). ``source`` is where the poll came from
+        (``MergedCommands.last_source``; the keyboard for a source that does
+        not say). The session's record of the rig's keys hangs here; the
+        engine acts exactly as it does with no observer."""
+        self._command_observer = observer
+
+    def _observe(self, commands: list[Command], *, acted: bool) -> None:
+        if self._command_observer is None:
+            return
+        source = getattr(self._commands, "last_source", LOCAL_SOURCE)
+        for command in commands:
+            self._command_observer(command, source, acted)
+
     def _handle_commands(self, ctx: TrialContext) -> Outcome | None:
         """Act on every command this frame produced. The first trial-ending
         command wins; MANUAL_REWARD doesn't end anything and falls through."""
-        for cmd in self._commands.poll():
+        commands = self._commands.poll()
+        for index, cmd in enumerate(commands):
+            self._observe([cmd], acted=True)
+            if cmd in (Command.SKIP_TRIAL, Command.PAUSE, Command.QUIT):
+                # The trial ends on this one: the rest of the poll is dropped.
+                self._observe(commands[index + 1 :], acted=False)
             if cmd is Command.SKIP_TRIAL:
                 ctx.record["abort_reason"] = "skipped_by_user"
                 return ABORTED

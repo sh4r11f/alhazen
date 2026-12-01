@@ -55,7 +55,7 @@ from alhazen.errors import AlhazenError, ConfigError, DataError, DisplayError, S
 from alhazen.modes import Mode, flag_refusal, real_data_refusal
 from alhazen.modes.simulation import ALL, GAZE_SOURCES, SIMULATABLE, SimulateChoice
 from alhazen.session.checks import check_rig, format_result
-from alhazen.session.identity import Experimenter, SubjectDemographics
+from alhazen.session.identity import STOPPED_BY_ENV, Experimenter, SubjectDemographics
 from alhazen.testing.sorter import FAULTS
 from alhazen.version import get_version
 
@@ -200,6 +200,60 @@ def main(argv: list[str] | None = None) -> int:
         "--force",
         action="store_true",
         help="rebuild even though session.json does not say the run is still 'running'",
+    )
+
+    export = sub.add_parser(
+        "export",
+        help="write a pseudonymized copy of a data root, to review and then share",
+        description="Write a pseudonymized copy of a data root: export ids in place of "
+        "subject ids, age ranges in place of ages, no initials, experimenter, paths or "
+        "dates. Not every identifier can be found: read the copy before sharing it. "
+        "The data root is only read. See docs/data.md, 'Sharing data'.",
+    )
+    export.add_argument("--data-root", required=True, help="the data root to export")
+    export.add_argument("--out", required=True, help="the folder to write (must not exist)")
+    export.add_argument(
+        "--layout",
+        choices=("alhazen", "bids"),
+        default="alhazen",
+        help="alhazen: the data root's own layout (default). bids: a minimal BIDS dataset "
+        "(trials and events as beh/ TSV) over the same folders under sourcedata/alhazen/",
+    )
+    export.add_argument(
+        "--key",
+        default=None,
+        help="where the subject-to-export-id key is written and, when it exists, read "
+        "(default: <out>-key.tsv beside the export; never inside it or the data root). "
+        "Owner-only; an existing file that is not a private key is refused",
+    )
+    export.add_argument(
+        "--age-bin", type=int, default=5, help="width of the age ranges, in years (default 5)"
+    )
+    export.add_argument(
+        "--subject", action="append", default=None, help="export only this subject (repeatable)"
+    )
+    export.add_argument(
+        "--drop-column", action="append", default=[], help="drop this table column (repeatable)"
+    )
+    export.add_argument(
+        "--keep-subject-ids", action="store_true", help="keep the subject ids (animal ids, say)"
+    )
+    export.add_argument("--keep-dates", action="store_true", help="keep wall-clock dates and times")
+    export.add_argument(
+        "--accept-unverified-permissions",
+        action="store_true",
+        help="export where owner-only cannot be checked (Windows): you have made the folders "
+        "of OUT and of the key private yourself",
+    )
+    export.add_argument(
+        "--include-journal",
+        action="store_true",
+        help="also export the journal (every frame's gaze input), cleaned like the tables",
+    )
+    export.add_argument(
+        "--include-recordings",
+        action="store_true",
+        help="also copy the eye tracker's native recording, as it is: it is not read or cleaned",
     )
 
     report = sub.add_parser("report", help="summarise a finished run, and align it to a recording")
@@ -508,6 +562,52 @@ def _report(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     # Non-zero when the manifest failed or an alignment was refused, so
     # this is usable in a pipeline that must not carry on past bad data.
     return 0 if session_report.ok else 1
+
+
+def _export(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """Write a pseudonymized copy of a data root (analysis/export.py)."""
+    from alhazen.analysis.export import REVIEW_NOTE, ExportOptions, export_deidentified
+    from alhazen.errors import DataError
+
+    try:
+        report = export_deidentified(
+            args.data_root,
+            args.out,
+            key_path=args.key,
+            options=ExportOptions(
+                layout=args.layout,
+                age_bin_years=args.age_bin,
+                keep_subject_ids=args.keep_subject_ids,
+                keep_dates=args.keep_dates,
+                include_journal=args.include_journal,
+                include_recordings=args.include_recordings,
+                drop_columns=tuple(args.drop_column),
+                subjects=tuple(args.subject) if args.subject else None,
+                accept_unverified_permissions=args.accept_unverified_permissions,
+            ),
+        )
+    except (DataError, OSError, ValueError) as e:
+        print(f"CANNOT EXPORT: {e}", file=sys.stderr)
+        return 1
+    print(
+        f"exported {report.runs} run(s) of {report.subjects} subject(s) to {report.out} "
+        f"({report.layout} layout, {report.files} files)"
+    )
+    if report.key_path is not None:
+        private = "owner-only" if report.permissions_verified else "permissions not checked"
+        print(f"key ({private}; keep it private, never with the export): {report.key_path}")
+    if not report.permissions_verified:
+        print(
+            "warning: who can read the export and the key was not checked on this system",
+            file=sys.stderr,
+        )
+    left_out = ", ".join(f"{name} x{n}" for name, n in sorted(report.omitted.items()))
+    print(f"left out: {left_out or 'nothing'}")
+    for warning in report.warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+    print("not checked: free text in task columns and event payloads (export.json)")
+    print(f"{report.out} is {REVIEW_NOTE}")
+    return 0
 
 
 def _recover(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
@@ -897,10 +997,6 @@ def add_mode_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
-# Who a stop came from, when the launcher knows: the dashboard sets this for
-# the runs it starts, since its Stop run reaches the process as the same
-# interrupt a Ctrl+C at the keyboard does.
-STOPPED_BY_ENV = "ALHAZEN_STOPPED_BY"
 # What a process exits with when it ends on an interrupt (128 + SIGINT).
 STOPPED_EXIT = 130
 
@@ -2307,6 +2403,7 @@ _COMMANDS: dict[str, Handler] = {
     "report": _report,
     "figures": _figures,
     "recover": _recover,
+    "export": _export,
     "check-rig": _stoppable(_check_rig),
     "sim-sorter": lambda args, parser: _sim_sorter(args),
 }

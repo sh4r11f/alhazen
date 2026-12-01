@@ -73,6 +73,21 @@ for (const status of ['completed', 'stopped']) {
   });
 }
 
+for (const status of ['stopped', 'failed', 'cancelled']) {
+  test(`Live session: a session that reports it ${status} has its monitor frame emptied, as live_monitor's own terminal statuses`, async () => {
+    const page = await started('run', '#/live', {}, {available: false, status});
+    const html = page.main();
+    assert.match(html, /data-mon-frame=""[^>]* hidden=""/);
+    assert.match(html, /The session is ending; its live monitor has closed\./);
+    assert.deepEqual(page.problems(), []);
+  });
+}
+
+test('Live session: a session still running keeps its monitor framed', async () => {
+  const page = await started('run', '#/live', {}, {available: false, status: 'running'});
+  assert.doesNotMatch(page.main(), /The session is ending; its live monitor has closed\./);
+});
+
 test('Session setup after a run failed: the reason and the Console stay until dismissed', async () => {
   const page = await (await started('simulate', '#/setup', {log: 'Traceback (most recent call last):\nValueError: no such stage\n'})).end('failed', {returncode: 1});
   let html = page.main();
