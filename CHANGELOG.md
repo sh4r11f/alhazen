@@ -30,6 +30,44 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Added
 
+- Records and data sharing (scientific review E-10, E-11, E-12).
+  - The rig's command keys and a pause a fault opened are recorded as
+    `OPERATOR_COMMAND` events, as the live monitor's buttons are: `source:
+    keyboard` or `fault`, `request_id` `keyboard-<n>` or `fault-<n>`, the
+    result and a note, and `timing: software_record` (the time is the
+    session's record, not a key press). "The rig's keys and a fault's pause
+    leave the same trail" in docs/live_monitor.md. A session behaves as
+    before; it writes more events.
+  - `alhazen export --data-root DATA --out OUT` writes a pseudonymized copy
+    of a data root: export ids for subject ids (with a private key file),
+    age ranges for ages, no initials, experimenter, paths or dates, and a
+    check that refuses the export when a known identifier is still in it.
+    Not every identifier can be found: the copy is to be read before it is
+    shared. The export folder and the key are owner-only, and the export
+    checks that; where it cannot (Windows) it refuses unless
+    `--accept-unverified-permissions`. The export is written in a folder of
+    its own and deletes or overwrites nothing that was there; a key path
+    holding anything but a private key with `P001`-style ids is refused;
+    exports sharing a key take turns.
+    `--layout bids` adds a minimal BIDS dataset (trials and events as
+    `beh/` TSV with sidecars). NWB is not written. "Sharing data" in
+    docs/data.md. Nothing is exported unless the command is run.
+- Every reward delivery has a `request_id`, carried on all its events and listed on the trial row (`reward_request_ids`), and a `timing` block on the session clock: `requested`, `queued`, `dispatched`, `returned`, and `hardware_start` / `hardware_end` for the output command and its confirmation, as intervals between software clock reads with their source, or unknown (`null`) where the dispenser reports none.
+- `SpikeData.label_source`: whether Kilosort `cluster_group` labels are a curator's or Kilosort's automatic ones, as far as the files say.
+- Juice per pulse accepts a gap of 0 ms, to measure a continuous train.
+- `devices.spikes.delay_reference` (`sorted_stream`; `source: spikeglx`, `host`, `port`, `stream`, `poll_ms`): measures a live sorter's delay against SpikeGLX's own sample count on the session clock. Reported on every `SpikeBatch` (`delay`), in `describe()`, by `check-rig` and in `session.json` (`spikes.sorter_delay`), with its uncertainty and provenance; unknown, with the reason, whenever it cannot be measured.
+- `SpikeBatch.gaps`, `gaps_known` and `gaps_unknown_reason`, and `gaps_between(start, end)` on the live sources: dropped or renumbered sorter messages and SpikeGLX ring-buffer losses are handed to the consumer with their sample and session-time extent, on empty batches too, and totalled in `session.json` (`spikes`). A stream without `seq` reports gaps as unknown, not as none.
+- The sorted-stream contract accepts an optional `stream` key on `units`; `alhazen sim-sorter` sends it.
+- **Recording verification for SpikeGLX** (`devices.recording.verify: off | record | require`, default `off`; with `host`, `port`, `expected_run`, `poll_s`). The session asks SpikeGLX's command server (`isRunning`, `isSaving`, `getRunName`, `getLastGT`, `getDataDir`) whether it is acquiring and saving, and to which run, gate, trigger and directory. The status is `saving`, `acquiring_not_saving`, `not_acquiring` or `unavailable`; it is verified only when every query gave a usable answer and the recorder is saving a file of the run the rig declares (`expected_run`, and `run_glob` for the run folder). A failed, unsupported or malformed reply, or a recorder that changes while it is asked, is `unavailable`. `record` writes the status and refuses nothing; `require` refuses to start a session that is not verified. Nothing changes for rigs that do not set `devices.recording.verify`.
+- `recording_pointer.yaml` gains `verification`: the status taken at the start of that run, with the run name, gate, trigger, file base (`<run>_g<N>_t<M>`), the subject/session/run it was asked for, and `files_on_share`, the SpikeGLX data binaries and metadata files this machine saw for that trigger under `data_dir` (never used to decide `verified`).
+- A `RECORDING_STATUS` session event when the recorder's status changes between trials (stopped saving, another run, gate or directory, unavailable), read from a background monitor so the trial loop does not wait. The session carries on.
+- `session.json` gains `recording`: the status at the start and the end, the number of between-trial reads, how many found the recording unverified, and the number of changes.
+- `check-rig` reports the recorder's status in its recording evidence when `verify` is set, marked as a rig-level answer bound to no session; under `require` an unverified recorder fails the check.
+- `alhazen report --probes`, `--catgt DIR`, `--catgt-edges STREAM=FILE`, `--tprime STREAM=IN,OUT`, `--tprime-tostream FILE`: each probe or OneBox stream is mapped to the NI stream by the run's shared sync wave (from the binaries, CatGT's edge files, or TPrime's conversion) and saved as `alignment_spikeglx_<stream>.yaml` with its paired edges. Each map records which recording's clock it refers to and whether that was verified against the raw NI binary; an unverified map is kept standalone and is not chained with the session fit. Every map states that a shift by whole sync periods cannot be detected.
+- `alhazen report --max-residual-ms`, `--max-residual-peak-ms`, `--max-drift-ppm`: acceptance limits for the session fit and each probe map. Without them nothing more is refused; the artifact records `limits: null` and a warning for a fit past 1 ms rms or 500 ppm.
+- `devices.sync.recorded_bits` and `alhazen report --sync-bit EVENT=BIT`: which bit of the recording's digital word an event's sync output is wired to. DATAPixx lines (`DATAPIXX3/dout<N>`) and `visual_trigger.event_bits` are now read for alignment.
+- The report gives photodiode minus TTL per armed event, measured in the NI stream alone (signed, bounded, one to one).
+- OneBox (`obx`) metas are read (`obSampRate`, `snsXaDwSy`).
 - Visual events on the neural clock (scientific review 5.1: C-01, A-10,
   B2-02, C-17, A-11, A-22). All optional; a rig that sets none of it runs as
   before. Not yet run on a DATAPixx3 or with a photodiode.
@@ -48,9 +86,138 @@ it to the new version. `scripts/release_check.py` enforces all of that.
     rig's trigger, and from a SpikeGLX NI recording reports diode minus TTL,
     signed, with edges paired one to one (docs/measure-rig.md).
   - `analysis.photodiode.pair_edges` and `photon_timing_from_recording`.
+- Training criteria can require balance before a promotion: a `balance` block names trial-record fields (the side, condition factors) whose values must be evenly presented (`max_imbalance`, `min_per_level`), optionally each performed above `min_success_rate`, and optionally bounds response bias (`response_key`, `response_of`, `response_labels`, `max_response_bias`). Completed trials with a missing value fail the check unless `min_coverage` or `min_response_coverage` allows a stated share. A failed check delays promotion and never demotes. Ladder recommendations report it, with its counts.
+- Correction trials, off by default: `paradigm.correction_trials: {max_repeats: 3}` repeats a missed trial immediately. They are outside the scheduler's plan, are marked `correction_trial` and `correction_repeat` on their rows, are left out of training criteria, and are dropped when the training stage changes.
+- `alhazen.testing.observer.ReferenceObserver` and `run_observer`: a seeded simulated observer with a known Weibull psychometric function, for testing adaptive procedures without a subject.
+- `paradigm.retry: random_later` with `retry_min_distance` (2): a trial that
+  did not complete comes back at a random later position, not at the end of
+  the queue. Sequence, constant stimuli and adjustment. The default, `end`,
+  is unchanged.
+- `paradigm.balance_over_time`: each repeat of the conditions is shuffled on
+  its own, so every condition is served once before any comes again.
+- `paradigm.balance_other_factors`: under a staircase or QUEST+, the task's
+  other condition factors are served beside the adaptive value, each
+  combination once per shuffled pass within each interleaved level.
+- `paradigm.adjustment` (`start_parameter`, `start_min`, `start_max`): the
+  method of adjustment starts each trial at a uniform random value, written
+  on the trial's row as that condition parameter.
+- Trial rows have `plan_trial`, the planned trial's number in the
+  scheduler's plan (kept by its retries), and `plan_attempt`: 1 for its
+  first presentation and one more for each retry. `attempt` keeps its
+  meaning.
+- Trial rows of a staircase have `staircase_trial`, `staircase_n_reversals`,
+  `staircase_direction`, `staircase_successes` and `staircase_failures`;
+  rows of QUEST+ have `quest_trial`, `quest_threshold_mean`,
+  `quest_threshold_sd` and `quest_entropy`: the state before the trial
+  (`core.trial.SCHEDULER_RECORD_COLUMNS`). A scheduler says what it writes
+  with an optional `row_state()`, and which planned trial it served with an
+  optional `plan_key()`.
+- `reward.pay_recycled_once`: a planned trial is paid for a response at
+  most once. After an attempt at it was paid (a trial recycled for dropped
+  frames), its later attempts are not paid again and have `reward_withheld:
+  paid_on_recycled_attempt` on the row; another planned trial of the same
+  condition is paid as usual. Refused on a scheduler that defines no
+  `plan_key()`. Off by default.
+- Up-down staircases: `<base>_paradigm.csv` has `threshold`, the mean of the
+  reversals after the first `discard_reversals` (new, 4 by default), without
+  those at `min_value` or `max_value`, and of an even count;
+  `n_reversals_used`, `n_reversals_discarded` and `n_reversals_at_bound` say
+  what was averaged. `reversal_mean` and the other columns keep their names
+  and meanings, and when a staircase stops is unchanged.
+- Up-down staircases: `n_clamped_low` and `n_clamped_high` count the steps a
+  bound cut short.
+- Up-down staircases: `step_up` and `step_down` (weighted up-down); unset is
+  `step`. The summary has both and `converges_on`
+  (`staircase.convergence_point`).
+- Up-down staircases: `starts` gives each interleaved staircase its own
+  start.
+- **Scenes can be rendered before they are shown** (scientific review 3.5).
+  `SceneStimulus(..., frames="static")` renders a scene that does not move
+  once per trial, and `frames="prepared"` with `duration_s` and
+  `refresh_rate_hz` renders every frame of a fixed schedule when the
+  stimulus is built, so no scene is rendered on the CPU while frames are
+  shown. A static request for a scene that changes with time is refused
+  (`scene_time_dependence` says where), prepared frames whose host arrays would pass a limit
+  are refused (an estimate of those arrays, not of GPU or process memory), and `advance` chooses between following the measured scene
+  time and showing the next frame at every draw. The default, `"live"`, is
+  the per-frame render every scene had.
+- **A scene's size and position in degrees**: `width_deg` or `height_deg`
+  is the full centred extent (`Screen.size2px`) and `pos_deg` a point
+  (`Screen.deg2px`), under either visual-angle model.
+- **A seed per trial for a scene's randomness**: `trial_scene_seed` derives
+  it from the session seed, the trial index, the attempt and a name, and
+  `SceneStimulus(seed=...)` hands it to the scene as `params.seed`, refusing
+  a scene that does not read it. `SceneStimulus.trial_record()` gives the
+  trial's row the seed, how the frames were made, and the scene's scale,
+  size and position.
+- **A build-time frame budget for scenes**: `budget="warn"` or `"refuse"`
+  times the scene's CPU render against half the frame period
+  (`check_frame_budget`, `FrameBudget`). It times the CPU render only, on
+  the machine that builds the session, and says so in every message; it
+  does not establish that no frame will drop.
+- **An opt-in high-bit-depth video mode on a VIEWPixx** (scientific review
+  3.4). `display.high_bit_depth` in a rig config names `M16` (16-bit
+  greyscale) or `C48` (16 bits per gun at half the horizontal resolution).
+  The launch follows VPixx's documented PsychoPy route: a window opened with
+  `useFBO=True, depthBits=16`, the display's video mode set and read back,
+  and `pypixxlib.shaders.setUpShaderAndWindow` (or an adapter the rig
+  names), on the identity gamma ramp. The mode found is written back when
+  the window closes, and a step that fails stops the launch rather than
+  fall back to the ordinary window. A rig with a gamma file is refused
+  unless it says `gamma: identity`, and then the file is recorded as not
+  applied. `session.json` `display.bit_depth` records the requested mode,
+  the mode read back, the shader set-up that was called and what that does
+  not establish, and the encoded bits; the precision of the light is
+  recorded as unknown, and none of it is taken from the GL framebuffer.
+  Without the option nothing changes. docs/rigs.md lists the photometer
+  checks to make on the rig before collecting contrasts below 1%.
+- **`Task.shown_contrasts`**: a task may declare the (contrast, mean) pairs
+  it asks the display for. Each is checked when the session is built
+  against the bits the display encodes (8 assumed, or a confirmed mode's),
+  one that cannot be encoded as asked is warned about, and the results are
+  written to `display.bit_depth.contrasts`. The check rounds the endpoints
+  of a symmetric modulation about a fixed mean to codes; it is not a
+  measurement. A task that declares nothing is not checked.
+- `monitor.visual_angle: tangent` (default `linear`): the exact flat-screen model for placing stimuli and reading positions back, recorded in the config snapshot and in `session.json` `display.visual_angle`. Gaze errors under it are the true angle between the two lines of sight.
+- `Screen.size2px` / `Screen.px2size`: a full centred width or diameter (`2 * d * tan(deg / 2)` under `tangent`, `deg * px_per_deg` under `linear`), used for the fixation point, calibration pictures and the ruler; `Screen.separation_deg` for the angle between two points.
+- `alhazen.analysis.visual_angle`: converts a linear run's degrees to true visual angle (`linear_to_visual_angle`, `visual_angle_to_linear`, `eccentricity`, `separation`), reads which model a run used (`visual_angle_model`) and refuses to convert a tangent run again (`require_linear`).
+- The display and the environment on record (scientific review 3.2: A-04,
+  E-09, A-14, A-19; "The display on record" in docs/rigs.md). The VPixx
+  reads and the GL depth are not yet checked on a rig.
+  - Added: `session.json` `display`, before trial 1, also holds the measured
+    refresh and its spread, fullscreen, the framebuffer, the GL renderer,
+    bits per channel, whether a compositor is running, and the declared
+    variable refresh. On a VPixx rig it holds the DATAPixx3 interface's video
+    mode and scanning-backlight register; the panel's own video state is
+    recorded as unknown, since the panel is not queried.
+  - Added: rig options `display.refuse` (any of `windowed`, `compositor`,
+    `variable_refresh`) and `display.variable_refresh`. The default refuses
+    nothing: each state is recorded. A refused state that cannot be read
+    stops the session.
+  - Added: `session.json` `hardware` (VPixx part number, firmware revision,
+    ID and serial) and `environment`, and a `packages.lock` in the run folder
+    listing the installed distributions (an inventory, not proof of which
+    versions were imported). New keys and a new file; no file or key is
+    renamed.
 
 ### Changed
 
+- A run ended by an interrupt (the dashboard's Stop run, Ctrl+C) is
+  `status: stopped` in `session.json`, the database and `session.log`, with
+  `status_reason` saying who stopped it and where; it was `failed`. A crash,
+  and a stopped run whose teardown did not finish, are still `failed`.
+  The dashboard's live view treats a reported `stopped` as ended, as the
+  live monitor's own page does.
+- Reward volume calibration is keyed to pulse spacing: a `volume_ul` reward needs a measurement of its width at its `inter_pulse_ms`, a zero-gap (continuous) train is refused on a calibration measured with separated pulses and needs a measurement of that exact opening (same width and pulse count), an entry with no recorded spacing is accepted for separated pulses and marked `not_recorded`, and µL totals price deliveries the same way.
+- A zero-width reward is never recorded as paid: `NO_REWARD` with `reason: zero_width` at the end of a trial, `REWARD_CANCELLED` with `cancelled_by: zero_width` for a manual or calibration-target reward.
+- The manual reward key during a trial no longer holds the frame: it queues the reward, and its `REWARD` is written when the pump finishes. A failed manual reward is recorded as `REWARD_FAILED` and pauses after the trial.
+- With no `subject_kind` declared and the eye tracker set to `species: human`, the reward line stays closed, as for a declared human session.
+- Kilosort's `cluster_group` labels are described as Kilosort's automatic labels until curated, not as a human's judgement.
+- `check-rig`'s sorted-stream `lag` is now the sorter's measured delay. Without a `delay_reference` it reads `lag unknown` and `lag_ms` is null; the number it used to report, the age of the last message, is kept as `message_age_ms`.
+- A sorted-stream `seq` that is not a whole number is refused.
+- The SpikeGLX digital word is located from the meta's layout (saved counts, acquired counts, `snsSaveChanSubset`), not taken to be the last channel. A recording that did not save the word, or whose layout fields are damaged or contradict each other, is refused; before, its last channel was read as sync lines.
+- Display latency: a photodiode edge is matched to one event only (the earliest that can claim it). Before, two armed events on neighbouring flips could both be measured against one edge, the second reading short.
+- `alignment_<system>.yaml` gains `limits`, `warnings`, `bit`, `bit_source`, `recording` and `recording_name`; `report.yaml` gains `photodiode_ttl`, and `bit_source` per sync line.
 - Photodiode patch, on rigs that set `display.photodiode` (scientific review
   5.1; nothing changes on a rig without one). Analysis that pairs diode
   edges with events should know both:
@@ -70,6 +237,13 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   - Runs recorded before this have neither row and read as before:
     `analysis.photodiode.measure_from_recording` asks only for the armed
     events' times and never reads `PHOTODIODE_FLASH` or `VISUAL_TRIGGER`.
+- The staircase example's `--auto` mode writes to the rehearsal data root (`<data root>-rehearsal`).
+- A training-ladder stage whose `success` outcome has no reward entry in the
+  params file, and which gives no `reward.success`, is refused. It used to
+  be paid the file's first entry, whatever outcome that was for. Fix: give
+  the stage `reward.success`.
+- The staircase example's "easy" and "hard" staircases both started at 0.5;
+  they now start at 0.9 and 0.1.
 - QUEST+ (scientific review 4.1: D-01, D-02, D-18; "Schedulers" in
   docs/architecture.md). No QUEST+ session has been run yet.
   - Changed: the guess rate has no default. A `quest` block gives
@@ -91,6 +265,9 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   - Added: `lapse_grid: monkey` (lapse rates 0, 2, 5, 10, 20%). The default
     stays `lapse_rates: [0.02]`.
   - The prior (uniform over the grid) is documented.
+- `session.json` `display` has a `bit_depth` block in every run; for a run
+  that asked for no special mode it says so and gives no precision.
+- The TRACKPixx3 reader converts a run's gaze with the model in that run's own snapshot. Runs without the option read exactly as before.
 - Gamma on every launch path (scientific review 3.1: E-03, A-03, A-20;
   "Calibrations and measurements of a shared rig" in docs/rigs.md). Not yet
   checked with a photometer on a rig.
@@ -593,6 +770,8 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Fixed
 
+- Workspace, Task settings: a parameter set of a task that is not the experiment's default task is now drawn from that task's own parameter schema. It was drawn from the default task's, so the task's own fields (such as its reward settings) were missing, the default task's fields were shown in their place, and Save sent the default task's values for the other task's file. When the task's schema cannot be read, the dialog says so and offers nothing to save.
+- 2-down-1-up was described as converging on about 71%; it is 70.7%.
 - Reward hardware faults are made safe and stop further rewards (audit C-04,
   E-14, C-05, and the labelling part of C-13). An animal-welfare fix.
   - `NidaqReward.deliver` commands 0 V in a fresh task after any exception,
