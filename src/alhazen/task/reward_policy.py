@@ -47,6 +47,14 @@ class RewardPolicy(Model):
     # Not paid on a trial frame QA recycled for dropped frames: that subject
     # did finish the trial, and is paid for the response, as on any trial.
     on_fault: RewardPulses | None = None
+    # A trial frame QA recycled is paid for its response and then served
+    # again, so one planned trial can pay twice or more. On, a planned
+    # trial is paid for a response once: after an attempt at it was paid,
+    # its later attempts are not, recycled or not. Another planned trial of
+    # the same condition is paid as usual. Off (the default) pays every
+    # attempt, as before. The fault reward (on_fault) is outside this: it
+    # is not withheld and does not count as the trial's pay.
+    pay_recycled_once: bool = False
     # One delivery for each successful eye-tracker calibration or validation
     # target, independent of the amounts in the trial outcome table.
     on_calibration_target: RewardPulses | None = None

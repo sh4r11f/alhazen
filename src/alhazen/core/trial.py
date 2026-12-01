@@ -186,9 +186,46 @@ def lost_to_fault(outcome_name: str, record: Mapping[str, Any]) -> str | None:
 # tests/unit/test_contracts.py drives real trials through the engine and the
 # runner and checks the names they produce against this tuple, so a rename at
 # a write site that misses this list fails there rather than downstream.
+# Columns a scheduler writes for the trial it served, beside `plan_attempt`
+# (TrialSource.row_state): the adaptive state BEFORE the trial, so each row
+# says what the method knew when it chose the trial's value. Only on rows of
+# a session run by that kind of scheduler, and `reward_withheld` only on a
+# trial RewardPolicy.pay_recycled_once left unpaid, which is why they are
+# not in TRIAL_RECORD_COLUMNS (every name there is on some row of any
+# session).
+SCHEDULER_RECORD_COLUMNS: tuple[str, ...] = (
+    # Up-down staircase: which completed trial of its staircase this will be,
+    # the reversals so far, the direction of the last step (-1 harder, 1
+    # easier, 0 none yet), and the current runs of successes and failures.
+    "staircase_trial",
+    "staircase_n_reversals",
+    "staircase_direction",
+    "staircase_successes",
+    "staircase_failures",
+    # QUEST+: which completed trial of its level this will be, and the
+    # posterior before it: mean and SD of the threshold, and its entropy.
+    "quest_trial",
+    "quest_threshold_mean",
+    "quest_threshold_sd",
+    "quest_entropy",
+)
+# Why a completed trial that earned a reward was not paid at its end.
+REWARD_WITHHELD_COLUMN = "reward_withheld"
+
 TRIAL_RECORD_COLUMNS: tuple[str, ...] = (
     "trial_index",
+    # How many times this condition has been served so far, this serving
+    # included: it counts a condition's planned repeats as well as its
+    # retries.
     "attempt",
+    # Which PLANNED trial the row is an attempt at, and which attempt: the
+    # trial's number in the scheduler's plan (in a block's plan, under
+    # blocks; the next completed trial of its staircase or QUEST+ level,
+    # for an adaptive kind), and 1 for its first presentation, one more for
+    # each retry of a trial that did not complete. Written by the scheduler
+    # (TrialSource.row_state); absent under a scheduler that does not say.
+    "plan_trial",
+    "plan_attempt",
     "outcome",
     "completed",
     "success",

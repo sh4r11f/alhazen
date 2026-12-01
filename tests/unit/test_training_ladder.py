@@ -277,13 +277,13 @@ class TestResolve:
             {
                 "id": "a",
                 "title": "A",
-                "success": "LANDED",
+                "success": "HELD",
                 "reward": {"on_fault": None},
             },
             {
                 "id": "b",
                 "title": "B",
-                "success": "LANDED",
+                "success": "HELD",
                 "reward": {"on_fault": {"n_pulses": 0}},
             },
         ]

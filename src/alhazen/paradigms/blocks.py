@@ -236,6 +236,27 @@ class BlockPlan:
         if result.outcome.completed:
             self._completed_in_block += 1
 
+    def row_state(self) -> dict[str, Any]:
+        """The current block's scheduler's columns for the trial last served
+        (``TrialSource``), or none when it has no such columns."""
+        block = min(self._block, len(self._sources) - 1)
+        state = getattr(self._sources[block], "row_state", None)
+        return dict(state()) if callable(state) else {}
+
+    def plan_key(self) -> Any:
+        """The planned trial last served, with its block: each block's
+        scheduler numbers its own plan, and an adaptive one shared by the
+        blocks is the same object under every block number."""
+        block = min(self._block, len(self._sources) - 1)
+        source = self._sources[block]
+        key = getattr(source, "plan_key", None)
+        if not callable(key):
+            return None
+        return (self._sources.index(source), key())
+
+    def has_plan_key(self) -> bool:
+        return all(callable(getattr(source, "plan_key", None)) for source in self._sources)
+
     def summary(self) -> pd.DataFrame:
         completed = [*self._completed_per_block, self._completed_in_block]
         rows: list[dict[str, Any]] = [

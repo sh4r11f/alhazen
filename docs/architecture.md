@@ -1371,6 +1371,20 @@ scheduler still serves the condition again for its data. `REWARD_FAILED`
 and `rewarded` behave as on any paid trial. A task cannot get this by
 paying `DROPPED_FRAMES`: that would pay recycled wrong answers too.
 
+The recycled trial is then served again, and its repeat is paid too: one
+planned trial, two rewards or more. `RewardPolicy.pay_recycled_once: true`
+pays a planned trial for a response once. The first attempt at it that is
+paid is paid as above; any later attempt at the same planned trial that
+would pay (its repeat, or a second recycled attempt) is not, and has
+`reward_withheld: paid_on_recycled_attempt` on its row and the same
+`reason` on its `NO_REWARD` event. The planned trial is the scheduler's
+(`plan_key()`, the identity behind `plan_trial`), not the condition, so
+another planned trial of the same condition is paid as usual, whatever
+order the retries come in. The fault reward (`on_fault`) is outside the
+rule: it is neither withheld nor counted as the trial's pay. A session
+whose scheduler defines no `plan_key()` is refused with the option on. Off
+by default.
+
 The same split holds elsewhere. What describes what the subject received
 or was told — feedback, its tone, the reward events and the live monitor's
 reward panel built from them — follows the response. What decides the
@@ -1640,6 +1654,48 @@ scored. Its answer must be a `bool` (numpy's included): anything else — the
 `None` of a `score_trial` that lost its `return`, or a 0/1 int that may be a
 count — raises `TypeError` naming the scorer, instead of being read as
 truthy on every trial.
+
+**Trial order.** Four options of `SchedulerConfig`, each off by default so
+that a seed gives the order it always gave:
+
+- `retry: random_later` (queue-based kinds). A trial that did not complete
+  goes back at a position drawn among the trials still queued, with at
+  least `retry_min_distance` (2) other trials before it, fewer only when
+  fewer are left. The default, `end`, puts it after everything still queued,
+  so a session's retries gather at its end.
+- `balance_over_time: true` (queue-based kinds). Each repeat of the
+  conditions is shuffled on its own, so every condition is served once
+  before any comes again. Off, the whole plan is one shuffle and a
+  condition's repeats can bunch early or late.
+- `balance_other_factors: true` (staircase and QUEST+). An adaptive kind
+  takes its parameter from its own block and reads the task's conditions
+  only for the levels it interleaves over; the task's other factors (which
+  side, which colour) are otherwise not in the trial's condition at all.
+  On, `BalancedFactors` serves each combination of them once per shuffled
+  pass, within each interleaved level, and a trial that did not complete
+  keeps its combination for the retry.
+- an `adjustment:` block (`start_parameter`, `start_min`, `start_max`) for
+  the method of adjustment. Each trial gets a start drawn uniformly from the
+  range as that condition parameter, which the task reads to place the
+  stimulus and which is on the trial's row. Unset, the start is the task's
+  own.
+
+**What a scheduler writes on each row.** A scheduler may define
+`row_state()`, and the runner writes what it returns on the trial's row,
+under the condition's and the task's own columns. Every scheduler here
+writes `plan_trial`, the planned trial's number in the scheduler's plan,
+which a retry keeps wherever it is served, and `plan_attempt`: 1 for that
+planned trial's first presentation, one more for each retry. (`attempt`
+counts every serving of a condition, its planned repeats included, so it
+cannot tell a retry from a repeat.) Under blocks the number is the one in
+its block's plan. An adaptive kind has no plan written in advance, so its
+planned trial is defined as the next completed trial of its staircase or
+QUEST+ level: `plan_trial` equals `staircase_trial` or `quest_trial`. The adaptive
+kinds also write their state before the trial, so a row says what the
+method knew when it chose the value: `staircase_trial`,
+`staircase_n_reversals`, `staircase_direction`, `staircase_successes` and
+`staircase_failures`; `quest_trial`, `quest_threshold_mean`,
+`quest_threshold_sd` and `quest_entropy` (`core.trial.SCHEDULER_RECORD_COLUMNS`).
 
 The three queue-based schedulers share one queue: `AdjustmentTrials` is a
 `SimpleSequence` with its own defaults, and `ConstantStimuli` builds its

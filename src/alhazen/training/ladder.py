@@ -80,8 +80,10 @@ class StageReward(Model):
     """What a stage pays.
 
     ``success`` is the delivery for the stage's success outcome; None takes
-    the params file's own entry for that outcome, else its first entry (the
-    final task's delivery), so a ladder need not repeat the pump settings.
+    the params file's own entry for that outcome, so a ladder need not
+    repeat the pump settings. A stage whose success outcome has no entry
+    there must give ``success`` itself: it is refused rather than paid
+    another outcome's delivery.
     ``on_fault`` is what a trial a device cut short pays; left out, the
     params file's own ``on_fault`` stands. ``n_pulses: 0`` pays nothing for
     either.
@@ -293,11 +295,15 @@ def _stage_reward(stage: LadderStage, base: RewardPolicy | None, where: str) -> 
     """The stage's success and device-fault rewards, plus the task's target reward."""
     pulses = stage.reward.success
     if pulses is None and base is not None:
-        pulses = base.by_outcome.get(stage.success) or next(iter(base.by_outcome.values()), None)
+        pulses = base.by_outcome.get(stage.success)
     if pulses is None:
+        # Not another outcome's entry: a stage that pays its success what
+        # the final task pays some other outcome pays an amount nobody chose.
+        others = sorted(base.by_outcome) if base is not None else []
+        has = f"entries for {others} only" if others else "no reward entry"
         raise ConfigError(
             f"stage {stage.id!r} says nothing about what {stage.success} pays and {where} has "
-            f"no reward entry to take it from: give the stage reward.success"
+            f"{has}, none for {stage.success}: give the stage reward.success"
         )
     if "on_fault" in stage.reward.model_fields_set:
         on_fault = stage.reward.on_fault
@@ -307,6 +313,7 @@ def _stage_reward(stage: LadderStage, base: RewardPolicy | None, where: str) -> 
         by_outcome={stage.success: pulses},
         on_fault=on_fault,
         on_calibration_target=base.on_calibration_target if base is not None else None,
+        pay_recycled_once=base.pay_recycled_once if base is not None else False,
         scale=base.scale if base is not None else 1.0,
     )
 

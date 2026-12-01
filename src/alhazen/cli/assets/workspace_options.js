@@ -179,6 +179,7 @@
     'reward.on_fault': ['Reward when a device fault ends a trial', {choices: ['No reward', 'Give pulses']}],
     'reward.on_calibration_target': ['Reward for each calibration target', {choices: ['No reward', 'Give pulses']}],
     'reward.scale': ['Reward scale', {unit: '×', hint: 'Multiplies every pulse count.'}],
+    'reward.pay_recycled_once': ['Pay a trial repeated for dropped frames once', {hint: 'Off pays the repeated trial and its repeat.'}],
     'paradigm.kind': ['Method', {seg: false, options: [
       ['sequence', 'Fixed sequence', 'Each condition a set number of times.'],
       ['constant', 'Constant stimuli', 'Every level the same number of times.'],
@@ -187,9 +188,19 @@
       ['adjustment', 'Method of adjustment', 'The subject sets the stimulus; each condition a set number of times.']],
       onChange: (v) => { const p = v.paradigm, k = p.kind;
         p.staircase = k === 'staircase' ? p.staircase || {parameter: null, start: null, step: null, n_up: 1, n_down: 2, step_up: null, step_down: null, discard_reversals: 4, n_reversals: null, n_trials: null, min_value: null, max_value: null, interleave_by: null, starts: null} : null;
-        p.quest = k === 'questplus' ? p.quest || {parameter: null, intensities: [], thresholds: [], slopes: [3.5], lower_asymptotes: null, n_alternatives: null, lapse_rates: [0.02], lapse_grid: null, n_trials: 60, scale: 'linear', interleave_by: null, interleave_order: 'random'} : null; }}],
+        p.quest = k === 'questplus' ? p.quest || {parameter: null, intensities: [], thresholds: [], slopes: [3.5], lower_asymptotes: null, n_alternatives: null, lapse_rates: [0.02], lapse_grid: null, n_trials: 60, scale: 'linear', interleave_by: null, interleave_order: 'random'} : null;
+        if (k !== 'adjustment') p.adjustment = null;
+        if (quiet.includes(k)) p.balance_other_factors = false; else { p.retry = 'end'; p.balance_over_time = false; } }}],
     'paradigm.n_per_condition': ['Trials per condition', {min: 1, rule: 'Trials per condition must be 1 or more.', when: (v) => quiet.includes(kind(v))}],
     'paradigm.shuffle': ['Shuffle the trial order', {when: (v) => quiet.includes(kind(v))}],
+    'paradigm.balance_over_time': ['Every condition once before any comes again', {when: (v) => quiet.includes(kind(v)), hint: 'Each repeat of the conditions is shuffled on its own.'}],
+    'paradigm.retry': ['A trial that did not complete comes back', {options: [['end', 'At the end', 'After every trial still planned.'], ['random_later', 'At a random later trial', 'So a repeat cannot be told by where it falls.']], when: (v) => quiet.includes(kind(v))}],
+    'paradigm.retry_min_distance': ['Trials before it comes back, at least', {min: 0, rule: 'The number of trials must be 0 or more.', hint: 'Fewer only when fewer trials are left.', when: (v) => quiet.includes(kind(v)) && has(v, 'paradigm.retry') === 'random_later'}],
+    'paradigm.balance_other_factors': ['Balance the task’s other conditions', {when: (v) => !quiet.includes(kind(v)), hint: 'Each combination of the other condition keys once per shuffled pass. Off leaves them out of the trial.'}],
+    'paradigm.adjustment': ['Starting value of each trial', {choices: ['The task’s own', 'Random and recorded'], when: (v) => kind(v) === 'adjustment'}],
+    'paradigm.adjustment.start_parameter': ['Condition parameter that holds the start', {required: true, mono: true, hint: 'The task starts the stimulus at this parameter’s value.'}],
+    'paradigm.adjustment.start_min': ['Lowest start', {required: true}],
+    'paradigm.adjustment.start_max': ['Highest start', {required: true, check: (x, v) => (x != null && has(v, 'paradigm.adjustment.start_min') != null && !(x > has(v, 'paradigm.adjustment.start_min')) ? 'The highest start must be above the lowest.' : '')}],
     'paradigm.staircase': null, 'paradigm.quest': null,
     'paradigm.staircase.parameter': ['Parameter it changes', {required: true, mono: true, hint: 'A condition parameter of the task.'}],
     'paradigm.staircase.start': ['Starting value', {required: true}],

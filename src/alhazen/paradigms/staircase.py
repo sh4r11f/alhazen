@@ -150,6 +150,8 @@ class UpDownStaircase:
         self.n_clamped_low = 0
         self.n_clamped_high = 0
         self.history: list[tuple[float, bool]] = []  # (value, success) per completed trial
+        # Non-completed attempts at the trial now being served.
+        self._retries = 0
 
     @property
     def finished(self) -> bool:
@@ -173,7 +175,9 @@ class UpDownStaircase:
             # subject happened to stop cooperating. The scorer is not asked
             # either: there is no trial for it to judge. next() serves the
             # same value again, so the attempt is simply retried.
+            self._retries += 1
             return
+        self._retries = 0
         # The scorer's verdict, not outcome.success: a task titrating
         # something other than accuracy has said what a success is. _verdict
         # refuses anything but True/False (a scorer that forgot its `return`
@@ -214,6 +218,31 @@ class UpDownStaircase:
             value = self._max
             self.n_clamped_high += 1
         self._value = value
+
+    def row_state(self) -> dict[str, Any]:
+        """The staircase before the trial now served, for that trial's row:
+        which completed trial of the staircase it will be, the reversals so
+        far, the direction of the last step (-1 harder, 1 easier, 0 none
+        yet), the run of successes and of failures, and which attempt at the
+        trial this is. The value itself is the condition parameter.
+
+        A staircase has no plan written in advance, so its planned trial is
+        defined as its next completed trial: ``plan_trial`` is
+        ``staircase_trial``, and every attempt until one completes is an
+        attempt at that trial."""
+        return {
+            "plan_trial": len(self.history) + 1,
+            "staircase_trial": len(self.history) + 1,
+            "staircase_n_reversals": len(self.reversals),
+            "staircase_direction": self._last_direction,
+            "staircase_successes": self._successes,
+            "staircase_failures": self._failures,
+            "plan_attempt": self._retries + 1,
+        }
+
+    def plan_key(self) -> Any:
+        """The staircase's next completed trial (``row_state``)."""
+        return len(self.history) + 1
 
     def used_reversals(self) -> list[float]:
         """The reversals the threshold estimate averages: past the first
@@ -283,6 +312,7 @@ class InterleavedStaircases:
         self._staircases = dict(staircases)
         self._rng = rng
         self._label_key = label_key
+        self._last_label: str | None = None
 
     def next(self) -> Condition | None:
         unfinished = sorted(
@@ -297,7 +327,20 @@ class InterleavedStaircases:
         condition = self._staircases[label].next()
         if condition is None:  # finished between the check and the draw
             return None
+        self._last_label = label
         return Condition({**condition.params, self._label_key: label})
+
+    def row_state(self) -> dict[str, Any]:
+        """The state of the staircase the trial last served belongs to."""
+        if self._last_label is None:
+            return {}
+        return self._staircases[self._last_label].row_state()
+
+    def plan_key(self) -> Any:
+        """The staircase last served and its next completed trial."""
+        if self._last_label is None:
+            return None
+        return (self._last_label, self._staircases[self._last_label].plan_key())
 
     def record(self, condition: Condition, result: TrialResult) -> None:
         label = condition.params.get(self._label_key)

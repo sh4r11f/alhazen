@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import numpy as np
 
@@ -57,6 +57,18 @@ class TrialSource(Protocol):
         recorder; None when there is nothing to summarize."""
         ...
 
+    # A source may also define ``row_state() -> dict``: columns for the row
+    # of the trial it last served (which attempt at a planned trial this is,
+    # an adaptive estimate before the trial). Optional, like ``remaining``:
+    # the runner looks it up with getattr.
+    #
+    # A source may also define ``plan_key()``: a hashable identity of the
+    # PLANNED trial it last served, the same for every attempt at it and
+    # different for every other planned trial of the session (another
+    # repeat of the same condition included). RewardPolicy.pay_recycled_once
+    # pays a planned trial once by it, and is refused on a session whose
+    # source has none.
+    #
     # A queue-based source may also define ``remaining() -> int``: how many
     # planned trials it still has to serve, counting any re-queued retry.
     # It is optional, so not declared here (a Protocol member would make
@@ -66,15 +78,36 @@ class TrialSource(Protocol):
     # no fixed plan and simply does not define it.
 
 
+RetryPlacement = Literal["end", "random_later"]
+
+
 class SimpleSequence:
     """Serve a fixed list of conditions, ``n_repeats`` times each, in
-    rng-shuffled order, re-queueing any non-completed attempt at the end of
-    the remaining schedule.
+    rng-shuffled order, re-queueing any non-completed attempt.
 
     This is the one queue every queue-based scheduler uses: AdjustmentTrials
     is a SimpleSequence with its own defaults, and ConstantStimuli builds its
     factorial plan and hands it to one. So the re-serve rule (CONTRIBUTING
     #5) is enforced here, in one place, for all three.
+
+    ``retry`` says where a non-completed attempt goes back. ``"end"`` (the
+    default) puts it after everything still queued, so the retries of a
+    session gather at its end. ``"random_later"`` puts it at a position drawn
+    from the injected rng, with at least ``retry_min_distance`` other trials
+    before it (fewer only when fewer are left), so a retry cannot be told
+    from a first presentation by where it falls.
+
+    ``balanced`` shuffles each repeat on its own: every condition is served
+    once before any is served a second time, so the conditions stay balanced
+    over the session's time. Without it the whole plan is shuffled as one
+    list, and a condition's repeats can bunch early or late.
+
+    ``row_state()`` is the scheduler's columns for the trial last served:
+    ``plan_trial``, the planned trial's number (its place in the plan as
+    first ordered, from 1; a retry keeps it wherever it is served), and
+    ``plan_attempt``, 1 for that planned trial's first presentation and one
+    more for each retry of it. ``plan_key()`` is the same identity for the
+    session (``TrialSource``).
     """
 
     def __init__(
@@ -83,41 +116,94 @@ class SimpleSequence:
         n_repeats: int = 1,
         rng: np.random.Generator | None = None,
         shuffle: bool = True,
+        *,
+        retry: RetryPlacement = "end",
+        retry_min_distance: int = 2,
+        balanced: bool = False,
     ) -> None:
         if n_repeats < 1:
             raise ValueError("n_repeats must be >= 1")
-        # Each condition's repeats sit together before the shuffle; the
-        # order of this list is part of what a seed reproduces, so it must
-        # not change (tests pin the seeded orders).
-        planned = [c for c in conditions for _ in range(n_repeats)]
-        if shuffle:
-            if rng is None:
-                raise ValueError("shuffle=True requires the injected scheduler rng")
-            # Permute indices rather than the list of Conditions in place:
-            # identical draws from the same seed (same Fisher-Yates, same
-            # stream), but typed for a list of objects rather than for the
-            # numeric arrays Generator.shuffle is declared over.
-            order = rng.permutation(len(planned))
-            planned = [planned[i] for i in order]
-        # A deque: served from the front and re-queued at the back, both O(1).
-        self._queue: deque[Condition] = deque(planned)
+        if retry not in ("end", "random_later"):
+            raise ValueError(f"retry must be 'end' or 'random_later', got {retry!r}")
+        if retry_min_distance < 0:
+            raise ValueError(f"retry_min_distance must be 0 or more, got {retry_min_distance}")
+        if retry == "random_later" and rng is None:
+            raise ValueError("retry='random_later' requires the injected scheduler rng")
+        if shuffle and rng is None:
+            raise ValueError("shuffle=True requires the injected scheduler rng")
+        if balanced:
+            # One repeat after another, each in its own order.
+            planned = []
+            for _ in range(n_repeats):
+                if shuffle:
+                    assert rng is not None
+                    planned += [conditions[i] for i in rng.permutation(len(conditions))]
+                else:
+                    planned += list(conditions)
+        else:
+            # Each condition's repeats sit together before the shuffle; the
+            # order of this list is part of what a seed reproduces, so it must
+            # not change (tests pin the seeded orders).
+            planned = [c for c in conditions for _ in range(n_repeats)]
+            if shuffle:
+                assert rng is not None
+                # Permute indices rather than the list of Conditions in place:
+                # identical draws from the same seed (same Fisher-Yates, same
+                # stream), but typed for a list of objects rather than for the
+                # numeric arrays Generator.shuffle is declared over.
+                order = rng.permutation(len(planned))
+                planned = [planned[i] for i in order]
+        self._rng = rng
+        self._retry = retry
+        self._retry_min_distance = retry_min_distance
+        # Each entry is a planned trial, which attempt at it comes next, and
+        # its number in the plan.
+        self._queue: deque[tuple[Condition, int, int]] = deque(
+            (c, 1, number) for number, c in enumerate(planned, start=1)
+        )
+        self._served: tuple[Condition, int, int] | None = None
+        self._n_planned = len(planned)
 
     def next(self) -> Condition | None:
         # Empty means every planned trial has COMPLETED, not merely been
         # attempted: a non-completed one went back on the queue in record().
         if not self._queue:
             return None
-        return self._queue.popleft()
+        self._served = self._queue.popleft()
+        return self._served[0]
 
     def record(self, condition: Condition, result: TrialResult) -> None:
         if result.outcome.completed:
             return
-        # Re-queued at the END, never retried immediately: an immediate retry
-        # shows the identical condition twice in a row, which a subject can
-        # learn to exploit ("fail this one and it comes straight back"), and
-        # it clusters a hard condition's failures instead of leaving them
-        # spread the way the initial shuffle spread everything else.
-        self._queue.append(condition)
+        if self._served is not None and self._served[0] is condition:
+            entry = (condition, self._served[1] + 1, self._served[2])
+        else:
+            # Not the object next() last handed out (a caller that rebuilt
+            # the condition): re-queued as before, as a planned trial of its
+            # own, since which one it was cannot be told.
+            self._n_planned += 1
+            entry = (condition, 2, self._n_planned)
+        if self._retry == "end":
+            # Never retried immediately: an immediate retry shows the
+            # identical condition twice in a row, which a subject can learn
+            # to exploit ("fail this one and it comes straight back").
+            self._queue.append(entry)
+            return
+        # A position among what is left, at least retry_min_distance trials
+        # away when that many are left.
+        assert self._rng is not None
+        low = min(self._retry_min_distance, len(self._queue))
+        self._queue.insert(int(self._rng.integers(low, len(self._queue) + 1)), entry)
+
+    def row_state(self) -> dict[str, Any]:
+        """The scheduler's columns for the trial last served."""
+        if self._served is None:
+            return {}
+        return {"plan_trial": self._served[2], "plan_attempt": self._served[1]}
+
+    def plan_key(self) -> Any:
+        """The planned trial last served (``TrialSource``)."""
+        return None if self._served is None else self._served[2]
 
     def remaining(self) -> int:
         """Planned trials still to serve, re-queued retries included — the

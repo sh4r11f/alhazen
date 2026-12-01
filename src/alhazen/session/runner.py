@@ -200,6 +200,22 @@ def _response_by(plan: TrialPlan) -> tuple[list[str], bool]:
     return response_fields, by_gaze
 
 
+def _refuse_pay_once_without_a_plan(source: Any) -> None:
+    """Refuse ``pay_recycled_once`` on a scheduler that cannot say which
+    planned trial it served: the option pays a planned trial once, and
+    without that identity it could only guess from the condition, which
+    another planned trial of the same condition shares."""
+    has = getattr(source, "has_plan_key", None)
+    known = has() if callable(has) else callable(getattr(source, "plan_key", None))
+    if not known:
+        raise ConfigError(
+            f"reward.pay_recycled_once pays a planned trial once, and this session's "
+            f"scheduler ({type(source).__name__}) does not say which planned trial it "
+            f"serves (it defines no plan_key()). Use one of alhazen's schedulers, give "
+            f"this one a plan_key(), or set pay_recycled_once: false"
+        )
+
+
 def _validates_after_break(source: TrialSource) -> bool:
     """Whether ``source`` asks for every break to end with a validation of the
     eye tracker's calibration (``BlockPlan.validate_after_break``).
@@ -478,6 +494,8 @@ class SessionRunner:
         # `reward_policy`, paid through `reward`. The runner keeps `reward`
         # itself for its lifecycle (teardown closes it).
         self._payer = RewardPayer(reward, reward_policy, display, self._emit)
+        if reward_policy is not None and reward_policy.pay_recycled_once:
+            _refuse_pay_once_without_a_plan(source)
         if eyetracker is not None and reward is not None:
             eyetracker.on_target_accepted = self._pay_procedure_target
         # The curriculum, if this session runs under one. It owns the task's
@@ -853,7 +871,17 @@ class SessionRunner:
                         self._condition_fields.append(name)
                 self._trial_index += 1
 
-                ctx, phases = self._assemble_trial(condition, attempt)
+                # The scheduler's own columns for this trial (which attempt
+                # at a planned trial it is, an adaptive estimate before it),
+                # from a scheduler that has any (TrialSource.row_state).
+                row_state = getattr(self._source, "row_state", None)
+                scheduler_columns = dict(row_state()) if callable(row_state) else {}
+                # Which planned trial this is an attempt at, for a policy
+                # that pays a planned trial once (TrialSource.plan_key).
+                key_of_plan = getattr(self._source, "plan_key", None)
+                plan_key = key_of_plan() if callable(key_of_plan) else None
+
+                ctx, phases = self._assemble_trial(condition, attempt, scheduler_columns)
                 self._last_ctx = ctx
                 try:
                     # Inside the try, not before it: opening the recording
@@ -939,7 +967,12 @@ class SessionRunner:
                 # A trial the eye tracker cut short has no response to pay
                 # for, so `fault` routes it to the task's fault reward
                 # (RewardPolicy.on_fault) instead — see RewardPayer.deliver.
-                reward_failed = self._payer.deliver(ctx, result.response_outcome, fault=fault)
+                reward_failed = self._payer.deliver(
+                    ctx,
+                    result.response_outcome,
+                    fault=fault,
+                    plan_key=plan_key,
+                )
                 if fault is not None:
                     # After the pay, so the line can say what was paid.
                     self._log_fault_trial(attempt, result, fault, pay_failed=reward_failed)
@@ -1237,7 +1270,12 @@ class SessionRunner:
 
     # ------------------------------------------------------------------
 
-    def _assemble_trial(self, condition: Condition, attempt: int) -> tuple[TrialContext, list]:
+    def _assemble_trial(
+        self,
+        condition: Condition,
+        attempt: int,
+        scheduler_columns: dict[str, Any] | None = None,
+    ) -> tuple[TrialContext, list]:
         setup = TrialSetup(
             cfg=self._cfg,
             screen=self._screen,
@@ -1271,6 +1309,9 @@ class SessionRunner:
             # the same name wins — the task's own measurement is never
             # shadowed by bookkeeping.
             **(self._training.stamp() if self._training is not None else {}),
+            # The scheduler's columns (core/trial.py SCHEDULER_RECORD_COLUMNS),
+            # under the condition and the task for the same reason.
+            **(scheduler_columns or {}),
             **condition.params,
             **plan.record,
         }

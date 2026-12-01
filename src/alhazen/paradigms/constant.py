@@ -21,12 +21,18 @@ import numpy as np
 import pandas as pd
 
 from alhazen.core.engine import TrialResult
-from alhazen.paradigms.base import Condition, SimpleSequence
+from alhazen.paradigms.base import Condition, RetryPlacement, SimpleSequence
 
 
 class ConstantStimuli:
     """Full factorial × ``n_per_condition``, shuffled once, re-queueing any
-    attempt that produced no measurement."""
+    attempt that produced no measurement.
+
+    ``balanced`` shuffles each repeat of the factorial on its own, so every
+    cell is served once before any is served again and the cells stay
+    balanced over the session's time. ``retry`` and ``retry_min_distance``
+    say where a non-completed attempt goes back (``SimpleSequence``).
+    """
 
     def __init__(
         self,
@@ -34,6 +40,10 @@ class ConstantStimuli:
         n_per_condition: int = 1,
         rng: np.random.Generator | None = None,
         shuffle: bool = True,
+        *,
+        retry: RetryPlacement = "end",
+        retry_min_distance: int = 2,
+        balanced: bool = False,
     ) -> None:
         if n_per_condition < 1:
             # An empty plan would make the very first next() return None, and
@@ -65,7 +75,26 @@ class ConstantStimuli:
         # not complete at the back — is SimpleSequence's, shared with every
         # queue-based scheduler. Handed the finished plan with n_repeats=1 it
         # takes exactly the one permutation draw this class always took.
-        self._queue = SimpleSequence(planned, n_repeats=1, rng=rng, shuffle=shuffle)
+        if balanced:
+            # One shuffle for each repeat of the factorial instead.
+            self._queue = SimpleSequence(
+                cells,
+                n_repeats=n_per_condition,
+                rng=rng,
+                shuffle=shuffle,
+                retry=retry,
+                retry_min_distance=retry_min_distance,
+                balanced=True,
+            )
+        else:
+            self._queue = SimpleSequence(
+                planned,
+                n_repeats=1,
+                rng=rng,
+                shuffle=shuffle,
+                retry=retry,
+                retry_min_distance=retry_min_distance,
+            )
         self._completed: Counter = Counter()
         self._attempts: Counter = Counter()
         self._cells = cells
@@ -79,8 +108,16 @@ class ConstantStimuli:
         self._attempts[condition.key()] += 1
         if result.outcome.completed:
             self._completed[condition.key()] += 1
-        # A non-completed attempt goes back on the end of the queue there.
+        # A non-completed attempt goes back on the queue there.
         self._queue.record(condition, result)
+
+    def row_state(self) -> dict[str, Any]:
+        """The queue's columns for the trial last served (``plan_trial``,
+        ``plan_attempt``)."""
+        return self._queue.row_state()
+
+    def plan_key(self) -> Any:
+        return self._queue.plan_key()
 
     def remaining(self) -> int:
         """Planned trials still to serve, re-queued retries included."""

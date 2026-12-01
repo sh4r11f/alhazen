@@ -365,14 +365,28 @@ class QuestPlus:
                 "needs none"
             )
         self._cursor = 0
+        self._row_state: dict[str, Any] = {}
+        self._plan_key: Any = None
 
     def next(self) -> Condition | None:
         entry = self._next_entry()
         if entry is None:
             return None
+        estimator: QuestPlusEstimator = entry["estimator"]
+        # The posterior before this trial, for the trial's row.
+        # QUEST+ has no plan written in advance: its planned trial is defined
+        # as the level's next completed trial, so plan_trial is quest_trial.
+        self._plan_key = (self._entries.index(entry), estimator.n_responses + 1)
+        self._row_state = {
+            "plan_trial": estimator.n_responses + 1,
+            "quest_trial": estimator.n_responses + 1,
+            "quest_threshold_mean": estimator.estimate()["threshold"],
+            "quest_threshold_sd": estimator.estimate_sd()["threshold"],
+            "quest_entropy": estimator.entropy(),
+            "plan_attempt": entry.get("retries", 0) + 1,
+        }
         if entry["pending_retry"]:
             return entry["served"]
-        estimator: QuestPlusEstimator = entry["estimator"]
         params: dict[str, Any] = {
             **self._fixed,
             self._parameter: estimator.next_intensity(),
@@ -413,13 +427,26 @@ class QuestPlus:
         entry = self._entry_for(condition)
         if not result.outcome.completed:
             entry["pending_retry"] = True
+            entry["retries"] = entry.get("retries", 0) + 1
             return
         entry["pending_retry"] = False
+        entry["retries"] = 0
         estimator: QuestPlusEstimator = entry["estimator"]
         # _verdict refuses anything but True/False: a scorer that forgot its
         # `return` hands back None, which would fold into the posterior as a
         # failure on every trial.
         estimator.add_response(condition.params[self._parameter], _verdict(self._score, result))
+
+    def row_state(self) -> dict[str, Any]:
+        """The posterior before the trial last served, for that trial's row:
+        which completed trial of its level it will be, the posterior mean and
+        SD of the threshold, the posterior's entropy, and which attempt at
+        the trial this is."""
+        return dict(self._row_state)
+
+    def plan_key(self) -> Any:
+        """The level last served and its next completed trial."""
+        return self._plan_key
 
     def _entry_for(self, condition: Condition) -> dict:
         if self._interleave_by is None:

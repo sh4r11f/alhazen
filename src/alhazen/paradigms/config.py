@@ -25,9 +25,10 @@ from alhazen.config.sections import section
 from alhazen.core.engine import TrialResult
 from alhazen.errors import ConfigError
 from alhazen.paradigms.adjustment import AdjustmentTrials
-from alhazen.paradigms.base import Condition, SimpleSequence, TrialSource
+from alhazen.paradigms.base import Condition, RetryPlacement, SimpleSequence, TrialSource
 from alhazen.paradigms.blocks import BlockPlan
 from alhazen.paradigms.constant import ConstantStimuli
+from alhazen.paradigms.factors import BalancedFactors
 from alhazen.paradigms.questplus import (
     LAPSE_GRIDS,
     InterleaveOrder,
@@ -186,6 +187,28 @@ class BlockConfig(Model):
         return self
 
 
+class AdjustmentConfig(Model):
+    """Method of adjustment: where each trial's stimulus starts.
+
+    Every trial gets ``start_parameter`` as a condition parameter, drawn
+    uniformly between ``start_min`` and ``start_max``. The task reads it as
+    it reads any condition parameter and starts the stimulus there, and it
+    is on the trial's row.
+    """
+
+    start_parameter: str
+    start_min: float
+    start_max: float
+
+    @model_validator(mode="after")
+    def _valid(self) -> AdjustmentConfig:
+        if not self.start_parameter.strip():
+            raise ValueError("start_parameter names the condition parameter that holds the start")
+        if not self.start_min < self.start_max:
+            raise ValueError("start_min must be below start_max")
+        return self
+
+
 class SchedulerConfig(Model):
     """Which paradigm serves this task's trials. Shown under Session on the
     Run page (``section``)."""
@@ -196,8 +219,26 @@ class SchedulerConfig(Model):
     # sequence / constant / adjustment: how many presentations of each cell.
     n_per_condition: int = 1
     shuffle: bool = True
+    # sequence / constant / adjustment: where a trial that did not complete
+    # goes back in the queue. "end" is after everything still queued;
+    # "random_later" is a random later position, with at least
+    # retry_min_distance other trials before it (fewer only when fewer are
+    # left).
+    retry: RetryPlacement = "end"
+    retry_min_distance: int = 2
+    # sequence / constant / adjustment: shuffle each repeat of the conditions
+    # on its own, so every condition is served once before any comes again.
+    balance_over_time: bool = False
+    # staircase / questplus: serve the task's other condition factors beside
+    # the value the method chooses, each combination once per shuffled pass
+    # (within each interleaved level). Off, the task's other factors are not
+    # in the trial's condition at all.
+    balance_other_factors: bool = False
     staircase: StaircaseConfig | None = None
     quest: QuestConfig | None = None
+    # adjustment: a random recorded start for each trial. Unset, the start
+    # is the task's own.
+    adjustment: AdjustmentConfig | None = None
     blocks: BlockConfig | None = None
 
     @model_validator(mode="after")
@@ -208,6 +249,29 @@ class SchedulerConfig(Model):
             raise ValueError("paradigm kind 'questplus' needs a 'quest' block")
         if self.n_per_condition < 1:
             raise ValueError("n_per_condition must be >= 1")
+        if self.retry_min_distance < 0:
+            raise ValueError("retry_min_distance must be 0 or more")
+        adaptive = self.kind in ("staircase", "questplus")
+        if adaptive and self.retry != "end":
+            raise ValueError(
+                f"retry: {self.retry} places a retry in a queue, and kind {self.kind!r} has "
+                f"none: it serves the trial again from its own state. Leave retry out"
+            )
+        if adaptive and self.balance_over_time:
+            raise ValueError(
+                f"balance_over_time orders a fixed plan, and kind {self.kind!r} has none. "
+                f"balance_other_factors is the one for this kind"
+            )
+        if not adaptive and self.balance_other_factors:
+            raise ValueError(
+                f"balance_other_factors is for kind 'staircase' or 'questplus'; kind "
+                f"{self.kind!r} already serves every condition. balance_over_time is the one "
+                f"for this kind"
+            )
+        if self.adjustment is not None and self.kind != "adjustment":
+            raise ValueError(
+                f"the adjustment block is for kind 'adjustment', and this is {self.kind!r}"
+            )
         return self
 
 
@@ -446,12 +510,18 @@ def _make_inner(
     score: Callable[[TrialResult], bool] | None,
     task_name: str | None = None,
 ) -> TrialSource:
+    queue: dict[str, Any] = {
+        "retry": cfg.retry,
+        "retry_min_distance": cfg.retry_min_distance,
+        "balanced": cfg.balance_over_time,
+    }
     if cfg.kind == "sequence":
         return SimpleSequence(
             conditions or [Condition({})],
             n_repeats=cfg.n_per_condition,
             rng=rng,
             shuffle=cfg.shuffle,
+            **queue,
         )
     if cfg.kind == "constant":
         return ConstantStimuli(
@@ -459,16 +529,87 @@ def _make_inner(
             n_per_condition=cfg.n_per_condition,
             rng=rng,
             shuffle=cfg.shuffle,
+            **queue,
         )
     if cfg.kind == "adjustment":
-        return AdjustmentTrials(
-            cfg.n_per_condition, conditions=conditions or None, rng=rng, shuffle=cfg.shuffle
-        )
+        start = cfg.adjustment
+        try:
+            return AdjustmentTrials(
+                cfg.n_per_condition,
+                conditions=conditions or None,
+                rng=rng,
+                shuffle=cfg.shuffle,
+                start_parameter=start.start_parameter if start is not None else None,
+                start_range=(start.start_min, start.start_max) if start is not None else None,
+                **queue,
+            )
+        except ValueError as error:
+            raise ConfigError(f"paradigm adjustment: {error}") from error
     if cfg.kind == "staircase":
         assert cfg.staircase is not None
-        return _make_staircase(cfg.staircase, conditions, rng, score)
+        adaptive = _make_staircase(cfg.staircase, conditions, rng, score)
+        return _with_other_factors(
+            cfg, adaptive, conditions, rng, cfg.staircase.parameter, cfg.staircase.interleave_by
+        )
     assert cfg.quest is not None
-    quest = cfg.quest
+    return _with_other_factors(
+        cfg,
+        _make_quest(cfg.quest, conditions, rng, score),
+        conditions,
+        rng,
+        cfg.quest.parameter,
+        cfg.quest.interleave_by,
+    )
+
+
+def _with_other_factors(
+    cfg: SchedulerConfig,
+    adaptive: TrialSource,
+    conditions: list[Condition],
+    rng: np.random.Generator,
+    parameter: str,
+    interleave_by: str | None,
+) -> TrialSource:
+    """``adaptive`` with the task's other factors served beside its values
+    (``balance_other_factors``), or as it is when that is off or the task
+    declares no other factor."""
+    if not cfg.balance_other_factors:
+        return adaptive
+    taken = {parameter, interleave_by}
+
+    def others(group: list[Condition]) -> list[dict[str, Any]]:
+        cells: list[dict[str, Any]] = []
+        for condition in group:
+            cell = {k: v for k, v in condition.params.items() if k not in taken}
+            if cell and cell not in cells:
+                cells.append(cell)
+        return cells
+
+    if interleave_by is None:
+        cells = others(conditions)
+        return BalancedFactors(adaptive, cells, rng) if cells else adaptive
+    by_level: dict[Any, list[dict[str, Any]]] = {}
+    for level in _levels(conditions, interleave_by):
+        group = [c for c in conditions if c.params[interleave_by] == level]
+        by_level[level] = others(group)
+    if not any(by_level.values()):
+        return adaptive
+    empty = sorted(str(level) for level, cells in by_level.items() if not cells)
+    if empty:
+        raise ConfigError(
+            f"balance_other_factors: the conditions with {interleave_by} = {empty} declare no "
+            f"other factor, and those of the other levels do. Declare the factors for every "
+            f"level"
+        )
+    return BalancedFactors(adaptive, rng=rng, by=interleave_by, cells_by_level=by_level)
+
+
+def _make_quest(
+    quest: QuestConfig,
+    conditions: list[Condition],
+    rng: np.random.Generator,
+    score: Callable[[TrialResult], bool] | None,
+) -> TrialSource:
     return QuestPlus(
         parameter=quest.parameter,
         intensities=quest.intensities,

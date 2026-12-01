@@ -45,6 +45,11 @@ from alhazen.task.reward_policy import RewardPolicy
 # test) filtering on "alhazen.session.runner" must keep finding them.
 log = logging.getLogger("alhazen.session.runner")
 
+# Why a completed trial that earned a reward was not paid at its end
+# (``RewardPolicy.pay_recycled_once``): the row's ``reward_withheld`` and the
+# NO_REWARD event's ``reason``.
+PAID_ON_RECYCLED_ATTEMPT = "paid_on_recycled_attempt"
+
 
 def earned_mid_trial(record: dict[str, Any]) -> bool:
     """Did a phase ask for a mid-trial drop this trial? Delivered, failed, or
@@ -79,6 +84,10 @@ class RewardPayer:
         self.policy = policy
         self._display = display
         self._emit = emit
+        # Planned trials an attempt at which was paid for its response, by
+        # the scheduler's plan key: their later attempts are not paid again
+        # (RewardPolicy.pay_recycled_once).
+        self._paid_plans: set[Any] = set()
 
     def earned(self, outcome: Outcome, fault: str | None) -> RewardPulses | None:
         """What this trial earned at its end, scaled — a ``RewardPulses`` — or
@@ -96,7 +105,14 @@ class RewardPayer:
             return self.policy.pulses_for_fault()
         return self.policy.pulses_for(outcome.name)
 
-    def deliver(self, ctx: TrialContext, outcome: Outcome, fault: str | None = None) -> bool:
+    def deliver(
+        self,
+        ctx: TrialContext,
+        outcome: Outcome,
+        fault: str | None = None,
+        *,
+        plan_key: Any = None,
+    ) -> bool:
         """Pay out what this outcome earned. Returns True if the hardware
         failed, which the caller turns into a pause.
 
@@ -114,6 +130,17 @@ class RewardPayer:
         A dropped-frames trial pays for its response and its payloads are
         the ones any response gets.
 
+        ``plan_key`` is for ``RewardPolicy.pay_recycled_once``: the
+        scheduler's identity of the planned trial this is an attempt at
+        (``TrialSource.plan_key``). With the option on, a planned trial is
+        paid for a response at most once: the first attempt that is paid
+        marks it, and any later attempt at it that would pay — the repeat
+        of a recycled trial, or a second recycled attempt — is not paid:
+        its row gets ``reward_withheld`` and its NO_REWARD a ``reason``.
+        Another planned trial, of the same condition or not, has its own
+        key and is paid. The fault reward is neither withheld nor counted.
+        Off, or with no key, every trial is paid as before.
+
         The one deliberate catch in the session's trial path. Everywhere else
         a device fault aborts loudly, but here the trial's measurement already
         exists and is about to be written: letting a pump failure propagate
@@ -125,6 +152,19 @@ class RewardPayer:
         if self.policy is None or self._device is None or outcome.name == PAUSED.name:
             return False
         pulses = self.earned(outcome, fault)
+        once = (
+            self.policy.pay_recycled_once
+            and plan_key is not None
+            and not cut_short_by_device(fault)
+        )
+        if once and pulses is not None and plan_key in self._paid_plans:
+            ctx.record["reward_withheld"] = PAID_ON_RECYCLED_ATTEMPT
+            self._emit(
+                ctx,
+                "NO_REWARD",
+                {"outcome": outcome.name, "reason": PAID_ON_RECYCLED_ATTEMPT},
+            )
+            return False
         # What the delivery was for, as every event about it says.
         paid_for: dict[str, Any] = {"outcome": outcome.name}
         if cut_short_by_device(fault):
@@ -225,6 +265,8 @@ class RewardPayer:
             "REWARD",
             {"manual": False, **paid_for, "pulses": pulses.model_dump(mode="json")},
         )
+        if once:
+            self._paid_plans.add(plan_key)
         return False
 
     def describe_fault_pay(self, result: TrialResult, fault: str, pay_failed: bool) -> str:
