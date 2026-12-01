@@ -38,7 +38,11 @@ process-wide lock: a gaze read (2 ms typical, 20–40 ms worst measured on the
 rig) can delay a reward start or a sync pulse by that much. What callers
 must not rely on: anything about the selected device other than
 ``HOST_DEVICE`` — every alhazen user selects the DATAPixx3 and nothing
-selects another device.
+selects another device. The one exception is :class:`PanelVideoMode`, which
+a rig opts into (display.high_bit_depth): it selects the display to set its
+video mode and to run VPixx's shader set-up, and selects the DATAPixx3 again
+before it releases the lock, so no other caller ever runs with the display
+selected.
 
 One link per loaded library (:func:`dpx_link`), keyed by the library object:
 the rig has exactly one, and a test's stand-in library gets its own, so no
@@ -52,7 +56,7 @@ import re
 import sys
 import threading
 import weakref
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -456,6 +460,370 @@ def panel_video_unknown() -> dict[str, dict[str, str]]:
         "video_mode": {"state": "unknown", "how": PANEL_NOT_QUERIED},
         "scanning_backlight": {"state": "unknown", "how": PANEL_NOT_QUERIED},
     }
+
+
+# The libdpx calls a video mode is set and confirmed with, all on the
+# selected device (pypixxlib's _libdpx and VideoFeatures sources):
+# DPxSetVidMode(mode) takes the mode's name and changes the local register
+# cache only; DPxWriteRegCache sends the cache to the device, as VPixx's M16
+# and C48 examples do; DPxUpdateRegCache reads the device's registers back
+# into the cache; DPxGetVidMode names the mode in the cache, or "UNKNOWN".
+VIDEO_MODE_CALLS = (
+    "DPxSelectDevice",
+    "DPxSetVidMode",
+    "DPxWriteRegCache",
+    "DPxUpdateRegCache",
+    "DPxGetVidMode",
+)
+# Every name DPxGetVidMode can answer with. A mode found on the device that
+# is not one of these cannot be put back, so nothing is changed.
+VIDEO_MODES = ("C24", "L48", "M16", "C48", "L48D", "M16D", "C36D", "RB24")
+
+
+class VideoModeError(RuntimeError):
+    """A VPixx display's video mode could not be set or put back."""
+
+
+class PanelVideoMode:
+    """A VPixx display's video mode, set for one session and put back after.
+
+    The one place alhazen selects a device other than the DATAPixx3: setting
+    a display's mode has no other route. Every step runs under the link's
+    lock, and the DATAPixx3 is selected again before the lock is released,
+    whether or not the step worked, so no other caller ever runs with the
+    display selected. Used only when a rig asks for a high-bit-depth mode
+    (display.high_bit_depth); nothing else constructs one.
+
+    A holder of the one link like any device: there is no second connection.
+    Without ``vendor_device`` the link's own DPxOpen is used
+    (:meth:`DpxLink.connect`). With it (VPixx's shader set-up takes one of
+    pypixxlib's device objects, whose constructor calls DPxOpen and selects
+    its device), the constructor runs under the lock and this joins the link
+    as a holder of what it opened (:meth:`DpxLink.adopt`), exactly as the
+    TRACKPixx3 does, and for the same reason it is refused once the link's
+    own DPxOpen has opened the device for somebody else.
+    A constructor that fails, or leaves a libdpx fault, after it opened and
+    selected is undone before the lock is released (:meth:`_undo_vendor_open`
+    says how far that goes): on a link nobody held DPxClose is always
+    attempted, and on a link others hold theirs is left open and the
+    DATAPixx3 is selected again.
+
+    The order :meth:`enter` keeps, and what each failure leaves:
+
+    1. The mode the display is in is read and must name a mode. If it does
+       not, nothing has been written and nothing is put back.
+    2. From here :meth:`restore` writes that mode back, whether or not the
+       steps below finish: the rollback is armed before the first call that
+       can change a register.
+    3. DPxSetVidMode, then DPxWriteRegCache. A fault after either stops
+       there.
+    4. The mode is read back and must be the one asked for.
+
+    Selecting the DATAPixx3 again is checked, a false return included. With
+    another holder on the link a failure is an error; with none it is
+    reported in ``host_reselect_error``, since there may be no DATAPixx3 and
+    every later holder checks its own selection.
+    """
+
+    def __init__(
+        self, libdpx: Any, device: str, vendor_device: Callable[[], Any] | None = None
+    ) -> None:
+        self._lib = libdpx
+        self._link = dpx_link(libdpx)
+        self._device = device
+        self._make_vendor = vendor_device
+        # pypixxlib's object for the display, when one was asked for.
+        self.vendor: Any = None
+        self._held = False
+        # True from just before the first register change until the mode
+        # found has been written back and read back.
+        self._armed = False
+        # The mode found before anything was changed.
+        self.previous: str | None = None
+        # None when the last reselection of the DATAPixx3 worked.
+        self.host_reselect_error: str | None = None
+
+    # -- under the lock -------------------------------------------------
+
+    def _fault(self, after: str) -> None:
+        fault = dpx_fault(self._lib)
+        if fault is not None:
+            raise VideoModeError(f"{after} left a libdpx fault on the {self._device}: {fault}")
+
+    def _join(self) -> None:
+        if self._held:
+            return
+        link = self._link
+        if self._make_vendor is None:
+            try:
+                link.connect(self)
+            except RuntimeError as error:
+                raise VideoModeError(str(error)) from error
+        else:
+            if link.opened_by_link_for_others(self):
+                raise VideoModeError(
+                    f"pypixxlib's {self._device}() would open a device that the "
+                    f"{HOST_DEVICE} reward gate or sync lines already opened, which VPixx "
+                    "does not document. The video mode is set up before they open; close "
+                    "them first"
+                )
+            # The constructor opens the library and selects the display
+            # before it reads the device's production info, so a failure in
+            # it, or a fault it leaves, can come after both. Nothing holds
+            # the link for this object yet, so restore() would do nothing:
+            # what the constructor did is undone here, under the lock.
+            unowned = not link.opened and link.holders() == 0
+            try:
+                self.vendor = self._make_vendor()
+                self._fault(f"pypixxlib's {self._device}()")
+            except Exception as error:
+                self.vendor = None
+                what = (
+                    str(error)
+                    if isinstance(error, VideoModeError)
+                    else f"pypixxlib's {self._device}() failed: {type(error).__name__}: {error}"
+                )
+                done, problem = self._undo_vendor_open(unowned)
+                what += f". Cleanup: {done}"
+                if problem is not None:
+                    what += f". Cleaning up after it also failed: {problem}"
+                raise VideoModeError(what) from error
+            link.adopt(self)
+        self._held = True
+
+    def _undo_vendor_open(self, unowned: bool) -> tuple[str, str | None]:
+        """Undo a vendor constructor that failed part-way. Returns what was
+        done, in words for the error, and what could not be done or None.
+        The caller holds the lock.
+
+        On a link others hold, their connection is left open and the
+        DATAPixx3 is selected again and checked.
+
+        On a link nobody held, whatever the constructor opened is nobody's,
+        and DPxClose is always attempted: how far the constructor got is
+        not knowable from here, and DPxIsReady answers for the selected
+        device only, so "not ready" does not mean nothing was opened. The
+        close is bounded by what pypixxlib documents: DPxOpen "opens VPixx
+        devices" and DPxClose "closes the currently selected VPixx device".
+        Whether one DPxClose releases every device DPxOpen opened is not
+        documented, so it is called once, with the device the constructor
+        left selected, and the error says exactly that rather than claim
+        everything is closed. A device still reported ready afterwards is
+        a cleanup failure.
+        """
+        lib = self._lib
+        if not unowned:
+            why = self._reselect_host()
+            return (
+                f"the connection other VPixx devices hold was left open and the {HOST_DEVICE} "
+                "was selected again",
+                why,
+            )
+        done = (
+            "DPxClose() was called once, with the device the constructor left selected; "
+            "pypixxlib documents it as closing the currently selected device, so whether any "
+            "other VPixx device DPxOpen opened is still open is not known"
+        )
+        close = getattr(lib, "DPxClose", None)
+        if not callable(close):
+            return (
+                "nothing was closed",
+                "this pypixxlib has no DPxClose, so whatever the constructor opened is still open",
+            )
+        try:
+            close()
+        except Exception as error:
+            return done, f"DPxClose() failed: {type(error).__name__}: {error}"
+        fault = dpx_fault(lib)
+        if fault is not None:
+            return done, f"DPxClose() left a libdpx fault: {fault}"
+        ready = getattr(lib, "DPxIsReady", None)
+        if callable(ready):
+            try:
+                still = ready()
+            except Exception as error:
+                return (
+                    done,
+                    f"DPxIsReady() failed after DPxClose(): {type(error).__name__}: {error}",
+                )
+            if still:
+                return done, "DPxIsReady() still reports the selected device ready after DPxClose()"
+        return done, None
+
+    def _reselect_host(self) -> str | None:
+        try:
+            answered = self._lib.DPxSelectDevice(HOST_DEVICE)
+        except Exception as error:
+            return f"DPxSelectDevice({HOST_DEVICE!r}) failed: {type(error).__name__}: {error}"
+        if not answered:
+            return f"no {HOST_DEVICE} answered DPxSelectDevice (it returned {answered!r})"
+        return None
+
+    def _on_display(self, doing: str, act: Callable[[], Any]) -> Any:
+        """Run ``act`` with the display selected, then select the DATAPixx3
+        again and check that it answered. The caller holds the lock."""
+        lib = self._lib
+        failed = True
+        try:
+            pending = dpx_fault(lib)
+            if pending is not None:
+                log.warning("a libdpx fault was pending before %s: %s", doing, pending)
+            if not lib.DPxSelectDevice(self._device):
+                fault = dpx_fault(lib)
+                raise VideoModeError(
+                    f"no {self._device} answered DPxSelectDevice while {doing}"
+                    + (f" ({fault})" if fault is not None else "")
+                )
+            result = act()
+            failed = False
+            return result
+        finally:
+            why = self._reselect_host()
+            self.host_reselect_error = why
+            if why is not None:
+                others = self._link.holders() - (1 if self._held else 0)
+                message = f"the {HOST_DEVICE} could not be selected again after {doing}: {why}"
+                if others > 0 and not failed:
+                    raise VideoModeError(
+                        message + f"; {others} other VPixx device(s) in this session use it"
+                    )
+                # Either the step itself failed (its error is the one to
+                # show) or nothing else is on the link.
+                log.warning("%s", message)
+
+    def _read_mode(self, when: str) -> str:
+        lib = self._lib
+        lib.DPxUpdateRegCache()
+        self._fault(f"DPxUpdateRegCache() {when}")
+        value = lib.DPxGetVidMode()
+        self._fault(f"DPxGetVidMode() {when}")
+        name = value.strip().upper() if isinstance(value, str) else None
+        if name not in VIDEO_MODES:
+            raise VideoModeError(
+                f"the {self._device}'s video mode cannot be read {when}: DPxGetVidMode() "
+                f"returned {value!r}, which names no video mode"
+            )
+        return name
+
+    def _write_mode(self, mode: str) -> None:
+        lib = self._lib
+        lib.DPxSetVidMode(mode)
+        # Checked before the write: a mode the library refused is not sent.
+        self._fault(f"DPxSetVidMode({mode!r})")
+        lib.DPxWriteRegCache()
+        self._fault(f"DPxWriteRegCache() for video mode {mode}")
+
+    # -- the three things a session does ----------------------------------
+
+    def enter(self, mode: str) -> dict[str, Any]:
+        """Set ``mode`` and read it back. Returns the ``video_mode`` part of
+        session.json's ``display.bit_depth``.
+
+        Raises VideoModeError when the device is missing, the mode it is in
+        cannot be read, the mode cannot be written, or the device then
+        reports anything else: the caller stops the launch, and
+        :meth:`restore` puts back whatever was changed.
+        """
+        missing = missing_calls(self._lib, VIDEO_MODE_CALLS)
+        if missing:
+            raise VideoModeError(
+                f"this pypixxlib cannot set and confirm a video mode: it has no "
+                f"{', '.join(missing)}"
+            )
+        self._link.acquire(f"setting video mode {mode}", VideoModeError)
+        try:
+            self._join()
+
+            def act() -> str:
+                self.previous = self._read_mode("before it is changed")
+                self._armed = True
+                self._write_mode(mode)
+                return self._read_mode(f"after {mode} was written")
+
+            try:
+                read_back = self._on_display(f"setting video mode {mode}", act)
+            except VideoModeError:
+                raise
+            except Exception as error:
+                raise VideoModeError(
+                    f"setting video mode {mode} on the {self._device} failed: "
+                    f"{type(error).__name__}: {error}"
+                ) from error
+        finally:
+            self._link.lock.release()
+        if read_back != mode.upper():
+            raise VideoModeError(
+                f"the {self._device} reports video mode {read_back} after {mode} was written"
+            )
+        if self.previous != "C24":
+            log.warning(
+                "the %s was found in video mode %s, not the pass-through C24; that is the "
+                "mode it is put back in",
+                self._device,
+                self.previous,
+            )
+        return {
+            "state": "confirmed",
+            "read_back": read_back,
+            "previous": self.previous,
+            "how": (
+                f"DPxUpdateRegCache() then DPxGetVidMode() on the {self._device}, after "
+                "DPxSetVidMode() and DPxWriteRegCache()"
+            ),
+            "host_reselected": self.host_reselect_error is None,
+            "host_reselect_error": self.host_reselect_error,
+        }
+
+    def with_display_selected(self, doing: str, call: Callable[[Any], Any]) -> Any:
+        """Run ``call(vendor device or None)`` under the lock with the
+        display selected, as it is when VPixx's examples set their shader
+        up, then select the DATAPixx3 again. A libdpx fault the call leaves
+        is raised. For the shader set-up, which is vendor code that may read
+        or write the device."""
+        if not self._held:
+            raise VideoModeError(f"the {self._device} is not open for {doing}")
+        self._link.acquire(doing, VideoModeError)
+        try:
+
+            def act() -> Any:
+                result = call(self.vendor)
+                self._fault(doing)
+                return result
+
+            return self._on_display(doing, act)
+        finally:
+            self._link.lock.release()
+
+    def restore(self) -> None:
+        """Write back the mode the display was found in, read it back, and
+        let go of the link. Does nothing to the device when nothing was
+        changed. Raises VideoModeError when it cannot: a display left in a
+        high-bit-depth mode shows every ordinary window wrongly."""
+        if not self._held:
+            return
+        target = self.previous
+        self._link.acquire(f"restoring video mode {target}", VideoModeError)
+        try:
+            try:
+                if self._armed and target is not None:
+
+                    def act() -> str:
+                        self._write_mode(target)
+                        return self._read_mode(f"after {target} was written back")
+
+                    back = self._on_display(f"restoring video mode {target}", act)
+                    if back != target:
+                        raise VideoModeError(
+                            f"the {self._device} reports video mode {back} after {target} "
+                            "was written back"
+                        )
+                    self._armed = False
+            finally:
+                self._held = False
+                if self._link.release(self):
+                    self._lib.DPxClose()
+        finally:
+            self._link.lock.release()
 
 
 def _plain(value: Any) -> Any:

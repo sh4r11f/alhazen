@@ -519,6 +519,161 @@ without converting: `alhazen.analysis.visual_angle` turns a linear run's
 degrees into true visual angle (`linear_to_visual_angle`, `eccentricity`,
 `separation`) and refuses a run that is already tangent (`require_linear`).
 
+### High bit depth on a VIEWPixx (optional)
+
+An ordinary window sends each gun 8 bits. A VIEWPixx takes 16-bit values
+through two of its video modes, and a rig can ask for one:
+
+```yaml
+display:
+  high_bit_depth:
+    mode: M16                 # or C48
+    # device: VIEWPixx        # the libdpx name, and the pypixxlib.viewpixx class
+    # shader: "my_rig.vpixx_shader:setup"       # instead of VPixx's own set-up
+    # shader_teardown: "my_rig.vpixx_shader:teardown"
+    # gamma: refuse           # or identity
+```
+
+Without the block nothing changes: the window, its ramp and its output are
+the ones every session has had.
+
+| Mode | What the device forms | Cost |
+|---|---|---|
+| `M16` | red and green bytes joined into one 16-bit value for all three guns | greyscale only |
+| `C48` | bytes of an even/odd pixel pair joined into 16 bits per gun | half the horizontal resolution |
+
+**The route is VPixx's documented one.** As in VPixx's M16 and C48 PsychoPy
+examples, the window is opened with `useFBO=True, depthBits=16`, the mode is
+set with `DPxSetVidMode` and sent with `DPxWriteRegCache`, and the shader is
+set up with `pypixxlib.shaders.setUpShaderAndWindow(device, window)`, where
+`device` is pypixxlib's own `VIEWPixx()`. A rig may name its own adapter
+instead (`shader: "module:function"`, called as `function(window, mode)`).
+The window's colour space is not changed: the examples' `colorSpace="rgb1"`
+is how they write colours, and a task chooses its own.
+
+What the launch does, in order:
+
+1. Checks that the installed PsychoPy's `Window` takes `useFBO` and
+   `depthBits`, opens it, and checks that PsychoPy reports the offscreen
+   framebuffer exists (it turns `useFBO` off by itself when it cannot build
+   one).
+2. Sets the identity gamma ramp. A correction applied through the graphics
+   card's ramp scrambles the bytes that spell the 16-bit value.
+3. On the session's one VPixx link, under its lock: selects the display,
+   reads the mode it is in (which must name a mode, or nothing is changed),
+   arms the rollback, writes the new mode, reads it back, and selects the
+   DATAPixx3 again.
+4. Under the same lock, with the display selected: calls the shader set-up,
+   checks libdpx for a fault, and selects the DATAPixx3 again.
+
+There is no second connection. With VPixx's own set-up, pypixxlib's
+`VIEWPixx()` constructor calls `DPxOpen` and selects the display; it runs
+under the lock and the session joins the link as a holder of what it opened,
+as it does for the TRACKPixx3. The video mode is therefore set up before the
+tracker, reward gate and sync lines open, and is refused if the link's own
+`DPxOpen` has already opened the device for one of them.
+
+**It never falls back.** A PsychoPy without the arguments, a framebuffer
+PsychoPy gave up on, a missing pypixxlib or shader module, a display that
+does not answer, a mode that cannot be read before or after the write, a
+write that leaves a fault, a set-up call that raises or leaves a fault, a
+DATAPixx3 that cannot be selected again while another device uses it, or a
+simulated display each stop the launch with what failed.
+
+**Teardown.** When the window closes, on a clean end or a failed launch, the
+mode the display was found in is written back and read back, the link is
+released, and the window is closed whatever happened. A restoration that
+fails is raised: a display left in M16 shows every ordinary window wrongly.
+The mode put back is the one found, also when that was not `C24` (a warning
+says so).
+
+**Gamma.** A rig with a gamma file and this option is refused by default.
+`gamma: identity` runs on the identity ramp with the file recorded
+(`display.gamma.withheld`) and not applied; linearising is then the task's
+job. `alhazen measure`, `alhazen calibrate` and the demo do not use the
+mode: they open the ordinary window.
+
+**What is recorded** (`session.json`, `display.bit_depth`), each on its own:
+
+| Key | Meaning |
+|---|---|
+| `requested` | the mode the rig asked for, or `null` |
+| `video_mode` | `confirmed`: the device's mode register read back as the mode; with the mode found before, and whether the DATAPixx3 was selected again |
+| `shader` | `called`: which set-up function ran and that it returned with no libdpx fault. Its `not_established` list says what that does not show |
+| `window` | what PsychoPy reported about the offscreen framebuffer |
+| `encoded_bits` | 16 for a confirmed mode, by VPixx's definition of the value the device forms; `null` when no mode was requested |
+| `effective_bits` | always `null`: the precision of the light is unknown until the photometer checks below |
+
+None of these comes from the GL framebuffer's depth
+(`display.gl.bits_per_channel`). In the PsychoPy this was read against,
+`depthBits` sizes the depth buffer and the offscreen framebuffer is float
+whatever it is set to; neither says what reaches the panel.
+
+**Not established from public sources**, and recorded as such rather than
+assumed: pypixxlib's `shaders.py` is not published with VPixx's
+documentation, so what `setUpShaderAndWindow` does to the window and the
+device, whether the frame it draws has the mode's byte layout, and how it
+would be undone are not known to alhazen; nor is whether a repeated
+`DPxOpen` is harmless (VPixx's own example calls it after the constructor).
+pypixxlib documents `DPxOpen` as opening "VPixx devices" and `DPxClose` as
+closing "the currently selected" one, and not whether one close releases
+every device. So when `VIEWPixx()` fails part-way on a link nothing else
+holds, `DPxClose` is called once and the error says that this is all that
+was done; `DPxIsReady`, which answers for the selected device only, is not
+used to decide whether there is anything to close.
+
+**Declaring contrasts.** Nothing inspects what a stimulus draws. A task that
+depends on low contrasts says which:
+
+```python
+class MyTask(Task):
+    def shown_contrasts(self):
+        # (Michelson contrast, mean as a fraction of the display's range)
+        return [(self.params.contrast, 0.5)]
+```
+
+When the session is built each pair is checked and written to
+`display.bit_depth.contrasts`, and one that cannot be encoded as asked is
+warned about (the launch goes on). A task that declares nothing, the
+default, is not checked. `display.precision.check_contrast(contrast, mean)`
+is the same check for a task to call itself.
+
+The check is arithmetic on codes for **a symmetric modulation about a fixed
+mean**: the endpoints `mean * (1 - contrast)` and `mean * (1 + contrast)`,
+as fractions of the range, are each rounded to the nearest of the `2**bits`
+codes (16 for a confirmed mode, otherwise 8, labelled as assumed), and the
+encoded contrast is `(high - low) / (high + low)` of those codes. A request
+fails when both endpoints land on one code or the encoded contrast is more
+than 5% of the request away. The warning quotes the smallest symmetric step
+about that mean, `1 / ((2**bits - 1) * mean)`: 0.78% at mid-grey for 8 bits,
+0.0031% for 16. It takes luminance as proportional to the code. It is not a
+bound on the luminance error of a stimulus and says nothing about gamma,
+dithering, the shader or the panel.
+
+**Rig-only release gate (photometer; not run by any test).** Before data
+that depends on a contrast below 1% is collected in this mode:
+
+1. Warm the display up for at least 30 minutes, in the room lighting of the
+   experiment, with the photometer fixed at the screen centre.
+2. Launch a session through the normal path with `display.high_bit_depth`
+   set, and check `session.json`: `video_mode.state` is `confirmed`,
+   `encoded_bits` is 16, and `shader.host_reselected` is `true`.
+3. Show uniform fields at the mean luminance and at the mean plus 1, 2, 4,
+   8, 16, 64 and 256 16-bit codes, several readings each, in random order.
+4. Check that luminance rises with every step within the photometer's
+   noise, by the amount a linear reading of the codes predicts, and that
+   256 codes equal one 8-bit code measured in the ordinary mode. If one
+   code is below the photometer's noise, note the smallest increment that
+   was resolved: that, not 16, is the precision established.
+5. Show gratings or fields at each contrast the experiment uses below 1%
+   (for example 0.1%, 0.2%, 0.5%) and compare the measured peak-to-trough
+   difference with the request and with the `encoded_contrast` recorded.
+6. Repeat step 3 at the lowest and highest mean luminance the experiment
+   uses, and with the task's linearisation on if it has one.
+7. Close the session and check an ordinary window looks right again (the
+   display is back in its previous video mode), and that the tracker and
+   reward still answer.
+
 ### The display on record
 
 Before the first trial `session.json` gets a `display` block: what the

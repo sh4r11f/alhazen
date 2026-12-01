@@ -83,6 +83,11 @@ from alhazen.devices.sync import SyncOutput, make_sync, make_sync_subscriber
 from alhazen.devices.visual_trigger import VisualTrigger, WordOutput
 from alhazen.devices.vpixx import panel_video_unknown, vpixx_records
 from alhazen.display.backend import DisplayBackend
+from alhazen.display.bit_depth import (
+    OutputPrecision,
+    declared_contrast_records,
+    not_requested_record,
+)
 from alhazen.display.frames import FrameMonitor, measure_display_timing
 from alhazen.display.psychopy_backend import PsychoPyDisplay
 from alhazen.display.record import describe_display
@@ -98,6 +103,7 @@ from alhazen.paradigms.config import validate_after_break_paths
 from alhazen.session.database import ExperimentDatabase, FrameInputBuffer
 from alhazen.session.eyetracker import EyeTrackerMonitor
 from alhazen.session.feedback import FeedbackSounder
+from alhazen.session.high_bit_depth import enter_high_bit_depth, require_real_window
 from alhazen.session.identity import (
     Experimenter,
     RunIdentity,
@@ -952,6 +958,10 @@ def build_session(
         # somebody at the keyboard; None for an unattended run, which has no
         # quit key to ask about.
         quit_confirmation: QuitConfirmation | None = None
+        high_bit_depth = rig_cfg.display.high_bit_depth
+        if high_bit_depth is not None:
+            # Refused rather than ignored: the mode is never simulated.
+            require_real_window(high_bit_depth, rig_cfg.display.backend)
         if rig_cfg.display.backend == "simulated":
             display = SimulatedDisplay(
                 rig_cfg.monitor.refresh_rate_hz,
@@ -964,7 +974,14 @@ def build_session(
             commands = NullCommands()
             on_pause = None  # unattended: a pause resolves by resuming
         else:
-            display = PsychoPyDisplay(rig_cfg.monitor, windowed=windowed)
+            # A high-bit-depth mode's shader rewrites the finished frame, so
+            # its window draws into an offscreen framebuffer; without the
+            # option the window is constructed exactly as before.
+            display = (
+                PsychoPyDisplay(rig_cfg.monitor, windowed=windowed, high_bit_depth=True)
+                if high_bit_depth is not None
+                else PsychoPyDisplay(rig_cfg.monitor, windowed=windowed)
+            )
             commands = KeyboardCommands()
             quit_confirmation = QuitConfirmation(
                 show=lambda title, body: display.show_menu(title, body, color=QUIT_CONFIRM_COLOR),
@@ -1015,13 +1032,35 @@ def build_session(
         # every "50% contrast" on a calibrated rig was 50% of code value rather
         # than of luminance. What was applied, and the file's hash, go to
         # session.json (display.gamma).
-        display_record: dict[str, Any] = {
-            "gamma": apply_stored_gamma(
-                display,
-                rig if not isinstance(rig, RigConfig) else given_sources.get("rig"),
-                gamma_beside,
+        gamma_rig = rig if not isinstance(rig, RigConfig) else given_sources.get("rig")
+        display_record: dict[str, Any]
+        if high_bit_depth is None:
+            display_record = {
+                "gamma": apply_stored_gamma(display, gamma_rig, gamma_beside),
+                "bit_depth": not_requested_record(),
+            }
+        else:
+            # An opt-in VIEWPixx video mode (M16 or C48): the identity ramp,
+            # the device's mode and VPixx's shader, in that order, each
+            # undone when the display closes. A step that fails stops the
+            # launch; nothing falls back to the ordinary window
+            # (session/high_bit_depth.py).
+            gamma_record, bit_depth_record = enter_high_bit_depth(
+                display, high_bit_depth, gamma_rig, gamma_beside
             )
-        }
+            display_record = {"gamma": gamma_record, "bit_depth": bit_depth_record}
+
+        # The contrasts the task says it shows (Task.shown_contrasts; none by
+        # default, and then nothing is checked or added), each checked
+        # against the bits this display encodes and written to session.json.
+        # One that cannot be encoded as asked is warned about, not refused:
+        # the experimenter decides.
+        declare = getattr(task, "shown_contrasts", None)
+        declared = list(declare()) if callable(declare) else []
+        if declared:
+            display_record["bit_depth"]["contrasts"] = declared_contrast_records(
+                getattr(display, "precision", None) or OutputPrecision(), declared
+            )
 
         # Frame math runs on the MEASURED rate; a measured rate that disagrees
         # with the rig config's nominal one is a loud error (config.models).

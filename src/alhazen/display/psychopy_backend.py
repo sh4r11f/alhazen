@@ -11,14 +11,16 @@ interpreter and the fix (``psychopy_missing``).
 from __future__ import annotations
 
 import importlib
+import inspect
 import logging
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 from alhazen.config.models import MonitorConfig
+from alhazen.display.bit_depth import OutputPrecision
 from alhazen.display.drawing_size import mismatch_sentence
 from alhazen.display.frames import FramePeriod, measure_frame_period
 from alhazen.display.monitors import resolve as resolve_monitor
@@ -359,12 +361,89 @@ def _gamma_values(gamma: Any) -> tuple[float, ...] | None:
         return None
 
 
+# The two arguments VPixx's M16 and C48 PsychoPy examples open their window
+# with before shaders.setUpShaderAndWindow. Their third, colorSpace="rgb1",
+# is how those examples write colours and is left to the caller: alhazen's
+# window keeps PsychoPy's default.
+HIGH_BIT_DEPTH_WINDOW = {"useFBO": True, "depthBits": 16}
+
+
+def _psychopy_version() -> str | None:
+    try:
+        import psychopy
+
+        return str(psychopy.__version__)
+    except Exception:
+        return None
+
+
+def _high_bit_depth_window_arguments(visual: Any) -> dict[str, Any]:
+    """HIGH_BIT_DEPTH_WINDOW, after checking that the installed PsychoPy's
+    Window takes both: a version that dropped or renamed one would either
+    fail inside PsychoPy or, worse, swallow it."""
+    try:
+        parameters = inspect.signature(visual.Window.__init__).parameters
+    except (TypeError, ValueError) as error:
+        raise DisplayError(
+            "a high-bit-depth window cannot be opened: the installed PsychoPy "
+            f"({_psychopy_version()}) does not show what its Window takes ({error})"
+        ) from error
+    takes_any = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values())
+    missing = [name for name in HIGH_BIT_DEPTH_WINDOW if name not in parameters]
+    if missing and not takes_any:
+        raise DisplayError(
+            "a high-bit-depth window cannot be opened: the installed PsychoPy "
+            f"({_psychopy_version()}) has no Window argument {', '.join(missing)}, which "
+            "VPixx's shader set-up needs"
+        )
+    return dict(HIGH_BIT_DEPTH_WINDOW)
+
+
+def _check_high_bit_depth_window(window: Any) -> dict[str, Any]:
+    """What the opened window says about the framebuffer object the shader
+    needs. PsychoPy turns ``useFBO`` off by itself, with a log line only,
+    when it cannot build the framebuffer, and a window without one would
+    show the frame unencoded."""
+    use_fbo = getattr(window, "useFBO", None)
+    if use_fbo is not True:
+        raise DisplayError(
+            "the high-bit-depth window has no offscreen framebuffer: PsychoPy "
+            f"({_psychopy_version()}) reports useFBO = {use_fbo!r} after opening with "
+            "useFBO=True, so VPixx's shader has nothing to work on. The session does not "
+            "fall back to the ordinary window"
+        )
+    return {
+        "psychopy": _psychopy_version(),
+        "requested": dict(HIGH_BIT_DEPTH_WINDOW),
+        "use_fbo": True,
+        "how": (
+            "window.useFBO read after the window opened. In PsychoPy 2026.2.5 depthBits is "
+            "the depth (z) buffer's size, not a colour depth, and the offscreen "
+            "framebuffer's colour texture is 32-bit float per channel whatever it is "
+            "set to; neither says what reaches the panel"
+        ),
+    }
+
+
 class PsychoPyDisplay:
     kind = "psychopy"
 
-    def __init__(self, monitor: MonitorConfig, windowed: bool = False) -> None:
+    def __init__(
+        self, monitor: MonitorConfig, windowed: bool = False, *, high_bit_depth: bool = False
+    ) -> None:
         self._monitor = monitor
         self._windowed = windowed
+        # The window VPixx's M16 and C48 examples open for their shader:
+        # useFBO=True, depthBits=16 (HIGH_BIT_DEPTH_WINDOW). False, the
+        # default, opens the window exactly as before.
+        self._high_bit_depth = high_bit_depth
+        # What open() established about that window, for session.json.
+        self.high_bit_depth_window: dict[str, Any] | None = None
+        # What this run established about its luminance steps: nothing,
+        # unless a high-bit-depth mode is set up (session/high_bit_depth.py).
+        self.precision = OutputPrecision()
+        # Undone before the window closes, last registered first.
+        self._closers: list[tuple[str, Callable[[], object]]] = []
         self.window: Any = None
         # None until a calibration is applied.
         self.gamma: float | tuple[float, ...] | None = None
@@ -403,6 +482,7 @@ class PsychoPyDisplay:
         # display.screen.Screen, exactly once per value, so recorded positions
         # invert back to configured ones bit-for-bit. Letting the renderer
         # also convert would create a second, subtly different model.
+        special = _high_bit_depth_window_arguments(visual) if self._high_bit_depth else {}
         self.window = visual.Window(
             size=(self._monitor.width_px, self._monitor.height_px),
             fullscr=self._monitor.fullscreen and not self._windowed,
@@ -419,7 +499,10 @@ class PsychoPyDisplay:
             # checkTiming and infoMsg exist from PsychoPy 2024.1.0 (this
             # extra's floor) to 2026.2.4, read in their window.py.
             checkTiming=False,
+            **special,
         )
+        if self._high_bit_depth:
+            self.high_bit_depth_window = _check_high_bit_depth_window(self.window)
         self.inherited_gamma = _gamma_values(getattr(self.window, "gamma", None))
         # Until the rate is measured, PsychoPy's frame bookkeeping holds the
         # rig's nominal rate rather than its own 60 Hz guess.
@@ -604,10 +687,26 @@ class PsychoPyDisplay:
             "bits_per_channel": bits,
         }
 
+    def add_closer(self, what: str, undo: Callable[[], object]) -> None:
+        """Register something to undo before the window closes (a shader, a
+        device's video mode). Every one is attempted and the window closes
+        whatever they do; the first that fails is raised after it has."""
+        self._closers.append((what, undo))
+
     def close(self) -> None:
+        failures: list[str] = []
+        while self._closers:
+            what, undo = self._closers.pop()
+            try:
+                undo()
+            except Exception as error:
+                log.exception("could not %s while closing the display", what)
+                failures.append(f"could not {what}: {error}")
         if self.window is not None:
             self.window.close()
             self.window = None
+        if failures:
+            raise DisplayError("; ".join(failures))
 
     def flip(self, clear: bool = True) -> None:
         self._require_open()

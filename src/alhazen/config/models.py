@@ -442,6 +442,52 @@ class PhotodiodeConfig(Model):
         return self
 
 
+class HighBitDepthConfig(Model):
+    """A VIEWPixx high-bit-depth video mode for the session's window
+    (display/bit_depth.py). Absent, the default, the window and its output
+    are the ordinary ones.
+
+    A mode that cannot be set up stops the launch: it never falls back to
+    the ordinary window.
+    """
+
+    # M16: 16-bit greyscale. C48: 16 bits per gun at half the horizontal
+    # resolution.
+    mode: Literal["M16", "C48"]
+    # The libdpx device whose video mode is set: DPxSelectDevice's name for
+    # it, and with the default shader the name of its class in
+    # pypixxlib.viewpixx. The DATAPixx3 is selected again after each step.
+    device: str = "VIEWPixx"
+    # The function that puts VPixx's PsychoPy shader on the window. None,
+    # the default, is the route VPixx's M16 and C48 examples document:
+    # pypixxlib.shaders.setUpShaderAndWindow(device, window), with
+    # pypixxlib's own object for ``device``. A rig may instead name its own
+    # adapter as "module:function", called as function(window, mode).
+    shader: str | None = None
+    # Optional "module:function" called as function(window) before the
+    # window closes, for a shader that has something to undo.
+    shader_teardown: str | None = None
+    # What to do with the rig's gamma file. A gamma applied through the
+    # graphics card's ramp scrambles the mode's bytes, so it cannot be
+    # applied that way. "refuse" (the default) stops the launch when the rig
+    # has a gamma file; "identity" runs on the identity ramp with the file
+    # recorded as not applied, for a rig whose shader or task linearises.
+    gamma: Literal["refuse", "identity"] = "refuse"
+
+    @model_validator(mode="after")
+    def _valid(self) -> HighBitDepthConfig:
+        for name in ("shader", "shader_teardown"):
+            entry = getattr(self, name)
+            if entry is None:
+                continue
+            module, sep, function = entry.partition(":")
+            if not sep or not module.strip() or not function.isidentifier():
+                raise ValueError(f'{name} must be "module:function", got {entry!r}')
+        if not self.device.strip():
+            raise ValueError("device must name a VPixx device")
+        return self
+
+
 class DisplayConfig(Model):
     backend: Literal["psychopy", "simulated"] = "psychopy"
     frame_qa: FrameQAConfig = FrameQAConfig()
@@ -474,6 +520,9 @@ class DisplayConfig(Model):
     # set in the graphics driver. No portable query reports it, so the rig
     # says; None is "not stated" and is recorded as unknown.
     variable_refresh: Literal["on", "off"] | None = None
+    # A VIEWPixx high-bit-depth mode (M16 or C48) for the session's window.
+    # None, the default, leaves the window and its output as they were.
+    high_bit_depth: HighBitDepthConfig | None = None
 
 
 class LiveMonitorConfig(Model):

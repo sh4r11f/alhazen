@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import inspect
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -165,6 +165,22 @@ class Task:
                 f"which never pays. Run it with a monkey params file"
             )
         self.reward = reward_for(type(self).reward, params, self.outcomes.names)  # type: ignore[misc]
+
+    def shown_contrasts(self) -> Sequence[tuple[float, float]]:
+        """The luminance contrasts this task's params ask the display for,
+        as (Michelson contrast, mean) pairs, the mean a fraction of the
+        display's range (0.5 is mid-grey). Empty, the default, declares
+        nothing and nothing is checked.
+
+        Declared, each pair is checked when the session is built against
+        the bits the display encodes (8 assumed, or what a confirmed
+        high-bit-depth mode gives), a pair that cannot be encoded as asked
+        is warned about, and every result is written to session.json
+        (display.bit_depth.contrasts). The check is arithmetic on a
+        symmetric modulation about a fixed mean (display/bit_depth.py); it
+        does not inspect what a stimulus draws, which is why the task says.
+        """
+        return ()
 
     # ------------------------------------------------------------------
     # What an entry point asks a task for before the task exists: where its

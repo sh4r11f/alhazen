@@ -21,6 +21,7 @@ import time
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from alhazen.display.bit_depth import OutputPrecision
 from alhazen.display.text import reflow as reflow_text
 
 log = logging.getLogger(__name__)
@@ -73,6 +74,8 @@ class SimulatedDisplay:
         # when no real time passes, and a flip of zero length would stop the
         # clock just the same.
         self._advance = advance
+        # No panel, so no precision to establish (display/bit_depth.py).
+        self.precision = OutputPrecision()
         self._simulated_frame_s = self._period if self._period > 0 else 1.0 / nominal_refresh_hz
         self.window = _RecordingWindow()
         self.flip_count = 0
