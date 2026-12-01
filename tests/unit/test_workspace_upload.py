@@ -856,3 +856,89 @@ def test_paramiko_is_a_core_dependency():
     core = text.split("[project.optional-dependencies]")[0]
     assert '"paramiko>=' in core
     assert paramiko.__version__
+
+
+class TestSessionNotes:
+    """The operator's notes on a saved session: read and saved through
+    /api/data/notes, kept beside the run folder, and uploaded with it."""
+
+    def notes(self, call, key, real, run=RUN):
+        return call(f"/api/data/notes?project={key}&root={real}&run={run}")
+
+    def test_saved_read_back_and_kept_out_of_the_run_folder(self, local, workspace):
+        call, _ = local
+        key = pid(workspace)
+        root = Path(workspace.project(key)["path"])
+        folder = session(root)
+        real = roots(call, key)["real"]
+        status, empty = self.notes(call, key, real)
+        assert status == 200 and empty["text"] == "" and empty["saved"] is None
+        body = {"project": key, "root": real, "run": RUN, "text": "Blinked a lot.\r\nRe-run.  "}
+        status, saved = call("/api/data/notes", body)
+        assert status == 200, saved
+        assert saved["text"] == "Blinked a lot.\nRe-run.\n" and saved["saved"]
+        assert self.notes(call, key, real)[1] == saved
+        path = folder.with_name(folder.name + ".notes.md")
+        assert saved["name"] == path.name
+        assert path.read_bytes() == b"Blinked a lot.\nRe-run.\n"
+        # Written under another name and renamed: nothing else is left behind.
+        assert sorted(p.name for p in folder.parent.iterdir()) == [folder.name, path.name]
+        # The run folder is still exactly what its manifest lists, and the
+        # notes file is not mistaken for a run.
+        assert verify_manifest(folder, folder / "manifest.yaml") == []
+        status, history = call(f"/api/manage/history?project={key}")
+        assert len(history["sessions"]) == 1
+        # Saving empty notes removes the file.
+        status, cleared = call("/api/data/notes", {**body, "text": "  \n"})
+        assert status == 200 and cleared["text"] == "" and cleared["saved"] is None
+        assert not path.exists()
+
+    def test_uploaded_with_the_session_and_again_when_changed(self, local, workspace, archive):
+        call, _ = local
+        key = pid(workspace)
+        root = Path(workspace.project(key)["path"])
+        session(root)
+        real = roots(call, key)["real"]
+        body = {"project": key, "root": real, "run": RUN, "text": "first"}
+        assert call("/api/data/notes", body)[0] == 200
+        job = upload(call, key, [{"root": real, "runs": [RUN]}])
+        assert job["phase"] == "done", job
+        there = archive / SLUG / (RUN + ".notes.md")
+        assert there.read_text(encoding="utf-8") == "first\n"
+        # Edited after the upload: the old copy stays, the new one goes beside it.
+        assert call("/api/data/notes", {**body, "text": "second"})[0] == 200
+        job = upload(call, key, [{"root": real, "runs": [RUN]}])
+        assert job["phase"] == "done", job
+        assert there.read_text(encoding="utf-8") == "first\n"
+        texts = {p.read_text(encoding="utf-8") for p in there.parent.glob("*.notes*.md")}
+        assert texts == {"first\n", "second\n"}
+
+    @pytest.mark.parametrize(
+        ("change", "code"),
+        [
+            ({"run": "../../etc"}, 400),
+            ({"run": "sub-01/ses-001/run-09_task-demo"}, 404),
+            ({"root": "nope"}, 404),
+            ({"text": 5}, 400),
+            ({"text": "x" * 20_001}, 400),
+        ],
+    )
+    def test_refused(self, local, workspace, change, code):
+        call, _ = local
+        key = pid(workspace)
+        root = Path(workspace.project(key)["path"])
+        folder = session(root)
+        real = roots(call, key)["real"]
+        body = {"project": key, "root": real, "run": RUN, "text": "note", **change}
+        status, out = call("/api/data/notes", body)
+        assert status == code and out["error"]
+        assert not folder.with_name(folder.name + ".notes.md").exists()
+
+    def test_the_token_is_required(self, local, workspace):
+        call, _ = local
+        key = pid(workspace)
+        session(Path(workspace.project(key)["path"]))
+        real = roots(call, key)["real"]
+        body = {"project": key, "root": real, "run": RUN, "text": "note"}
+        status, _ = call("/api/data/notes", body, headers={"X-Alhazen-Token": "wrong"})
+        assert status == 403

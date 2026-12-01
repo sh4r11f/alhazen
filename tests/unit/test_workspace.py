@@ -541,6 +541,46 @@ class TestLaunches:
         with pytest.raises(ValueError, match="no longer active"):
             workspace.stop(run["id"])
 
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX signal inheritance")
+    def test_stop_ends_a_session_whose_launcher_ignores_the_interrupt(self, workspace):
+        """A launcher started in the background (``alhazen dashboard &``) has
+        SIGINT ignored, and its children inherit that: Stop run's interrupt
+        was then never heard, and a simulated session ran to its last trial.
+        The stopped session must end within seconds, with fewer trials."""
+        import signal
+        import time
+
+        root = Path(workspace.projects[0]["path"])
+        trials = root / "trials.txt"
+        (root / "run.py").write_text(
+            "import time\nfrom pathlib import Path\n"
+            f"out = Path({str(trials)!r})\n"
+            "try:\n"
+            "    for trial in range(40):\n"
+            "        with out.open('a') as f:\n"
+            "            f.write(f'{trial}\\n')\n"
+            "        time.sleep(0.25)\n"
+            "except KeyboardInterrupt:\n"
+            "    print('stopped by the experimenter', flush=True)\n"
+            "    raise SystemExit(130)\n"
+        )
+        before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            run = workspace.start(request_for(workspace))
+        finally:
+            signal.signal(signal.SIGINT, before)
+        deadline = time.monotonic() + 10
+        while not (trials.exists() and len(trials.read_text().splitlines()) >= 3):
+            assert time.monotonic() < deadline, "the session never started its trials"
+            time.sleep(0.05)
+        asked = time.monotonic()
+        workspace.stop(run["id"])
+        detail = finish(workspace, run)
+        assert time.monotonic() - asked < 5, "Stop did not reach the session promptly"
+        assert detail["status"] == "cancelled"
+        assert "stopped by the experimenter" in detail["log"]
+        assert len(trials.read_text().splitlines()) < 40
+
     def test_a_forced_kill_is_recorded_honestly(self, workspace, monkeypatch):
         """A run that ignores the interrupt for the whole grace period is
         killed — and the history must say so, because a killed session has
@@ -1091,13 +1131,13 @@ class TestInitials:
         assert "subject" not in run and "initials" not in run
 
     def test_the_page_refuses_in_the_same_words(self):
-        # workspace.js checks the field before sending; its sentence must be
-        # the one the command line and this server use.
-        script = (Path(workspace_module.__file__).parent / "assets" / "workspace.js").read_text(
-            encoding="utf-8"
-        )
-        assert f"const INITIALS_RULE = '{INITIALS_RULE}';" in script
-        assert "'Subject initials are required for run and test modes'" in script
+        # The page checks the field before sending; its sentence must be the
+        # one the command line and this server use (as a sentence of its own).
+        script = (
+            Path(workspace_module.__file__).parent / "assets" / "workspace_options.js"
+        ).read_text(encoding="utf-8")
+        sentence = INITIALS_RULE[0].upper() + INITIALS_RULE[1:] + "."
+        assert f"rule: '{sentence}'" in script
 
 
 @pytest.mark.usefixtures("bench_rig")
@@ -1244,13 +1284,20 @@ class TestHTTP:
     def test_page_state_and_yaml(self, http, workspace):
         call, _ = http
         status, headers, page = call("/")
-        assert status == 200 and b"Configure a run" in page
+        # The page is a shell its scripts fill; the first of them loads the rest.
+        assert status == 200 and b'id="app"' in page and b"workspace_boot.js" in page
         assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
         # The page frames the live session monitor, which runs on another
         # loopback port; nothing else may be framed.
         assert "frame-src http://127.0.0.1:*" in headers["Content-Security-Policy"]
-        assert call("/workspace.js")[0] == 200
-        assert call("/workspace.css")[0] == 200
+        boot = call("/workspace_boot.js")[2].decode()
+        # Every script the page loads and every stylesheet it links is served.
+        scripts = re.search(r"const SCRIPTS = \[(.*?)\]", boot, re.S)
+        assert scripts is not None
+        for name in re.findall(r"'([a-z_]+)'", scripts.group(1)):
+            assert call(f"/workspace_{name}.js")[0] == 200, name
+        for sheet in re.findall(r'href="(workspace_[a-z_]+\.css)"', page.decode()):
+            assert call(f"/{sheet}")[0] == 200, sheet
         assert json.loads(call("/api/state")[2])["projects"][0]["name"] == "experiment with spaces"
         assert json.loads(call("/api/parameters", {"text": "speed: 2"})[2])["values"] == {
             "speed": 2
@@ -1394,7 +1441,6 @@ class TestHTTP:
         a download needs a copy id."""
         call, _ = http
         assert json.loads(call("/api/library")[2]) == {"configured": False, "items": []}
-        assert call("/workspace_library.js")[0] == 200 and call("/workspace_library.css")[0] == 200
         assert call("/api/library/download", {"id": 3})[0] == 400
         from alhazen.experiment_platform import library
 
@@ -1411,22 +1457,42 @@ class TestHTTP:
         assert status == 502 and "not in the library" in json.loads(body)["error"]
 
     def test_the_rigs_page_has_its_own_address(self, http):
-        """The Rigs page (?view=rigs) is the same page, with its own sidebar
-        entry and screen: the address is the browser's, so a reload of it lands
-        on the page that shows it (tests/js/workspace_machine_rigs.test.mjs)."""
+        """The old address of the Rigs page (?view=rigs) still answers with the
+        page, whose boot script turns it into Settings, Rigs (#/settings/rigs)."""
         call, _ = http
         status, headers, page = call("/?view=rigs")
         assert status == 200 and headers["Content-Type"].startswith("text/html")
-        assert b'id="nav-rigs"' in page and b'href="/?view=rigs"' in page
-        assert b'id="rigs-view"' in page
+        assert b"workspace_boot.js" in page
+        status, _, boot = call("/workspace_boot.js")
+        assert status == 200 and b"view" in boot and b"#/settings/rigs" in boot
+
+    def test_the_rail_and_live_session_read_this_machine_and_the_run(self, http, workspace):
+        """GET /api/system: the dashboard's alhazen and the free space under the
+        experiment; GET /api/runs/<id>/live: an unknown run is refused like
+        its detail, and a run without a monitor has nothing to report."""
+        call, _ = http
+        key = workspace.projects[0]["id"]
+        status, _, body = call(f"/api/system?project={key}")
+        answer = json.loads(body)
+        assert status == 200 and answer["alhazen"] == alhazen.__version__
+        assert answer["disk"]["free"] > 0
+        assert answer["disk"]["path"] == workspace.projects[0]["path"]
+        assert json.loads(call("/api/system")[2])["disk"] is None
+        assert call("/api/runs/no-such-run/live")[0] == 400
+        run = finish(workspace, workspace.start(request_for(workspace)))
+        status, _, body = call(f"/api/runs/{run['id']}/live")
+        assert status == 200 and json.loads(body)["available"] is False
 
     def test_the_page_font_and_favicon_are_served_from_the_package(self, http):
-        """The workspace ships its own font (the page may load nothing from
+        """The workspace ships its own fonts (the page may load nothing from
         outside, and a rig may have no internet) and its logo as the icon."""
         call, _ = http
-        status, headers, font = call("/fonts/Inter-latin.woff2")
-        assert status == 200 and headers["Content-Type"] == "font/woff2"
-        assert font[:4] == b"wOF2"
+        for name in ("AlbertSans-latin.woff2", "JetBrainsMono-latin.woff2"):
+            status, headers, font = call(f"/fonts/{name}")
+            assert status == 200 and headers["Content-Type"] == "font/woff2"
+            assert font[:4] == b"wOF2"
+        # Inter, the font before Rams + Signal, is gone.
+        assert call("/fonts/Inter-latin.woff2")[0] == 404
         # The CSP names fonts explicitly: from this server only.
         assert "font-src 'self'" in headers["Content-Security-Policy"]
         status, headers, icon = call("/favicon.svg")
@@ -1439,14 +1505,11 @@ class TestHTTP:
         svg = "{http://www.w3.org/2000/svg}"
         assert [p.get("class") for p in root.iter(f"{svg}path")] == ["mark-ink", "mark-face"]
         assert root.find(f".//{svg}text") is None
-        # The sidebar's page icons are served the same way.
-        for name in ("experiments", "rigs", "general", "run", "data", "history"):
-            status, headers, body = call(f"/icon-{name}.svg")
-            assert status == 200 and headers["Content-Type"] == "image/svg+xml"
-            ElementTree.fromstring(body)
+        # The page draws its own icons: the old sidebar's files are gone.
+        assert call("/icon-run.svg")[0] == 404
         # Only the named files: nothing else under assets/ by URL.
-        assert call("/fonts/OFL.txt")[0] == 404
-        assert call("/fonts/../workspace.css")[0] in {400, 404}
+        assert call("/fonts/OFL-AlbertSans.txt")[0] == 404
+        assert call("/fonts/../workspace_shell.css")[0] in {400, 404}
 
     def test_the_font_and_its_licence_are_package_data(self):
         """A file left out of package-data installs fine and then 404s, and
@@ -1463,11 +1526,17 @@ class TestHTTP:
         # cli/assets/* covers it).
         package = root / "src" / "alhazen"
         fonts = package / "cli" / "assets" / "fonts"
-        assert sorted(p.name for p in fonts.iterdir()) == ["Inter-latin.woff2", "OFL.txt"]
+        assert sorted(p.name for p in fonts.iterdir()) == [
+            "AlbertSans-latin.woff2",
+            "JetBrainsMono-latin.woff2",
+            "OFL-AlbertSans.txt",
+            "OFL-JetBrainsMono.txt",
+        ]
         for path in fonts.iterdir():
             relative = path.relative_to(package)
             assert any(relative.match(pattern) for pattern in patterns), relative
-        assert "SIL Open Font License" in (fonts / "OFL.txt").read_text(encoding="utf-8")
+        for licence in ("OFL-AlbertSans.txt", "OFL-JetBrainsMono.txt"):
+            assert "SIL Open Font License" in (fonts / licence).read_text(encoding="utf-8")
 
     @pytest.mark.parametrize(
         "headers",
@@ -2116,7 +2185,6 @@ class TestCalibrationTargetChoice:
             )[0]
             == 403
         )
-        assert call("/workspace_calibration.js")[0] == 200
 
     def test_a_project_without_the_offer_serves_no_pictures(self, http, workspace):
         call, _ = http

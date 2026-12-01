@@ -6,7 +6,7 @@
 
 .mx-group-title {
   margin: 0 0 6px;
-  font: 700 11px var(--mono);
+  font: 700 12px var(--mono);
   letter-spacing: 1.2px;
   text-transform: uppercase;
   color: var(--muted);
@@ -41,13 +41,13 @@
   border-radius: 50%;
   background: var(--accent);
   color: var(--on-accent);
-  font: 700 11px var(--mono);
+  font: 700 12px var(--mono);
 }
 
 .mx-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
 
 .mx-tag {
-  font: 600 11px var(--mono);
+  font: 600 12px var(--mono);
   color: var(--muted);
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -57,7 +57,7 @@
 .mx-tag-warn { color: var(--bad-ink); border-color: var(--bad-line); background: var(--bad-bg); }
 .mx-unavailable .mx-title { color: var(--muted); }
 .mx-order { margin: 10px 0 0; font: 600 12px var(--mono); color: var(--ink); line-height: 1.5; }
-.mx-note { margin: 6px 0 0; font-size: 13px; color: var(--accent); }
+.mx-note { margin: 6px 0 0; font-size: 13px; color: var(--accent-ink); }
 
 #measure-progress { padding: 4px 22px 14px; }
 .mx-progress-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -87,7 +87,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font: 700 11px var(--mono);
+  font: 700 12px var(--mono);
   letter-spacing: .8px;
   text-transform: uppercase;
   color: var(--muted);
@@ -118,7 +118,7 @@
  * (renderOptions), under the checklist on the Run page and on Rigs. */
 .mx-options { margin: 14px 0 4px; display: flex; flex-direction: column; gap: 8px; }
 .mx-where { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.mx-where-label { font: 700 11px var(--mono); letter-spacing: 1.2px; text-transform: uppercase; color: var(--muted); margin-right: 4px; }
+.mx-where-label { font: 700 12px var(--mono); letter-spacing: 1.2px; text-transform: uppercase; color: var(--muted); margin-right: 4px; }
 
 .mx-where-choice {
   display: inline-flex;
@@ -162,7 +162,7 @@
   gap: 8px;
 }
 
-.mx-ask-label { font: 700 11px var(--mono); letter-spacing: 1.2px; text-transform: uppercase; color: var(--accent); }
+.mx-ask-label { font: 700 12px var(--mono); letter-spacing: 1.2px; text-transform: uppercase; color: var(--accent-ink); }
 .mx-ask-text { margin: 0; font-size: 14.5px; font-weight: 650; color: var(--ink); line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; }
 .mx-ask-problem { margin: 0; font-size: 13px; font-weight: 650; color: var(--bad-ink); }
 .mx-ask-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

@@ -3,11 +3,11 @@
        tokens, so its colours are explicit: the light theme's ink and accent,
        and the dark theme's under prefers-color-scheme. -->
   <style>
-    .mark-ink { fill: #1f1b17; }
-    .mark-face { fill: #7f1d1d; }
+    .mark-ink { fill: #2b2b29; }
+    .mark-face { fill: #f06c1e; }
     @media (prefers-color-scheme: dark) {
-      .mark-ink { fill: #ececef; }
-      .mark-face { fill: #d8706a; }
+      .mark-ink { fill: #ededef; }
+      .mark-face { fill: #f2782f; }
     }
   </style>
   <!-- LOGO-START: the same in workspace.html and favicon.svg (a test

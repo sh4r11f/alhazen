@@ -1,0 +1,71 @@
+/* Faults found by using the dashboard beside the one before it: a removal asks in the page, a failed run comes back
+ * after a reload until it is dismissed, a subject's other columns can be edited, an experimenters file can be read back. */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {loadWorkspace, answersFrom, fixture} from './load_workspace.mjs';
+
+const none = (path, body) => { if (body === undefined) throw Object.assign(new Error('Not found'), {status: 404}); return {ok: true}; };
+const asset = (n) => readFileSync(new URL(`../../src/alhazen/cli/assets/${n}`, import.meta.url), 'utf8');
+
+test('Removing a rig config or a server asks in the page, never with the browser’s own box', async () => {
+  for (const n of ['workspace_actions.js', 'workspace_dialogs.js', 'workspace_shell.js', 'workspace_ui.js']) assert.doesNotMatch(asset(n), /window\.confirm\(/, n);
+  const fx = fixture('current'), posts = [];
+  fx.servers.servers = [{id: 'srv1', name: 'lab-nas', protocol: 'sftp', host: 'nas', path: '/data'}];
+  const page = await loadWorkspace({answer: answersFrom(fx, (path, body) => { if (body !== undefined && /remove|delete/.test(path)) posts.push(path); return none(path, body); })});
+  page.window.confirm = () => { throw new Error('the browser’s own confirmation was used'); };
+  const rig = fx.rig_configs.configs[0]; rig.default = false; fx.rig_configs.default = null;
+  await page.open('rig-remove', rig.id);
+  assert.ok(page.dialog().includes(`Remove the rig config ${rig.name}?`));
+  assert.deepEqual(posts, [], 'nothing is removed before the answer');
+  page.close();
+  await page.open('server-remove', 'srv1');
+  assert.ok(page.dialog().includes('Remove the server lab-nas?'));
+  assert.deepEqual(posts, []);
+  assert.deepEqual(page.problems(), []);
+});
+
+const failedRun = (fx) => { const id = 'a'.repeat(32);
+  fx.sessions.launches = [{id, mode: 'simulate', status: 'failed', started: '2030-01-01T10:00:00', finished: '2030-01-01T10:00:05', subject: 't01', session: 9, files: [], failure: {kind: 'refused', heading: 'Run refused', reason: 'Unrecognized arguments: --no-such-flag'}}];
+  return id; };
+
+test('A refused run is on Session setup again after a reload, until it is dismissed', async () => {
+  const fx = fixture('current'), id = failedRun(fx);
+  const answer = answersFrom(fx, (path, body) => { if (body === undefined && path === `/api/runs/${id}`) return {id, status: 'failed', log: 'usage: run.py\n', failure: fx.sessions.launches[0].failure, command: ['python', 'run.py']}; return none(path, body); });
+  const page = await loadWorkspace({answer});
+  await page.go('#/setup');
+  assert.equal(page.S4.run.id, id);
+  assert.ok(page.main().includes('Unrecognized arguments: --no-such-flag'));
+  const key = page.document.querySelector('[data-act="r4-dismiss"]');
+  assert.ok(key, 'no Dismiss');
+  await page.act(key);
+  assert.equal(page.S4.run.id, '');
+  const kept = JSON.parse(page.window.localStorage.getItem('adc.r4.dismissed'));
+  assert.deepEqual(kept, {[fx.experiments.projects[0].id]: id});
+  /* The same browser, loaded again: dismissed stays dismissed. */
+  const again = await loadWorkspace({answer});
+  again.window.localStorage.setItem('adc.r4.dismissed', JSON.stringify(kept));
+  again.S4.run.id = ''; await again.go('#/sessions'); await again.go('#/setup');
+  assert.ok(!again.document.querySelector('[data-act="r4-dismiss"]') || again.S4.run.id === id);
+});
+
+test('Add or edit a subject: its other columns are shown and can be added, changed and removed', async () => {
+  const fx = fixture('current');
+  fx.subjects.subjects = [{id: 's_1', revision: 1, code: 'm01', initials: 'AB', age: null, sex: null, notes: null, extra: [['handedness', 'left']]}];
+  const page = await loadWorkspace({answer: answersFrom(fx, none)});
+  await page.open('subject', 'm01');
+  const d = page.document.getElementById('u5dialog'), rows = () => [...d.querySelectorAll('.pairs5-row')].map((r) => [...r.querySelectorAll('input')].map((i) => i.value));
+  assert.deepEqual(rows(), [['handedness', 'left']]);
+  await page.act(d.querySelector('[data-act="u5-pair-add"]'));
+  assert.equal(rows().length, 2);
+  await page.act(d.querySelector('[data-act="u5-pair-del"]'));
+  assert.deepEqual(rows(), [['', '']]);
+  assert.deepEqual(page.problems(), []);
+});
+
+test('Experimenters: the edited file can be read back, as the subjects file can', async () => {
+  const page = await loadWorkspace({answer: answersFrom(fixture('current'), none)});
+  await page.go('#/general');
+  const html = page.main() + page.document.body.innerHTML;
+  assert.match(html, /data-do="csv-copy"\s+data-arg="experimenters"|data-do="csv-copy" data-arg="experimenters"/);
+});

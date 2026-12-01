@@ -179,6 +179,89 @@ class TestPeople:
         assert stale[0] == 409
 
 
+class TestChosenFileImport:
+    """POST /api/manage/csv-preview: the plan for a file the operator chose,
+    in the shape GET /api/manage/csv-plan gives, then csv-apply with its text."""
+
+    def subjects(self, call, key):
+        return {s["code"]: s for s in call(f"/api/manage/people?project={key}")[1]["subjects"]}
+
+    def test_a_plain_table_previews_then_applies(self, http, workspace):
+        call, _ = http
+        key = pid(workspace)
+        fields = {"code": "007", "initials": "HD", "notes": "kept", "extra": [["hand", "left"]]}
+        call("/api/manage/people/subject-add", {"project": key, "fields": fields})
+        content = "participant_id,initials,age,sex\nsub-007,HD,31,female\n008,JK,24,male\n"
+        body = {"project": key, "kind": "subjects", "name": "C:\\lab\\new.csv", "content": content}
+        status, plan = call("/api/manage/csv-preview", body)
+        assert status == 200
+        exported = call(f"/api/manage/csv-plan?project={key}&kind=subjects")[1]
+        assert set(plan) == set(exported)  # the same plan the exported-file path returns
+        assert plan["path"] == "new.csv" and plan["counts"] == {"update": 1, "add": 1}
+        update, add = plan["changes"]
+        assert update["fields"] == {"age": "31", "sex": "female"}  # notes and extra untouched
+        assert add["fields"]["code"] == "008" and add["line"] == 3
+        assert set(self.subjects(call, key)) == {"007"}  # a preview writes nothing
+        status, out = call("/api/manage/people/csv-apply", {**body, "digest": plan["digest"]})
+        assert status == 200 and out["record"]["applied"] == 2
+        now = self.subjects(call, key)
+        assert (now["007"]["age"], now["007"]["notes"]) == ("31", "kept")
+        assert now["007"]["extra"] == [["hand", "left"]]
+        assert (now["008"]["initials"], now["008"]["sex"]) == ("JK", "male")
+        again = call("/api/manage/csv-preview", body)[1]
+        assert again["counts"] == {"unchanged": 2}
+
+    def test_tabs_and_an_exported_copy_are_read_too(self, http, workspace):
+        call, _ = http
+        key = pid(workspace)
+        out = call("/api/manage/people/subject-add", {"project": key, "fields": {"code": "1"}})[1]
+        tsv = "participant_id\tinitials\n1\tAB\n"
+        plan = call(
+            "/api/manage/csv-preview",
+            {"project": key, "kind": "subjects", "name": "p.tsv", "content": tsv},
+        )[1]
+        assert plan["changes"][0]["fields"] == {"initials": "AB"}
+        copy = Path(out["people"]["files"]["subjects"]).read_text(encoding="utf-8-sig")
+        plan = call(
+            "/api/manage/csv-preview",
+            {"project": key, "kind": "subjects", "name": "subjects.csv", "content": copy},
+        )[1]
+        assert plan["counts"] == {"unchanged": 1}
+
+    def test_a_changed_file_or_bad_rows_are_refused(self, http, workspace):
+        call, _ = http
+        key = pid(workspace)
+        body = {"project": key, "kind": "subjects", "name": "x.csv"}
+        good = "participant_id,age\n5,30\n"
+        plan = call("/api/manage/csv-preview", {**body, "content": good})[1]
+        status, out = call(
+            "/api/manage/people/csv-apply",
+            {**body, "content": good + "6,31\n", "digest": plan["digest"]},
+        )
+        assert status == 409 and "preview again" in out["error"]
+        bad = call("/api/manage/csv-preview", {**body, "content": "participant_id,age\n5,old\n"})[1]
+        assert bad["counts"] == {"error": 1} and "Age" in bad["changes"][0]["reason"]
+        status, out = call(
+            "/api/manage/people/csv-apply",
+            {**body, "content": "participant_id,age\n5,old\n", "digest": bad["digest"]},
+        )
+        assert status == 400 and "cannot be imported" in out["error"]
+        assert self.subjects(call, key) == {}
+        for content, why in (
+            ("initials,age\nAB,3\n", "participant_id"),
+            ("participant_id\n", "no rows"),
+            ("x" * 1_000_001, "characters"),
+        ):
+            status, out = call("/api/manage/csv-preview", {**body, "content": content})
+            assert status == 400 and why in out["error"]
+        assert call("/api/manage/csv-preview", {**body, "content": 5})[0] == 400
+        assert call("/api/manage/csv-preview", {**body, "kind": "rigs", "content": good})[0] == 400
+        status, _ = call(
+            "/api/manage/csv-preview", {**body, "content": good}, {"X-Alhazen-Token": "no"}
+        )
+        assert status == 403
+
+
 class TestRigs:
     def test_a_new_rig_is_validated_and_never_overwrites(self, http, workspace):
         call, _ = http

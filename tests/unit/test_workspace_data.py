@@ -368,6 +368,22 @@ class TestRunDetail:
         with pytest.raises(FileNotFoundError):
             view.text(key, roots["data"], run_id, "params.yaml")  # not written by this run
 
+    def test_a_figures_notes_are_read_and_nothing_else_under_figures(
+        self, view, workspace, project
+    ):
+        """Results shows the text alhazen writes beside each figure
+        (figures/<name>.txt); only that shape of name is read."""
+        key, roots = ids(view, workspace)
+        run_id = "v1.2.0/sub-01/ses-001/run-01_task-demo"
+        figures = project / "data" / run_id / "figures"
+        figures.mkdir(exist_ok=True)
+        (figures / "behavior.txt").write_text("a  Reaction time. n 10\n", encoding="utf-8")
+        answer = view.text(key, roots["data"], run_id, "figures/behavior.txt")
+        assert answer["text"].startswith("a  Reaction time") and not answer["truncated"]
+        for name in ["figures/../session.json", "figures/sub/x.txt", "figures/x.csv", "x.txt"]:
+            with pytest.raises(ValueError, match="not a record"):
+                view.text(key, roots["data"], run_id, name)
+
 
 class TestTables:
     def test_one_runs_trials_as_text_cells(self, view, workspace):
@@ -591,15 +607,14 @@ class TestRoutes:
     def test_the_views_assets_are_served_with_their_types(self, routes):
         call, *_ = routes
         for path, kind in [
-            ("/workspace_data.js", "text/javascript"),
-            ("/workspace_data.css", "text/css"),
+            ("/workspace_blocks.js", "text/javascript"),
+            ("/workspace_shell.css", "text/css"),
         ]:
             status, headers, _ = call(path)
             assert status == 200 and headers["Content-Type"].startswith(kind)
         page = call("/")[2].decode()
-        for asset in ("/workspace_data.js", "/workspace_data.css"):
-            assert asset in page
-        assert '<div id="data-view" hidden></div>' in page
+        # The Data page is drawn by the page's blocks from these routes.
+        assert "/api/data/table" in call("/workspace_blocks.js")[2].decode()
         # The quick plots were taken out after 2.1.1: their script is
         # neither served nor asked for by the page.
         assert call("/workspace_plot.js")[0] == 404
@@ -682,3 +697,91 @@ class TestRoutes:
         assert call("/data-page/forged", headers={"X-Alhazen-Token": ""})[0] == 404
         # The workspace's own page keeps its strict policy.
         assert "script-src 'self'" in call("/")[1]["Content-Security-Policy"]
+
+    def test_a_finished_runs_numbers_are_read_from_its_saved_monitor(self, routes, project):
+        """Live session and Session setup show, beside the saved monitor, what
+        that page's own snapshot says: the last live report can be a trial short."""
+        call, _, key, root = routes
+        run_id = "v1.2.0/sub-01/ses-001/run-01_task-demo"
+        page = project / "data" / run_id / "figures/live_monitor.html"
+        trials = [
+            {"trial_index": 1, "completed": True, "success": True, "outcome": "CORRECT"},
+            {"trial_index": 2, "completed": False, "outcome": "FIX_BREAK"},
+            {"trial_index": 3, "completed": True, "success": True, "outcome": "CORRECT"},
+        ]
+        panels = [
+            {
+                "kind": "outcomes",
+                "data": {
+                    "form": "bars",
+                    "items": [{"label": "CORRECT", "value": 2}, {"label": "FIX_BREAK", "value": 1}],
+                },
+            },
+            {"kind": "rewards", "data": {"stats": [{"label": "Total", "value": "0.80 s"}]}},
+        ]
+        state = {"status": "complete", "n_trials": 3, "trials": trials, "panels": panels}
+        page.write_text(
+            f"<!doctype html><script>const STATIC_STATE = {json.dumps(state)};</script>",
+            encoding="utf-8",
+        )
+        ask = f"/api/data/final?project={key}&root={root}&run={run_id}"
+        final = json.loads(call(ask)[2])
+        assert final["available"] is True and final["final"] is True
+        assert (final["trials"], final["completed"]) == (3, 2)
+        assert final["success"] == {"success": 2, "of": 2}
+        assert final["reward"] == "0.80 s"
+        assert [(o["label"], o["count"]) for o in final["outcomes"]] == [
+            ("CORRECT", 2),
+            ("FIX_BREAK", 1),
+        ]
+        # A page whose snapshot cannot be read, or no page: nothing is made up.
+        page.write_text("<!doctype html><script>1</script>", encoding="utf-8")
+        assert json.loads(call(ask)[2]) == {"available": False}
+        page.unlink()
+        assert json.loads(call(ask)[2]) == {"available": False}
+
+    def test_framed_the_saved_snapshot_is_shown_by_this_releases_page(self, routes, project):
+        """Live session frames a finished run's monitor: this dashboard's page
+        with the file's snapshot, under the saved page's policy except that
+        the dashboard may frame it."""
+        from alhazen.cli.dashboard import SAVED_FRAMED_CSP
+
+        call, _, key, root = routes
+        run_id = "v1.2.0/sub-01/ses-001/run-01_task-demo"
+        page = project / "data" / run_id / "figures/live_monitor.html"
+        state = {"status": "complete", "panels": [{"section": "Behaviour"}], "n_trials": 2}
+        page.write_text(
+            "<!doctype html><title>old page</title>"
+            f"<script>const STATIC_STATE = {json.dumps(state)};</script><script>old()</script>",
+            encoding="utf-8",
+        )
+        ask = (
+            f"/api/data/page?project={key}&root={root}&run={run_id}&name=figures/live_monitor.html"
+        )
+        url = json.loads(call(ask + "&framed=1")[2])["url"]
+        assert url.endswith("?framed=1")
+        status, headers, body = call(url, headers={"X-Alhazen-Token": ""})
+        text = body.decode()
+        assert status == 200 and "old()" not in text and "<title>old page" not in text
+        # An older release's state, read as this one's.
+        assert '"section": "Behavior"' in text and '"calibration_routine": null' in text
+        assert headers["Content-Security-Policy"] == SAVED_FRAMED_CSP
+        assert "frame-ancestors 'self'" in SAVED_FRAMED_CSP
+        assert "connect-src 'none'" in SAVED_FRAMED_CSP and "'unsafe-inline'" in SAVED_FRAMED_CSP
+        # Opened in a tab the file is served as it is, and may not be framed.
+        status, headers, body = call(
+            json.loads(call(ask)[2])["url"], headers={"X-Alhazen-Token": ""}
+        )
+        assert b"old()" in body and "frame-ancestors 'none'" in headers["Content-Security-Policy"]
+        # A file whose snapshot cannot be read is the file's own script: it is
+        # not offered for framing, and may not be framed if asked for.
+        page.write_text("<!doctype html><script>1</script>", encoding="utf-8")
+        url = json.loads(call(ask + "&framed=1")[2])["url"]
+        assert "framed" not in url
+        status, headers, body = call(url + "?framed=1", headers={"X-Alhazen-Token": ""})
+        assert status == 200 and body.startswith(b"<!doctype html><script>1")
+        assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
+        # The workspace's own page is as strict as before.
+        policy = call("/")[1]["Content-Security-Policy"]
+        assert "style-src 'self'" in policy and "script-src 'self'" in policy
+        assert "unsafe-inline" not in policy

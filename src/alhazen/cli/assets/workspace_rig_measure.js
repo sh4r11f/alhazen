@@ -161,13 +161,127 @@ const RigMeasure = (() => {
   function messageBox(doc, kind, text) {
     const box = el(doc, 'div', `m-message m-${kind}`);
     box.setAttribute('role', kind === 'error' ? 'alert' : 'status');
-    box.append(el(doc, 'span', '', text));
+    /* A validation error is said in a sentence here; the Rigs page lists what is wrong. */
+    const P = typeof Problem !== 'undefined' ? Problem : null;
+    box.append(el(doc, 'span', '', P && P.read(text) ? P.line(text) : text));
     return box;
   }
 
   function stateTag(doc, state, text) {
     const [w, tone] = word(state);
     return el(doc, 'span', `rmx-state rmx-${tone}`, text || w);
+  }
+
+  /* ---- A report, as a person reads it ---- */
+
+  /* The numbers a measurement reports, by the names the operator knows them by. */
+  const NUMBERS = {
+    n: ['Frames timed', 0, ''], measured_hz: ['Measured refresh rate', 2, 'Hz'], nominal_hz: ['Configured refresh rate', 2, 'Hz'],
+    expected_interval_s: ['Expected frame interval', 2, 'ms'], median: ['Median frame interval', 2, 'ms'],
+    iqr: ['Spread of the interval (IQR)', 2, 'ms'], min: ['Shortest interval', 2, 'ms'], max: ['Longest interval', 2, 'ms'],
+    n_dropped: ['Late frames', 0, ''], dropped_fraction: ['Late frames, share', 1, '%'], duration_s: ['Took', 1, 's'],
+    gamma: ['Gamma', 2, ''],
+  };
+  const SECONDS_AS_MS = new Set(['expected_interval_s', 'median', 'iqr', 'min', 'max']);
+  const tidy = (x, places) => { const t = Number(x).toFixed(places); return places ? t.replace(/\.?0+$/, '') || '0' : t; };
+
+  function numberRow(key, value) {
+    const known = NUMBERS[key];
+    if (typeof value === 'boolean') return [labelOf(key), value ? 'Yes' : 'No'];
+    if (typeof value === 'string') return value ? [labelOf(key), value] : null;
+    if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+    if (known) {
+      const [label, places, unit] = known;
+      const shown = SECONDS_AS_MS.has(key) ? value * 1000 : unit === '%' ? value * 100 : value;
+      return [label, `${tidy(shown, places)}${unit ? ` ${unit}` : ''}`];
+    }
+    const unit = (/_(hz|s|ms|px|cm|deg|ml|ul)$/.exec(key) || [])[1];
+    return [labelOf(key), `${tidy(value, Number.isInteger(value) ? 0 : 3)}${unit ? ` ${unit}` : ''}`];
+  }
+
+  function labelOf(key) {
+    if (NUMBERS[key]) return NUMBERS[key][0];
+    const t = String(key).replace(/_(hz|s|ms|px|cm|deg|ml|ul)$/, '').replace(/^n_/, 'number of ').replace(/_/g, ' ');
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
+
+  /* "494.75 Hz measured against 165 configured, 4 of 120 frames late" reads as the
+   * sentence the card carries: "494.75 Hz measured, 165 Hz configured: 4 of 120 frames late". */
+  function sentence(job) {
+    const d = (job && job.detail) || {};
+    if (typeof d.measured_hz === 'number' && typeof d.nominal_hz === 'number' && typeof d.n === 'number') {
+      return `${tidy(d.measured_hz, 2)} Hz measured, ${tidy(d.nominal_hz, 2)} Hz configured: `
+        + `${d.n_dropped || 0} of ${d.n} frames late`;
+    }
+    const said = String((job && job.summary) || '').trim();
+    if (said) return said.charAt(0).toUpperCase() + said.slice(1);
+    return job && job.state === 'skipped' ? 'Not run.' : 'No result was recorded.';
+  }
+
+  /* What one measurement's report shows: {sentence, state, when, took, rows: [[label, value]], notes}. */
+  function reportOf(job) {
+    const d = (job && job.detail) || {};
+    const rows = [], notes = [];
+    for (const [key, value] of Object.entries(d)) {
+      if (key === 'notes') { for (const n of [].concat(value || [])) if (typeof n === 'string') notes.push(n); continue; }
+      if (Array.isArray(value)) { if (value.length) rows.push([labelOf(key).replace(/ s$/, ''), `${value.length} readings, in the full report`]); continue; }
+      if (value && typeof value === 'object') { rows.push([labelOf(key), 'In the full report']); continue; }
+      const row = numberRow(key, value);
+      if (row) rows.push(row);
+    }
+    return {sentence: sentence(job), state: job && job.state, when: (job && (job.finished || job.started)) || '', rows, notes};
+  }
+
+  /* The jobs of a report; a report written before jobs were kept has its measurements only. */
+  function jobsOf(report) {
+    if (report && Array.isArray(report.jobs) && report.jobs.length) return report.jobs;
+    return ((report && report.measurements) || []).map((m) => {
+      const {name, ok, summary, ...detail} = m || {};
+      return {title: name, state: ok === false ? 'failed' : 'passed', summary, detail};
+    });
+  }
+
+  function reportBox(doc, jobs, raw, date) {
+    const box = el(doc, 'div', 'rmx-report');
+    if (!jobs.length) box.append(el(doc, 'p', 'fhint', 'This report holds no measurement.'));
+    for (const job of jobs) {
+      const r = reportOf(job);
+      const part = el(doc, 'div', 'rmx-result');
+      if (jobs.length > 1) part.append(el(doc, 'h5', 'rmx-result-title', job.title || job.key || 'Measurement'));
+      part.append(el(doc, 'p', 'rmx-sentence', r.sentence));
+      const facts = el(doc, 'p', 'rmx-facts');
+      facts.append(stateTag(doc, r.state));
+      if (r.when) facts.append(el(doc, 'span', 'fhint', `Measured ${date(r.when)}`));
+      part.append(facts);
+      if (r.rows.length) {
+        const table = el(doc, 'table', 'rmx-numbers');
+        const body = el(doc, 'tbody');
+        for (const [label, value] of r.rows) {
+          const tr = el(doc, 'tr');
+          const th = el(doc, 'th', '', label);
+          th.setAttribute('scope', 'row');
+          tr.append(th, el(doc, 'td', 'num', value));
+          body.append(tr);
+        }
+        table.append(body);
+        part.append(table);
+      }
+      for (const n of r.notes) part.append(el(doc, 'p', 'fhint', n));
+      box.append(part);
+    }
+    const fold = el(doc, 'details', 'rmx-full');
+    fold.append(el(doc, 'summary', '', 'Show the full report'));
+    const text = JSON.stringify(raw, null, 2);
+    const pre = el(doc, 'pre', 'm-pre rmx-raw', text);
+    pre.setAttribute('tabindex', '0');
+    const copy = button(doc, 'Copy', 'quiet', async () => {
+      try { await globalThis.navigator.clipboard.writeText(text); copy.textContent = 'Copied'; } catch (e) { copy.textContent = 'Select the text to copy'; }
+    });
+    const row = el(doc, 'div', 'rmx-actions');
+    row.append(copy);
+    fold.append(pre, row);
+    box.append(fold);
+    return box;
   }
 
   function render(container, {config, api, date = (s) => String(s || '').slice(0, 16).replace('T', ' '),
@@ -201,6 +315,8 @@ const RigMeasure = (() => {
     // The running queue's container, kept across redraws: the prompt form in it
     // (and what is being typed into it) survives the 1.5 s poll.
     const progress = el(doc, 'div', 'rmx-progress');
+    let asked = null;
+    let historyOpen = false;
 
     const section = el(doc, 'section', 'rmx');
     section.dataset.config = config.id;
@@ -231,178 +347,272 @@ const RigMeasure = (() => {
       const focused = doc.activeElement;
       const refocus = focused && progress.contains?.(focused) ? focused : null;
       section.replaceChildren();
-      const head = el(doc, 'div', 'rmx-head');
-      const titles = el(doc, 'div');
-      titles.append(el(doc, 'h4', 'rmx-title', `Measure ${config.name}`),
-        el(doc, 'p', 'm-hint rmx-intro', 'Results are saved with this rig config. No experiment is required.'));
-      head.append(titles);
-      section.append(head);
       if (error) section.append(messageBox(doc, 'error', error));
       if (!view) {
         if (!error) section.append(el(doc, 'p', 'm-loading', 'Reading this config’s measurements…'));
         return;
       }
-      section.append(latestBlock(), runBlock(), historyBlock());
+      const earlier = el(doc, 'details', 'fold rmx-earlier');
+      earlier.open = historyOpen;
+      earlier.addEventListener('toggle', () => { historyOpen = earlier.open; });
+      earlier.append(el(doc, 'summary', '', `Every measurement run on this config${view.count ? ` (${view.count})` : ''}`), historyBlock());
+      section.append(headBlock(), ...cardBlocks(), earlier);
       if (refocus) refocus.focus?.({preventScroll: true});
     }
 
-    function latestBlock() {
-      const box = el(doc, 'div', 'rmx-block');
-      box.append(el(doc, 'h5', 'rmx-sub', 'Latest'));
-      const table = el(doc, 'table', 'rmx-latest');
-      const headRow = el(doc, 'tr');
-      for (const t of ['Measurement', 'Result', 'When', 'Bears on']) headRow.append(el(doc, 'th', '', t));
-      const thead = el(doc, 'thead');
-      thead.append(headRow);
-      const body = el(doc, 'tbody');
-      for (const r of rows(view)) {
-        const tr = el(doc, 'tr', r.measured ? '' : 'rmx-never');
-        tr.dataset.key = r.key;
-        const cell = el(doc, 'td');
-        const name = el(doc, 'div', 'rmx-name');
-        cell.append(name);
-        name.append(el(doc, 'span', '', r.title));
-        if (r.summary) name.append(el(doc, 'span', 'rmx-summary', r.summary));
-        if (r.at) name.append(el(doc, 'span', 'rmx-when-inline', date(r.at)));
-        const changed = changedSince(r, config);
-        if (r.state && changed) name.append(el(doc, 'span', 'rmx-stale', changed));
-        if (r.later) {
-          name.append(el(doc, 'span', 'rmx-later', `Later: ${word(r.later.state)[0].toLowerCase()}`
-            + `${r.later.summary ? `, ${r.later.summary}` : ''} (${date(r.later.at)})`));
-        }
-        const result = el(doc, 'td');
-        result.append(stateTag(doc, r.state));
-        tr.append(cell, result, el(doc, 'td', 'rmx-when', r.at ? date(r.at) : '—'),
-          el(doc, 'td', 'rmx-affects', (r.affects || []).join(', ') || '—'));
-        body.append(tr);
-      }
-      table.append(thead, body);
-      const wrap = el(doc, 'div', 'rmx-table-wrap');
-      wrap.append(table);
-      box.append(wrap);
-      return box;
+    /* What a launch sends for these measurements: the ones named, what they
+     * require first, and the parameters typed into their cards. */
+    function selectionFor(keys) {
+      let st = Choice.create(view.catalog || []);
+      for (const key of keys) st = Choice.toggle(st, key, true).state;
+      return st;
     }
 
-    function runBlock() {
-      const box = el(doc, 'div', 'rmx-block rmx-run');
-      const run = view.run;
-      const active = run && RUNNING.includes(run.status);
+    async function start(keys, key) {
+      const st = selectionFor(keys);
+      if (Choice.subjectNeed(st) === 'required' && !subject.trim()) {
+        error = 'This measures the subject in the chair: give a subject ID first.';
+        draw();
+        return;
+      }
+      try {
+        view = await api('/api/machine-rigs/measure', {id: config.id,
+          measurements: Choice.selection(st), subject: subject.trim(), windowed,
+          answers: options.answers, inputs: Choice.inputsToSend(st, options.values)});
+        error = '';
+        asked = key || null;
+      } catch (e) {
+        error = e.message;
+      }
+      draw();
+      load();
+    }
+
+    function remember() {
+      try { globalThis.localStorage?.setItem(`${memory}:options`, JSON.stringify(options)); } catch (e) { /* private mode */ }
+    }
+
+    /* Why nothing can be started now, or ''. */
+    function blocked() {
       const elsewhere = view.measuring && view.measuring !== config.id;
-      if (active) {
-        box.append(el(doc, 'h5', 'rmx-sub', 'Measuring now'));
-        if (Choice) {
-          Choice.renderProgress(progress, run.measurement
-            || {jobs: [], done: 0, total: (run.measurements || []).length}, {
-            document: doc,
-            onAnswer: async (answer) => {
-              await api('/api/measure/answer', {run: run.id, ...answer});
-              load();
-            },
-          });
-        }
-        box.append(progress);
-        if (run.live) {
-          const link = el(doc, 'a', 'rmx-live', 'Open the live monitor');
-          link.href = run.live;
-          link.target = '_blank';
-          link.rel = 'noopener';
-          box.append(link);
-        }
-        box.append(el(doc, 'p', 'm-hint', run.answers === 'dashboard'
-          ? 'Questions, arming the reward and readings appear here. Keys a measurement itself '
-            + 'uses (calibration targets, response keys) stay at the rig.'
-          : 'Prompts appear on the rig’s screen; answer them there, arming the reward too.'));
-        const stop = button(doc, run.status === 'stopping' ? 'Stopping…' : 'Stop', 'danger', async () => {
-          stop.disabled = true;
-          try {
-            await api('/api/machine-rigs/measure/stop', {run: run.id});
-          } catch (e) {
-            error = e.message;
-          }
-          load();
-        });
-        stop.disabled = run.status === 'stopping';
-        const actions = el(doc, 'div', 'rmx-actions');
-        actions.append(stop);
-        box.append(actions);
-        return box;
+      return (elsewhere ? 'Another config is being measured.' : '') || view.busy
+        || (config.problem ? 'This config does not load, so it cannot be measured.' : '');
+    }
+
+    /* The head: how every run here is made, and Measure all. */
+    function headBlock() {
+      const box = el(doc, 'div', 'rmx-block rmx-how');
+      const row = el(doc, 'div', 'rmx-options');
+      const where = el(doc, 'label', 'f rmx-answers');
+      where.append(el(doc, 'span', '', 'Answer the prompts'));
+      const pick = el(doc, 'select');
+      for (const [value, text] of [['rig', 'At the rig'], ['dashboard', 'Here, in the card being measured']]) {
+        const o = el(doc, 'option', '', text);
+        o.value = value;
+        o.selected = (options.answers === 'dashboard' ? 'dashboard' : 'rig') === value;
+        pick.append(o);
       }
-      box.append(el(doc, 'h5', 'rmx-sub', 'Measure now'));
-      if (!Choice) {
-        box.append(messageBox(doc, 'note', 'The measurement list did not load; reload the page.'));
-        return box;
-      }
-      const list = el(doc, 'div', 'rmx-checklist');
-      Choice.renderChecklist(list, state, {
-        rig: config.values, note, idPrefix: prefix, document: doc,
-        last: lastFor(view, config, date),
-        onToggle: (key, on) => {
-          const next = Choice.toggle(state, key, on);
-          state = next.state;
-          note = next.note;
-          try { globalThis.localStorage?.setItem(memory, Choice.selection(state).join(',')); } catch (e) { /* private mode */ }
-          draw();
-        },
-      });
-      box.append(list);
-      const where = el(doc, 'div', 'mx-options rmx-where');
-      Choice.renderOptions(where, state, options, {
-        idPrefix: `${prefix}o-`,
-        document: doc,
-        onChange: (next, {quiet} = {}) => {
-          options = {answers: next.answers, values: next.values};
-          try { globalThis.localStorage?.setItem(`${memory}:options`, JSON.stringify(options)); } catch (e) { /* private mode */ }
-          if (!quiet) draw();
-        },
-      });
-      box.append(where);
-      const choices = el(doc, 'div', 'rmx-options');
-      const need = Choice.subjectNeed(state);
-      if (need !== 'none') {
-        const field = el(doc, 'label', 'rmx-field');
-        field.append(el(doc, 'span', '', need === 'required' ? 'Subject ID' : 'Subject ID (optional)'));
-        const input = el(doc, 'input');
-        input.value = subject;
-        input.setAttribute('autocomplete', 'off');
-        input.addEventListener('input', () => { subject = input.value; });
-        field.append(input);
-        choices.append(field);
-      }
+      pick.addEventListener('change', () => { options = {...options, answers: pick.value}; remember(); });
+      where.append(pick);
+      const who = el(doc, 'label', 'f');
+      who.append(el(doc, 'span', '', 'Subject ID'));
+      const input = el(doc, 'input');
+      input.value = subject;
+      input.placeholder = 'For measurements of a subject…';
+      input.setAttribute('autocomplete', 'off');
+      input.addEventListener('input', () => { subject = input.value; });
+      who.append(input);
       const win = el(doc, 'label', 'rmx-check');
       const box2 = el(doc, 'input');
       box2.type = 'checkbox';
       box2.checked = windowed;
       box2.addEventListener('change', () => { windowed = box2.checked; });
       win.append(box2, el(doc, 'span', '', 'In a window'));
-      choices.append(win);
-      box.append(choices);
-      const problem = Choice.problem(state) || (elsewhere ? 'Another config is being measured.' : '')
-        || view.busy || (config.problem ? 'This config does not load, so it cannot be measured.' : '');
+      row.append(where, who, win);
+      box.append(row);
+      const run = view.run;
+      const active = run && RUNNING.includes(run.status);
       const actions = el(doc, 'div', 'rmx-actions');
-      const start = button(doc, 'Start', 'primary', async () => {
-        if (Choice.subjectNeed(state) === 'required' && !subject.trim()) {
-          error = 'A ticked measurement is of the subject in the chair: give a subject ID.';
-          draw();
-          return;
-        }
-        start.disabled = true;
-        try {
-          view = await api('/api/machine-rigs/measure', {id: config.id,
-            measurements: Choice.selection(state), subject: subject.trim(), windowed,
-            answers: options.answers, inputs: Choice.inputsToSend(state, options.values)});
-          error = '';
-        } catch (e) {
-          error = e.message;
-        }
-        draw();
-        load();
-      });
-      start.disabled = !!problem;
-      actions.append(start);
+      const all = button(doc, 'Measure all', 'quiet', () => { all.disabled = true; start((view.catalog || []).map((j) => j.key)); });
+      const problem = blocked();
+      all.disabled = !!problem || !!active || !Choice;
+      actions.append(all);
       if (problem) actions.append(el(doc, 'span', 'm-hint rmx-problem', problem));
       box.append(actions);
       if (run && !active) box.append(lastRunLine(run));
       return box;
+    }
+
+    /* One card per measurement, by group: what it is, its current value and
+     * where that came from, its parameters, its own Run; while it is measured,
+     * its prompts and Stop; then its report and Apply gamma. */
+    function cardBlocks() {
+      if (!Choice) return [messageBox(doc, 'note', 'The measurement list did not load; reload the page.')];
+      const run = view.run;
+      const active = run && RUNNING.includes(run.status);
+      const status = (active && run.measurement) || null;
+      const queued = active ? (run.measurements || []) : [];
+      const current = status && status.current ? status.current
+        : active ? (queued.includes(asked) ? asked : queued[0]) : null;
+      const problem = blocked();
+      const all = rows(view);
+      const catalog = Object.fromEntries((view.catalog || []).map((j) => [j.key, j]));
+      const groups = [...new Set(all.map((r) => (catalog[r.key] || {}).group || 'Measured from an experiment'))];
+      return groups.map((group) => {
+        const sec = el(doc, 'section', 'd5-sec');
+        sec.append(el(doc, 'h3', '', group));
+        for (const r of all.filter((x) => ((catalog[x.key] || {}).group || 'Measured from an experiment') === group)) {
+          const job = catalog[r.key];
+          const card = el(doc, 'div', 'meas5');
+          card.dataset.key = r.key;
+          const head = el(doc, 'div', 'mhead');
+          const text = el(doc, 'div');
+          text.append(el(doc, 'b', '', r.title));
+          if (job && job.description) text.append(el(doc, 'p', 'fhint', job.description));
+          const facts = [];
+          if (r.affects.length) facts.push(`Sets: ${r.affects.join(', ')}.`);
+          if (job && (job.needs || []).length) facts.push(`Needs: ${job.needs.join(', ')}.`);
+          if (job && (job.requires || []).length) facts.push(`Runs first: ${job.requires.map((k) => (catalog[k] || {}).title || k).join(', ')}.`);
+          if (job && job.subject && job.subject !== 'none') facts.push(`Subject: ${job.subject}.`);
+          if (facts.length) text.append(el(doc, 'p', 'fhint', facts.join(' ')));
+          head.append(text);
+          const mine = active && queued.includes(r.key);
+          if (job) {
+            const go = button(doc, mine ? (r.key === current ? 'Measuring…' : 'Queued') : 'Run', '', () => { go.disabled = true; start([r.key], r.key); });
+            go.disabled = !!problem || !!active;
+            if (problem && !active) go.title = problem;
+            head.append(go);
+          }
+          card.append(head);
+          /* Its current value, and where it came from. */
+          const value = el(doc, 'p', 'mvalue');
+          value.append(stateTag(doc, r.state));
+          if (r.summary) value.append(el(doc, 'span', 'rmx-summary', r.summary));
+          value.append(el(doc, 'span', 'fhint', r.measured
+            ? `${date(r.at)} · from the ${sourceText(r)}${r.config && r.config.revision !== undefined ? ` · config revision ${r.config.revision}` : ''}`
+            : 'No value yet: the rig config holds what was typed in.'));
+          card.append(value);
+          const changed = changedSince(r, config);
+          if (r.state && changed) card.append(el(doc, 'p', 'fhint rmx-stale', changed));
+          if (r.later) {
+            card.append(el(doc, 'p', 'fhint rmx-later', `A later attempt: ${word(r.later.state)[0].toLowerCase()}`
+              + `${r.later.summary ? `, ${r.later.summary}` : ''} (${date(r.later.at)}).`));
+          }
+          /* Its parameters; one left empty is asked during the run. */
+          const fields = job ? (job.inputs || []).map(Choice.splitInput).filter((x) => x.name && !(job.results || []).includes(x.name)) : [];
+          if (fields.length && !mine) {
+            const grid = el(doc, 'div', 'fgrid5 three');
+            for (const field of fields) {
+              const id = `${r.key}.${field.name}`;
+              const label = el(doc, 'label', 'f');
+              const name = field.name.replace(/_(cm|ms|s|ml|ul)$/, '').replace(/_/g, ' ');
+              label.append(el(doc, 'span', '', name.charAt(0).toUpperCase() + name.slice(1)));
+              const typed = el(doc, 'input', /path/.test(field.unit) ? 'mono' : /text/.test(field.unit) ? '' : 'num');
+              typed.name = `mi-${id}`;
+              typed.value = (options.values || {})[id] || '';
+              typed.placeholder = /path/.test(field.unit) ? 'A CSV file of readings…' : 'Asked during the run…';
+              typed.setAttribute('autocomplete', 'off');
+              typed.addEventListener('input', () => { options = {...options, values: {...(options.values || {}), [id]: typed.value}}; remember(); });
+              if (field.unit && !/path|text/.test(field.unit)) {
+                const wrap = el(doc, 'span', 'unit5');
+                const unit = el(doc, 'span', 'u', field.unit.replace(/,.*$/, ''));
+                unit.setAttribute('aria-hidden', 'true');
+                wrap.append(typed, unit);
+                label.append(wrap);
+              } else label.append(typed);
+              grid.append(label);
+            }
+            card.append(grid);
+          }
+          /* While it is measured: its state, the prompt it waits on, Stop. */
+          if (mine) {
+            const live = el(doc, 'div', 'mlive');
+            const mineJob = status ? (status.jobs || []).find((x) => x.key === r.key) : null;
+            if (r.key === current) {
+              Choice.renderProgress(progress, status
+                ? {...status, jobs: mineJob ? [mineJob] : []}
+                : {jobs: [], done: 0, total: queued.length}, {
+                document: doc,
+                onAnswer: async (answer) => {
+                  await api('/api/measure/answer', {run: run.id, ...answer});
+                  load();
+                },
+              });
+              live.append(progress);
+              live.append(el(doc, 'p', 'fhint', run.answers === 'dashboard'
+                ? 'Questions, arming the reward and readings appear here. Keys the measurement itself '
+                  + 'uses (calibration targets, response keys) stay at the rig.'
+                : 'Prompts appear on the rig’s screen; answer them there, arming the reward too.'));
+              const actions = el(doc, 'div', 'rmx-actions');
+              const stop = button(doc, run.status === 'stopping' ? 'Stopping…' : 'Stop', 'danger', async () => {
+                stop.disabled = true;
+                try {
+                  await api('/api/machine-rigs/measure/stop', {run: run.id});
+                } catch (e) {
+                  error = e.message;
+                }
+                load();
+              });
+              stop.disabled = run.status === 'stopping';
+              actions.append(stop);
+              if (run.live) {
+                const link = el(doc, 'a', 'rmx-live', 'Open the live monitor');
+                link.href = run.live;
+                link.target = '_blank';
+                link.rel = 'noopener';
+                actions.append(link);
+              }
+              live.append(actions);
+            } else if (mineJob) {
+              const line = el(doc, 'p', 'fhint');
+              line.append(stateTag(doc, mineJob.state), el(doc, 'span', '', mineJob.summary || ' In this run’s queue.'));
+              live.append(line);
+            }
+            card.append(live);
+          }
+          /* The report its value came from, and Apply. */
+          const entry = r.measured && (view.history || []).find((x) => x.at === r.at && (x.jobs || []).some((y) => y.key === r.key));
+          if (entry && !mine) {
+            for (const applied of entry.applied || []) {
+              if (applied.what !== 'gamma' || r.key === 'monitor.luminance') card.append(el(doc, 'p', 'fhint rmx-applied', appliedText(applied)));
+            }
+            const where = el(doc, 'div', 'rmx-entry-work');
+            const actions = el(doc, 'div', 'rmx-actions');
+            if (r.key === 'monitor.luminance' && canApplyGamma(entry)) {
+              const done = (entry.applied || []).some((a) => a.what === 'gamma');
+              const apply = button(doc, done ? 'Apply gamma again' : 'Apply gamma', 'quiet', async () => {
+                apply.disabled = true;
+                try {
+                  view = await api('/api/machine-rigs/measurements/apply-gamma', {id: config.id, entry: entry.id});
+                  error = '';
+                } catch (e) {
+                  error = e.message;
+                }
+                draw();
+              });
+              apply.title = 'Fit the gamma from these readings and write it beside the config’s file; the '
+                + 'gamma it replaces is kept.';
+              actions.append(apply);
+            }
+            const show = button(doc, 'Report', 'quiet', async () => {
+              if (where.firstChild) { where.replaceChildren(); return; }
+              try {
+                const answer = await api(`/api/machine-rigs/measurements/report?id=${encodeURIComponent(config.id)}`
+                  + `&entry=${encodeURIComponent(entry.id)}`);
+                const jobs = (answer.report && answer.report.jobs) || [];
+                const own = Array.isArray(jobs) ? jobs.find((x) => x && x.key === r.key) : null;
+                where.replaceChildren(reportBox(doc, own ? [own] : jobsOf(answer.report), own || answer.report, date));
+              } catch (e) {
+                where.replaceChildren(messageBox(doc, 'error', e.message));
+              }
+            });
+            actions.append(show);
+            card.append(actions, where);
+          }
+          sec.append(card);
+        }
+        return sec;
+      });
     }
 
     function lastRunLine(run) {
@@ -421,7 +631,6 @@ const RigMeasure = (() => {
 
     function historyBlock() {
       const box = el(doc, 'div', 'rmx-block');
-      box.append(el(doc, 'h5', 'rmx-sub', `History${view.count ? ` (${view.count})` : ''}`));
       const history = view.history || [];
       if (!history.length) {
         box.append(el(doc, 'p', 'm-hint', 'Nothing measured on this config yet.'));
@@ -473,7 +682,7 @@ const RigMeasure = (() => {
           try {
             const answer = await api(`/api/machine-rigs/measurements/report?id=${encodeURIComponent(config.id)}`
               + `&entry=${encodeURIComponent(entry.id)}`);
-            where.replaceChildren(el(doc, 'pre', 'm-pre rmx-report', JSON.stringify(answer.report, null, 2)));
+            where.replaceChildren(reportBox(doc, jobsOf(answer.report), answer.report, date));
           } catch (e) {
             where.replaceChildren(messageBox(doc, 'error', e.message));
           }
@@ -493,7 +702,7 @@ const RigMeasure = (() => {
   }
 
   return {
-    WORDS, word, rows, counts, sourceText, appliedText, changedSince, lastFor, canApplyGamma, render,
+    WORDS, word, rows, counts, reportOf, jobsOf, sentence, sourceText, appliedText, changedSince, lastFor, canApplyGamma, render,
   };
 })();
 

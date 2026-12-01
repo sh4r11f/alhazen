@@ -96,7 +96,7 @@ stop the download. Nothing is downloaded twice: a folder already at that revisio
 used as it is, and a folder holding another revision and saved sessions is updated only when
 you answer *Update the files, keep the data* (files are written over the old ones, nothing is
 deleted). Copies already on this machine with saved sessions are registered when the library
-is refreshed, so their data shows on the Data and History pages.
+is refreshed, so their data shows on the Data and Sessions pages.
 
 **Where each experiment is.** Once the library has been read, every registered experiment
 is marked with its place in it, beside its title in the sidebar (an icon), on its
@@ -214,25 +214,33 @@ computer. A rename on either side reaches the other at the next sync, and
 the latest rename wins; pairing again with a new token keeps the machine's
 current name. A config renamed on both sides between two syncs follows the
 same rule.
-The sidebar lists every registered
-experiment that is not archived, on every page; each expands (its title is a
-button) to its four pages, as nodes on one rail. Expanding only shows the
-pages; a page is a link, so expanding another experiment leaves the page shown
-and any run alone. The experiment you open is expanded, and the groups you
-expand or collapse are remembered in the browser:
+The rail on the left (Rams + Signal, 2026-11-20) carries, top to bottom: the
+logo with the alhazen this dashboard runs, in mono; the **machine chip**, a
+display window with this machine's name and the open experiment; the open
+experiment's pages; **Experiments here**, every registered experiment that is
+not archived with its version in mono and its lamp (green while it runs), each
+a link that opens it on the page last used for it; the **Rig** the open
+experiment would run on, as lamps with words (display, eye tracker, reward
+line, disk); and **Settings** at the foot (Experiments, Rigs, Servers,
+Account, Ask AI, Shut down, the theme). With no experiment open, the pages
+are the last-used experiment's, so Session setup is always one click away:
 
 | Page | What it is |
 | --- | --- |
+| **Session setup** | The launch form, laid out as the signal path and three panels: Rig check, Calibration and Session, with More options folded under them ([Configure and run](#configure-and-run)). **Subject** and **Experimenter** menus of the records on General (a subject that is not registered can still be typed under *Type an unregistered subject instead*). |
+| **Live session** | The run in progress, or the last one: its live monitor framed large, the last trial's events, the console, and what the monitor reports so far ([Live monitor](#live-monitor)). It opens by itself when a run starts here. |
+| **Sessions** | Every session folder in the experiment's data folders — launched from here or from a terminal — with a status ring, a mode filter with counts, Sort by and the totals in a display window; then every launch this workspace made, joined where a launch's console names its folder. A session opens to its records, its log, its files (downloads) and its saved live monitor page; a launch to its console, `launch.json` and `run.json`. The details appear above the lists, and Open jumps the page to them. What a record does not say is "not recorded", not a guess. |
+| **Results** | One session, picked from the runs started here: dials from its trials file (correct, median reaction time with its IQR, rewarded, completed of all trials, each only when the file has the column), each figure it saved as a panel with the notes alhazen wrote beside it (`figures/<name>.txt`), Open in Data, the saved live monitor, Download trials, and the run's own images and movies. |
 | **General** | The experiment's notes (description, notes), its registration (folder, interpreter, versions, whether its alhazen records the experimenter), and Project settings / Archive. Its **subjects** and **experimenters**: add, edit, archive, import from the data folders' `participants.tsv`, and read back an edited CSV copy. One line links to **Rigs**, where this machine's rig configs are. |
-| **Run** | The launch form as before, with **Subject** and **Experimenter** menus of the records on General (a subject that is not registered can still be typed under *Type an unregistered subject instead*). |
 | **Data** | The Data view ([below](#data)). |
-| **History** | Every session folder in the experiment's data folders — launched from here or from a terminal — and every launch this workspace made, joined where a launch's console names its folder. A session opens to its records, its log, its files (downloads) and its saved live monitor page; a launch to its console, `launch.json` and `run.json`. The details appear above the lists, and Open jumps the page to them. What a record does not say is "not recorded", not a guess. |
 
 Each screen is an address — `/?view=experiments`, `/?view=rigs`, `/?project=<id>&view=run`
-(or `general`, `data`, `history`) — so Back, Forward, a reload and a link in
-a new tab land on the same screen; `/?project=<id>` alone opens the page used
-last for that experiment. Leaving a page never stops a run: a run in progress
-shows in the sidebar on every page, with a link back to its Run page.
+(Session setup; or `live`, `history` for Sessions, `results`, `general`, `data`)
+— so Back, Forward, a reload and a link in a new tab land on the same screen;
+`/?project=<id>` alone opens the page used last for that experiment. The
+addresses are the ones earlier dashboards used, so an old link still lands.
+Leaving a page never stops a run: a run in progress shows in the rail on every
+page, with a link to its Live session.
 Unsaved edits on General are asked about before the page is left.
 
 Unregistering (Project settings → Unregister…) removes the experiment from
@@ -320,13 +328,15 @@ flowchart LR
         JS["workspace.js<br/>form, views, theme"]
         PJS["workspace_parameters.js<br/>schema choices"]
         DJS["workspace_data.js<br/>Data view (WorkspaceData)"]
-        MJS["workspace_manage.js<br/>Experiments, General, History"]
+        MJS["workspace_manage.js<br/>Experiments, General, Sessions"]
+        LJS["workspace_live.js<br/>Live session, Results"]
         CSS["workspace.css<br/>light / dark tokens"]
     end
     subgraph server["alhazen dashboard (loopback)"]
         DASH["dashboard.py<br/>routes, token, CSP"]
         WS["workspace.py<br/>registry, describe, launch"]
         MAN["workspace_manage.py<br/>people, history"]
+        LIVE["workspace_live.py<br/>live reports, system facts"]
         MACH["machine_rig.py<br/>this machine's rig configs"]
         MSYNC["machine_rig_sync.py<br/>configs synced with the platform"]
         PEO["people.py<br/>people.sqlite3, CSV copies"]
@@ -336,6 +346,10 @@ flowchart LR
     JS -- "/api/state, /api/session-rig, /api/machine-rigs, /api/config, /api/runs" --> DASH
     JS -- "show(project, helpers) / hide()" --> DJS
     JS -- "renderHome / showGeneral / showHistory" --> MJS
+    JS -- "renderLive / renderResults" --> LJS
+    LJS -- "/api/runs/<id>/live, /api/data/*" --> DASH
+    JS -- "/api/system" --> DASH
+    DASH --> LIVE
     MJS -- "/api/manage/*" --> DASH
     DASH --> MAN
     MAN --> PEO
@@ -363,11 +377,10 @@ the folder follow under the heading in small print. A title that is there but
 is not a non-empty string is reported in red under the heading, and the
 experiment is shown under its slug meanwhile.
 
-The selected experiment opens into two views, remembered per experiment:
-**Run experiment** (the launch form, run output and history, below) and
-**Data** (the experiment's recorded data; its content comes from
-`workspace_data.js`, and the page says "Data inspection is not available"
-when that script is missing).
+The selected experiment opens on the page last used for it (the table above);
+a page whose script is missing says so plainly ("Data inspection is not
+available", "Live session and Results are not available") rather than staying
+blank.
 
 The theme switch in the Settings menu at the foot of the sidebar (three icons: a screen for Auto,
 a sun for Light, a moon for Dark; each named on hover and for screen readers)
@@ -375,28 +388,84 @@ picks the colours: Auto follows the operating system's light or dark setting,
 and the choice is remembered in the browser. The framed live monitor is its own page
 and keeps its own colours.
 
-Dark is black: its colours are those of the owner's VS Code theme, *Deepdark
-Material Theme | Full Black Version* — a #080808 page, a #0c0c0c sidebar and
-cards edged in #3d3d3c, blue (#00a4f3) buttons and links, and the selected
-experiment in yellow on grey (#f3c900 on #212121), as the theme shows a
-selected item. Three colours depart from the theme so that text keeps a
-contrast of 4.5:1 and a field's border 3:1 (WCAG AA): the text on the blue
-button is near-black, not white (white on #00a4f3 is 2.8:1); the error red
-is lightened from #f3002b to #f64262; and a field's border is #6d6d6d, not
-the theme's #50504f. `workspace.css` lists every colour with the theme key
-it comes from, and a test checks the contrast of every pair it draws.
+The look is **Rams + Signal** (2026-11-19; the contract is
+[design/rams-signal.md](design/rams-signal.md)): one instrument. Matte warm
+greys for the body, raised panels (the sidebar rail, the forms, the lists)
+with rounded corners, controls as raised pill keys, white fields, and one
+orange: filled buttons (Register experiment, Save, Add this config) and the
+round Start are orange with a dark label, and there are no black buttons.
+Whatever the rig or the system reports sits in a dark display window in
+JetBrains Mono: the console, the live monitor, the rig's readout on the Run
+page, commands to copy. Inside a display, good lines are green and warnings
+orange. A state is a lamp (a 9 px dot) beside its word: green live or
+healthy, orange needs attention, red a fault, a ring off or idle. Numbers,
+ids, versions, paths and times are set in mono with tabular figures; text and
+controls in Albert Sans.
+
+Dark is one flat near-black (#0c0c0e page, #141417 panels, displays darker
+still at #050506), with the same orange a shade lighter (#f2782f). Every text
+colour keeps a contrast of 4.5:1 on what it is drawn on and a field's border
+3:1 (WCAG AA): orange as text is a darker `--accent-ink`, and a field's outline
+is a 3:1 grey rather than the panels' hairline, so a white field still reads
+as one on a light panel. `workspace.css` lists every colour as a token, light
+and dark, and a test checks the contrast of every pair the stylesheets draw.
+The Rams + Signal layer itself is `workspace_signal.css`, loaded after every
+other stylesheet, and the arrangement of the screens (the rail, Session
+setup's panels, Live session, Sessions and Results, as the approved mockup
+lays them out) is `workspace_layout.css`, loaded after it.
 
 ## Configure and run
 
-The form reads as a signal path (2026-10-06): its stages — Mode, Run
-options, Rig, Task parameters — are numbered nodes on one rail that ends at
-the launch button, the node of the stage being edited lights up, and the
-line above the button says what the launch will start ("Simulate · Main ·
-amodal-averaging/vpixx · sub-s01 · ses 1"). The sidebar is a graphite rail in
-the light theme; the dark theme is unchanged.
+**Session setup** (Rams + Signal, 2026-11-20) opens with the run's **signal
+path**, read left to right as a signal travels: the experiment (with its
+version), the rig config, its eye tracker (or *none*), the subject once one is
+chosen, and the mode, each a raised key with its lamp, joined by short wires.
+It is built from what the form holds and follows it as it changes; pressing a
+key takes you to the control that sets it (the experiment's key opens its
+General page). At its end, **Simulate first** switches the form to Simulate
+and starts it (the safe first run before a person or an animal sits down;
+offered while another mode is chosen), and the round orange **Start**, the
+page's one launch control: it submits the form, says what it will do on hover
+and to screen readers ("Start Test session"), and reads *Running* while a run
+is active.
+
+Under the path, three panels side by side (stacked on a narrow window):
+
+- **Rig check**: the rig config this session runs on (its menu and
+  Settings), then one lamp row per part of the rig with its readout in mono:
+  the display (rate, size, backend), the eye tracker (and its accuracy limit),
+  the reward line and the sync lines, each lit green or red by its latest
+  measurement on Rigs and a ring when it was never measured or is simulated;
+  the disk under the experiment's folder (orange below 10 GB); the
+  experiment's alhazen against the dashboard's; and the upload servers. Once
+  Measure rig has timed the display, its result sits in a display window
+  under the rows. Until the machine has a rig config, the card that adds one
+  stands here.
+- **Calibration**: the calibration preset, its preview (the target on the
+  rig's grey field, in a display window) and its Settings. The accuracy of a
+  calibration is measured during the session, when the tracker is calibrated,
+  and kept in the session's record; this panel claims none.
+- **Session**: the subject (a registered record, or a typed one folded
+  under it), the **mode knob** (the menu shown whole as a list, the dial
+  turned to the chosen mode), seed and trials per condition, Task parameters
+  (or the training stage, or the measurements), and at its foot how long the
+  launch would take, what Start will start ("Simulate · Main ·
+  amodal-averaging/vpixx · sub-s01 · ses 1") and why the last launch failed.
+
+**More options**, under the panels, folds every other option of the launch,
+none dropped: the session number and the experimenter; headless, mouse as
+gaze, windowed display and the live monitor's streams; the movie options and
+extra arguments; and the rig as this session runs it, with its event lines
+and the settings changed for it. Which of them show follows the mode, as
+before.
+
+When a run starts from Session setup, **Live session** comes up for it
+([Live monitor](#live-monitor)); its media are on **Results**. The top bar
+holds a page's search where it has one (Experiments, Sessions); Ask AI and
+Shut down are in Settings at the foot of the rail.
 
 
-1. Select an experiment in the sidebar.
+1. Select an experiment in the rail (Experiments here).
 2. Choose a mode and its options (the Mode menu lists the modes and the
    experiment's scripts by name, and opens on Preview images when the
    experiment has it, else on Simulate). **Rig** offers this machine's rig
@@ -795,7 +864,7 @@ starts, so unsupported values produce the same errors as the CLI. An
 Each session runs on one of this machine's rig configs: its own copy,
 `rig-<name>.yaml` in the run folder (with the config's gamma and reward
 calibration beside it), passed as `--rig <that file>` and copied as
-`rig.yaml` for the History page; Measure rig runs the config's file itself. Relative paths in it (a relative
+`rig.yaml` for the Sessions page; Measure rig runs the config's file itself. Relative paths in it (a relative
 `data_root`) keep their meaning, because the session's working directory is
 the experiment's folder. `run.json` records `rig: "machine"`, the config's
 name (`rig_name`) and id (`rig_config`), `rig_source: "machine"`, what the session changed
@@ -840,19 +909,18 @@ record may still show **interrupted** after Workspace restarts.
 The [live session monitor](live_monitor.md) is a separate loopback server that the
 session process starts when the rig has `live_monitor.enabled: true`; the runner
 prints its address on the console before trial one (`live monitor: http://127.0.0.1:…`)
-and the launcher relays it. The Run output card's
-**Live monitor** tab embeds that page while the run is active, so the session's
-trials, eye-tracker panels and pause menu are watched from the workspace
-without a second browser tab. **Open monitor in new tab ↗** beside the tabs
-opens the same page on its own. The monitor keeps its own token and its
+and the launcher relays it. **Live session** frames that page large while the
+run is active, so the session's trials, eye-tracker panels and pause menu are
+watched from the workspace without a second browser tab. **Open in new tab**
+in Live session's bar opens the same page on its own. The monitor keeps its own token and its
 pause-only controls; the workspace adds nothing to them, and the launcher
 passes `--no-live-monitor-browser` so the session does not open a browser of its
 own as well.
 
-For a run started from the workspace, the tab is brought up automatically the
-first time its monitor URL appears; a run picked from the history keeps whatever
-tab is open. Before the URL appears, the tab says that it is waiting for the
-session to open its monitor — or, when the selected rig has
+For a run started from the workspace, Live session comes up as soon as it
+starts; a run picked from the history leaves the page as it is. Before the URL
+appears, the frame's place says that it is waiting for the session to open its
+monitor — or, when the selected rig has
 `live_monitor.enabled: false` (the default for a rig without the block), that the
 setting must be turned on in the rig (this machine's rig, or the Rig
 section's settings for one session). The Rig section's summary shows the same
@@ -865,7 +933,26 @@ the run's data directory as `figures/live_monitor.html` (and
 run recorded by a project on an alhazen before 2.0 has them under their old
 names, `figures/dashboard.html` and `figures/dashboard_state.json`, and the
 note names both. A browser error page for a server that no longer exists is
-never left in the tab.
+never left in the frame.
+
+Around the frame, Live session draws what the monitor reports, and nothing
+else. Its bar names the run from the run's own record (experiment, rig,
+subject and session, mode), its state and running time in a display window,
+and Stop while it runs. Under the frame, the newest trial's events in order
+with their times from its start; under them, the console. On the right: the
+trial count and the outcomes as the monitor counts them (its Outcomes panel)
+in a display window; a dial for the share counted correct and one for the
+median reaction time, each only when the session reports it; the trials per
+condition and the experiment's own grouped means (its first grouped-mean
+panel, such as a bias by condition, with its intervals; an interval from one
+or two trials may run past the axis and is cut at its edge); and the rig's
+lamps. The dashboard reads these from the monitor's own `GET /api/state`
+(`GET /api/runs/<id>/live`, `alhazen.cli.workspace_live`), on the loopback
+only, and keeps the last answer beside the run as `runs/<id>/live.json`, so
+after the session the page still shows its last counts, marked as such. A
+session that reports no trials (a preview, a movie), or a rig with the live
+monitor off, has nothing there, and the page says so instead of drawing
+zeros.
 
 Embedding needs the monitor to allow being framed, so its responses carry
 `frame-ancestors 'self' http://127.0.0.1:* http://localhost:*` in their
@@ -1236,19 +1323,16 @@ and the refusal names the process that has it and the address of its page, so yo
 can open that page, stop that process, or start another workspace with
 `--state-dir`. The UI requires
 no Node server, build step or internet resources. Its assets ship in the Python
-wheel, the font among them: text is set in Nunito (SIL Open Font License,
-`cli/assets/fonts/OFL.txt`), a Latin subset of the variable font from the
-google/fonts repository, served by the dashboard itself (`/fonts/…`, CSP
-`font-src 'self'`), with the system's sans-serif as the fallback. The logo is
-an inline SVG in the page and, standalone, the tab's icon (`/favicon.svg`): an
-A painted in the Ouchi illusion — a checkerboard of 4:1 bricks laid
-horizontally, and inside the letter the same bricks upright and shifted by
-half a brick, so the A shows only through the change of orientation. The
-letter is the outline of Nunito's capital A at weight 800, kept as an SVG path
-rather than text, so it looks the same in every browser and in the favicon
-(which cannot load the page's font). The sidebar draws it at 56 px with bricks
-one pixel wide; the favicon uses bricks nearly twice as wide, because a
-browser tab draws it at 16-32 px.
+wheel, the fonts among them: text is set in Albert Sans and every number,
+id, path and readout in JetBrains Mono (both SIL Open Font License,
+`cli/assets/fonts/OFL-AlbertSans.txt` and `OFL-JetBrainsMono.txt`), Latin
+subsets of the variable fonts, served by the dashboard itself (`/fonts/…`, CSP
+`font-src 'self'`), with the system's faces as the fallback. The logo is the
+Penrose triangle, an inline SVG in the page and, standalone, the tab's icon
+(`/favicon.svg`): its ink faces in the text colour and its second face in the
+orange accent, kept as SVG paths rather than text so it looks the same in
+every browser and in the favicon (which cannot read the page's tokens, so its
+two colours are written into it for light and dark).
 
 The server binds to `127.0.0.1` only and authenticates API/media requests with
 a random per-server token. The opening URL carries it in a fragment, which

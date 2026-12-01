@@ -27,6 +27,46 @@ const SVG = 'http://www.w3.org/2000/svg';
  * grows to contain it rather than clipping it into a nested scrollbar. */
 const PAD = { top: 16, right: 22, bottom: 52, left: 52 };
 
+/* Framed: the experiment workspace (`alhazen dashboard`) shows this page in an
+ * iframe on its Live session page and asks for it with `?framed=1`. The page
+ * then leaves its header and its Panels list to the workspace (which draws the
+ * list as a bar that stays in view), lays itself out compactly so the trial
+ * view, the eye camera and the first plots share one screen, never scrolls on
+ * its own, and tells the workspace its height (see "Framed" at the end).
+ * Opened on its own, with or without the parameter, nothing changes. */
+const FRAMED = (() => {
+  try {
+    return typeof STATIC_STATE !== 'undefined'
+      && new URLSearchParams(location.search).get('framed') === '1'
+      && !!window.parent && window.parent !== window;
+  } catch (e) { return false; }
+})();
+if (FRAMED) document.documentElement.dataset.framed = 'true';
+/* Framed with a snapshot (a run that has ended, see cli/monitor_proxy.py
+ * saved_page): the same layout, without the keys a session no longer reads. */
+if (FRAMED && STATIC_STATE !== null) document.documentElement.dataset.saved = 'true';
+/* Set when the workspace says it is taking the frame away (the session is
+ * ending): what the cut requests then throw is not a failure to report. */
+let pageLeaving = false;
+/* Where the session's monitor server is asked. '' when the session serves
+ * this page itself; the workspace's path for the run when the workspace
+ * serves it and passes the requests on (cli/monitor_proxy.py). */
+const API = typeof API_BASE === 'string' ? API_BASE : '';
+/* The workspace answers "gone" once the run has ended or its monitor no
+ * longer answers: the page then stops asking, and nothing fails. */
+let monitorGone = false;
+async function api(path, options) {
+  if (monitorGone) throw new Error('the session has ended');
+  const response = await fetch(API + path, options);
+  if (response.headers && response.headers.get('X-Alhazen-Monitor') === 'gone') {
+    monitorGone = true;
+    pageLeaving = true;
+    if (FRAMED) tellFrame();
+    throw new Error('the session has ended');
+  }
+  return response;
+}
+
 /**
  * One plot height for every panel on the page.
  *
@@ -36,6 +76,7 @@ const PAD = { top: 16, right: 22, bottom: 52, left: 52 };
  * readable aspect on any screen without the panels drifting out of step.
  */
 function plotHeight(width) {
+  if (FRAMED) return Math.max(110, Math.min(240, Math.round(width * 0.42)));
   return Math.max(210, Math.min(340, Math.round(width * 0.5)));
 }
 
@@ -2159,7 +2200,7 @@ async function sendTrackerSetting(control, value) {
     return;
   }
   try {
-    const response = await fetch('/api/tracker', {
+    const response = await api('/api/tracker', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Alhazen-Token': token },
       body: JSON.stringify({ setting: control.setting, value: value, request_id: crypto.randomUUID() }),
@@ -2235,7 +2276,7 @@ async function cameraLoop(signal) {
   while (!signal.aborted) {
     let retryMs = 0;
     try {
-      const response = await fetch('/api/camera?token=' + encodeURIComponent(token) +
+      const response = await api('/api/camera?token=' + encodeURIComponent(token) +
         '&after=' + cameraSeq + '&wait_ms=2000', { signal: signal });
       if (response.status === 200) {
         const width = Number(response.headers.get('X-Frame-Width'));
@@ -2270,6 +2311,8 @@ async function cameraLoop(signal) {
       if (signal.aborted) break;
       /* Said under the image and in the console, never swallowed: a frozen
        * picture that looks live is the failure this panel must not have. */
+      /* The workspace is taking this frame away: the request was cut by it. */
+      if (pageLeaving) break;
       console.error('camera stream failed', error);
       cameraProblem = 'Camera stream failed: ' + error.message;
       retryMs = 1000;
@@ -2914,6 +2957,7 @@ let panels = [];
  * session is going, what the subject did, where it looked, how the conditions
  * compare — and a live monitor that shows all of them at once is a page to
  * scroll rather than a thing to watch. */
+let framedSections = [];
 let section = 'all';
 try { section = localStorage.getItem('alhazen-section') || 'all'; } catch (e) { /* private mode */ }
 
@@ -2934,6 +2978,7 @@ function renderSections(entries) {
   const rows = [['all', 'All panels', entries.length], ...[...counts].map((c) => [c[0], c[0], c[1]])];
   /* The Trial view, on the live page: the running trial's screen and gaze. */
   if (STATIC_STATE === null) rows.splice(1, 0, ['trial', 'Trial', '']);
+  framedSections = rows;
   rows.forEach(([key, label, count]) => {
     const item = htmlEl('li', null, null, list);
     const button = htmlEl('button', null, null, item);
@@ -3052,6 +3097,7 @@ function render() {
    * they are drawn, and restoring against a half-laid-out document would
    * clamp to a maximum that is about to grow. */
   if (scroller.scrollTop !== scrollTop) scroller.scrollTop = scrollTop;
+  if (FRAMED) { holdCardHeights(); tellFrame(); }
 }
 
 /* Charts are sized in pixels, so a resized window is a redraw — of the plots
@@ -3183,7 +3229,7 @@ function renderRoutine(routine, status) {
 async function sendCalibrationRoutine(routine, advance) {
   const label = advance === 'auto' ? 'automated' : 'manual';
   try {
-    const response = await fetch('/api/tracker', {
+    const response = await api('/api/tracker', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Alhazen-Token': token },
       body: JSON.stringify({
@@ -3638,7 +3684,16 @@ const TRIAL_MIN_HEIGHT = 160;
  *  the view's head) and everything below it (legend, caption and, when the
  *  camera sits under the screen, the camera; then the buttons). A page with
  *  no layout yet (a saved copy, the tests) keeps the old 62 % of the window. */
+/** The panel group on screen (`section`, which the functions below shadow). */
+function shownSection() { return section; }
 function trialStageMaxHeight() {
+  /* Framed, the window is as tall as the page, so the room is the workspace's
+   * screen instead: the whole of it for the Trial view alone, and a share of
+   * it beside the plots, which keeps the first row of plots on that screen. */
+  if (FRAMED) {
+    const room = framedViewport || 640;
+    return Math.max(TRIAL_MIN_HEIGHT, Math.round(shownSection() === 'trial' ? room * 0.7 : room * 0.4));
+  }
   const fallback = Math.max(240, Math.round(window.innerHeight * 0.62) || 480);
   const section = byId('trial-view');
   const host = byId('trial-stage');
@@ -3955,7 +4010,7 @@ async function trialLoop() {
   for (;;) {
     let retryMs = 0;
     try {
-      const response = await fetch('/api/trial?token=' + encodeURIComponent(token) +
+      const response = await api('/api/trial?token=' + encodeURIComponent(token) +
         '&after=' + trialView.seq + '&wait_ms=2000');
       if (response.status === 200) {
         trialView.seq = Number(response.headers.get('X-Trial-Seq')) || trialView.seq + 1;
@@ -3965,6 +4020,8 @@ async function trialLoop() {
         throw new Error('the server answered ' + response.status + ': ' + await response.text());
       }
     } catch (error) {
+      /* The workspace is taking this frame away: the request was cut by it. */
+      if (pageLeaving) return;
       console.error('trial stream failed', error);
       trialView.problem = 'Trial stream failed: ' + error.message;
       queueGazePaint();
@@ -3979,7 +4036,7 @@ async function gazeLoop(signal) {
   while (!signal.aborted) {
     let retryMs = 0;
     try {
-      const response = await fetch('/api/gaze?token=' + encodeURIComponent(token) +
+      const response = await api('/api/gaze?token=' + encodeURIComponent(token) +
         '&after=' + trialView.gazeSeq + '&wait_ms=2000', { signal: signal });
       if (response.status === 200) {
         takeGaze(await response.json());
@@ -3991,6 +4048,8 @@ async function gazeLoop(signal) {
     } catch (error) {
       /* Switched off (applyStreams aborted the request): not a failure. */
       if (signal.aborted) break;
+      /* The workspace is taking this frame away: the request was cut by it. */
+      if (pageLeaving) break;
       console.error('gaze stream failed', error);
       trialView.problem = 'Gaze stream failed: ' + error.message;
       retryMs = 1000;
@@ -4179,7 +4238,7 @@ async function trialStateLoop() {
   for (;;) {
     let retryMs = 0;
     try {
-      const response = await fetch('/api/trial_state?token=' + encodeURIComponent(token) +
+      const response = await api('/api/trial_state?token=' + encodeURIComponent(token) +
         '&after=' + trialView.stateSeq + '&wait_ms=2000');
       if (response.status === 200) {
         const next = await response.json();
@@ -4193,6 +4252,8 @@ async function trialStateLoop() {
         throw new Error('the server answered ' + response.status + ': ' + await response.text());
       }
     } catch (error) {
+      /* The workspace is taking this frame away: the request was cut by it. */
+      if (pageLeaving) return;
       console.error('trial state stream failed', error);
       retryMs = 1000;
     }
@@ -4471,11 +4532,24 @@ byId('trial-trail').onchange = (event) => {
   try { localStorage.setItem('alhazen-trail', String(trailSeconds)); } catch (e) { /* private mode */ }
   paintGaze();
 };
-new ResizeObserver(() => {
-  if (trialView.view) drawTrialStage();
-}).observe(byId('trial-stage'));
+/* A redraw changes the size of what these observers watch. Done inside the
+ * observer's own callback that leaves a notification undelivered in the same
+ * frame, which WebKit reports as a page error ("ResizeObserver loop completed
+ * with undelivered notifications"); so the redraw waits for the next frame. */
+let stageResizeHandle = 0;
+let stageResized = false;
+function afterResize(stage) {
+  stageResized = stageResized || stage;
+  cancelAnimationFrame(stageResizeHandle);
+  stageResizeHandle = requestAnimationFrame(() => {
+    const redraw = stageResized;
+    stageResized = false;
+    if (redraw) { if (trialView.view) drawTrialStage(); } else refitTrialStage();
+  });
+}
+new ResizeObserver(() => afterResize(true)).observe(byId('trial-stage'));
 {
-  const refit = new ResizeObserver(() => refitTrialStage());
+  const refit = new ResizeObserver(() => afterResize(false));
   ['procedure', 'trial-controls', 'trial-legend', 'trial-response', 'trial-frames', 'trial-stream',
     'trial-readout'].forEach((id) => {
     const el = byId(id);
@@ -4558,12 +4632,13 @@ async function syncStreams() {
   let answer = null;
   let problem = '';
   try {
-    const response = await fetch('/api/streams?token=' + encodeURIComponent(token));
+    const response = await api('/api/streams?token=' + encodeURIComponent(token));
     if (response.ok) answer = await response.json();
     else problem = 'the server answered ' + response.status;
   } catch (error) {
     /* A network failure (the session ended, the server is gone): said in
      * the console and under the switches below. */
+    if (pageLeaving) return;
     console.error('stream switches not read', error);
     problem = error.message;
   } finally {
@@ -4610,7 +4685,7 @@ async function sendStreamSwitch(name, button) {
   const note = byId('streams-note');
   button.dataset.pending = 'true';
   try {
-    const response = await fetch('/api/stream', {
+    const response = await api('/api/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Alhazen-Token': token },
       body: JSON.stringify({ stream: name, on: !streams[name] }),
@@ -4875,7 +4950,7 @@ async function sendCommand(name) {
   controlFeedback = '';
   renderControls();
   try {
-    const response = await fetch('/api/command', {
+    const response = await api('/api/command', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Alhazen-Token': token },
       body: JSON.stringify({ name: name, request_id: requestId }),
@@ -4902,7 +4977,7 @@ async function watchAcknowledgements() {
     while (pendingCommands.size) {
       let retryMs = 0;
       try {
-        const response = await fetch('/api/commands?token=' + encodeURIComponent(token) +
+        const response = await api('/api/commands?token=' + encodeURIComponent(token) +
           '&after=' + acknowledgementSeq + '&wait_ms=2000');
         if (response.status === 200) {
           const record = await response.json();
@@ -4913,6 +4988,7 @@ async function watchAcknowledgements() {
           throw new Error('the server answered ' + response.status);
         }
       } catch (error) {
+        if (pageLeaving) return;
         console.error('acknowledgements failed', error);
         retryMs = 1000;
       }
@@ -4925,7 +5001,7 @@ async function watchAcknowledgements() {
 
 async function poll() {
   try {
-    const response = await fetch('/api/state?token=' + encodeURIComponent(token) +
+    const response = await api('/api/state?token=' + encodeURIComponent(token) +
       '&revision=' + ((state && state.revision) || 0));
     if (response.ok) {
       const next = await response.json();
@@ -4946,7 +5022,105 @@ async function poll() {
     status.textContent = 'disconnected';
     status.dataset.state = 'disconnected';
   }
+  if (monitorGone) return;
   setTimeout(poll, 50);
+}
+
+/* ------------------------------------------------------------------ */
+/* Framed (the experiment workspace's Live session page)               */
+/* ------------------------------------------------------------------ */
+
+/* The workspace's screen height left for this page, as it last said. */
+let framedViewport = 0;
+let framedTold = '';
+/* Every card as tall as the tallest seen at this width, so a panel whose
+ * first data arrives (an empty box becoming a chart with a legend and a
+ * table) moves nothing below it. The cards are rebuilt on every state, so the
+ * height is kept on the grid, not on a card. */
+let heldCards = { width: 0, height: 0 };
+function holdCardHeights() {
+  const grid = byId('grid');
+  if (!grid || !grid.style || !grid.style.setProperty) return;
+  const width = (grid.parentNode && grid.parentNode.clientWidth) || 0;
+  if (Math.abs(width - heldCards.width) > 1) {
+    heldCards = { width: width, height: 0 };
+    grid.style.removeProperty('--card-hold');
+  }
+  let tallest = heldCards.height;
+  panels.forEach((entry) => { tallest = Math.max(tallest, entry.card.offsetHeight || 0); });
+  if (tallest > heldCards.height) {
+    heldCards.height = tallest;
+    grid.style.setProperty('--card-hold', tallest + 'px');
+  }
+}
+/* The Trial view the same way: its strips (response, frames, stream) come
+ * and go with the trial's phase, and the plots under it must not move. */
+let heldTrial = { width: 0, height: 0, section: '' };
+function holdTrialHeight() {
+  const view = byId('trial-view');
+  if (!view || !view.style || view.hidden) return;
+  const width = view.clientWidth || 0;
+  if (Math.abs(width - heldTrial.width) > 1 || heldTrial.section !== section || heldTrial.room !== framedViewport) {
+    heldTrial = { width: width, height: 0, section: section, room: framedViewport };
+    view.style.minHeight = '';
+  }
+  const height = view.offsetHeight || 0;
+  if (height > heldTrial.height) {
+    heldTrial.height = height;
+    view.style.minHeight = height + 'px';
+  }
+}
+/* Tell the workspace the page's height and its panel groups. Nothing here is
+ * private (a height, the groups' names), so any parent may read it. */
+function tellFrame() {
+  if (!FRAMED) return;
+  holdTrialHeight();
+  const shell = document.querySelector('.shell');
+  const message = {
+    type: 'alhazen-monitor',
+    height: Math.ceil(shell ? shell.offsetHeight : document.body.offsetHeight),
+    /* The session is ending and this page's server with it: the workspace
+     * takes the frame away before the streams lose their answers. */
+    ended: STATIC_STATE === null && (monitorGone || (!!state && TERMINAL_STATUSES.includes(state.status))),
+    section: section,
+    sections: framedSections.map((row) => ({ key: row[0], label: row[1], count: row[2] })),
+  };
+  const told = JSON.stringify(message);
+  if (told === framedTold) return;
+  framedTold = told;
+  try { window.parent.postMessage(message, '*'); } catch (e) { /* no parent to tell */ }
+}
+if (FRAMED) {
+  /* The workspace says which group to show (its bar took the place of the
+   * Panels list) and how tall its screen is. Only a local page may: the same
+   * rule as the frame-ancestors policy this page is served with. */
+  window.addEventListener('message', (event) => {
+    if (event.source !== window.parent) return;
+    if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(event.origin || '')) return;
+    const data = event.data || {};
+    if (data.type !== 'alhazen-dashboard') return;
+    if (data.leave) { pageLeaving = true; return; }
+    if (typeof data.viewport === 'number' && data.viewport > 0 && data.viewport !== framedViewport) {
+      framedViewport = data.viewport;
+      if (trialView.view) drawTrialStage();
+    }
+    if (typeof data.section === 'string' && data.section !== section) {
+      section = data.section;
+      try { localStorage.setItem('alhazen-section', section); } catch (e) { /* private mode */ }
+      render();
+    }
+    framedTold = '';
+    tellFrame();
+  });
+  /* tellFrame holds the trial view's height, which resizes the shell this
+   * observer watches: told in the observer's own callback, WebKit reports
+   * "ResizeObserver loop completed with undelivered notifications". */
+  let tellHandle = 0;
+  new ResizeObserver(() => {
+    cancelAnimationFrame(tellHandle);
+    tellHandle = requestAnimationFrame(tellFrame);
+  }).observe(document.querySelector('.shell'));
+  tellFrame();
 }
 
 if (STATIC_STATE !== null) {

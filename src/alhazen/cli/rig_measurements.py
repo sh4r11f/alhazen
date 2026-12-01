@@ -40,6 +40,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -70,6 +71,19 @@ ENTRY_ID = re.compile(r"[0-9]{8}T[0-9]{6}Z(-[0-9]+)?")
 MAX_SUMMARY = 240
 # What a subject ID typed on the Rigs page may be: a plain code, as the CLI's --sub.
 SUBJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+
+
+def hear_the_interrupt() -> None:
+    """Run in a child process before its program starts: SIGINT is handled, not ignored.
+
+    Stop interrupts a session or a measurement with SIGINT, and a process inherits an
+    ignored SIGINT from a launcher that was itself started in the background
+    (``alhazen dashboard &``, nohup, a service): Python then never raises
+    KeyboardInterrupt, the session runs to its last trial, and Stop looks
+    ignored until the grace runs out. The child's own handling starts from the
+    default whatever the launcher inherited.
+    """
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
 
 
 def _now() -> str:
@@ -728,6 +742,7 @@ class RigMeasureRuns:
                         creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
                         if os.name == "nt"
                         else 0,
+                        preexec_fn=hear_the_interrupt if os.name != "nt" else None,
                     )
             except OSError as exc:
                 run.update(status="failed", finished=_now(), error=str(exc))
