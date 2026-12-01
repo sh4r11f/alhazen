@@ -21,3 +21,6 @@ paradigm:
     min_value: 0.0
     max_value: 1.0
     interleave_by: start
+    starts:
+      easy: 0.9
+      hard: 0.1

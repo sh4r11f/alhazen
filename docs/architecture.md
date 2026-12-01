@@ -1621,7 +1621,7 @@ graph LR
 |---|---|---|
 | `SimpleSequence` | a fixed list, shuffled | none |
 | `ConstantStimuli` | full factorial × `n_per_condition` | per-cell attempts and completions |
-| `UpDownStaircase` / `InterleavedStaircases` | transformed up-down, one or many interleaved | final value, reversals, reversal mean |
+| `UpDownStaircase` / `InterleavedStaircases` | transformed up-down, one or many interleaved | final value, reversals, the threshold and how many reversals it averages, clamped steps, the convergence point |
 | `QuestPlus` | the most informative intensity, per interleaved level | posterior mean and SD of each parameter, entropy, the prior, the number of alternatives |
 | `AdjustmentTrials` | one condition per setting to be made | completed / remaining |
 | `BlockPlan` | any of the above, in blocks | completed trials per block |
@@ -1660,6 +1660,32 @@ arithmetic, and a scheduler that dragged in the display stack would make
 adaptive experiments impossible to run, or test, on a machine with no
 renderer. Its test simulates an observer with a known threshold and checks
 the estimate converges.
+
+What a `staircase` block may say beyond its rule, step and stopping rule:
+
+- **The threshold** (`threshold` in the summary) is the mean of the
+  reversals left after three rules, and `n_reversals_used` says how many
+  that was. The first `discard_reversals` (4 by default) are left out: they
+  are the approach from the start value. A reversal at `min_value` or
+  `max_value` is left out: the bound turned the staircase, not the subject
+  (`n_reversals_at_bound`). Of what remains an even count is kept, the
+  earliest dropped. `n_reversals` still stops the staircase on every
+  reversal, so `n_reversals: 8` leaves at most 4 for the estimate.
+  `reversal_mean` is the older figure and is unchanged: the last even
+  number of all reversals.
+- **Clamping is counted**: `n_clamped_low` and `n_clamped_high` are the
+  steps a bound cut short. More than a few mean the range is too narrow
+  for this subject.
+- **Weighted steps**: `step_up` and `step_down` replace `step` in one
+  direction. The staircase converges where the expected move is zero:
+  `(step_up / (step_up + step_down)) ** (1 / n_down)` for n-down-1-up.
+  2-down-1-up with equal steps converges on 70.7% correct, 3-down-1-up on
+  79.4%, and 1-down-1-up with a step up three times the step down on 75%.
+  The summary gives it (`converges_on`; empty when `n_up` and `n_down` are
+  both above 1, which has no such formula).
+- **A start for each interleaved staircase**: `starts: {easy: 0.9, hard:
+  0.1}` names levels of `interleave_by`; a level not named starts at
+  `start`. A name that is not a level is refused.
 
 What a `quest` block must and may say:
 

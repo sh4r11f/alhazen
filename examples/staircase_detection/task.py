@@ -119,6 +119,8 @@ class DetectionParams(Model):
             min_value=0.0,
             max_value=1.0,
             interleave_by="start",
+            # The start of each: without this both would begin at `start`.
+            starts={"easy": 0.9, "hard": 0.1},
         ),
     )
 
@@ -136,7 +138,8 @@ class DetectionTask(Task):
 
     def conditions(self, rng: np.random.Generator) -> list[Condition]:
         # The staircase config interleaves by "start", so these two cells
-        # become two independent staircases.
+        # become two independent staircases; its `starts` says where each
+        # begins.
         return [Condition({"start": "easy"}), Condition({"start": "hard"})]
 
     def build_trial(self, setup: TrialSetup) -> TrialPlan:

@@ -45,18 +45,47 @@ class StaircaseConfig(Model):
     start: float
     step: float
     n_up: int = 1
-    n_down: int = 2  # 2-down-1-up converges on ~71% correct
+    n_down: int = 2  # 2-down-1-up converges on 70.7% correct
+    # Weighted up-down: a step up or down that differs from `step`. Unset
+    # is `step`. Unequal steps move the convergence point
+    # (staircase.convergence_point).
+    step_up: float | None = None
+    step_down: float | None = None
+    # How many of the first reversals the threshold estimate leaves out.
+    discard_reversals: int = 4
     n_reversals: int | None = None
     n_trials: int | None = None
     min_value: float | None = None
     max_value: float | None = None
     # One independent staircase per level of this condition key, interleaved.
     interleave_by: str | None = None
+    # A start for each interleaved level, by the level's name:
+    # {easy: 0.9, hard: 0.1}. A level not named starts at `start`.
+    starts: dict[str, float] | None = None
 
     @model_validator(mode="after")
     def _valid(self) -> StaircaseConfig:
         if self.step <= 0:
             raise ValueError("step must be > 0")
+        for name in ("step_up", "step_down"):
+            given = getattr(self, name)
+            if given is not None and given <= 0:
+                raise ValueError(f"{name} must be > 0")
+        if self.discard_reversals < 0:
+            raise ValueError("discard_reversals must be 0 or more")
+        if self.starts is not None:
+            if self.interleave_by is None:
+                raise ValueError(
+                    "starts gives a start to each interleaved staircase, so it needs "
+                    "interleave_by. One staircase starts at start"
+                )
+            for level, value in self.starts.items():
+                low, high = self.min_value, self.max_value
+                if (low is not None and value < low) or (high is not None and value > high):
+                    raise ValueError(
+                        f"starts: {level!r} starts at {value}, outside min_value and "
+                        f"max_value ({low} to {high})"
+                    )
         if self.n_reversals is None and self.n_trials is None:
             raise ValueError("give n_reversals, n_trials, or both — a staircase must stop")
         return self
@@ -464,14 +493,17 @@ def _make_staircase(
     rng: np.random.Generator,
     score: Callable[[TrialResult], bool] | None,
 ) -> TrialSource:
-    def build(fixed: dict[str, Any]) -> UpDownStaircase:
+    def build(fixed: dict[str, Any], start: float = cfg.start) -> UpDownStaircase:
         # Every staircase, interleaved or not, gets the task's scorer: one
         # left on outcome.success would titrate accuracy for a task that
         # asked for something else, and nothing would say so.
         return UpDownStaircase(
             parameter=cfg.parameter,
-            start=cfg.start,
+            start=start,
             step=cfg.step,
+            step_up=cfg.step_up,
+            step_down=cfg.step_down,
+            discard_reversals=cfg.discard_reversals,
             n_up=cfg.n_up,
             n_down=cfg.n_down,
             n_reversals=cfg.n_reversals,
@@ -485,8 +517,19 @@ def _make_staircase(
     if cfg.interleave_by is None:
         return build({})
     levels = _levels(conditions, cfg.interleave_by)
+    starts = cfg.starts or {}
+    unknown = sorted(set(starts) - {str(level) for level in levels})
+    if unknown:
+        raise ConfigError(
+            f"staircase starts names {unknown}, which are not levels of "
+            f"{cfg.interleave_by!r} ({sorted(str(level) for level in levels)})"
+        )
     return InterleavedStaircases(
-        {str(level): build({cfg.interleave_by: level}) for level in levels}, rng=rng
+        {
+            str(level): build({cfg.interleave_by: level}, starts.get(str(level), cfg.start))
+            for level in levels
+        },
+        rng=rng,
     )
 
 

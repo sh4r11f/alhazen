@@ -3,9 +3,32 @@
 A staircase moves the stimulus toward the subject's threshold rather than
 sampling a fixed grid: ``n_down`` consecutive successes make the task harder,
 ``n_up`` consecutive failures make it easier. The ratio sets which point of
-the psychometric function the staircase converges on (2-down-1-up ≈ 71%
-correct), and the *reversals* — the trials where direction changes — are what
-an analysis averages to estimate the threshold.
+the psychometric function the staircase converges on (2-down-1-up converges
+on 70.7% correct, ``convergence_point``), and the *reversals* — the trials
+where direction changes — are what an analysis averages to estimate the
+threshold.
+
+The step up and the step down may differ (``step_up``, ``step_down``: the
+weighted up-down method). The staircase settles where the expected move is
+zero, so unequal steps move the convergence point: 1-down-1-up with a step up
+three times the step down converges on 75% correct.
+
+The threshold estimate (``threshold`` in the summary) is the mean of the
+reversals that are left after three rules, and the summary says how many
+that was (``n_reversals_used``):
+
+- the first ``discard_reversals`` (4 by default) are left out: they belong to
+  the approach from the start value, not to the oscillation around the
+  threshold;
+- a reversal at ``min_value`` or ``max_value`` is left out: the staircase
+  turned there because it could go no further, not because the subject's
+  answers turned it. Every step a bound cut short is counted
+  (``n_clamped_low``, ``n_clamped_high``);
+- of what remains an even count is kept, dropping the earliest, so peaks and
+  valleys are paired.
+
+``reversal_mean`` is the older figure, unchanged: the mean of the last even
+number of all reversals, the first ones and those at a bound included.
 
 What counts as a success is the experiment's business, not this module's —
 the same rule QUEST+ follows. ``score`` maps a completed trial to True/False;
@@ -29,11 +52,41 @@ from alhazen.core.engine import TrialResult
 from alhazen.paradigms.base import Condition, _success_from_outcome, _verdict
 
 
+def convergence_point(
+    n_up: int = 1, n_down: int = 2, step_up: float = 1.0, step_down: float = 1.0
+) -> float | None:
+    """The proportion of successes an up-down rule converges on.
+
+    The staircase settles where the expected move is zero. For ``n_down``
+    successes down and one failure up that is ``p**n_down * step_down ==
+    (1 - p**n_down) * step_up``, so ``p = (step_up / (step_up +
+    step_down)) ** (1 / n_down)``: 0.707 for 2-down-1-up, 0.794 for
+    3-down-1-up, 0.75 for 1-down-1-up with a step up three times the step
+    down. One success down and ``n_up`` failures up is the mirror image.
+    None when both counts are above 1, which has no such closed form.
+    """
+    if n_up < 1 or n_down < 1:
+        raise ValueError("n_up and n_down must be >= 1")
+    if step_up <= 0 or step_down <= 0:
+        raise ValueError("step_up and step_down must be > 0")
+    total = step_up + step_down
+    if n_up == 1:
+        return float((step_up / total) ** (1.0 / n_down))
+    if n_down == 1:
+        return float(1.0 - (step_down / total) ** (1.0 / n_up))
+    return None
+
+
 class UpDownStaircase:
     """One transformed up-down staircase over a single condition parameter.
 
     Stops after ``n_reversals`` reversals or ``n_trials`` completed trials,
     whichever is given (both may be, and whichever comes first ends it).
+    ``n_reversals`` counts every reversal, the discarded ones included.
+
+    ``step_up`` and ``step_down`` default to ``step``. ``discard_reversals``
+    is how many of the first reversals the threshold estimate leaves out
+    (module docstring).
 
     ``score`` decides whether a completed trial was a success (default:
     ``outcome.success``). It is asked about completed trials only, and must
@@ -53,9 +106,17 @@ class UpDownStaircase:
         max_value: float | None = None,
         fixed: dict[str, Any] | None = None,
         score: Callable[[TrialResult], bool] | None = None,
+        step_up: float | None = None,
+        step_down: float | None = None,
+        discard_reversals: int = 4,
     ) -> None:
         if step <= 0:
             raise ValueError("step must be > 0 — direction comes from n_up/n_down, not its sign")
+        for name, given in (("step_up", step_up), ("step_down", step_down)):
+            if given is not None and given <= 0:
+                raise ValueError(f"{name} must be > 0, got {given}")
+        if isinstance(discard_reversals, bool) or discard_reversals < 0:
+            raise ValueError(f"discard_reversals must be 0 or more, got {discard_reversals!r}")
         if n_up < 1 or n_down < 1:
             raise ValueError("n_up and n_down must be >= 1")
         if n_reversals is None and n_trials is None:
@@ -64,7 +125,9 @@ class UpDownStaircase:
             raise ValueError("give n_reversals, n_trials, or both — a staircase must stop")
         self._parameter = parameter
         self._value = float(start)
-        self._step = float(step)
+        self._step_up = float(step if step_up is None else step_up)
+        self._step_down = float(step if step_down is None else step_down)
+        self._discard = int(discard_reversals)
         self._n_up = n_up
         self._n_down = n_down
         self._n_reversals = n_reversals
@@ -80,6 +143,12 @@ class UpDownStaircase:
         self._failures = 0  # consecutive, reset by a success
         self._last_direction = 0  # -1 = getting harder, +1 = easier, 0 = not moved yet
         self.reversals: list[float] = []
+        # One per reversal: whether it was at min_value or max_value.
+        self.reversal_at_bound: list[bool] = []
+        # Steps a bound cut short: the staircase asked for a value below
+        # min_value (low) or above max_value (high) and was held at the bound.
+        self.n_clamped_low = 0
+        self.n_clamped_high = 0
         self.history: list[tuple[float, bool]] = []  # (value, success) per completed trial
 
     @property
@@ -132,18 +201,40 @@ class UpDownStaircase:
             # The reversal is recorded at the value the staircase turned
             # around AT, which is the value an analysis averages.
             self.reversals.append(self._value)
+            self.reversal_at_bound.append(
+                (self._min is not None and self._value <= self._min)
+                or (self._max is not None and self._value >= self._max)
+            )
         self._last_direction = direction
-        value = self._value + direction * self._step
-        if self._min is not None:
-            value = max(value, self._min)
-        if self._max is not None:
-            value = min(value, self._max)
+        value = self._value + direction * (self._step_up if direction > 0 else self._step_down)
+        if self._min is not None and value < self._min:
+            value = self._min
+            self.n_clamped_low += 1
+        if self._max is not None and value > self._max:
+            value = self._max
+            self.n_clamped_high += 1
         self._value = value
 
+    def used_reversals(self) -> list[float]:
+        """The reversals the threshold estimate averages: past the first
+        ``discard_reversals``, not at a bound, and an even count of them
+        (the earliest dropped when the count is odd)."""
+        kept = [
+            value
+            for value, at_bound in zip(
+                self.reversals[self._discard :],
+                self.reversal_at_bound[self._discard :],
+                strict=True,
+            )
+            if not at_bound
+        ]
+        return kept[len(kept) % 2 :]
+
     def summary_row(self) -> dict[str, Any]:
-        # Mean of the last even number of reversals is the conventional
-        # estimate: pairing them cancels the up/down asymmetry of the rule.
+        # reversal_mean keeps its meaning: the mean of the last even number
+        # of every reversal. `threshold` is the estimate (module docstring).
         usable = self.reversals[-(len(self.reversals) // 2 * 2) :] if self.reversals else []
+        used = self.used_reversals()
         return {
             "parameter": self._parameter,
             "final_value": self._value,
@@ -151,6 +242,17 @@ class UpDownStaircase:
             "n_reversals": len(self.reversals),
             "reversal_mean": float(np.mean(usable)) if usable else float("nan"),
             "finished": self.finished,
+            "threshold": float(np.mean(used)) if used else float("nan"),
+            "n_reversals_used": len(used),
+            "n_reversals_discarded": min(self._discard, len(self.reversals)),
+            "n_reversals_at_bound": sum(self.reversal_at_bound),
+            "n_clamped_low": self.n_clamped_low,
+            "n_clamped_high": self.n_clamped_high,
+            "step_up": self._step_up,
+            "step_down": self._step_down,
+            "converges_on": convergence_point(
+                self._n_up, self._n_down, self._step_up, self._step_down
+            ),
         }
 
     def summary(self) -> pd.DataFrame:

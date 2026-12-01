@@ -186,7 +186,7 @@
       ['questplus', 'QUEST+', 'Adaptive: picks each level from what the answers so far say.'],
       ['adjustment', 'Method of adjustment', 'The subject sets the stimulus; each condition a set number of times.']],
       onChange: (v) => { const p = v.paradigm, k = p.kind;
-        p.staircase = k === 'staircase' ? p.staircase || {parameter: null, start: null, step: null, n_up: 1, n_down: 2, n_reversals: null, n_trials: null, min_value: null, max_value: null, interleave_by: null} : null;
+        p.staircase = k === 'staircase' ? p.staircase || {parameter: null, start: null, step: null, n_up: 1, n_down: 2, step_up: null, step_down: null, discard_reversals: 4, n_reversals: null, n_trials: null, min_value: null, max_value: null, interleave_by: null, starts: null} : null;
         p.quest = k === 'questplus' ? p.quest || {parameter: null, intensities: [], thresholds: [], slopes: [3.5], lower_asymptotes: null, n_alternatives: null, lapse_rates: [0.02], lapse_grid: null, n_trials: 60, scale: 'linear', interleave_by: null, interleave_order: 'random'} : null; }}],
     'paradigm.n_per_condition': ['Trials per condition', {min: 1, rule: 'Trials per condition must be 1 or more.', when: (v) => quiet.includes(kind(v))}],
     'paradigm.shuffle': ['Shuffle the trial order', {when: (v) => quiet.includes(kind(v))}],
@@ -195,12 +195,17 @@
     'paradigm.staircase.start': ['Starting value', {required: true}],
     'paradigm.staircase.step': ['Step size', {required: true, xmin: 0, rule: 'The step must be more than 0.'}],
     'paradigm.staircase.n_up': ['Misses before a step up'],
-    'paradigm.staircase.n_down': ['Correct answers before a step down', {hint: '2 down, 1 up settles near 71% correct.'}],
+    'paradigm.staircase.n_down': ['Correct answers before a step down', {hint: '2 down, 1 up with equal steps converges on 70.7% correct.'}],
+    'paradigm.staircase.step_up': ['Step up', {none: 'The step size', xmin: 0, rule: 'The step up must be more than 0.', hint: 'Unequal steps move the point the staircase converges on.'}],
+    'paradigm.staircase.step_down': ['Step down', {none: 'The step size', xmin: 0, rule: 'The step down must be more than 0.'}],
+    'paradigm.staircase.discard_reversals': ['First reversals left out of the threshold', {min: 0, rule: 'The number of reversals left out must be 0 or more.', hint: 'Reversals at the lowest or highest value are left out too.'}],
     'paradigm.staircase.n_reversals': ['Stop after reversals', {none: 'No limit', soft: true, check: (x, v) => (x == null && has(v, 'paradigm.staircase.n_trials') == null ? 'Give a number of reversals, a number of trials, or both: a staircase must stop.' : '')}],
     'paradigm.staircase.n_trials': ['Stop after trials', {none: 'No limit'}],
     'paradigm.staircase.min_value': ['Lowest value', {none: 'No limit'}],
     'paradigm.staircase.max_value': ['Highest value', {none: 'No limit'}],
     'paradigm.staircase.interleave_by': ['One staircase for each level of', {mono: true, none: 'One staircase', hint: 'A condition key; empty runs one staircase.'}],
+    'paradigm.staircase.starts': ['Starting value of each staircase', {hint: 'A map from a level to its start, as JSON; a level not named starts at the starting value.', when: (v) => !!has(v, 'paradigm.staircase.interleave_by'),
+      check: (x) => (x != null && (typeof x !== 'object' || Array.isArray(x) || Object.values(x).some((s) => typeof s !== 'number')) ? 'Give a map from a level to a number, such as {"easy": 0.9, "hard": 0.1}.' : '')}],
     'paradigm.quest.parameter': ['Parameter it changes', {required: true, mono: true, hint: 'A condition parameter of the task.'}],
     'paradigm.quest.intensities': ['Levels it may show', {required: true, rule: 'Give at least one level.'}],
     'paradigm.quest.thresholds': ['Thresholds it considers', {required: true, rule: 'Give at least one threshold.'}],
