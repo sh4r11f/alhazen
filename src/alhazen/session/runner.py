@@ -272,6 +272,7 @@ class SessionRunner:
         iti_timed_from: str = "trial_end",
         display_timing: dict[str, Any] | None = None,
         display_record: dict[str, Any] | None = None,
+        hardware_record: dict[str, Any] | None = None,
         score: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         on_pause: Callable[[PauseMenu], str] | None = None,
         eyetracker: EyeTrackerMonitor | None = None,
@@ -393,6 +394,7 @@ class SessionRunner:
             )
         self._display_timing = display_timing
         self._display_record = display_record
+        self._hardware_record = hardware_record
         self._iti_error_timeout_s = iti_error_timeout_s
         self._iti_error_timeout_after = iti_error_timeout_after
         self._iti_timed_from = iti_timed_from
@@ -2485,6 +2487,10 @@ class SessionRunner:
             # What the window showed through: the gamma applied and the hash
             # of the file it came from (config/gamma.py apply_stored_gamma).
             **({"display": self._display_record} if self._display_record else {}),
+            # The hardware by serial and firmware, where a device gives them
+            # (devices/vpixx.py vpixx_records). Beside ``devices``, which says
+            # which backend each device was.
+            **({"hardware": self._hardware_record} if self._hardware_record else {}),
             inter_trial_interval={
                 "iti_s": self._iti_s,
                 "timed_from": self._iti_timed_from,

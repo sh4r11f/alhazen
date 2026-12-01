@@ -19,6 +19,7 @@ import logging
 import sys
 import time
 from collections.abc import Callable, Sequence
+from typing import Any
 
 from alhazen.display.text import reflow as reflow_text
 
@@ -112,6 +113,18 @@ class SimulatedDisplay:
         # setting for nothing.
         if self._period > 0 and self._advance is None and self._release_timer is None:
             self._release_timer = _request_fine_timer()
+
+    def describe(self) -> dict[str, Any]:
+        """As PsychoPyDisplay.describe: there is no window, and so no
+        framebuffer, renderer or depth to report (display/record.py)."""
+        return {
+            "backend": "simulated",
+            "window": False,
+            "fullscreen": None,
+            "framebuffer": None,
+            "gl": None,
+            "bits_per_channel": None,
+        }
 
     def close(self) -> None:
         self._opened = False

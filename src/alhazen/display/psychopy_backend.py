@@ -556,6 +556,54 @@ class PsychoPyDisplay:
                 return (int(value[0]), int(value[1]))
         return None
 
+    def describe(self) -> dict[str, Any]:
+        """What this window is, for session.json's ``display`` block
+        (display/record.py). Read from the open window and its GL context;
+        a value the context will not give is None, never a guess."""
+        window = self.window
+        buffer_size = self._frame_buffer_size() if window is not None else None
+        fullscreen = getattr(window, "_isFullScr", None)
+        gl: dict[str, Any] | None = None
+        bits: dict[str, int] | None = None
+        try:
+            import pyglet.gl as pgl
+
+            info = pgl.gl_info
+            gl = {
+                "renderer": str(info.get_renderer()),
+                "vendor": str(info.get_vendor()),
+                "version": str(info.get_version()),
+            }
+            depths = {}
+            for name in ("red", "green", "blue"):
+                value = pgl.GLint(0)
+                pgl.glGetIntegerv(getattr(pgl, f"GL_{name.upper()}_BITS"), value)
+                depths[name] = int(value.value)
+            # A core profile answers 0 for these; that is not a depth.
+            bits = depths if all(depths.values()) else None
+        except Exception:
+            log.debug("the GL context could not be described", exc_info=True)
+        return {
+            "backend": "psychopy",
+            "window": window is not None,
+            "fullscreen": None if fullscreen is None else bool(fullscreen),
+            "requested_fullscreen": bool(self._monitor.fullscreen and not self._windowed),
+            "framebuffer": (
+                None
+                if buffer_size is None
+                else {"width_px": buffer_size[0], "height_px": buffer_size[1]}
+            ),
+            "configured": {
+                "width_px": self._monitor.width_px,
+                "height_px": self._monitor.height_px,
+                "screen_index": self._monitor.screen_index,
+            },
+            "gl": gl,
+            # The framebuffer's depth as the GL context reports it: what the
+            # window draws into, not what the cable or the panel carries.
+            "bits_per_channel": bits,
+        }
+
     def close(self) -> None:
         if self.window is not None:
             self.window.close()

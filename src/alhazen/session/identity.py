@@ -81,6 +81,7 @@ from alhazen.config.reward_calibration import load_reward_calibration, ul_per_pu
 from alhazen.config.rigs import rig_mapping
 from alhazen.config.snapshot import build_provenance, write_snapshot
 from alhazen.data.atomic import replace_atomically
+from alhazen.data.environment import environment_record, try_packages_lock
 from alhazen.data.paths import SessionPaths
 from alhazen.errors import ConfigError
 from alhazen.task.subject_kind import SubjectKind, subject_kind_of
@@ -827,6 +828,15 @@ def write_run_identity(
         # the snapshot cannot disagree about a timestamp or a git tree.
         provenance = build_provenance(experiment_dir, identity.experiment)
         card = session_card(cfg, paths, identity, provenance)
+        # The interpreter's installed packages, and what else of the software
+        # a reader needs to rebuild it (data/environment.py). New keys and a
+        # new file, without a schema bump: a reader of schema 1 ignores both.
+        # An inventory that cannot be taken is recorded as such, not raised.
+        lock, lock_not_read = try_packages_lock()
+        card["environment"] = environment_record(lock, experiment_dir, not_read=lock_not_read)
+        if lock is not None:
+            ours(paths.packages_lock_path).write_bytes(lock)
+            card["files"]["packages"] = paths.packages_lock_path.name
         ours(paths.session_json_path).write_text(
             json.dumps(card, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )

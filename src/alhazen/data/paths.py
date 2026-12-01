@@ -222,6 +222,13 @@ class SessionPaths:
         return self.run_dir / "params.yaml"
 
     @property
+    def packages_lock_path(self) -> Path:
+        """Every distribution installed in the interpreter that ran the
+        session, ``name==version`` a line (data/environment.py). Absent from
+        runs recorded before it was kept."""
+        return self.run_dir / "packages.lock"
+
+    @property
     def manifest_path(self) -> Path:
         return self.run_dir / "manifest.yaml"
 

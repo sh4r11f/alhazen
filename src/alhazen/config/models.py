@@ -458,6 +458,16 @@ class DisplayConfig(Model):
     # one for a good trial, a low one for a bad one. Off for a rig with no
     # audio, or a task whose feedback must be silent.
     feedback_beeps: bool = True
+    # States of the display this rig will not run a session in: any of
+    # "windowed", "compositor", "variable_refresh". Each is recorded in
+    # session.json (display) either way; naming one here makes it an error
+    # before trial 1 unless it is known to be off (display/record.py). Empty,
+    # the default, refuses nothing.
+    refuse: tuple[Literal["windowed", "compositor", "variable_refresh"], ...] = ()
+    # Whether the panel's refresh follows the frames (G-Sync, FreeSync), as
+    # set in the graphics driver. No portable query reports it, so the rig
+    # says; None is "not stated" and is recorded as unknown.
+    variable_refresh: Literal["on", "off"] | None = None
 
 
 class LiveMonitorConfig(Model):

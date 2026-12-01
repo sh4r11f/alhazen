@@ -81,9 +81,12 @@ from alhazen.devices.stand_ins import (
 )
 from alhazen.devices.sync import SyncOutput, make_sync, make_sync_subscriber
 from alhazen.devices.visual_trigger import VisualTrigger, WordOutput
+from alhazen.devices.vpixx import panel_video_unknown, vpixx_records
 from alhazen.display.backend import DisplayBackend
 from alhazen.display.frames import FrameMonitor, measure_display_timing
 from alhazen.display.psychopy_backend import PsychoPyDisplay
+from alhazen.display.record import describe_display
+from alhazen.display.record import refusals as display_refusals
 from alhazen.display.screen import Screen
 from alhazen.display.simulated import SimulatedDisplay
 from alhazen.errors import ConfigError
@@ -1033,6 +1036,27 @@ def build_session(
             resolve=resolve_refresh,
         )
 
+        # What the window is, for session.json before trial 1: the measured
+        # refresh and its spread, the framebuffer, fullscreen, the GL
+        # renderer and depth, and whether a compositor or variable refresh
+        # stands between a flip and the panel (display/record.py). Recorded
+        # for every session; refused only for the states the rig names
+        # (display.refuse, empty by default).
+        display_record.update(
+            describe_display(
+                display,
+                screen_index=rig_cfg.monitor.screen_index,
+                timing=display_timing,
+                declared_variable_refresh=rig_cfg.display.variable_refresh,
+            )
+        )
+        refused = display_refusals(display_record, rig_cfg.display.refuse)
+        if refused:
+            raise ConfigError(
+                "this rig refuses to run a session on the display as it is:\n"
+                + "\n".join(f"  - {reason}" for reason in refused)
+            )
+
         screen = Screen.from_monitor(rig_cfg.monitor)
         # The one session clock, and from here every consumer below takes
         # this object: the tracker the rig config builds and any tracker
@@ -1525,6 +1549,25 @@ def build_session(
         # below then refuses a session with no tracker to validate.
         _refuse_a_dropped_validation_request(task_params, source, task_name)
 
+        # The VPixx device the session's reward, sync or tracker opened, by
+        # part number, firmware and serial. Its video registers are the
+        # DATAPixx3 interface's and are recorded as that; the panel's own
+        # video mode and scanning backlight are not queried and say so
+        # (devices/vpixx.py). None when none of the three holds a VPixx
+        # link, which records nothing.
+        hardware_record: dict[str, Any] | None = None
+        vpixx = vpixx_records((reward, sync, tracker))
+        if vpixx:
+            hardware_record = {
+                "vpixx": [{k: v for k, v in r.items() if k != "interface_video"} for r in vpixx]
+            }
+            display_record["vpixx"] = {
+                "panel": panel_video_unknown(),
+                "interface": [
+                    {"device": r["device"], **r.get("interface_video", {})} for r in vpixx
+                ],
+            }
+
         runner = SessionRunner(
             cfg=cfg,
             paths=paths,
@@ -1543,6 +1586,7 @@ def build_session(
             iti_s=iti.seconds(refresh_hz) if iti is not None else 0.0,
             display_timing=display_timing,
             display_record=display_record,
+            hardware_record=hardware_record,
             # A params field typed loosely (a mapping) is read as an
             # ErrorTimeout here, and refused here if it is not one: before
             # the first trial, never during the session.

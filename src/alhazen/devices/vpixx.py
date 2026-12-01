@@ -52,6 +52,7 @@ import re
 import sys
 import threading
 import weakref
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -413,6 +414,190 @@ def dpx_link(libdpx: Any) -> DpxLink:
             link = DpxLink(libdpx)
             _LINKS[libdpx] = link
         return link
+
+
+# What a session keeps of the device it ran on (session.json, devices.vpixx):
+# the record's key, then the libdpx call that gives it, as VPixx's libdpx
+# reference spells it. A pypixxlib without the call leaves that key in
+# ``not_read`` rather than guessed.
+IDENTITY_CALLS: tuple[tuple[str, str], ...] = (
+    ("part_number", "DPxGetPartNumber"),
+    ("firmware_revision", "DPxGetFirmwareRev"),
+    ("id", "DPxGetID"),
+)
+# The video registers of the selected device, which here is always the
+# DATAPixx3 (HOST_DEVICE): its own video pass-through, NOT the panel's.
+INTERFACE_VIDEO_CALLS: tuple[tuple[str, str], ...] = (
+    ("video_mode", "DPxGetVidMode"),
+    ("scanning_backlight_register", "DPxIsVidScanningBacklight"),
+)
+INTERFACE_VIDEO_FLAGS = ("scanning_backlight_register",)
+# The serial is not a register: pypixxlib's own device class (dpxDevice.py)
+# reads it from the production record, DPxReadProductionInfo()["S/N"]. Only
+# that one field is kept; the rest (shipping and warranty dates, assembly
+# revision) is not this run's business.
+PRODUCTION_INFO_CALL = "DPxReadProductionInfo"
+SERIAL_FIELD = "S/N"
+
+# Why the panel's own video state is not in the record. Asking a VIEWPixx
+# means DPxSelectDevice("VIEWPixx"), and this module's one promise is that
+# nothing selects a device other than HOST_DEVICE (the TRACKPixx3's reads
+# depend on it), so it is not asked.
+PANEL_NOT_QUERIED = (
+    f"the panel is not queried: alhazen keeps the {HOST_DEVICE} selected on the VPixx link "
+    "and does not select a display device"
+)
+
+
+def panel_video_unknown() -> dict[str, dict[str, str]]:
+    """session.json's ``display.vpixx.panel``: the panel's video mode and
+    scanning backlight, both unknown, with why."""
+    return {
+        "video_mode": {"state": "unknown", "how": PANEL_NOT_QUERIED},
+        "scanning_backlight": {"state": "unknown", "how": PANEL_NOT_QUERIED},
+    }
+
+
+def _plain(value: Any) -> Any:
+    """A libdpx return as JSON can hold it."""
+    if isinstance(value, bool | int | float | str) or value is None:
+        return value
+    if isinstance(value, bytes):
+        return value.decode("ascii", "replace")
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def _flag(value: Any) -> bool | None:
+    """A libdpx "non-zero if" return as a bool; None for anything that is not
+    a number (None, a string, an object), which is not a "no"."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value != 0
+    return None
+
+
+def _read_calls(
+    lib: Any, calls: tuple[tuple[str, str], ...], *, flags: tuple[str, ...] = ()
+) -> tuple[dict[str, Any], dict[str, str]]:
+    values: dict[str, Any] = {}
+    not_read: dict[str, str] = {}
+    for key, name in calls:
+        if not callable(getattr(lib, name, None)):
+            not_read[key] = f"this pypixxlib has no {name}"
+            continue
+        try:
+            value = getattr(lib, name)()
+        except Exception as e:  # a read for the record must not stop a session
+            not_read[key] = f"{name}() failed: {type(e).__name__}: {e}"
+            continue
+        fault = dpx_fault(lib)
+        if fault is not None:
+            not_read[key] = f"{name}() left a libdpx fault: {fault}"
+            continue
+        if value is None:
+            not_read[key] = f"{name}() returned nothing"
+            continue
+        if key in flags:
+            flag = _flag(value)
+            if flag is None:
+                not_read[key] = f"{name}() returned {value!r}, which is neither zero nor non-zero"
+                continue
+            values[key] = flag
+        else:
+            values[key] = _plain(value)
+    return values, not_read
+
+
+def _read_serial(lib: Any) -> tuple[str | None, str | None]:
+    """The device's serial number from its production record, and nothing
+    else of that record; ``(None, why)`` when it cannot be had."""
+    name = PRODUCTION_INFO_CALL
+    if not callable(getattr(lib, name, None)):
+        return None, f"this pypixxlib has no {name}"
+    try:
+        info = getattr(lib, name)()
+    except Exception as e:
+        return None, f"{name}() failed: {type(e).__name__}: {e}"
+    fault = dpx_fault(lib)
+    if fault is not None:
+        return None, f"{name}() left a libdpx fault: {fault}"
+    try:
+        serial = info[SERIAL_FIELD]
+    except (KeyError, TypeError, IndexError):
+        return None, f"{name}() gave no {SERIAL_FIELD!r} field"
+    if isinstance(serial, bytes):
+        serial = serial.decode("ascii", "replace")
+    if not isinstance(serial, str | int) or isinstance(serial, bool):
+        return None, f"{name}()[{SERIAL_FIELD!r}] was not a serial number"
+    serial = str(serial).strip().strip("\x00").strip()
+    if not serial:
+        return None, f"{name}()[{SERIAL_FIELD!r}] was empty"
+    return serial, None
+
+
+def vpixx_records(devices: Iterable[object]) -> list[dict[str, Any]]:
+    """The VPixx device each of ``devices`` holds a link to, for
+    session.json: its part number, firmware revision and serial, and under
+    ``interface_video`` the video registers of that device (the DATAPixx3's
+    own, which do not establish the panel's). Empty when none holds one.
+
+    ``devices`` are the session's own (reward, sync, tracker); a device that
+    wraps another (QueuedReward) is looked through one level. A link some
+    other object in the process holds is not this session's and is left out.
+
+    Read once, before trial 1, under the link's lock with the DATAPixx3
+    selected. A link that does not answer is recorded as not read; this
+    never raises.
+    """
+    try:
+        ours: list[object] = []
+        for device in devices:
+            if device is None:
+                continue
+            ours.append(device)
+            ours.extend(getattr(device, "__dict__", {}).values())
+        with _LINKS_LOCK:
+            links = [
+                link
+                for link in _LINKS.values()
+                if link.opened and any(held is one for held in link._holders for one in ours)
+            ]
+    except Exception:
+        log.warning("the VPixx links could not be listed for the record", exc_info=True)
+        return []
+    records: list[dict[str, Any]] = []
+    for link in links:
+        record: dict[str, Any] = {"device": HOST_DEVICE}
+        if not link.lock.acquire(timeout=LOCK_TIMEOUT_S):
+            record["not_read"] = {"all": f"the link was busy for {LOCK_TIMEOUT_S:g} s"}
+            records.append(record)
+            continue
+        try:
+            link.select()
+            identity, missing = _read_calls(link.libdpx, IDENTITY_CALLS)
+            serial, why = _read_serial(link.libdpx)
+            video, video_missing = _read_calls(
+                link.libdpx, INTERFACE_VIDEO_CALLS, flags=INTERFACE_VIDEO_FLAGS
+            )
+            record.update(identity)
+            if serial is not None:
+                record["serial"] = serial
+            elif why is not None:
+                missing["serial"] = why
+            record["interface_video"] = video
+            missing.update(video_missing)
+            if missing:
+                record["not_read"] = missing
+        except Exception as e:
+            record["not_read"] = {"all": f"{type(e).__name__}: {e}"}
+        finally:
+            link.lock.release()
+        records.append(record)
+    return records
 
 
 def dout_bits(mask: int) -> str:

@@ -463,6 +463,56 @@ and SHA-256, and the exponents. A rig with no gamma file runs as before
 `gamma_b` for one exponent per gun (a CSV with a `gun` column gives those).
 Measure mode is the exception: it opens on the identity ramp.
 
+### The display on record
+
+Before the first trial `session.json` gets a `display` block: what the
+window was, so a run's stimuli can be read against it later.
+
+| Key | What it holds |
+|---|---|
+| `refresh` | The measured rate, where it came from, and the spread of the flip intervals (`sd_s`, `min_s`, `max_s`, missed refreshes). The times are the clock read when `flip()` returned, never a panel onset. `display_timing` keeps the full measurement where it always was. |
+| `gamma` | The correction applied, its file name and SHA-256 (above). |
+| `fullscreen`, `requested_fullscreen` | Whether the window is fullscreen, and whether it was asked to be. |
+| `framebuffer`, `configured` | The drawing surface in device pixels, and the size the rig file gives. |
+| `gl` | The OpenGL renderer, vendor and version that drew it. |
+| `bits_per_channel` | The framebuffer's red, green and blue depth as the GL context reports it. Null when it does not say. |
+| `compositor` | `state` (`on`, `off`, `unknown`) and `how` it was found out. |
+| `variable_refresh` | The same, from the rig's `display.variable_refresh`; `unknown` when the rig does not say. |
+| `vpixx` | When a session device holds a VPixx link. `panel`: the panel's video mode and scanning backlight, both `unknown` with the reason, because the panel is not queried. `interface`: the DATAPixx3's own `video_mode` and `scanning_backlight_register`, which describe the interface and do not establish what the panel is doing. |
+
+A value that cannot be read is null or `unknown`, with the reason, and is
+never filled in with a guess. The simulated display has no window, and says
+so (`window: false`). A display that cannot describe itself has `window:
+null` and the reason under `not_read`; the session still starts.
+
+All of it is recorded and nothing is refused, unless the rig names states it
+will not run in:
+
+```yaml
+display:
+  variable_refresh: "off"     # as set in the graphics driver; no query reports it
+  refuse: [windowed, compositor, variable_refresh]
+```
+
+A state named in `refuse` must be known to be off, or the session stops
+before trial 1 saying which one it was. `compositor` cannot pass on macOS,
+which always composites, and `variable_refresh` passes only when the rig
+declares it `"off"`. Only the simulated display, which is known to have no
+window, is exempt; a display whose state could not be read is refused.
+
+`session.json` also gets `hardware` (the part number, firmware revision, ID
+and serial of each VPixx device a session device holds; the serial is the
+`S/N` field of the device's production record, and no other field of that
+record is kept; what could not be read is listed under `not_read`) and
+`environment` (the Python version, the platform, and the hash of
+`packages.lock`). The run folder's `packages.lock` lists every distribution
+installed in the interpreter that ran the session, one `name==version` a
+line. It is an inventory of what was installed, not proof of which versions
+were imported: code can also come from an editable checkout, `PYTHONPATH` or
+the experiment folder. If the inventory cannot be taken the session starts
+without the file and `environment.packages.not_read` says why. When the
+experiment folder has a `uv.lock`, its hash is recorded too.
+
 Measure mode's reports are data, not configuration: a reading of the machine
 as it was that day. From the command line they go under the rig's data root,
 `<data_root>/measurements/rig-<name>_<stamp>.json`, shared rig or not, beside
