@@ -241,11 +241,11 @@ explains each.
 
 ::: alhazen.training.stages
     options:
-      members: [Ramp, StageCriteria, Stage, Curriculum]
+      members: [Ramp, StageCriteria, BalanceCheck, Stage, Curriculum]
 
 ::: alhazen.training.criteria
     options:
-      members: [register_metric, completed_rate, success_rate, mean_rt_ms]
+      members: [register_metric, completed_rate, success_rate, mean_rt_ms, balance_report]
 
 ## Training ladders
 
@@ -497,6 +497,10 @@ The sorted-spike publisher is a fake of a different kind: not a device a
 session builds, but the external sorter a session *subscribes to*. See
 [docs/pre-session-checkout.md](pre-session-checkout.md) for the rehearsal it
 makes possible.
+
+::: alhazen.testing.observer
+    options:
+      members: [ReferenceObserver, run_observer]
 
 ::: alhazen.testing.sorter
     options:

@@ -28,6 +28,7 @@ from alhazen.paradigms.adjustment import AdjustmentTrials
 from alhazen.paradigms.base import Condition, RetryPlacement, SimpleSequence, TrialSource
 from alhazen.paradigms.blocks import BlockPlan
 from alhazen.paradigms.constant import ConstantStimuli
+from alhazen.paradigms.correction import CorrectionTrials
 from alhazen.paradigms.factors import BalancedFactors
 from alhazen.paradigms.questplus import (
     LAPSE_GRIDS,
@@ -209,6 +210,20 @@ class AdjustmentConfig(Model):
         return self
 
 
+class CorrectionConfig(Model):
+    """Correction trials: a completed trial that failed is served again,
+    straight away, until it is answered correctly or ``max_repeats``
+    corrections have been given (``paradigms/correction.py``)."""
+
+    max_repeats: int = 3
+
+    @model_validator(mode="after")
+    def _valid(self) -> CorrectionConfig:
+        if self.max_repeats < 1:
+            raise ValueError("max_repeats must be 1 or more")
+        return self
+
+
 class SchedulerConfig(Model):
     """Which paradigm serves this task's trials. Shown under Session on the
     Run page (``section``)."""
@@ -239,6 +254,10 @@ class SchedulerConfig(Model):
     # adjustment: a random recorded start for each trial. Unset, the start
     # is the task's own.
     adjustment: AdjustmentConfig | None = None
+    # Any kind: repeat a missed trial until it is answered correctly. The
+    # repeats are extra trials, marked on their rows, that the method does
+    # not count. Unset, a missed trial is not repeated.
+    correction_trials: CorrectionConfig | None = None
     blocks: BlockConfig | None = None
 
     @model_validator(mode="after")
@@ -325,6 +344,22 @@ def make_scheduler(
     go to the BlockPlan, which leaves the breaks for the session to take and
     says whether each one ends with a validation of the eye tracker.
     """
+    source = _make_planned(cfg, conditions, rng, score, task_name)
+    if cfg.correction_trials is None:
+        return source
+    # Outermost, so a correction trial is counted by nothing underneath:
+    # not a block's completed trials, not a plan, not an estimator.
+    return CorrectionTrials(source, cfg.correction_trials.max_repeats, score)
+
+
+def _make_planned(
+    cfg: SchedulerConfig,
+    conditions: list[Condition],
+    rng: np.random.Generator,
+    score: Callable[[TrialResult], bool] | None,
+    task_name: str | None,
+) -> TrialSource:
+    """The scheduler without correction trials (``make_scheduler``)."""
     if cfg.blocks is None:
         return _make_inner(cfg, conditions, rng, score, task_name)
     if cfg.kind in ADAPTIVE_KINDS:

@@ -1697,6 +1697,18 @@ method knew when it chose the value: `staircase_trial`,
 `staircase_failures`; `quest_trial`, `quest_threshold_mean`,
 `quest_threshold_sd` and `quest_entropy` (`core.trial.SCHEDULER_RECORD_COLUMNS`).
 
+**A reference observer.** `alhazen.testing.observer.ReferenceObserver` is a
+simulated subject with a known psychometric function, the Weibull QUEST+
+fits: a threshold, a slope, a guess rate (required, as QUEST+'s is) and a
+lapse rate, answering from an injected Generator. `run_observer` runs any
+scheduler to its end against it. `intensity_for(p)` is the intensity where
+the observer succeeds with probability `p`, the true value an up-down
+staircase is held against at its convergence point. The suite uses it to
+show recovery within a stated tolerance over 20 seeded sessions
+(`tests/unit/test_training_balance_and_observer.py`): the mean estimate
+within 0.02 of a threshold of 0.30, and every session within 0.06, for
+QUEST+ (200 trials), 2-down-1-up and weighted 1-down-1-up (44 reversals).
+
 The three queue-based schedulers share one queue: `AdjustmentTrials` is a
 `SimpleSequence` with its own defaults, and `ConstantStimuli` builds its
 factorial plan and hands it to one, so the re-serve rule lives in one place.
@@ -1908,6 +1920,55 @@ Nothing is decided until the window holds `min_trials` attempts. Demotion is
 checked first and any single demote criterion fires it; promotion needs all
 of them. A transition clears the window, so the new stage is judged on trials
 run at that stage.
+
+**Balance and bias.** A success rate says nothing about how the trials were
+spread or how the subject answered: a window that held mostly one side, or
+a subject that always answers left, can reach a high rate without having
+learned the task. A `balance` block in a stage's criteria makes a promotion
+also need, over the completed trials in the window (`BalanceCheck`,
+`criteria.balance_report`):
+
+```yaml
+criteria:
+  promote_when: {success_rate: 0.8}
+  balance:
+    keys: [side, colour]      # trial-record fields: the side, condition factors
+    max_imbalance: 0.2        # most frequent share minus least frequent share
+    min_success_rate: 0.7     # on every value of every key (optional)
+    response_key: answer      # what the subject chose (optional)
+    max_response_bias: 0.2    # chosen share minus shown share, per value
+    response_labels: {L: left, R: right}   # only if answers are not in side's values
+    min_coverage: 1.0             # share of completed trials recording every key
+    min_response_coverage: 1.0    # share recording both the answer and the side
+```
+
+Each key must take at least two values in the window. A missing value fails
+the check rather than shrinking it: by default every completed trial must
+record every key, and with `response_key` both the answer and what was
+shown, so a window of 100 with two usable rows is not read as balanced.
+Where a completed trial may rightly have no answer, lower
+`min_response_coverage` to the share that must still have one; the bias is
+then taken over those trials, and the report gives the counts (`completed`,
+`coverage`, `response`). An answer that is not one of the shown values,
+after `response_labels`, fails the check too. Values are compared as text
+with numbers normalised (1, 1.0 and "1.0" are one value), so the live window
+and one rebuilt from `trials.csv` judge alike. The block never
+demotes and never stops a demotion: an unbalanced window is a reason to
+wait. The window keeps the named fields, as it keeps `record_fields`. A
+ladder's recommendation (`training/history.py`) waits the same way and reports the check.
+Unset, nothing is checked, as before.
+
+**Correction trials** (`paradigm.correction_trials: {max_repeats: 3}`, off by
+default) serve a missed trial again, straight away, until it is answered
+correctly or `max_repeats` corrections have been given
+(`paradigms/correction.py`). They are extra: the scheduler underneath never
+hears of them, so they use up no planned trial, move no staircase and count
+toward no block. Each has `correction_trial: true` and `correction_repeat`
+on its row, and the criteria window leaves them out. What is repeated is the
+trial's condition, so a side the task draws for itself in `build_trial`,
+rather than taking from its conditions, is drawn again. A correction belongs
+to the training stage its missed trial ran at: when the stage changes before
+it is served (criteria or the operator's stage keys), it is dropped.
 
 Every metric a curriculum names is checked against the registry when the
 supervisor is built, alongside the stage-override check. A typo'd metric name

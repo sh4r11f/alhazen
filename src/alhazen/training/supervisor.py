@@ -204,6 +204,13 @@ class TrainingSupervisor:
                 fault,
             )
             return
+        if record.get("correction_trial") is True:
+            # An extra trial given after a miss (paradigms/correction.py): it
+            # repeats a condition the subject has just been shown, so it
+            # says less about the subject than a planned trial and would
+            # tilt the window's balance toward the side being corrected.
+            log.debug("stage %r: correction trial left out of the criteria window", self.stage.name)
+            return
         # The RT is read from the field the curriculum names (the phases let
         # a task rename it) but always kept as "rt_ms": that is what
         # mean_rt_ms reads, and what every state file already saved holds.
@@ -217,7 +224,9 @@ class TrainingSupervisor:
         }
         # The fields an experiment's own metric asked for, under their own
         # names. Absent from this record -> None, as rt_ms is.
-        for field in self._curriculum.record_fields:
+        balance = self.stage.criteria.balance
+        fields = [*self._curriculum.record_fields, *(balance.fields() if balance else [])]
+        for field in dict.fromkeys(fields):
             summary[field] = _storable(field, record.get(field))
         self._state.note_attempt(summary, self.stage.criteria.window)
         if summary["completed"]:

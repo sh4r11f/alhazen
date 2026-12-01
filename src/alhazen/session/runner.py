@@ -1576,6 +1576,11 @@ class SessionRunner:
                 {"from": change.from_stage, "to": change.to_stage, "reason": change.reason},
             )
             self._display.show_message(f"stage: {change.to_stage}")
+            # A correction owed for a trial missed at the old stage is not
+            # run at the new one (paradigms/correction.py).
+            drop = getattr(self._source, "drop_pending", None)
+            if callable(drop) and drop():
+                log.info("stage changed: the correction trial that was owed is dropped")
         # Every transition rebinds the task's reward policy to a copy scaled
         # for the new stage. The runner's payer pays from its own reference,
         # so it has to re-read it here — otherwise the pump keeps delivering

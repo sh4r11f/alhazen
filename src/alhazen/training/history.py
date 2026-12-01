@@ -26,7 +26,7 @@ from typing import Any
 
 from alhazen.core.trial import PAUSED, lost_to_fault
 from alhazen.data.paths import find_runs
-from alhazen.training.criteria import evaluate_metric
+from alhazen.training.criteria import balance_report, evaluate_metric
 from alhazen.training.ladder import Ladder, training_root
 from alhazen.training.stages import StageCriteria
 
@@ -76,21 +76,33 @@ def stage_tally(rows: Iterable[Mapping[str, Any]], success: str) -> dict[str, An
     }
 
 
-def stage_window(rows: Iterable[Mapping[str, Any]], success: str, stage: str) -> list[dict]:
+def stage_window(
+    rows: Iterable[Mapping[str, Any]], success: str, stage: str, fields: Iterable[str] = ()
+) -> list[dict]:
     """Criteria-window entries (training.criteria) for these rows, in order,
-    with ``success`` meaning the STAGE's success outcome."""
+    with ``success`` meaning the STAGE's success outcome.
+
+    ``fields`` are further columns to keep on each entry, for a criterion's
+    balance check (``BalanceCheck.fields``); an empty cell is None.
+    Correction trials are left out, as the supervisor leaves them out.
+    """
     window = []
+    fields = list(fields)
     for row in _counted(rows):
+        if _truthy(row.get("correction_trial")):
+            continue
         completed = _truthy(row.get("completed"))
-        window.append(
-            {
-                "outcome": row.get("outcome"),
-                "completed": completed,
-                "success": completed and row.get("outcome") == success,
-                "rt_ms": None,
-                "stage": stage,
-            }
-        )
+        entry = {
+            "outcome": row.get("outcome"),
+            "completed": completed,
+            "success": completed and row.get("outcome") == success,
+            "rt_ms": None,
+            "stage": stage,
+        }
+        for field in fields:
+            value = row.get(field)
+            entry[field] = None if value is None or value == "" else value
+        window.append(entry)
     return window
 
 
@@ -117,7 +129,14 @@ def recommendation(criterion: StageCriteria, window: list[dict]) -> dict[str, An
         verdict = "advance"
     else:
         verdict = "stay"
+    balance = None
+    if criterion.balance is not None and recent:
+        balance = balance_report(criterion.balance, recent)
+        if verdict == "advance" and not balance["ok"]:
+            # Unbalanced trials or a response bias: wait, as decide does.
+            verdict = "stay"
     return {
+        **({"balance": balance} if balance is not None else {}),
         "verdict": verdict,
         "metrics": {
             name: None if math.isnan(value) else round(value, 4) for name, value in values.items()
@@ -218,7 +237,13 @@ def ladder_history(
             if stage.criterion is not None:
                 window: list[dict] = []
                 for s in mine:
-                    window += stage_window(read_trials(Path(s["path"])), s["success"], stage.id)
+                    balance = stage.criterion.balance
+                    window += stage_window(
+                        read_trials(Path(s["path"])),
+                        s["success"],
+                        stage.id,
+                        balance.fields() if balance is not None else (),
+                    )
                 entry["recommendation"] = recommendation(stage.criterion, window)
             by_subject[subject] = entry
         finished = sum(s["finished"] for s in trained)
