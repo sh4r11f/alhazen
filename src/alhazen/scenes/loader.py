@@ -225,3 +225,54 @@ def _collect_layer_params(layer: Layer, path: str, names: set[str]) -> None:
     if element.get("type") == "group":
         for index, child in enumerate(element.get("children") or []):
             _collect_layer_params(Layer.model_validate(child), f"{path}.children[{index}]", names)
+
+
+# The two builtin variables that change from one frame to the next.
+_CLOCK_IDENTIFIERS = frozenset({"time", "dt"})
+
+
+def scene_time_dependence(scene: Scene) -> list[str]:
+    """Where the scene's picture can depend on the frame it is drawn at: the
+    path of every expression that reads ``time`` or ``dt``, and of every
+    ``dotField`` that is not pinned still. Empty means every frame of the
+    scene is the same picture, which is what rendering it once relies on.
+
+    Conservative on purpose. A dot field moves with scene time unless its
+    ``speed`` and ``lifetime`` are both the literal 0 (an absent ``speed``
+    is the format's 60 px/s), so anything else, an expression included, is
+    reported.
+    """
+    found: list[str] = []
+    background = scene.background
+    if (
+        isinstance(background, dict)
+        and isinstance(background.get("expr"), str)
+        and identifiers(background["expr"]) & _CLOCK_IDENTIFIERS
+    ):
+        found.append("background")
+    for index, layer in enumerate(scene.layers):
+        _collect_time_dependence(layer, f"layers[{index}]", found)
+    return found
+
+
+def _is_literal_zero(field: Any) -> bool:
+    return isinstance(field, (int, float)) and not isinstance(field, bool) and field == 0
+
+
+def _collect_time_dependence(layer: Layer, path: str, found: list[str]) -> None:
+    for field_path, source in _expressions(layer):
+        if identifiers(source) & _CLOCK_IDENTIFIERS:
+            found.append(f"{path}.{field_path}")
+    element = layer.element or {}
+    kind = element.get("type")
+    if kind == "dotField":
+        still = _is_literal_zero(element.get("speed")) and (
+            element.get("lifetime") is None or _is_literal_zero(element.get("lifetime"))
+        )
+        if not still:
+            found.append(f"{path}.element (a dotField moves with time unless speed is 0)")
+    if kind == "group":
+        for index, child in enumerate(element.get("children") or []):
+            _collect_time_dependence(
+                Layer.model_validate(child), f"{path}.children[{index}]", found
+            )

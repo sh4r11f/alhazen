@@ -334,7 +334,7 @@ see docs/design/training-mode.md.
 
 ::: alhazen.scenes.loader
     options:
-      members: [load_scene, scene_param_names]
+      members: [load_scene, scene_param_names, scene_time_dependence]
 
 ::: alhazen.scenes.model
     options:
@@ -343,6 +343,10 @@ see docs/design/training-mode.md.
 ::: alhazen.scenes.render
     options:
       members: [SceneStimulus, headless_render]
+
+::: alhazen.scenes.presentation
+    options:
+      members: [FrameBudget, check_frame_budget, trial_scene_seed]
 
 ## Devices
 

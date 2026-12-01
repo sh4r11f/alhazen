@@ -23,7 +23,8 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Iterator
+import time as _time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -32,7 +33,25 @@ import numpy as np
 
 from alhazen.errors import ConfigError
 from alhazen.scenes.expr import EvalContext, evaluate_expr, js_round
+from alhazen.scenes.loader import scene_param_names, scene_time_dependence
 from alhazen.scenes.model import Layer, Scene
+from alhazen.scenes.presentation import (
+    ADVANCE_MODES,
+    BUDGET_FRACTION,
+    BY_FRAME,
+    BY_TIME,
+    FRAME_MODES,
+    LIVE,
+    MAX_PREPARED_BYTES,
+    PREPARED,
+    PREPARED_WINDOW_DTYPE,
+    STATIC,
+    FrameBudget,
+    budget_from_samples,
+    check_frame_budget,
+    prepared_frame_count,
+    refuse_oversized,
+)
 from alhazen.scenes.rng import mulberry32, to_uint32
 from alhazen.scenes.stroke import point_in_polygon, stroke_polyline
 
@@ -990,6 +1009,26 @@ class SceneStimulus:
     coordinate to degrees needs it.
 
     ``scene_to_screen`` is the one place the conversion happens.
+
+    All of the above is the default and is what happens when none of the
+    keyword-only arguments is given. A task may opt into (scenes/
+    presentation.py, docs/scenes.md):
+
+    - ``frames="static"``: the scene is rendered once, at construction, and
+      every draw shows that picture. Refused for a scene whose picture
+      depends on time.
+    - ``frames="prepared"`` with ``duration_s`` and ``refresh_rate_hz``:
+      every frame of a fixed schedule is rendered at construction, and on a
+      real window its texture is made then; a draw renders nothing.
+      ``advance`` says whether a draw shows the frame nearest the measured
+      scene time (the default, like the live path) or simply the next one.
+    - ``width_deg`` or ``height_deg``: the scene's full centred extent in
+      degrees (``Screen.size2px``); ``pos_deg``: its centre as a point
+      (``Screen.deg2px``).
+    - ``seed``: handed to the scene as ``params.seed``, which the scene must
+      read; :meth:`trial_record` gives it to the trial's row.
+    - ``budget="warn"`` or ``"refuse"`` with ``refresh_rate_hz``: the CPU
+      render is timed at construction against the frame period.
     """
 
     def __init__(
@@ -1002,6 +1041,20 @@ class SceneStimulus:
         height: int | None = None,
         scale: float | None = None,
         pos: tuple[float, float] = (0.0, 0.0),
+        *,
+        frames: str = LIVE,
+        duration_s: float | None = None,
+        refresh_rate_hz: float | None = None,
+        advance: str = BY_TIME,
+        width_deg: float | None = None,
+        height_deg: float | None = None,
+        pos_deg: tuple[float, float] | None = None,
+        seed: int | None = None,
+        seed_param: str = "seed",
+        budget: str | None = None,
+        budget_fraction: float = BUDGET_FRACTION,
+        max_prepared_bytes: int = MAX_PREPARED_BYTES,
+        timer: Callable[[], float] = _time.perf_counter,
     ) -> None:
         self._scene = scene
         self._params = dict(params or {})
@@ -1009,6 +1062,37 @@ class SceneStimulus:
         self._width = int(width or (declared[0] if declared else screen.width_px))
         self._height = int(height or (declared[1] if declared else screen.height_px))
         self._screen = screen
+        if frames not in FRAME_MODES:
+            raise ConfigError(f"frames must be one of {FRAME_MODES}, got {frames!r}")
+        if advance not in ADVANCE_MODES:
+            raise ConfigError(f"advance must be one of {ADVANCE_MODES}, got {advance!r}")
+        if budget not in (None, "warn", "refuse"):
+            raise ConfigError(f"budget must be None, 'warn' or 'refuse', got {budget!r}")
+        self.frame_mode = frames
+        self._advance = advance
+
+        # A size in degrees is the scene's full width (or height), centred,
+        # endpoint to endpoint: Screen.size2px, not deg2px. One factor for
+        # both axes, as ever, so only one of the two can be given.
+        if width_deg is not None or height_deg is not None:
+            if scale is not None or (width_deg is not None and height_deg is not None):
+                raise ConfigError(
+                    "a scene is scaled by one factor in both axes: give one of scale, "
+                    "width_deg or height_deg, not several"
+                )
+            extent_deg = width_deg if width_deg is not None else height_deg
+            assert extent_deg is not None
+            if not extent_deg > 0:
+                raise ConfigError(f"a scene's size in degrees must be above 0, got {extent_deg!r}")
+            extent_px = self._width if width_deg is not None else self._height
+            scale = screen.size2px(extent_deg) / extent_px
+        # A position in degrees is a point: each coordinate from the screen
+        # centre along its own axis, Screen.deg2px.
+        if pos_deg is not None:
+            if tuple(pos) != (0.0, 0.0):
+                raise ConfigError("give a scene's position as pos (px) or pos_deg, not both")
+            pos = (screen.deg2px(pos_deg[0]), screen.deg2px(pos_deg[1]))
+
         # None means "letterbox onto this screen": the largest single factor
         # that fits the scene's rectangle inside it. A scene rendered at the
         # screen's own size gets exactly 1.0, so the default costs nothing
@@ -1019,22 +1103,192 @@ class SceneStimulus:
             else min(screen.width_px / self._width, screen.height_px / self._height)
         )
         self._pos = pos
+
+        # The trial's seed reaches the scene as a param, which the scene's
+        # own `seed` fields must read: a seed the scene ignores would be
+        # recorded and change nothing.
+        self.seed: int | None = None
+        if seed is not None:
+            if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)):
+                raise ConfigError(f"a scene's seed is an integer, got {seed!r}")
+            if seed_param not in scene_param_names(scene):
+                raise ConfigError(
+                    f"this scene does not read params.{seed_param}, so a seed passed to it "
+                    f"would change nothing. Write the scene's seed fields as "
+                    f'{{"expr": "params.{seed_param}"}}, or name the param it does read '
+                    f"with seed_param="
+                )
+            given = self._params.get(seed_param)
+            if given is not None and given != seed:
+                raise ConfigError(
+                    f"params[{seed_param!r}] is {given!r} and seed is {seed!r}: give one"
+                )
+            self.seed = int(seed)
+            self._params[seed_param] = int(seed)
+
         self._simulated = display.kind == "simulated"
         self.time = 0.0
         # Every frame's rendered array, on the simulated backend. That trace
         # is how a test asserts what was shown without a renderer installed.
         self.frames: list[np.ndarray] = []
+        # How many times the scene was rendered on the CPU, and how many
+        # frames were drawn: equal on the live path, and the difference is
+        # the point of the other two.
+        self.render_count = 0
+        self.draw_count = 0
+        # Prepared frames only: the frame shown at each draw, and how many
+        # draws came after the last prepared frame (it is held).
+        self.shown: list[int] = []
+        self.overrun = 0
+        self.prepared: list[np.ndarray] = []
+        # host bytes of the arrays kept for the prepared frames (not GPU or
+        # process memory: presentation.PREPARED_LIMITS)
+        self.prepared_bytes = 0
+        self.prepare_s = 0.0
+        self.budget: FrameBudget | None = None
+        self._period: float | None = None
         self._stim: Any = None
+        self._stims: list[Any] = []
         self._display = display
-        if not self._simulated:
-            from psychopy import visual
 
-            self._stim = visual.ImageStim(
-                display.window,
-                units="pix",
-                size=(self._width * self.scale, self._height * self.scale),
-                pos=pos,
+        if budget is not None and not (refresh_rate_hz and refresh_rate_hz > 0):
+            raise ConfigError("a frame budget needs refresh_rate_hz (setup.refresh_rate_hz)")
+        render_samples: list[float] = []
+        if frames == STATIC:
+            moving = scene_time_dependence(scene)
+            if moving:
+                raise ConfigError(
+                    'frames="static" renders the scene once, but this scene changes with '
+                    f"time: {', '.join(moving[:5])}{' ...' if len(moving) > 5 else ''}. Use "
+                    'frames="prepared" (or "live") for it'
+                )
+            render_samples = self._prepare([0.0], 0.0, timer)
+        elif frames == PREPARED:
+            n_frames = prepared_frame_count(duration_s or 0.0, refresh_rate_hz or 0.0)
+            refuse_oversized(
+                n_frames,
+                self._width,
+                self._height,
+                max_prepared_bytes,
+                window=not self._simulated,
             )
+            assert refresh_rate_hz is not None
+            self._period = 1.0 / refresh_rate_hz
+            render_samples = self._prepare(
+                [index * self._period for index in range(n_frames)], self._period * 1000.0, timer
+            )
+        elif not self._simulated:
+            self._stim = self._image_stim()
+
+        if budget is not None:
+            assert refresh_rate_hz is not None
+            if frames == LIVE:
+                period_ms = 1000.0 / refresh_rate_hz
+                self.budget = check_frame_budget(
+                    lambda scene_time: self._render_at(scene_time, period_ms, count=False),
+                    refresh_rate_hz,
+                    fraction=budget_fraction,
+                    timer=timer,
+                )
+            else:
+                self.budget = budget_from_samples(
+                    render_samples, refresh_rate_hz, mode=frames, fraction=budget_fraction
+                )
+            self._report_budget(budget)
+
+    def _image_stim(self, image: Any = None) -> Any:
+        from psychopy import visual
+
+        extra = {} if image is None else {"image": image}
+        return visual.ImageStim(
+            self._display.window,
+            units="pix",
+            size=(self._width * self.scale, self._height * self.scale),
+            pos=self._pos,
+            **extra,
+        )
+
+    @staticmethod
+    def _for_window(frame: np.ndarray) -> np.ndarray:
+        # psychopy wants floats in [-1, 1] and its own y-up orientation, so
+        # the array is scaled and flipped exactly once, here.
+        return np.flipud(frame.astype(float) / 127.5 - 1.0)
+
+    @staticmethod
+    def _prepared_for_window(frame: np.ndarray) -> np.ndarray:
+        # The same scaling and flip as _for_window, as one float32 array
+        # that owns its data: this is what a prepared frame's ImageStim
+        # keeps, and what the prepared-frame limit counts. The live path
+        # keeps _for_window's float64 array, as it always had.
+        out = np.flipud(frame).astype(PREPARED_WINDOW_DTYPE)
+        out /= PREPARED_WINDOW_DTYPE.type(127.5)
+        out -= PREPARED_WINDOW_DTYPE.type(1.0)
+        return out
+
+    def _prepare(self, times: list[float], dt_ms: float, timer: Callable[[], float]) -> list[float]:
+        """Render the frames at ``times`` now, and on a real window make
+        each one's texture now too. Returns how long each render took."""
+        started = timer()
+        samples = []
+        for scene_time in times:
+            before = timer()
+            frame = self._render_at(scene_time, dt_ms)
+            samples.append(max(0.0, timer() - before))
+            self.prepared.append(frame)
+            self.prepared_bytes += frame.nbytes
+            if not self._simulated:
+                handed = self._prepared_for_window(frame)
+                self.prepared_bytes += handed.nbytes
+                self._stims.append(self._image_stim(handed))
+        self.prepare_s = max(0.0, timer() - started)
+        log.info(
+            "scene: %d frame(s) of %d x %d px prepared in %.1f ms before the trial; "
+            "%.1f MiB of host arrays kept (not a GPU or process-memory figure)",
+            len(times),
+            self._width,
+            self._height,
+            1000 * self.prepare_s,
+            self.prepared_bytes / 2**20,
+        )
+        return samples
+
+    def _report_budget(self, budget: str) -> None:
+        result = self.budget
+        assert result is not None
+        if result.fits or not result.paid_per_frame:
+            log.info("scene frame budget: %s. %s", result.sentence(), result.limits)
+            return
+        message = (
+            f"this scene does not fit the frame budget: {result.sentence()}. Prepare its "
+            'frames ahead (frames="prepared", or "static" for a still scene), give it a '
+            f"smaller canvas, or simplify it. {result.limits}"
+        )
+        if budget == "refuse":
+            raise ConfigError(message)
+        log.warning("%s", message)
+
+    def trial_record(self, prefix: str = "scene") -> dict[str, Any]:
+        """What an analysis needs to know about this scene on this trial, as
+        columns for ``TrialPlan(record=...)``: how its frames were made, its
+        scale and drawn size in px and in degrees (a centred full width,
+        ``Screen.px2size``), its position, and its seed when it has one."""
+        width_px, height_px = self.size_px
+        record: dict[str, Any] = {
+            f"{prefix}_frames": self.frame_mode,
+            f"{prefix}_scale": self.scale,
+            f"{prefix}_width_px": width_px,
+            f"{prefix}_height_px": height_px,
+            f"{prefix}_width_deg": self._screen.px2size(width_px),
+            f"{prefix}_height_deg": self._screen.px2size(height_px),
+            f"{prefix}_x_px": float(self._pos[0]),
+            f"{prefix}_y_px": float(self._pos[1]),
+        }
+        if self.seed is not None:
+            record[f"{prefix}_seed"] = self.seed
+        if self.frame_mode == PREPARED:
+            record[f"{prefix}_n_prepared"] = len(self.prepared)
+            record[f"{prefix}_advance"] = self._advance
+        return record
 
     @property
     def size_px(self) -> tuple[float, float]:
@@ -1065,22 +1319,60 @@ class SceneStimulus:
         self.time += dt
         self._dt_ms = dt * 1000.0
 
-    def render(self) -> np.ndarray:
+    def _render_at(self, scene_time: float, dt_ms: float, count: bool = True) -> np.ndarray:
+        if count:
+            self.render_count += 1
         return headless_render(
             self._scene,
             params=self._params,
-            time=self.time,
+            time=scene_time,
             width=self._width,
             height=self._height,
-            dt=getattr(self, "_dt_ms", 0.0),
+            dt=dt_ms,
         )
 
+    def render(self) -> np.ndarray:
+        return self._render_at(self.time, getattr(self, "_dt_ms", 0.0))
+
+    def _prepared_index(self) -> int:
+        """Which prepared frame this draw shows."""
+        if self.frame_mode == STATIC:
+            return 0
+        assert self._period is not None
+        wanted = (
+            self.draw_count
+            if self._advance == BY_FRAME
+            else int(math.floor(self.time / self._period + 0.5))
+        )
+        last = len(self.prepared) - 1
+        if wanted > last:
+            if self.overrun == 0:
+                log.warning(
+                    "a prepared scene was drawn past its last frame (%d frames, %.3f s): the "
+                    "last frame is held. Prepare it for the whole time it is shown",
+                    len(self.prepared),
+                    last * self._period,
+                )
+            self.overrun += 1
+            return last
+        return max(0, wanted)
+
     def draw(self) -> None:
-        frame = self.render()
-        if self._simulated:
-            self.frames.append(frame)
+        if self.frame_mode == LIVE:
+            frame = self.render()
+            self.draw_count += 1
+            if self._simulated:
+                self.frames.append(frame)
+                return
+            self._stim.image = self._for_window(frame)
+            self._stim.draw()
             return
-        # psychopy wants floats in [-1, 1] and its own y-up orientation, so
-        # the array is scaled and flipped exactly once, here.
-        self._stim.image = np.flipud(frame.astype(float) / 127.5 - 1.0)
-        self._stim.draw()
+        # Frames made before the trial: nothing is rendered and no texture
+        # is made here.
+        index = self._prepared_index()
+        self.draw_count += 1
+        self.shown.append(index)
+        if self._simulated:
+            self.frames.append(self.prepared[index])
+            return
+        self._stims[index].draw()

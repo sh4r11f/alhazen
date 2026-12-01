@@ -124,6 +124,132 @@ value too. What that means for reproducing a run:
 - **A design that needs the identical sequence of frames on every run**
   needs a schedule indexed by frame (`FrameTimeline`), which a scene is not.
 
+## Frames made before they are shown (optional)
+
+By default nothing above changes: `SceneStimulus` renders the scene on the
+CPU on every frame and hands the window a new texture each time. A task may
+ask for the frames to be made before the trial's timed phases instead. Both
+options do their work when the stimulus is constructed, which is in
+`build_trial`, before the trial's first phase.
+
+```python
+# A scene that does not move: rendered once for the trial.
+SceneStimulus(setup.display, setup.screen, scene, params=..., frames="static")
+
+# A scene that moves: every frame of a fixed schedule rendered now.
+SceneStimulus(
+    setup.display, setup.screen, scene, params=...,
+    frames="prepared",
+    duration_s=params.stimulus_duration.seconds(setup.refresh_rate_hz),
+    refresh_rate_hz=setup.refresh_rate_hz,
+)
+```
+
+| `frames=` | CPU renders | While frames are shown |
+|---|---|---|
+| `"live"` (default) | one per draw | render, then a new texture, every frame |
+| `"static"` | one, at construction | a draw of the one texture |
+| `"prepared"` | `round(duration_s × refresh_rate_hz) + 1`, at construction | a draw of a texture made at construction |
+
+- **`"static"` is refused for a scene that moves.** `scene_time_dependence`
+  lists every expression that reads `time` or `dt` and every `dotField` not
+  pinned still (literal `speed: 0`, no `lifetime`); a non-empty list is a
+  `ConfigError` naming them. It errs toward refusing.
+- **`"prepared"` frame `i` is the scene at `i / refresh_rate_hz`**, with `dt`
+  the nominal period. The live path renders at the *measured* times instead,
+  so the two show the same picture only where the flips were on time.
+- **Which prepared frame a draw shows** is `advance="time"` (the default):
+  the frame nearest the scene time the measured flips add up to, so a dropped
+  frame skips ahead exactly as the live path does, and the first draw shows
+  the scene 1/60 s in. `advance="frame"` shows the next frame at every draw:
+  the same sequence of pictures on every run, and a dropped frame delays it.
+  `stimulus.shown` is the index drawn at each draw.
+- **Past the last prepared frame the last one is held**, with one warning
+  and a count in `stimulus.overrun`. Prepare the scene for as long as it is
+  shown.
+- **The host arrays are bounded, and only those.** The build is refused,
+  before anything is rendered, when the arrays alhazen keeps for the frames
+  would take more than `max_prepared_bytes` (512 MiB by default). Per pixel
+  per frame that is 3 bytes for the uint8 frame, plus on a real window 12
+  for the float32 RGB array handed to PsychoPy: 15 on a real window, 3 on a
+  simulated display. `stimulus.prepared_bytes` is what was kept. This is an
+  estimate of that host payload, **not a limit on GPU memory or on the
+  process**: textures, the driver's copies, PsychoPy's internal copies and
+  temporaries are not counted. A scene with a small canvas, scaled up on
+  screen, is the usual answer.
+- **On a real window** each prepared frame is its own PsychoPy `ImageStim`,
+  made at construction. That its texture is on the GPU from then on, and that
+  drawing it costs no upload, is PsychoPy's behaviour and is not measured
+  here; nothing in alhazen's tests runs on a GPU.
+
+`stimulus.render_count` and `stimulus.draw_count` say how many times the
+scene was rendered and drawn.
+
+### A frame budget, at build time
+
+```python
+SceneStimulus(..., refresh_rate_hz=setup.refresh_rate_hz, budget="warn")   # or "refuse"
+```
+
+The scene's CPU render is timed (three sample frames on the live path; the
+frames it renders anyway on the others) and the slowest is compared with
+half the frame period (`budget_fraction`). On the live path a scene that
+does not fit is warned about or, with `"refuse"`, stops the build. Frames
+made ahead of time do not pay the render while they are shown, so they are
+reported and never refused. The result is `stimulus.budget`.
+
+What it does not establish, and says so in every message: it times the CPU
+render only, on this machine, at build time, by wall clock. It does not time
+the texture upload, the GPU draw, the other stimuli, the tracker read or the
+flip. A scene that fits may still drop frames, and a build on a laptop says
+nothing about the rig. `frames.csv` is the record of what each frame took.
+
+## Size in degrees (optional)
+
+```python
+SceneStimulus(setup.display, setup.screen, scene, width_deg=8.0, pos_deg=(5.0, 0.0))
+```
+
+`width_deg` (or `height_deg`, not both: a scene keeps one scale for both
+axes) is the scene's **full width, centred, endpoint to endpoint**:
+`Screen.size2px`, the same convention as a fixation diameter. `pos_deg` is a
+**point**: each coordinate from the screen centre along its own axis,
+`Screen.deg2px`. Under the default linear model these are the numbers
+`deg * px_per_deg` always gave; under `monitor.visual_angle: tangent` a
+centred `width_deg=20` subtends exactly 20°.
+
+What it does not do: the scene is still one image scaled by one factor. A
+scene placed away from the centre keeps its pixels and subtends less, and
+positions *inside* the scene are scene pixels times `stimulus.scale`, not
+angles. Without `width_deg` the scene is letterboxed as before.
+
+## A seed per trial (optional)
+
+A scene's randomness comes from its own `seed` fields. To vary it by trial
+and be able to say afterwards which field each trial showed, write those
+fields as `{"expr": "params.seed"}` and pass a seed:
+
+```python
+from alhazen.scenes import trial_scene_seed
+
+seed = trial_scene_seed(setup.cfg.info.seed, setup.trial_index, setup.attempt)
+stimulus = SceneStimulus(setup.display, setup.screen, scene, params=..., seed=seed)
+TrialPlan(..., stimuli={"scene": stimulus}, record=stimulus.trial_record())
+```
+
+`trial_scene_seed` is an unsigned 32-bit integer computed from the session
+seed (in `session.json` and the snapshot), the trial index, the attempt and
+a name (to tell two scenes in a trial apart), and from nothing else: not
+from a shared generator's state and not from a clock. A trial served again
+after an abort has another attempt number and so another seed.
+
+A seed passed to a scene that does not read `params.seed` is a
+`ConfigError`: it would be recorded and change nothing (`seed_param=` names
+another param). `stimulus.trial_record()` gives the trial's row
+`scene_seed`, `scene_frames`, `scene_scale`, the drawn size in px and in
+degrees, and the position; with the seed, the scene file and the params, any
+frame of the trial can be rendered again with `headless_render`.
+
 ## The expression language
 
 Any numeric field can be `{"expr": "..."}`. It is a small language of its own
