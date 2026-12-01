@@ -124,6 +124,24 @@ RESERVED_EVENTS = frozenset(
         # session is built. On the record because the recording's own text
         # for that event is not the text the task wrote.
         "TRACKER_MESSAGE_TRUNCATED",
+        # The hardware-latched event word of one flip (devices/visual_trigger
+        # .py): ``word``, the ``events`` in it, ``trial_mod`` (the trial index
+        # as the word carries it) and ``latch``. ``t`` is the session clock
+        # read after flip() returned, like the events it marks; the word's own
+        # time is in the recording that sampled the lines. ``lead_ms`` is how
+        # long before that the word was handed to the device, and ``suspect``
+        # is set when a whole frame may have passed in between.
+        "VISUAL_TRIGGER",
+        # A mapped event that got no valid word, mid-session: ``event``,
+        # ``trial`` and ``why`` (emitted off a flip, or announced in a word
+        # and then not emitted). The session carries on; session.json's
+        # ``visual_trigger.missing`` counts them.
+        "VISUAL_TRIGGER_MISSING",
+        # The photodiode patch flashed for an armed event that has no flip of
+        # its own (TRIAL_START): ``events``, and ``marks``, which says the
+        # flash is the first flip after them. A flash for an event queued on
+        # a flip needs no such row: the event is the row.
+        "PHOTODIODE_FLASH",
     }
 )
 

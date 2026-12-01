@@ -58,6 +58,11 @@ class SimulatedSync:
     def __init__(self, event_lines: dict[str, str]) -> None:
         self._lines = set(event_lines.values())
         self.pulses: list[str] = []
+        # Every word a visual trigger scheduled, in order, clears (0) included.
+        self.words: list[int] = []
+
+    def schedule_word(self, word: int) -> None:
+        self.words.append(word)
 
     def pulse(self, line: str) -> None:
         if line not in self._lines:
@@ -194,6 +199,10 @@ SYNC_CALLS = (
 )
 
 
+# What a visual trigger needs beyond SYNC_CALLS.
+WORD_CALLS = ("DPxSetDoutValue", "DPxWriteRegCacheAfterVideoSync")
+
+
 class DatapixxSync:
     """Sync lines on a DATAPixx3's digital outputs, pulsed on demand.
 
@@ -254,6 +263,18 @@ class DatapixxSync:
         self._mask = 0
         for bit in self._bits.values():
             self._mask |= 1 << bit
+        # The visual trigger's bits: reserved with the pulsed lines, written
+        # only by schedule_word. The config keeps the two sets apart.
+        self._word_mask = cfg.visual_trigger.mask() if cfg.visual_trigger is not None else 0
+        if self._word_mask:
+            missing = missing_calls(libdpx, WORD_CALLS)
+            if missing:
+                raise SyncError(
+                    f"sync.visual_trigger on the {HOST_DEVICE}: this pypixxlib lacks "
+                    f"{', '.join(missing)}. Nothing was opened; {PYPIXXLIB_HELP}"
+                )
+        self._pulse_mask = self._mask
+        self._mask |= self._word_mask
         self._closed = False
         self._link.acquire("opening the DATAPixx3 sync lines", SyncError)
         try:
@@ -284,9 +305,36 @@ class DatapixxSync:
             )
         if self._closed:
             raise SyncError(f"sync pulse on {line!r} after the sync lines were closed")
-        self._locked_write(1 << bit, f"starting a sync pulse on {line}")
+        self._locked_write(1 << bit, f"starting a sync pulse on {line}", self._pulse_mask)
         time.sleep(self._pulse_s)
-        self._locked_write(0, f"ending the sync pulse on {line}")
+        self._locked_write(0, f"ending the sync pulse on {line}", self._pulse_mask)
+
+    def schedule_word(self, word: int) -> None:
+        """Have the visual trigger's lines show ``word`` from the next
+        vertical sync on (devices/visual_trigger.py). Returns once the write
+        is handed to the device, not when it is applied.
+
+        Assumed from VPixx's documentation and to be confirmed on the rig:
+        DPxWriteRegCacheAfterVideoSync sends the changed registers once, so
+        a later DPxUpdateRegCache (a gaze read, a pulse) does not apply the
+        word early. The link's lock is held across both calls.
+        """
+        if not self._word_mask:
+            raise SyncError("no sync.visual_trigger was configured on this rig")
+        if self._closed:
+            raise SyncError("a visual trigger word after the sync lines were closed")
+        self._link.acquire("scheduling a visual trigger word", SyncError)
+        try:
+            self._select()
+            self._lib.DPxSetDoutValue(word & self._word_mask, self._word_mask)
+            self._lib.DPxWriteRegCacheAfterVideoSync()
+            fault = dpx_fault(self._lib)
+            if fault is not None:
+                raise SyncError(
+                    f"visual trigger write to DOUT {dout_bits(self._word_mask)} failed: {fault}"
+                )
+        finally:
+            self._link.lock.release()
 
     def close(self) -> None:
         """Zero every line, then release the DATAPixx3 (closing it only as
@@ -320,10 +368,10 @@ class DatapixxSync:
 
     # ------------------------------------------------------------------
 
-    def _locked_write(self, value: int, doing: str) -> None:
+    def _locked_write(self, value: int, doing: str, mask: int | None = None) -> None:
         self._link.acquire(doing, SyncError)
         try:
-            self._write(value)
+            self._write(value, mask)
         finally:
             self._link.lock.release()
 
@@ -333,16 +381,17 @@ class DatapixxSync:
         except RuntimeError as e:
             raise SyncError(f"sync lines on the {HOST_DEVICE}: {e}") from e
 
-    def _write(self, value: int) -> None:
+    def _write(self, value: int, mask: int | None = None) -> None:
         """Select the DATAPixx3 and write this backend's bits — only them —
         as ``value``; raise SyncError on a device fault. The caller holds the
         lock."""
+        mask = self._mask if mask is None else mask
         self._select()
-        self._lib.DPxSetDoutValue(value & self._mask, self._mask)
+        self._lib.DPxSetDoutValue(value & mask, mask)
         self._lib.DPxUpdateRegCache()
         fault = dpx_fault(self._lib)
         if fault is not None:
-            raise SyncError(f"sync write to DOUT {dout_bits(self._mask)} failed: {fault}")
+            raise SyncError(f"sync write to DOUT {dout_bits(mask)} failed: {fault}")
 
     def _preflight(self) -> None:
         lib = self._lib

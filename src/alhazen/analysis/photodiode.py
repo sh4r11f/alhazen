@@ -15,7 +15,9 @@ can subtract, once measured. What it must not be is assumed.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -185,3 +187,109 @@ def measure_from_recording(
             f"Check --analog-channel and the diode's cabling."
         )
     return measure_latency(events, edges, alignment)
+
+
+@dataclass(frozen=True)
+class EdgePairing:
+    """Photodiode edges against TTL edges of one recording, one to one.
+
+    ``lag_ms`` is diode minus TTL for every pair, in the TTL's order: signed,
+    so a diode edge *before* its TTL (a trigger that came late) is a negative
+    number and not a missing match. Both edge trains come from one stream, so
+    no clock alignment is in these numbers.
+    """
+
+    lag_ms: tuple[float, ...]
+    n_ttl: int
+    n_diode: int
+    unmatched_ttl: int
+    unmatched_diode: int
+    # Pairs for which another edge was also within the bound: the pairing
+    # took the nearest, and a different rule could have paired otherwise.
+    ambiguous: int
+    max_abs_ms: float
+
+    @property
+    def n_matched(self) -> int:
+        return len(self.lag_ms)
+
+    def to_dict(self) -> dict[str, Any]:
+        lags = np.asarray(self.lag_ms, dtype=float)
+        measured = lags.size > 0
+        median = float(np.median(lags)) if measured else None
+        return {
+            "n_ttl": self.n_ttl,
+            "n_diode": self.n_diode,
+            "n_matched": self.n_matched,
+            "unmatched_ttl": self.unmatched_ttl,
+            "unmatched_diode": self.unmatched_diode,
+            "ambiguous": self.ambiguous,
+            "max_abs_ms": self.max_abs_ms,
+            "median_ms": median,
+            "mad_ms": float(np.median(np.abs(lags - median))) if measured else None,
+            "min_ms": float(lags.min()) if measured else None,
+            "max_ms": float(lags.max()) if measured else None,
+        }
+
+
+def pair_edges(
+    ttl_times_s: np.ndarray, diode_times_s: np.ndarray, *, max_abs_ms: float = 50.0
+) -> EdgePairing:
+    """Pair each TTL edge with at most one photodiode edge, and each diode
+    edge with at most one TTL: nearest first, either sign, and never further
+    apart than ``max_abs_ms``. An edge with no partner inside the bound stays
+    unmatched and is counted, never paired with a far one.
+    """
+    if not math.isfinite(max_abs_ms) or max_abs_ms <= 0:
+        raise ValueError(f"max_abs_ms must be a positive number, got {max_abs_ms!r}")
+    ttl = np.sort(np.asarray(ttl_times_s, dtype=float))
+    diode = np.sort(np.asarray(diode_times_s, dtype=float))
+    bound_s = max_abs_ms / 1000.0
+    candidates: list[tuple[float, int, int]] = []
+    crowded: set[int] = set()
+    for i, t in enumerate(ttl):
+        lo = int(np.searchsorted(diode, t - bound_s, side="left"))
+        hi = int(np.searchsorted(diode, t + bound_s, side="right"))
+        if hi - lo > 1:
+            crowded.add(i)
+        candidates.extend((abs(float(diode[j] - t)), i, j) for j in range(lo, hi))
+    for d in diode:
+        lo = int(np.searchsorted(ttl, d - bound_s, side="left"))
+        hi = int(np.searchsorted(ttl, d + bound_s, side="right"))
+        if hi - lo > 1:
+            crowded.update(range(lo, hi))
+    candidates.sort()
+    pairs: dict[int, int] = {}
+    used: set[int] = set()
+    for _, i, j in candidates:
+        if i not in pairs and j not in used:
+            pairs[i] = j
+            used.add(j)
+    lags = tuple(float(diode[pairs[i]] - ttl[i]) * 1000.0 for i in sorted(pairs))
+    return EdgePairing(
+        lag_ms=lags,
+        n_ttl=int(ttl.size),
+        n_diode=int(diode.size),
+        unmatched_ttl=int(ttl.size) - len(pairs),
+        unmatched_diode=int(diode.size) - len(pairs),
+        ambiguous=sum(1 for i in pairs if i in crowded),
+        max_abs_ms=float(max_abs_ms),
+    )
+
+
+def photon_timing_from_recording(
+    neural_run_dir: Path | str,
+    *,
+    diode_channel: int,
+    ttl_bit: int,
+    max_abs_ms: float = 50.0,
+) -> EdgePairing:
+    """Diode minus TTL from a SpikeGLX run's NI stream: the patch's rising
+    edges on analog channel ``diode_channel`` against the rising edges of
+    digital-word bit ``ttl_bit``. One stream, one clock."""
+    files = spikeglx.find_run_files(neural_run_dir)
+    trace, rate = spikeglx.analog_channel(
+        files["bin_path"], files["meta_path"], channel=diode_channel
+    )
+    ttl = spikeglx.digital_word_edges(files["bin_path"], files["meta_path"], bit_index=ttl_bit)
+    return pair_edges(ttl, find_edges(trace, rate), max_abs_ms=max_abs_ms)

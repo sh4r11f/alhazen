@@ -573,6 +573,24 @@ def record_reward_delivered(path: Path, totals: dict[str, Any]) -> None:
     replace_atomically(path, json.dumps(card, indent=2, ensure_ascii=False) + "\n")
 
 
+def record_visual_trigger(path: Path, summary: dict[str, int]) -> None:
+    """Set session.json's ``visual_trigger`` at teardown: ``words`` raised
+    and marks ``missing`` (VISUAL_TRIGGER_MISSING rows). A new key, no
+    schema bump; a card without it had no visual trigger. Logged as well,
+    and still logged when the card was never written."""
+    log.log(
+        logging.WARNING if summary.get("missing") else logging.INFO,
+        "visual trigger: %d word(s) raised, %d mark(s) missing",
+        summary.get("words", 0),
+        summary.get("missing", 0),
+    )
+    if not path.exists():
+        return
+    card = json.loads(path.read_text(encoding="utf-8"))
+    card["visual_trigger"] = summary
+    replace_atomically(path, json.dumps(card, indent=2, ensure_ascii=False) + "\n")
+
+
 def record_tracker_settings(path: Path, record: dict[str, Any]) -> None:
     """Set session.json's ``eyetracker``: what the rig asked of the eye
     tracker and what the device reports (devices/eyetracker/settings.py).

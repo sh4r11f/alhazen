@@ -28,8 +28,48 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ## Unreleased
 
+### Added
+
+- Visual events on the neural clock (scientific review 5.1: C-01, A-10,
+  B2-02, C-17, A-11, A-22). All optional; a rig that sets none of it runs as
+  before. Not yet run on a DATAPixx3 or with a photodiode.
+  - `devices.sync.visual_trigger` (DATAPixx3 or simulated): one word per
+    flip, the flip's events on `event_bits` and the trial index on
+    `trial_bits`, written with `DPxWriteRegCacheAfterVideoSync` before the
+    flip. A reserved `VISUAL_TRIGGER` event records the word; its time is
+    the session clock after the flip, not the hardware onset. A mark
+    that goes missing mid-session is a `VISUAL_TRIGGER_MISSING` event, a
+    warning and a count in `session.json` (`visual_trigger.missing`), never
+    a stopped session
+    ("A word latched on the video sync" in docs/rigs.md).
+  - `eyetracker.message_delivery`: `inline` (default), `after_frame`, or
+    `thread`; the offset from the flip is kept in each (docs/eye-tracker.md).
+  - `alhazen measure --measure monitor.photon`: flashes the patch with the
+    rig's trigger, and from a SpikeGLX NI recording reports diode minus TTL,
+    signed, with edges paired one to one (docs/measure-rig.md).
+  - `analysis.photodiode.pair_edges` and `photon_timing_from_recording`.
+
 ### Changed
 
+- Photodiode patch, on rigs that set `display.photodiode` (scientific review
+  5.1; nothing changes on a rig without one). Analysis that pairs diode
+  edges with events should know both:
+  - Between trials. Old: the blank flip that ends a trial did not draw the
+    patch, so the corner showed the background colour until the next
+    trial's first frame. New: the patch is drawn black on that flip and
+    stays black through the gap. On a background that is not black, the
+    diode level between trials is now the patch's black, and the step from
+    background to patch at each trial's first frame is gone.
+  - Armed events that are not queued on a flip by a phase. Old: only events
+    a phase queued with `emit_on_flip` flashed; `TRIAL_START` and `REWARD`
+    never did, armed or not. New: a mid-trial `REWARD` flashes the flip it
+    is stamped with, and `TRIAL_START` flashes the trial's first flip, with
+    a `PHOTODIODE_FLASH` event (`events`, `marks`) saying which events that
+    flash stands for. A rig that arms either gets those extra edges; a rig
+    that arms neither gets no new edge and no new row.
+  - Runs recorded before this have neither row and read as before:
+    `analysis.photodiode.measure_from_recording` asks only for the armed
+    events' times and never reads `PHOTODIODE_FLASH` or `VISUAL_TRIGGER`.
 - QUEST+ (scientific review 4.1: D-01, D-02, D-18; "Schedulers" in
   docs/architecture.md). No QUEST+ session has been run yet.
   - Changed: the guess rate has no default. A `quest` block gives

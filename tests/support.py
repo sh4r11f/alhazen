@@ -156,6 +156,7 @@ class EngineHarness:
         clock: FakeClock | None = None,
         on_frame_input: Callable[[int, int, float, InputFrame], None] | None = None,
         on_session_command: Callable[[Any], None] | None = None,
+        flip_markers: Any = (),
     ) -> None:
         # Accepting a clock lets a test run the engine on a TickingClock,
         # which moves between reads as a real one does.
@@ -181,6 +182,7 @@ class EngineHarness:
             reward_requests=reward_requests,
             on_frame_input=on_frame_input,
             on_session_command=on_session_command,
+            flip_markers=flip_markers,
         )
 
     def ctx(self, trial_index: int = 1, **kwargs: Any) -> TrialContext:

@@ -85,6 +85,10 @@ class ScriptedTracker:
             return None  # the clock is still before the first entry
         return self._script[idx][1]
 
+    # No device behind it: a message is a list append, safe from a worker
+    # thread (TrackerMessageSubscriber, delivery 'thread').
+    messages_thread_safe = True
+
     def send_message(self, text: str) -> None:
         self.sent_messages.append(text)
 

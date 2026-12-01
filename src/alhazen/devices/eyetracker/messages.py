@@ -48,6 +48,23 @@ analysis and SR Research's Data Viewer parse:
 A backend that records the tag beside the text changes no text, so there
 every event's row carries it unless ``tags`` is False.
 
+**When a message is sent** (``delivery``; ``eyetracker.message_delivery``).
+A message costs a call into the tracker, and "inline" (the default, and
+what every session before this option did) makes that call as the event is
+emitted: ahead of the event's sync pulse and of the events queued behind it
+on the same flip. Two other modes take it out of that path:
+
+- ``"after_frame"``: between the engine telling the subscriber a flip is
+  coming and telling it the flip's events are all emitted, messages are
+  held, then sent in order. Sync pulses and rows for that flip no longer
+  wait on the tracker. Events outside a flip are sent as they come.
+- ``"thread"``: every message is handed to one worker thread, in order. Only
+  for a tracker that declares ``messages_thread_safe``; a failure in the
+  worker is raised on the next event or at ``close()``, never dropped.
+
+In every mode the offset is read just before the message is handed to the
+tracker, so a later message says it is later.
+
 **Length.** A backend may state the longest message its device takes
 (``max_message_chars``; the EyeLink's 130), beyond which the device cuts a
 message short without a word. A static ``message_map`` string that is
@@ -65,7 +82,9 @@ sent without the tag, with one warning for the session.
 from __future__ import annotations
 
 import logging
+import queue
 import re
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
@@ -103,6 +122,9 @@ TRUNCATED_EVENT = "TRACKER_MESSAGE_TRUNCATED"
 
 # ``tags``: which messages get a tag (module docstring).
 TagMode = Literal["auto"] | bool
+
+# ``delivery``: when a message is handed to the tracker (module docstring).
+Delivery = Literal["inline", "after_frame", "thread"]
 
 
 def is_reserved(text: str) -> bool:
@@ -158,9 +180,29 @@ class TrackerMessageSubscriber:
         clock: Clock | None = None,
         tags: TagMode = "auto",
         emit: Callable[[Event], None] | None = None,
+        delivery: Delivery = "inline",
     ) -> None:
         if tags not in ("auto", True, False):
             raise ValueError(f'tags must be "auto", True or False, got {tags!r}')
+        if delivery not in ("inline", "after_frame", "thread"):
+            raise ValueError(f"delivery must be inline, after_frame or thread, got {delivery!r}")
+        if delivery == "thread" and not getattr(tracker, "messages_thread_safe", False):
+            raise ConfigError(
+                f"eyetracker.message_delivery is 'thread', but this tracker "
+                f"({type(tracker).__name__}) does not say its messages may be sent from "
+                f"another thread. Use 'after_frame'"
+            )
+        self._delivery = delivery
+        self._holding = False
+        self._held: list[tuple[Event, str, object]] = []
+        self._queue: queue.Queue[tuple[Event, str, object] | None] = queue.Queue()
+        self._worker: threading.Thread | None = None
+        self._worker_error: BaseException | None = None
+        if delivery == "thread":
+            self._worker = threading.Thread(
+                target=self._drain, name="tracker-messages", daemon=True
+            )
+            self._worker.start()
         self._tracker = tracker
         self._map: MessageMap = dict(message_map or {})
         self._clock = clock
@@ -184,6 +226,10 @@ class TrackerMessageSubscriber:
                         f"recording. Shorten it in the task's message map: {entry!r}"
                     )
 
+    @property
+    def delivery(self) -> Delivery:
+        return self._delivery
+
     def __call__(self, event: Event) -> None:
         entry = self._map.get(event.name)
         if entry is None:
@@ -194,12 +240,73 @@ class TrackerMessageSubscriber:
             text = entry(event)
         else:
             text = entry
+        if self._delivery == "thread":
+            self._raise_worker_error()
+            if self._max_chars is not None and len(text) > self._max_chars:
+                # The bus is the main thread's: the record is made here.
+                self._note_truncated(event, len(text))
+            self._queue.put((event, text, entry))
+        elif self._holding:
+            self._held.append((event, text, entry))
+        else:
+            self._deliver(event, text, entry)
+
+    # core.engine.FlipMarker, for "after_frame": held from just before a
+    # flip until that flip's events have all been emitted.
+
+    def before_flip(self, flip: object) -> None:
+        self._holding = self._delivery == "after_frame"
+
+    def after_flip(self, t: float) -> tuple[()]:
+        return ()
+
+    def flip_done(self) -> None:
+        self._holding = False
+        held, self._held = self._held, []
+        for event, text, entry in held:
+            self._deliver(event, text, entry)
+
+    def close(self) -> None:
+        """Send what is held or queued, stop the worker, and raise what it
+        hit. Before the tracker is closed."""
+        self.flip_done()
+        if self._worker is not None:
+            self._queue.put(None)
+            self._worker.join(timeout=10.0)
+            stuck = self._worker.is_alive()
+            self._worker = None
+            self._raise_worker_error()
+            if stuck:
+                raise RuntimeError(
+                    "tracker messages were still being sent 10 s after the session ended"
+                )
+
+    def _drain(self) -> None:
+        while True:
+            item = self._queue.get()
+            if item is None:
+                return
+            if self._worker_error is not None:
+                continue  # after a failure nothing more is sent
+            try:
+                self._deliver(*item, on_bus=False)
+            except BaseException as e:  # noqa: BLE001 - raised on the main thread
+                self._worker_error = e
+
+    def _raise_worker_error(self) -> None:
+        if self._worker_error is not None:
+            raise RuntimeError(
+                f"a tracker message could not be sent: {self._worker_error}"
+            ) from self._worker_error
+
+    def _deliver(self, event: Event, text: str, entry: object, *, on_bus: bool = True) -> None:
         if self._max_chars is not None and len(text) > self._max_chars:
             # Known only now, mid-session: sent as it is and put on the
             # record, never raised (module docstring).
             self._n_sent += 1
             self._tracker.send_message(text)
-            self._note_truncated(event, len(text))
+            if on_bus:
+                self._note_truncated(event, len(text))
             return
         self._n_sent += 1
         if self._tags is False:

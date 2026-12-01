@@ -274,6 +274,7 @@ class SessionRunner:
         tracker: EyeTracker | None = None,
         reward: RewardDispenser | None = None,
         sync: SyncOutput | None = None,
+        before_release: Sequence[tuple[str, Callable[[], None]]] = (),
         reward_policy: RewardPolicy | None = None,
         training: TrainingSupervisor | None = None,
         instructions: str | None = None,
@@ -462,6 +463,9 @@ class SessionRunner:
         self._juice_ledger = JuiceLedger(self._juice_ul)
         self._juice_event_cursor = 0
         self._sync = sync
+        # Named steps run at teardown while every device is still held
+        # (tracker messages still queued go out before the tracker closes).
+        self._before_release = tuple(before_release)
         # The pay rule and its delivery at the end of each trial
         # (session/reward_payer.py): what each outcome earns under
         # `reward_policy`, paid through `reward`. The runner keeps `reward`
@@ -2231,6 +2235,8 @@ class SessionRunner:
         tracker, sync, reward = self._tracker, self._sync, self._reward
         if self._spikes is not None:
             step("spikes.close", self._spikes.close)
+        for name, release in self._before_release:
+            step(name, release)
         if tracker is not None:
             # This run's directory and base name, carrying the EyeLink's
             # historical .edf suffix. Only the directory and the stem are a

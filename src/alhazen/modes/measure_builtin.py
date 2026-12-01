@@ -950,6 +950,142 @@ def _inside_alhazen(rig_path: str) -> bool:
     return True
 
 
+# Photon timing: how many times the patch flashes, and the black frames
+# between two flashes (far enough apart that a diode edge has one TTL near it).
+DEFAULT_PHOTON_FLASHES = 60
+PHOTON_GAP_FRAMES = 15
+PHOTON_NOT_MEASURED = (
+    "photon timing NOT measured: that needs the photodiode and the trigger recorded on one "
+    "stream. Record the NI stream in SpikeGLX while this runs, then run it again with "
+    "recording=<run folder> diode_channel=<analog channel> ttl_bit=<digital bit>"
+)
+
+
+def _photon_unavailable(rig: RigConfig, inputs: Mapping[str, str]) -> str | None:
+    if inputs.get("monitor.photon.recording"):
+        return None  # reading a recording opens no window
+    if rig.display.photodiode is None:
+        return (
+            "no display.photodiode on this rig: set its corner and size so there is a patch "
+            "to flash under the diode"
+        )
+    return _needs_window(rig, inputs)
+
+
+def _photon_timed(rig: RigConfig, inputs: Mapping[str, str]) -> float:
+    if inputs.get("monitor.photon.recording"):
+        return 0.0
+    flashes = _input_number(inputs, "monitor.photon.flashes", DEFAULT_PHOTON_FLASHES)
+    return flashes * (1 + PHOTON_GAP_FRAMES) / rig.monitor.refresh_rate_hz
+
+
+def _photon(ctx: JobContext) -> Measurement:
+    recording = ctx.input("recording")
+    if recording:
+        return _photon_from_recording(ctx, recording)
+    return flash_patch(
+        ctx.rig,
+        ctx.devices.get("display"),
+        ctx.devices.get("sync") if ctx.rig.devices.sync is not None else None,
+        int(ctx.input("flashes") or DEFAULT_PHOTON_FLASHES),
+    )
+
+
+def flash_patch(
+    rig: RigConfig, display: Any, sync: Any, flashes: int, patch: Any = None
+) -> Measurement:
+    """Flash the photodiode patch ``flashes`` times, each with the rig's
+    trigger, for a recording to be read afterwards. Measures nothing itself:
+    the screen and the lines are outputs, and nothing here reads them back.
+    """
+    from alhazen.stimuli.photodiode import make_photodiode
+
+    if not 5 <= flashes <= 2000:
+        raise ValueError("monitor.photon.flashes must be between 5 and 2000")
+    assert rig.display.photodiode is not None
+    if patch is None:
+        patch = make_photodiode(display, Screen.from_monitor(rig.monitor), rig.display.photodiode)
+    sync_cfg = rig.devices.sync
+    trigger = sync_cfg.visual_trigger if sync_cfg is not None else None
+    word = line = None
+    if sync is not None and trigger is not None:
+        # Every event bit, no trial bits: one edge per flash on each line.
+        word = trigger.word(trigger.event_bits, 0)
+        ttl = f"word {word:#x} latched on the video sync of the flash's flip"
+    elif sync is not None and sync_cfg is not None and sync_cfg.event_lines:
+        line = sorted(set(sync_cfg.event_lines.values()))[0]
+        ttl = f"software pulse on {line} after flip() returned (as a session marks events)"
+    else:
+        ttl = "no trigger: the rig has no sync lines"
+    for _ in range(flashes):
+        patch.draw(patch.armed_events or ("flash",), force=True)
+        if word is not None:
+            sync.schedule_word(word)
+        display.flip()
+        if line is not None:
+            sync.pulse(line)
+        for gap in range(PHOTON_GAP_FRAMES):
+            patch.draw(())
+            if word is not None and gap == 0:
+                sync.schedule_word(0)
+            display.flip()
+    return Measurement(
+        "photon timing",
+        f"patch flashed {flashes} times; trigger: {ttl}. {PHOTON_NOT_MEASURED}",
+        None,
+        {"flashes": flashes, "trigger": ttl, "word": word, "line": line, "measured": False},
+    )
+
+
+def _photon_from_recording(ctx: JobContext, recording: str) -> Measurement:
+    from alhazen.analysis.photodiode import photon_timing_from_recording
+
+    channel, bit, bound = ctx.input("diode_channel"), ctx.input("ttl_bit"), ctx.input("max_abs_ms")
+    if channel is None or bit is None:
+        raise ValueError(
+            "monitor.photon.recording needs diode_channel (the NI analog channel the diode is "
+            "on) and ttl_bit (the NI digital bit the trigger is on): neither is guessed"
+        )
+    pairing = photon_timing_from_recording(
+        recording,
+        diode_channel=int(channel),
+        ttl_bit=int(bit),
+        max_abs_ms=float(bound) if bound else 50.0,
+    )
+    detail = {**pairing.to_dict(), "measured": pairing.n_matched > 0}
+    detail["diode_channel"], detail["ttl_bit"] = int(channel), int(bit)
+    detail["notes"] = [
+        "Diode minus TTL, both edges from the NI stream: positive when light followed the "
+        "trigger. It holds the panel's response and the patch's place in the scan-out.",
+        "Nothing here reads the tracker's message or the session's own timestamps.",
+    ]
+    if not pairing.n_matched:
+        return Measurement(
+            "photon timing",
+            f"not measured: none of {pairing.n_ttl} TTL edges has one of {pairing.n_diode} "
+            f"diode edges within {pairing.max_abs_ms:g} ms",
+            False,
+            detail,
+        )
+    d = detail
+    clean = not (pairing.unmatched_ttl or pairing.unmatched_diode or pairing.ambiguous)
+    return Measurement(
+        "photon timing",
+        f"diode minus TTL: median {d['median_ms']:+.3f} ms, MAD {d['mad_ms']:.3f} ms, range "
+        f"{d['min_ms']:+.3f} to {d['max_ms']:+.3f} ms over {pairing.n_matched} flashes"
+        + (
+            ""
+            if clean
+            else f"; {pairing.unmatched_ttl} TTL and {pairing.unmatched_diode} diode edges "
+            f"unmatched, {pairing.ambiguous} pairs ambiguous"
+        ),
+        # A lag is a fact about the rig; edges that do not pair one to one
+        # mean the two signals are not the same flashes.
+        None if clean else False,
+        detail,
+    )
+
+
 def _neural(ctx: JobContext) -> Measurement:
     cfg = ctx.rig.devices.spikes
     assert cfg is not None
@@ -1217,6 +1353,30 @@ def builtin_jobs() -> list[MeasurementJob]:
             ),
         ),
         MeasurementJob(
+            "monitor.photon",
+            "Monitor",
+            "Photon timing (photodiode vs trigger)",
+            "Flashes the photodiode patch with the rig's trigger; given the NI recording "
+            "of it, reports diode minus TTL. Without one it reports not measured.",
+            15,
+            _photon,
+            affects=("display latency", "visual trigger"),
+            needs=frozenset({"display", "sync"}),
+            unavailable=_photon_unavailable,
+            inputs=(
+                "flashes (count)",
+                "recording (SpikeGLX run folder)",
+                "diode_channel (NI analog channel)",
+                "ttl_bit (NI digital bit)",
+                "max_abs_ms (ms)",
+            ),
+            duration=JobDuration(
+                _photon_timed,
+                f"{DEFAULT_PHOTON_FLASHES} flashes (or input flashes), each 1 white and "
+                f"{PHOTON_GAP_FRAMES} black frames; none when reading a recording",
+            ),
+        ),
+        MeasurementJob(
             "neural.stream",
             "Neural recording",
             "Neuropixels / imec stream",
@@ -1458,6 +1618,14 @@ def rig_devices(rig: RigConfig, *, windowed: bool = False, clock: Any = None) ->
         stack.callback(connection.close)
         return connection
 
+    def sync(stack: ExitStack) -> Any:
+        from alhazen.devices.sync import make_sync
+
+        assert rig.devices.sync is not None
+        output = make_sync(rig.devices.sync)
+        stack.callback(output.close)
+        return output
+
     def window_input(stack: ExitStack) -> Any:
         return devices.get("display")
 
@@ -1467,6 +1635,7 @@ def rig_devices(rig: RigConfig, *, windowed: bool = False, clock: Any = None) ->
             "tracker": tracker,
             "reward": reward,
             "spikes": spikes,
+            "sync": sync,
             "keyboard": window_input,
             "mouse": window_input,
             "operator": window_input,

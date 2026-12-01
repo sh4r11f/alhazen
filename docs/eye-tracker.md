@@ -772,6 +772,19 @@ the panel lit, which only a photodiode measures.
     `TRIALID`, `TRIAL_RESULT`, `SYNCTIME`, `DISPLAY_COORDS`, `FRAMERATE`,
     and anything starting with `!V` or `!CAL`.
 
+  When the message is sent is `eyetracker.message_delivery`:
+  - `inline` (the default, and what every session did before): as the event
+    is emitted, ahead of that event's sync pulse and of the events queued
+    behind it on the same flip.
+  - `after_frame`: the messages of a flip's events are held until all of
+    that flip's events, sync marks and records are out, then sent in order.
+  - `thread`: sent from a worker thread. Only a tracker that declares its
+    messages safe to send from another thread accepts it; the EyeLink
+    backend does not, and the session is refused at build.
+
+  The text and its order are the same in all three, and `offset_ms` is read
+  just before the send, so a message sent later says so.
+
   An untagged message has only the time it was written. pylink sends at most
   130 characters of a message and drops the rest without a word, so a text
   that fits but would not with its tag is sent without the tag (one warning

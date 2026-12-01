@@ -812,6 +812,15 @@ class FakeLibdpx:
             if last != ("register", self.dout_register):
                 self.port_history.append(("register", self.dout_register))
 
+    def DPxWriteRegCacheAfterVideoSync(self) -> None:  # noqa: N802 - vendor's name
+        """The register cache goes to the device, to be applied on the next
+        vertical sync. Recorded with the DOUT register it carried; the fake
+        has no video signal, so nothing here says when that sync fell."""
+        self._call("DPxWriteRegCacheAfterVideoSync")
+        if not hasattr(self, "video_sync_writes"):
+            self.video_sync_writes = []
+        self.video_sync_writes.append(self.dout_register)
+
     def DPxGetError(self) -> str:  # noqa: N802 - vendor's name
         return self.error
 

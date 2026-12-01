@@ -65,7 +65,9 @@ ENTRY_POINT_GROUP = "alhazen.measurements"
 
 # What a job can ask for. "operator" is a person at the rig who reads an
 # instrument and types a number; "display" is the rig's real window.
-RESOURCES = frozenset({"display", "keyboard", "mouse", "tracker", "reward", "spikes", "operator"})
+RESOURCES = frozenset(
+    {"display", "keyboard", "mouse", "tracker", "reward", "spikes", "operator", "sync"}
+)
 
 # The states a job moves through and ends in. Only PASSED and MEASURED mean
 # the job produced a result; nothing else is ever shown as green.

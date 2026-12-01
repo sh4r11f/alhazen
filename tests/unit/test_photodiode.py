@@ -165,6 +165,33 @@ class TestNoisyChannelIsRefused:
         report = self.measure(tmp_path, 5, edges, monkeypatch)
         assert report.n_matched == 5
 
+    def test_an_old_run_pairs_as_it_did(self, tmp_path, monkeypatch):
+        """A run recorded before PHOTODIODE_FLASH and VISUAL_TRIGGER existed
+        holds neither row; the report reads only the armed events' times."""
+        edges = [1.005 + index * 1.0 for index in range(5)]
+        report = self.measure(tmp_path, 5, edges, monkeypatch)
+        assert (report.n_events, report.n_matched) == (5, 5)
+        assert report.median_latency_ms == pytest.approx(5.0, abs=1.0)
+
+    def test_the_new_rows_are_not_read_as_armed_events(self, tmp_path, monkeypatch):
+        """A run that does hold the new rows gives the same report: their
+        times are never asked for, so they cannot be paired with an edge."""
+        asked = []
+
+        class NewRun(self.FakeRun):
+            def event_times(self, name):
+                asked.append(name)
+                if name in ("PHOTODIODE_FLASH", "VISUAL_TRIGGER", "VISUAL_TRIGGER_MISSING"):
+                    return [0.5, 1.5, 2.5]
+                return super().event_times(name)
+
+        edges = [1.005 + index * 1.0 for index in range(5)]
+        old = self.measure(tmp_path, 5, edges, monkeypatch)
+        monkeypatch.setattr(type(self), "FakeRun", NewRun)
+        new = self.measure(tmp_path, 5, edges, monkeypatch)
+        assert asked == ["STIM_ON"]
+        assert new == old
+
     def test_a_little_extra_is_tolerated(self, tmp_path, monkeypatch):
         # A stray edge or two must not refuse an otherwise good channel.
         edges = [1.005 + index * 1.0 for index in range(5)] + [0.2, 0.4]

@@ -12,8 +12,18 @@ The patch is drawn on *every* frame (white or black), never conditionally
 skipped, so the corner's mean luminance is constant and the diode sees a
 clean two-level signal instead of a patch appearing out of nowhere.
 
-The task never touches it: the session builder installs it as the engine's
-per-frame overlay, so no phase has to remember to draw it.
+The task never touches it: the session builder installs it as one of the
+engine's flip markers, so no phase has to remember to draw it. That covers
+the blank flip that ends a trial, so the corner is black between trials
+rather than the background's grey.
+
+An armed event that phases queue on a flip flashes that flip. A mid-trial
+REWARD is stamped with a flip and flashes it too. An armed event with no
+flip of its own (TRIAL_START, emitted before the first frame) flashes the
+first flip after it in the same trial, and a PHOTODIODE_FLASH event records
+which events that flash stands for: the flash is that flip's time, not the
+event's. An event after the trial's last flip (TRIAL_END, a reward paid at
+the end) has no later flip in the trial and is not flashed.
 """
 
 from __future__ import annotations
@@ -22,10 +32,14 @@ from collections.abc import Iterable
 from typing import Any, Literal
 
 from alhazen.config.models import PhotodiodeConfig
+from alhazen.core.engine import UpcomingFlip
 from alhazen.display.backend import DisplayBackend
 from alhazen.display.screen import Screen
 
 Corner = Literal["tl", "tr", "bl", "br"]
+
+# The event recording a flash for events that have no flip of their own.
+FLASH_EVENT = "PHOTODIODE_FLASH"
 
 
 class PhotodiodePatch:
@@ -48,6 +62,7 @@ class PhotodiodePatch:
         events: Iterable[str] = (),
     ) -> None:
         self._armed = frozenset(events)
+        self._late: tuple[str, ...] = ()
         self._simulated = display.kind == "simulated"
         # Trace of every frame's state, newest last. Populated only on the
         # simulated backend, where there is nothing to look at otherwise.
@@ -70,12 +85,44 @@ class PhotodiodePatch:
     def armed_events(self) -> frozenset[str]:
         return self._armed
 
-    def draw(self, pending_event_names: Iterable[str]) -> None:
+    # The engine's flip marker (core.engine.FlipMarker). The patch is drawn
+    # on every flip the engine makes, the blank that ends a trial included:
+    # a flip it is not drawn on shows the background there, which is not
+    # black, and stays up through the whole interval between trials.
+
+    def before_flip(self, flip: UpcomingFlip) -> None:
+        self._late = ()
+        if flip.blank:
+            self.draw(())
+            return
+        # An armed event with no flip of its own (TRIAL_START) flashes the
+        # first flip after it, and a PHOTODIODE_FLASH row says so.
+        self._late = tuple(name for name in flip.earlier if name in self._armed)
+        self.draw((*flip.events, *self._late))
+
+    def after_flip(self, t: float) -> Iterable[tuple[str, dict]]:
+        if not self._late:
+            return ()
+        late, self._late = self._late, ()
+        return (
+            (
+                FLASH_EVENT,
+                {
+                    "events": list(late),
+                    "marks": "the first flip after these events, which have no flip of their own",
+                },
+            ),
+        )
+
+    def flip_done(self) -> None:
+        pass
+
+    def draw(self, pending_event_names: Iterable[str], *, force: bool = False) -> None:
         """Draw this frame's patch. ``pending_event_names`` are the events
-        queued for the upcoming flip — the engine's overlay hook passes them
-        straight from the trial context, so "white" means "this flip is the
-        one carrying that event"."""
-        white = any(name in self._armed for name in pending_event_names)
+        the upcoming flip carries, so "white" means "this flip is the one
+        carrying that event". ``force``: white whatever the names are (the
+        rig's photon check, on a rig that arms no event)."""
+        white = force or any(name in self._armed for name in pending_event_names)
         if self._simulated:
             self.states.append(white)
             return

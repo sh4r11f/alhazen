@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Iterable
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal
@@ -933,6 +934,14 @@ class EyeTrackerConfig(Model):
     # "!V ...") is never tagged. An untagged message has only the time it
     # was written, not the flip's.
     message_tags: Literal["auto"] | bool = "auto"
+    # When a task event's message is handed to the tracker. "inline", the
+    # default: as the event is emitted, ahead of its sync pulse and its row.
+    # "after_frame": an event queued on a flip is messaged once that flip's
+    # sync marks and records are done. "thread": every message goes to a
+    # worker thread; only for a tracker that says its messages may be sent
+    # from one (not the EyeLink). The offset each message carries is read as
+    # it is sent, so it stays true in every mode.
+    message_delivery: Literal["inline", "after_frame", "thread"] = "inline"
     calibration_advance: Literal["manual", "auto"] = "manual"
     # The automated routine (``calibration_advance: auto``, or chosen for one
     # calibration on the live monitor): a target is accepted, and the next one
@@ -1691,6 +1700,78 @@ class RewardHwConfig(Model):
         }
 
 
+class VisualTriggerConfig(Model):
+    """One event word per flip, latched by the DATAPixx3 on the video sync.
+
+    Before a flip that carries any event in ``event_bits``, the word is
+    written to the device with the instruction to apply it on the next
+    vertical sync: the same sync the flip waits for. The next flip clears it
+    the same way, so a word lasts one frame. Its time in a recording is a
+    hardware time; what alhazen records beside it (``VISUAL_TRIGGER``) is
+    the session clock read after ``flip()`` returned, and says so.
+
+    ``event_bits`` maps the experiment's own events to DOUT bits (one bit
+    each, so two events on one flip are one word, not two pulses in a row).
+    ``trial_bits`` are DOUT bits, least significant first, that carry the
+    trial index modulo 2**len(trial_bits) on every such word. Reserved
+    events are refused when the session is built: not all are tied to a flip.
+    """
+
+    event_bits: dict[str, int]
+    trial_bits: list[int] = []
+
+    @model_validator(mode="after")
+    def _valid(self) -> VisualTriggerConfig:
+        if not self.event_bits:
+            raise ValueError("visual_trigger.event_bits names no event")
+        bits = self.bits()
+        wrong = sorted(bit for bit in set(bits) if not 0 <= bit < DATAPIXX_DOUT_BITS)
+        if wrong:
+            raise ValueError(
+                f"visual_trigger bits are DOUT 0-{DATAPIXX_DOUT_BITS - 1}; not "
+                f"{', '.join(map(str, wrong))}"
+            )
+        twice = sorted(bit for bit in set(bits) if bits.count(bit) > 1)
+        if twice:
+            raise ValueError(
+                f"visual_trigger: DOUT {', '.join(map(str, twice))} named more than once; "
+                f"each event and each trial bit needs its own line"
+            )
+        return self
+
+    def bits(self) -> list[int]:
+        """Every DOUT bit the word uses."""
+        return [*self.event_bits.values(), *self.trial_bits]
+
+    def mask(self) -> int:
+        mask = 0
+        for bit in self.bits():
+            mask |= 1 << bit
+        return mask
+
+    def word(self, events: Iterable[str], trial_index: int) -> int:
+        """The word for a flip carrying ``events``: 0 when none is mapped."""
+        word = 0
+        for name in events:
+            bit = self.event_bits.get(name)
+            if bit is not None:
+                word |= 1 << bit
+        if word:
+            for position, bit in enumerate(self.trial_bits):
+                if trial_index >> position & 1:
+                    word |= 1 << bit
+        return word
+
+    def decode(self, word: int) -> tuple[list[str], int | None]:
+        """The events in ``word`` and its trial index modulo
+        2**len(trial_bits); None when the rig set no trial bits."""
+        events = sorted(name for name, bit in self.event_bits.items() if word >> bit & 1)
+        if not self.trial_bits:
+            return events, None
+        trial = sum((word >> bit & 1) << position for position, bit in enumerate(self.trial_bits))
+        return events, trial
+
+
 class SyncHwConfig(Model):
     """TTL sync outputs: ``nidaq`` pulses real digital lines for an external
     recording system, ``simulated`` records them, ``none`` disables sync.
@@ -1705,11 +1786,34 @@ class SyncHwConfig(Model):
     backend: Literal["nidaq", "simulated", "none", "datapixx"]
     pulse_ms: float = 2.0
     event_lines: dict[str, str] = {}
+    # None, the default: no hardware-latched word; event_lines pulse as before.
+    visual_trigger: VisualTriggerConfig | None = None
 
     @model_validator(mode="after")
     def _valid(self) -> SyncHwConfig:
         if self.pulse_ms <= 0:
             raise ValueError("pulse_ms must be > 0")
+        trigger = self.visual_trigger
+        if trigger is not None:
+            if self.backend not in ("datapixx", "simulated"):
+                raise ValueError(
+                    f"sync.visual_trigger needs sync backend 'datapixx' (the word is latched "
+                    f"on the {DATAPIXX_DEVICE}'s video sync) or 'simulated'; not "
+                    f"{self.backend!r}. An NI-DAQ line is pulsed by software after the flip"
+                )
+            both = sorted(set(trigger.event_bits) & set(self.event_lines))
+            if both:
+                raise ValueError(
+                    f"{', '.join(both)} in both sync.event_lines and sync.visual_trigger."
+                    f"event_bits: one event, one mark"
+                )
+            pulsed = {datapixx_sync_bit(line) for line in self.event_lines.values()}
+            shared = sorted(bit for bit in set(trigger.bits()) if bit in pulsed)
+            if self.backend == "datapixx" and shared:
+                raise ValueError(
+                    f"DOUT {', '.join(map(str, shared))} used by both sync.event_lines and "
+                    f"sync.visual_trigger; one line cannot carry both"
+                )
         if self.backend == "datapixx":
             wrong = sorted(
                 line for line in set(self.event_lines.values()) if datapixx_sync_bit(line) is None

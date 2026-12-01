@@ -39,7 +39,7 @@ every simulated session can drive it as-is.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -73,6 +73,40 @@ from alhazen.display.frames import FrameMonitor
 from alhazen.errors import RewardLatchedError, RewardUncertainError
 
 log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class UpcomingFlip:
+    """What the flip about to happen carries, for a :class:`FlipMarker`.
+
+    ``events`` are the names stamped with this flip: what phases queued
+    with ``emit_on_flip``, and REWARD for a mid-trial request. Always empty
+    on a ``blank`` flip, which emits nothing. ``earlier``
+    are names this trial emitted with no flip of their own since its last
+    flip (TRIAL_START before the first frame): this flip is the first after
+    them, not theirs. ``blank`` is the flip that takes the trial's last
+    frame off.
+    """
+
+    trial_index: int
+    events: tuple[str, ...] = ()
+    earlier: tuple[str, ...] = ()
+    blank: bool = False
+
+
+class FlipMarker(Protocol):
+    """Something that marks flips for an instrument: the photodiode patch,
+    the hardware-latched event word. Rig-owned; a task never sees one."""
+
+    def before_flip(self, flip: UpcomingFlip) -> None:
+        """Draw or arm for the flip about to happen."""
+
+    def after_flip(self, t: float) -> Iterable[tuple[str, dict]]:
+        """Events to record for the flip that returned at ``t`` (the session
+        clock read after ``flip()`` returned: not a hardware time)."""
+
+    def flip_done(self) -> None:
+        """That flip's own events have all been emitted."""
 
 
 class QuitRequested(Exception):
@@ -198,6 +232,7 @@ class TrialEngine:
         on_session_command: Callable[[Command], None] | None = None,
         on_frame_input: Callable[[int, int, float, InputFrame], None] | None = None,
         reward_requests: RewardRequestSink | None = None,
+        flip_markers: Sequence[FlipMarker] = (),
     ) -> None:
         self._display = display
         self._clock = clock
@@ -226,6 +261,14 @@ class TrialEngine:
         # it can see what this frame queued — which is what lets the patch
         # mark the exact flip an event's timestamp refers to.
         self._overlay = overlay
+        # What marks a flip outside the task's own drawing: the photodiode
+        # patch, the hardware-latched event word (FlipMarker). Told what each
+        # flip is about to carry before it, and asked for what to record
+        # after it. The blank flip that ends a trial is theirs too.
+        self._flip_markers = tuple(flip_markers)
+        # Event names this trial emitted with no flip of their own since its
+        # last flip (TRIAL_START): the next flip is the first after them.
+        self._since_last_flip: list[str] = []
         # Commands the engine has no opinion about — today, the training
         # stage keys. Passed straight through so the engine stays ignorant
         # of what a curriculum is; the runner decides what they mean and
@@ -320,6 +363,7 @@ class TrialEngine:
         # not a visual event: nothing has been drawn yet, and downstream
         # alignment needs a trial-start mark that precedes every other event
         # in the trial without exception.
+        self._since_last_flip.clear()
         self._emit(ctx, "TRIAL_START", dict(ctx.params))
 
         # A phase that must be last is the trial's CLOSING phase, and a
@@ -398,7 +442,10 @@ class TrialEngine:
             blank_t = self._show_frame(ctx, last_t=self._clock.now())
             # That empty frame is the one that took the stimulus off. The
             # blank below changes nothing on the screen and is not stamped.
+            self._mark_upcoming_flip(ctx, blank=True)
             self._display.flip()
+            self._record_flip_marks(ctx, blank_t)
+            self._flip_marks_done()
         else:
             # Blank the display before finishing: without this flip, the last
             # drawn frame would stay on screen through the ITI and the next
@@ -408,10 +455,13 @@ class TrialEngine:
             # stamped: read once, right after flip() returns, like every
             # other. It closes the last drawn frame's interval for frame QA,
             # which otherwise never measured how long that frame was shown.
+            self._mark_upcoming_flip(ctx, blank=True)
             self._display.flip()
             blank_t = self._clock.now()
             self._note_flip(ctx, blank_t)
             self._run_flip_callbacks(ctx, blank_t)
+            self._record_flip_marks(ctx, blank_t)
+            self._flip_marks_done()
         # When flip() returned for the first frame without the trial's last
         # stimulus frame: session clock, not panel onset.
         ctx.record["t_display_blank"] = blank_t
@@ -576,6 +626,7 @@ class TrialEngine:
         """
         if self._overlay is not None:
             self._overlay(ctx)
+        self._mark_upcoming_flip(ctx, blank=False)
 
         # The flip is the only moment the photons change. Nothing this
         # frame queued is real until this call returns.
@@ -620,14 +671,52 @@ class TrialEngine:
         # the bus's subscribers have handled the one before it (a tracker
         # message, a sync pulse), which take real time. Events that
         # appeared on one flip would carry different, later times.
+        self._record_flip_marks(ctx, now)
         self._flush_flip_events(ctx, t=now)
         # This frame's reward requests go to the dispenser now, stamped
         # with the flip that just followed them — `now` again, for the
         # same reason — and then whatever the dispenser finished since
         # the last frame is reported. Neither waits for the pump.
         self._hand_over_reward_requests(ctx, frame=self._frame_index - 1, t=now)
+        self._flip_marks_done()
         self._report_reward_completions(ctx)
         return now
+
+    def _mark_upcoming_flip(self, ctx: TrialContext, *, blank: bool) -> None:
+        """Tell every flip marker what the flip about to happen carries."""
+        if not self._flip_markers:
+            return
+        names: list[str] = []
+        if not blank:
+            # Only a frame's flip (_show_frame) emits what was queued and
+            # hands over reward requests. The blank that ends a trial does
+            # neither: whatever is still queued then (a phase queued it and
+            # the trial ended before its flip) was never shown and is never
+            # emitted or delivered, so no marker is told of it.
+            names = [name for name, _ in ctx.pending_flip_events]
+            if ctx.pending_reward_requests:
+                # A mid-trial REWARD is stamped with this flip too.
+                names.append("REWARD")
+        flip = UpcomingFlip(
+            trial_index=ctx.trial_index,
+            events=tuple(names),
+            earlier=tuple(self._since_last_flip),
+            blank=blank,
+        )
+        self._since_last_flip.clear()
+        for marker in self._flip_markers:
+            marker.before_flip(flip)
+
+    def _flip_marks_done(self) -> None:
+        for marker in self._flip_markers:
+            marker.flip_done()
+
+    def _record_flip_marks(self, ctx: TrialContext, t: float) -> None:
+        """Emit what the markers have to say about the flip that returned at
+        ``t``, stamped ``t`` like the flip's own events, and ahead of them."""
+        for marker in self._flip_markers:
+            for name, payload in marker.after_flip(t):
+                self._emit(ctx, name, payload, t=t)
 
     def _run_flip_callbacks(self, ctx: TrialContext, t: float) -> None:
         """Hand ``t`` to everything waiting on the next flip
@@ -856,6 +945,8 @@ class TrialEngine:
         self._schema.validate(name)
         if t is None:
             t = self._clock.now()
+            if self._flip_markers:
+                self._since_last_flip.append(name)
         ctx.record[f"t_{name.lower()}"] = t
         self._bus.emit(Event(name=name, t=t, trial_index=ctx.trial_index, payload=payload))
 

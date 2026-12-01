@@ -174,6 +174,67 @@ class TestEventNameCrossValidation:
         assert "STIM_ONN" in message  # the typo itself
         assert "FIX_ON" in message  # and what was actually declared
 
+    def test_a_visual_trigger_for_a_reserved_event_fails_at_build(self, tmp_path):
+        # TRIAL_START has no flip of its own, so no word could carry it.
+        sync = SyncHwConfig(backend="simulated", visual_trigger={"event_bits": {"TRIAL_START": 0}})
+        with pytest.raises(ConfigError, match="not always on a flip"):
+            build(tmp_path, EventSchema(("FIX_ON",)), rig_sync=sync)
+
+    def test_a_visual_trigger_for_an_undeclared_event_fails_at_build(self, tmp_path):
+        sync = SyncHwConfig(backend="simulated", visual_trigger={"event_bits": {"STIM_ONN": 0}})
+        with pytest.raises(ConfigError, match="visual_trigger.event_bits"):
+            build(tmp_path, EventSchema(("FIX_ON",)), rig_sync=sync)
+
+    def test_a_session_with_a_visual_trigger_runs(self, tmp_path):
+        sync = SyncHwConfig(backend="simulated", visual_trigger={"event_bits": {"FIX_ON": 0}})
+        runner = build(tmp_path, EventSchema(("FIX_ON",)), rig_sync=sync)
+        runner.run()
+        # This trial queues no FIX_ON: no word was raised, so none was cleared.
+        assert runner._sync.words == []
+
+    @pytest.mark.parametrize("name", ["TRIAL_END", "REWARD", "REWARD_DELIVERED"])
+    def test_every_event_the_engine_emits_itself_is_refused_in_the_word(self, tmp_path, name):
+        sync = SyncHwConfig(backend="simulated", visual_trigger={"event_bits": {name: 0}})
+        with pytest.raises(ConfigError, match="not always on a flip"):
+            build(tmp_path, EventSchema(("FIX_ON",)), rig_sync=sync)
+
+    def test_a_mark_missing_mid_session_is_recorded_and_the_session_completes(self, tmp_path):
+        # A mapped event emitted with no flip of its own: a bookkeeping
+        # fault, on the record, that must not cost the recording.
+        from alhazen.core.events import Event
+
+        holder = {}
+
+        class EmitsOffFlip(RunForFrames):
+            def on_frame(self, ctx):
+                if not self.frames_seen:
+                    holder["runner"]._bus.emit(
+                        Event(
+                            name="FIX_ON",
+                            t=ctx.clock.now(),
+                            trial_index=ctx.trial_index,
+                            payload={},
+                        )
+                    )
+                return super().on_frame(ctx)
+
+        sync = SyncHwConfig(backend="simulated", visual_trigger={"event_bits": {"FIX_ON": 0}})
+        holder["runner"] = build(
+            tmp_path,
+            EventSchema(("FIX_ON",)),
+            rig_sync=sync,
+            build_trial=lambda setup: TrialPlan(phases=[EmitsOffFlip(1, COMPLETED)]),
+        )
+        holder["runner"].run()
+        trials = next(tmp_path.rglob("*_trials.csv"))
+        assert trials.read_text().count("COMPLETED") == 1
+        with next(tmp_path.rglob("*_events.csv")).open() as f:
+            rows = [row for row in csv.DictReader(f) if row["event"] == "VISUAL_TRIGGER_MISSING"]
+        assert len(rows) == 1 and "FIX_ON" in str(rows[0])
+        card = json.loads(next(tmp_path.rglob("session.json")).read_text())
+        assert card["visual_trigger"] == {"words": 0, "missing": 1}
+        assert card["status"] == "complete"
+
     def test_reserved_event_names_are_valid_sync_keys(self, tmp_path):
         schema = EventSchema(("FIX_ON",))
         sync = SyncHwConfig(backend="simulated", event_lines={"TRIAL_START": "Dev1/line0"})

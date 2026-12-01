@@ -25,7 +25,7 @@ import time
 from collections.abc import Callable, Collection, Sequence
 from contextlib import ExitStack
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from pydantic import BaseModel
@@ -47,15 +47,14 @@ from alhazen.config.models import (
 from alhazen.config.reward_calibration import load_reward_calibration, ul_per_pulse_on
 from alhazen.core.clock import Clock, MonotonicClock
 from alhazen.core.commands import CommandSource, KeyboardCommands, MergedCommands, NullCommands
-from alhazen.core.engine import TrialEngine
-from alhazen.core.events import EventBus, EventSchema
+from alhazen.core.engine import FlipMarker, TrialEngine
+from alhazen.core.events import RESERVED_EVENTS, EventBus, EventSchema
 from alhazen.core.rng import named_stream, resolve_seed, spawn_streams
 from alhazen.core.trial import (
     FAULT_REWARD_LINE,
     FAULT_TRACKER_STOPPED,
     HealthFault,
     InputFrame,
-    TrialContext,
 )
 from alhazen.data import naming
 from alhazen.data.participants import check_participant
@@ -81,6 +80,7 @@ from alhazen.devices.stand_ins import (
     stand_in_refusal,
 )
 from alhazen.devices.sync import SyncOutput, make_sync, make_sync_subscriber
+from alhazen.devices.visual_trigger import VisualTrigger, WordOutput
 from alhazen.display.backend import DisplayBackend
 from alhazen.display.frames import FrameMonitor, measure_display_timing
 from alhazen.display.psychopy_backend import PsychoPyDisplay
@@ -101,6 +101,7 @@ from alhazen.session.identity import (
     SubjectDemographics,
     complete_rig,
     merged_rig,
+    record_visual_trigger,
     recorded_command,
     source_file,
 )
@@ -1048,6 +1049,18 @@ def build_session(
         sync_cfg = rig_cfg.devices.sync
         if sync_cfg is not None:
             validate_event_names(sync_cfg.event_lines, event_schema, "the rig's sync.event_lines")
+            if sync_cfg.visual_trigger is not None:
+                trigger_events = sync_cfg.visual_trigger.event_bits
+                validate_event_names(
+                    list(trigger_events), event_schema, "the rig's sync.visual_trigger.event_bits"
+                )
+                reserved = sorted(set(trigger_events) & RESERVED_EVENTS)
+                if reserved:
+                    raise ConfigError(
+                        f"the rig's sync.visual_trigger.event_bits names {reserved}, which "
+                        f"alhazen emits itself and not always on a flip. The word marks "
+                        f"events a task queues on a flip; map these in sync.event_lines"
+                    )
         photodiode_cfg = rig_cfg.display.photodiode
         if photodiode_cfg is not None:
             validate_event_names(
@@ -1311,6 +1324,9 @@ def build_session(
             spikes.start()
 
         bus = EventBus()
+        # What marks flips for an instrument (core.engine.FlipMarker).
+        flip_markers: list[FlipMarker] = []
+        messages: TrackerMessageSubscriber | None = None
         # Subscription order: tracker messages, then sync pulses, then the
         # recorder. Emission calls every subscriber for the same event and none
         # depends on another's side effects, so this ordering is not load-bearing
@@ -1322,23 +1338,49 @@ def build_session(
             # The session clock, for each message's offset from the event it
             # reports; the rig says which messages get it. Built here, before the
             # first trial, so a message too long for the tracker is refused now.
-            bus.subscribe(
-                TrackerMessageSubscriber(
-                    tracker,
-                    tracker_messages,
-                    clock=clock,
-                    # For the event that records a message the tracker cut
-                    # short; it reaches the recorder subscribed below.
-                    emit=bus.emit,
-                    tags=devices.eyetracker.message_tags
-                    if devices.eyetracker is not None
-                    else "auto",
-                )
+            messages = TrackerMessageSubscriber(
+                tracker,
+                tracker_messages,
+                clock=clock,
+                # For the event that records a message the tracker cut
+                # short; it reaches the recorder subscribed below.
+                emit=bus.emit,
+                tags=devices.eyetracker.message_tags if devices.eyetracker is not None else "auto",
+                delivery=devices.eyetracker.message_delivery
+                if devices.eyetracker is not None
+                else "inline",
             )
+            bus.subscribe(messages)
+            # Registered after the tracker's own release, so it runs before
+            # it: what is still queued goes out while the tracker is open.
+            on_failure.callback(_release_on_abort, "send held tracker messages", messages.close)
+            if messages.delivery != "inline":
+                flip_markers.append(messages)
         if response is not None and hasattr(response, "on_event"):
             bus.subscribe(response.on_event)
         if sync is not None and sync_cfg is not None:
             bus.subscribe(make_sync_subscriber(sync, sync_cfg.event_lines))
+        visual_trigger: VisualTrigger | None = None
+        if sync is not None and sync_cfg is not None and sync_cfg.visual_trigger is not None:
+            visual_trigger = VisualTrigger(
+                cast(WordOutput, sync),
+                sync_cfg.visual_trigger,
+                clock,
+                frame_period_s=1.0 / refresh_hz,
+                # For VISUAL_TRIGGER_MISSING; it reaches the recorder
+                # subscribed below.
+                emit=bus.emit,
+            )
+            bus.subscribe(visual_trigger.on_event)
+            flip_markers.append(visual_trigger)
+        visual_trigger_summary: tuple[tuple[str, Callable[[], None]], ...] = ()
+        if visual_trigger is not None:
+            trigger = visual_trigger
+
+            def write_visual_trigger_summary() -> None:
+                record_visual_trigger(paths.session_json_path, trigger.summary())
+
+            visual_trigger_summary = (("visual_trigger.summary", write_visual_trigger_summary),)
         recorder = DataRecorder(paths.trials_path, paths.events_path)
         bus.subscribe(recorder.on_event)
         # The beep that goes with trial feedback. A subscriber like the sync
@@ -1408,14 +1450,12 @@ def build_session(
                 ),
             )
 
-        overlay: Callable[[TrialContext], None] | None = None
         if photodiode_cfg is not None:
-            patch = make_photodiode(display, screen, photodiode_cfg)
-            # The patch reads only the names queued for the upcoming flip, so it
-            # marks exactly the frame whose flip carries the event.
-            overlay = lambda ctx: patch.draw(  # noqa: E731 - a closure over locals
-                name for name, _ in ctx.pending_flip_events
-            )
+            # The patch is told what the upcoming flip carries, so it marks
+            # exactly the frame whose flip carries the event, and it is drawn
+            # black on the blank that ends a trial (stimuli/photodiode.py).
+            # First of the markers: it draws, the others write to devices.
+            flip_markers.insert(0, make_photodiode(display, screen, photodiode_cfg))
 
         # Every session that opens a reward line gets its dispenser wrapped
         # in a worker thread, and from here on EVERY delivery goes through
@@ -1467,7 +1507,7 @@ def build_session(
             health_checks=tuple(health_checks),
             on_manual_reward=on_manual_reward,
             manual_reward_payload={"pulses": manual_pulses.model_dump(mode="json")},
-            overlay=overlay,
+            flip_markers=flip_markers,
             # Commands the engine has no opinion about reach the runner, which
             # today means the training stage keys. A closure over `runner`, which
             # is built below: the engine only ever calls this while the runner is
@@ -1540,6 +1580,10 @@ def build_session(
             tracker=tracker,
             reward=reward,
             sync=sync,
+            before_release=(
+                *((("tracker_messages.close", messages.close),) if messages is not None else ()),
+                *visual_trigger_summary,
+            ),
             reward_policy=reward_policy,
             training=training,
             # `database.enabled: false` turns the mirror off entirely; the

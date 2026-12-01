@@ -325,6 +325,10 @@ class MouseSimTracker:
         # so every call is a new sample (protocol.py, GazeSample.t).
         return GazeSample(gx=gx, gy=gy, t=self._clock.now(), time_base=TIME_BASE_READ)
 
+    # No device behind it: a message is a list append, safe from a worker
+    # thread (TrackerMessageSubscriber, delivery 'thread').
+    messages_thread_safe = True
+
     def send_message(self, text: str) -> None:
         # No EDF exists here, so there is nowhere for this to land. Logged at
         # debug: a trace of what would have been written, without pretending

@@ -665,6 +665,57 @@ NI DAQ's `Dev1/port0/lineN`, a DATAPixx3's `DATAPIXX3/doutN`). The two other
 settings each experiment adds on a tracker — the EDF file name and a
 calibration limit — sit under it.
 
+#### A word latched on the video sync (optional)
+
+An event line is pulsed by software after `flip()` returns, one event after
+another, so its edge trails the frame by a varying amount. A rig with a
+DATAPixx3 can instead name a **visual trigger** in its sync block:
+
+```yaml
+devices:
+  sync:
+    backend: datapixx
+    visual_trigger:
+      event_bits: {FIX_ON: 0, STIM_ON: 1}   # event -> DOUT bit, 0-23
+      trial_bits: [4, 5, 6, 7]              # trial index mod 16, low bit first
+```
+
+Before each flip that carries one of these events the engine writes one
+word (the bits of every event on that flip, plus the trial index on
+`trial_bits`) with `DPxWriteRegCacheAfterVideoSync`, so the device applies it
+on the vertical sync rather than when software gets round to it; the next
+flip clears it the same way. A reserved `VISUAL_TRIGGER` event records the
+word. Its time is the session clock read after the flip returned, as for
+every flip event, and is not the hardware onset: that is the edge in the
+neural recording. `lead_ms` is how long before that read the word was
+written, and `suspect` is set when that is more than a frame and a half.
+
+- An event is on `event_bits` or on `event_lines`, not both, and the two
+  never share a DOUT bit.
+- Only events queued on a flip (`ctx.emit_on_flip`) can be named. Reserved
+  events, which alhazen emits itself and not always on a flip
+  (`TRIAL_START`, `TRIAL_END`, `REWARD`), are refused when the session is
+  built.
+- Nothing about a mark ends a running session. A named event that reaches
+  the record with no word of its own (emitted off a flip) gets a
+  `VISUAL_TRIGGER_MISSING` event (`event`, `trial`, `why`) and a warning in
+  the log, and the trial carries on. `session.json` has the totals at the
+  end: `visual_trigger: {words, missing}`.
+- The blank flip that ends a trial raises no word. An event still queued
+  when a trial is cut short before its flip was never shown and is not
+  emitted (as before), so it is neither marked nor counted missing.
+- Pixel mode is not offered: every flip alhazen does not draw would put out
+  a word of its own.
+- NI-DAQ lines stay software pulses.
+- Not yet run on a DATAPixx3: `monitor.photon` (docs/measure-rig.md) is the
+  check that the word leads the light by what the panel explains.
+
+The photodiode patch is drawn black on the blank that ends a trial, so it
+is black through the gap between trials. An armed event with no flip of its
+own (`TRIAL_START`, a mid-trial `REWARD`) flashes the first flip after it in
+its trial, and a `PHOTODIODE_FLASH` event names which events that flip
+marks.
+
 Nobody has to edit YAML for this, and nothing pulses or goes missing
 silently. A session starts from, in this order:
 
