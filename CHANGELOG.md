@@ -26,7 +26,7 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
-## 3.18.0 - 2026-11-30
+## Unreleased
 
 ### Changed
 
@@ -301,9 +301,6 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 - `FEEDBACK_TONE`, a reserved event after each feedback tone that was played.
   Its time is the session clock just before the sound backend's `play()` was
   called (`onset: "software_request"`), not the acoustic onset.
-- TRACKPixx3 rigs can request human or non-human primate (`nhp`) species
-  optimization in the rig YAML or Eye tracker settings. Leaving it unset
-  preserves the device setting.
 - A session that dies without a teardown (a killed process, a segfault, a
   power cut) now loses at most the trial in progress. Each run writes
   `<base>_journal.jsonl` beside its tables: every trial's row, events and
@@ -588,6 +585,17 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   `CALIBRATION_CHOICE` with the reason and the failed numbers
   (`on_failed_validation`, as RESUMED does; that record also gained
   `n_targets`, `aborted`, `fault` and `summary`).
+
+## 3.18.0 - 2026-11-30
+
+### Added
+
+- TRACKPixx3 rigs can request human or non-human primate (`nhp`) species
+  optimization in the rig YAML or Eye tracker settings. Leaving it unset
+  preserves the device setting.
+
+### Fixed
+
 - Clearing TRACKPixx3 species removes the setting in both rig editors. The
   Experiment Platform checks rig field types and choices before saving and
   removes incompatible settings when changing device backends.
