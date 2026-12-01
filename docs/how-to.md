@@ -292,7 +292,26 @@ reward:
 
 The session turns it into pulses of that width from the measurement, and
 refuses to start when that width was never measured on the rig's line at its
-voltage. If a monkey curriculum requests rewards with positive stage scales,
+voltage, or was measured at another pulse spacing: what a pulse delivers
+depends on what the line was doing just before it, so a calibration is of a
+width at an `inter_pulse_ms`. Separated pulses may be given in any count at
+the measured gap.
+
+A zero-gap train (`inter_pulse_ms: 0`) is one continuous opening of
+`pulse_ms × n_pulses`, not pulses. It gets a volume only from a zero-gap
+measurement of that same opening (same width, same pulses per train; Juice
+per pulse accepts a gap of 0), never from separated pulses and never worked
+out from the per-pulse average: a calibration that weighed 4 × 20 ms as one
+80 ms opening gives the volume of 4 × 20 ms and of nothing else. So the
+`volume_ul` asked for must come to the measured count, and a reward scale
+that would change the count is refused. One pulse has no spacing and uses
+any separated-pulse measurement of its width.
+
+A calibration entry that does not record its spacing (written by hand, or
+before the spacing was kept) is accepted for separated pulses with a WARNING,
+and `session.json` marks it `calibration_spacing: not_recorded`: it is not
+called a measurement at the reward's spacing, and it never serves a zero-gap
+train. Rewards given as `n_pulses` are not affected. If a monkey curriculum requests rewards with positive stage scales,
 at least one stage must yield a pulse after conversion and scaling. A
 curriculum with every stage scale set to zero can run without payouts.
 The Run page's Rig summary shows what was measured; session.json's

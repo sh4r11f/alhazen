@@ -1598,6 +1598,14 @@ logged as a warning and written to `session.json` (`eyetracker.species`,
 to have such a session refused when it is built, before the tracker is
 opened. Nothing is checked when either is left unstated.
 
+The species also closes the reward line. A session whose task declares no
+`subject_kind`, on a rig whose tracker says `species: human`, opens no
+reward dispenser and uses none handed to it, as for a declared human: the
+task pays nothing and the manual reward key does nothing (a WARNING in the
+log says so; a task with `mid_trial_reward` is refused at build). Declare
+`subject_kind: monkey` for a monkey session on such a rig. Nothing else is
+inferred from the species, and a declared kind is never overridden.
+
 Every field is checked when the rig loads: a layout the EyeLink does not
 accept, a limit of zero, or a TRACKPixx3-only field on an EyeLink rig fails
 there — not on the Host PC's screen in another room with the subject already

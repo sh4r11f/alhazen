@@ -2,7 +2,17 @@
 
 Kilosort writes a directory of numpy arrays. Three of them matter here:
 ``spike_times.npy`` (in samples), ``spike_clusters.npy`` (which unit), and
-``cluster_group.tsv`` (the human's judgement of each unit, after curation).
+``cluster_group.tsv`` (a label per unit: see below for whose).
+
+Whose label it is. Kilosort itself labels every cluster ``good`` or ``mua``
+by an automatic criterion (refractory-period contamination) and writes that
+to ``cluster_KSLabel.tsv``; it also writes the same labels as the starting
+``cluster_group.tsv``. Only when someone curates the sort in phy is
+``cluster_group.tsv`` rewritten with their decisions (``good``, ``mua``,
+``noise``). So a ``good`` in ``cluster_group.tsv`` is a human's judgement
+only where it differs from, or was saved over, Kilosort's own; in a sort
+nobody has opened it is Kilosort's automatic label and no one has looked at
+the unit. ``SpikeData.label_source`` says which this reader could tell.
 
 Sample indices become seconds through the recording's own sample rate — read
 from the meta, never assumed, for the same reason as everywhere else in this
@@ -21,9 +31,18 @@ from alhazen.errors import DataError
 
 log = logging.getLogger(__name__)
 
-# What Kilosort's curation labels mean. "good" is a unit a human accepted;
-# "mua" is multi-unit activity; "noise" is not a unit at all.
+# What the labels mean. "good" is a cluster labelled a single unit, by
+# Kilosort's automatic contamination criterion or by a curator in phy (see
+# the module docstring: the file alone does not always say which); "mua" is
+# multi-unit activity; "noise", a curator's label only, is not a unit at all.
 GOOD_LABELS = {"good"}
+
+# Where the labels in ``cluster_groups`` came from, as far as the files say.
+LABELS_CURATED = "curated"  # cluster_group differs from Kilosort's own labels
+LABELS_AUTOMATIC_OR_UNCHANGED = "kilosort_automatic_or_unchanged"  # identical to KSLabel
+LABELS_UNKNOWN_ORIGIN = "unknown"  # cluster_group with no KSLabel to compare
+LABELS_KILOSORT = "kilosort_automatic"  # only cluster_KSLabel exists
+LABELS_NONE = "none"
 
 
 @dataclass
@@ -33,14 +52,20 @@ class SpikeData:
     times_s: np.ndarray
     clusters: np.ndarray
     cluster_groups: dict[int, str]
+    # Whose labels ``cluster_groups`` holds, as far as the files say: one of
+    # the LABELS_* values above.
+    label_source: str = LABELS_UNKNOWN_ORIGIN
 
     @property
     def unit_ids(self) -> list[int]:
         return sorted(int(unit) for unit in np.unique(self.clusters))
 
     def good_units(self) -> list[int]:
-        """Units a human curated as good. An uncurated sort has none, and
-        saying so is better than quietly treating every cluster as a unit."""
+        """Units labelled good in ``cluster_group``. Whether a person or
+        Kilosort's automatic criterion gave the label is ``label_source``: in
+        a sort nobody curated these are Kilosort's own "good", unreviewed. A
+        sort with no group file has none, and saying so is better than
+        quietly treating every cluster as a unit."""
         return sorted(
             unit for unit in self.unit_ids if self.cluster_groups.get(unit) in GOOD_LABELS
         )
@@ -73,41 +98,64 @@ def read_kilosort(sort_dir: Path | str, sample_rate_hz: float) -> SpikeData:
             f"assignments — the sort output is inconsistent"
         )
 
-    groups = _read_cluster_groups(sort_dir)
+    groups, label_source = _read_cluster_groups(sort_dir)
     log.info(
-        "%s: %d spikes, %d clusters (%d curated good)",
+        "%s: %d spikes, %d clusters (%d labelled good; labels: %s)",
         sort_dir.name,
         samples.size,
         len(np.unique(clusters)),
         sum(1 for label in groups.values() if label in GOOD_LABELS),
+        label_source,
     )
     return SpikeData(
         times_s=samples.astype(float) / sample_rate_hz,
         clusters=clusters,
         cluster_groups=groups,
+        label_source=label_source,
     )
 
 
-def _read_cluster_groups(sort_dir: Path) -> dict[int, str]:
-    """The curator's labels, if anyone has curated this sort yet.
+def _read_labels(path: Path) -> dict[int, str]:
+    labels: dict[int, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines()[1:]:  # skip the header
+        fields = line.replace(",", "\t").split("\t")
+        if len(fields) < 2:
+            continue
+        try:
+            labels[int(fields[0])] = fields[1].strip()
+        except ValueError:
+            continue
+    return labels
 
-    Both filenames Kilosort/phy have used are accepted, newest first. An
-    absent file means an uncurated sort, which is a normal state — the
-    caller finds out by asking for ``good_units()`` and getting none.
+
+def _read_cluster_groups(sort_dir: Path) -> tuple[dict[int, str], str]:
+    """The label of each cluster, and whose labels they are (LABELS_*).
+
+    Both group filenames Kilosort/phy have used are accepted, newest first.
+    ``cluster_group`` starts as a copy of Kilosort's automatic labels
+    (``cluster_KSLabel.tsv``) and is rewritten when someone curates in phy,
+    so the two are compared: different means curated; identical means
+    nobody changed a label (uncurated, or curated and agreed throughout:
+    the files cannot say which). With no group file the sort carries no
+    group labels and ``good_units()`` is empty, as before; Kilosort's own
+    labels are then reported as the source without being used as groups.
     """
+    automatic_path = sort_dir / "cluster_KSLabel.tsv"
+    automatic = _read_labels(automatic_path) if automatic_path.exists() else None
     for name in ("cluster_group.tsv", "cluster_groups.csv"):
         path = sort_dir / name
         if not path.exists():
             continue
-        groups: dict[int, str] = {}
-        for line in path.read_text(encoding="utf-8").splitlines()[1:]:  # skip the header
-            fields = line.replace(",", "\t").split("\t")
-            if len(fields) < 2:
-                continue
-            try:
-                groups[int(fields[0])] = fields[1].strip()
-            except ValueError:
-                continue
-        return groups
+        groups = _read_labels(path)
+        if automatic is None:
+            return groups, LABELS_UNKNOWN_ORIGIN
+        if groups == automatic:
+            log.info(
+                "%s: cluster_group is identical to Kilosort's automatic labels — 'good' "
+                "here is Kilosort's criterion unless a curator agreed with all of them",
+                sort_dir.name,
+            )
+            return groups, LABELS_AUTOMATIC_OR_UNCHANGED
+        return groups, LABELS_CURATED
     log.info("%s has no cluster group file — this sort has not been curated", sort_dir.name)
-    return {}
+    return {}, LABELS_KILOSORT if automatic else LABELS_NONE

@@ -655,6 +655,9 @@ class TestRewardInMicrolitres:
             "ul_per_pulse": 120.0,
             "ul": 240.0,
             "measured_at": "2026-10-08T12:00:00+00:00",
+            # This entry records no inter_pulse_ms: accepted for
+            # compatibility, not called measured at the reward's spacing.
+            "calibration_spacing": "not_recorded",
         }
 
     def test_with_nothing_measured_the_record_claims_no_volume(self, tmp_path, daq):

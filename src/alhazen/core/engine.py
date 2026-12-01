@@ -183,6 +183,25 @@ class RewardRequestSink(Protocol):
         ...
 
 
+class RewardCompletionSource(Protocol):
+    """A reward worker's finished deliveries, for an engine that reports
+    them: the part of ``RewardRequestSink`` that does not submit."""
+
+    def completed(self) -> list[RewardCompletion]: ...
+
+    def wait_idle(self) -> None: ...
+
+
+def _note_request_id(record: dict[str, Any], request_id: str | None) -> None:
+    """Add a delivery's id to the trial row's ``reward_request_ids``."""
+    if not request_id:
+        return
+    known = record.get("reward_request_ids")
+    ids = known.split(";") if isinstance(known, str) and known else []
+    if request_id not in ids:
+        record["reward_request_ids"] = ";".join([*ids, request_id])
+
+
 def _null_inputs() -> InputFrame:
     return InputFrame()
 
@@ -234,6 +253,8 @@ class TrialEngine:
         on_frame_input: Callable[[int, int, float, InputFrame], None] | None = None,
         reward_requests: RewardRequestSink | None = None,
         flip_markers: Sequence[FlipMarker] = (),
+        queue_manual_reward: Callable[[], Any] | None = None,
+        reward_worker: RewardCompletionSource | None = None,
     ) -> None:
         self._display = display
         self._clock = clock
@@ -283,6 +304,21 @@ class TrialEngine:
         # declared mid_trial_reward (the builder refuses such a task on a rig
         # with no dispenser); with None, a request is a loud error at the call.
         self._reward_requests = reward_requests
+        # The manual key without the wait: queues one manual reward on the
+        # session's reward worker and returns (QueuedReward.submit_manual).
+        # Its end comes back through `reward_worker`'s completions, as a
+        # drop's does. With None the key calls `on_manual_reward` and waits
+        # for the pump, as an engine built without a worker always has.
+        self._queue_manual_reward = queue_manual_reward
+        # Whose completions this engine reports: the request sink's for a
+        # mid-trial task, and the same worker for any session whose manual
+        # key queues.
+        self._reward_worker: RewardCompletionSource | None = (
+            reward_worker if reward_worker is not None else reward_requests
+        )
+        # Manual rewards that failed at the pump during the trial now
+        # running, for the runner's pump-failure pause. Reset per trial.
+        self.manual_reward_failures = 0
         self._frame_index = 0
         # The frame period timed phases count in (ctx.frame_period_s). The
         # frame monitor's is the session's measured refresh rate — the rate
@@ -349,6 +385,7 @@ class TrialEngine:
         ctx._last_flip_t = None
         ctx._stimulus_frame.clear()
         ctx.accepts_reward_requests = self._reward_requests is not None
+        self.manual_reward_failures = 0
         # The unit every timed phase counts in. Overwrites a value the caller
         # put on the context: the engine knows the display it flips, and a
         # phase timed against another rate would end on the wrong frame. Left
@@ -893,6 +930,31 @@ class TrialEngine:
                 # still waiting and is delivered once, after the train
                 # already on the valve — so the wait is at most that train
                 # plus its own (devices/reward.py, QueuedReward.deliver_manual).
+                if self._queue_manual_reward is not None:
+                    # Queued, not waited for: the frame the key was pressed
+                    # on is flipped on time, and the pump runs on the reward
+                    # worker. The drops it cancelled are reported now; its
+                    # own REWARD (or REWARD_FAILED / REWARD_CANCELLED) is
+                    # emitted when the worker reports how it ended
+                    # (_report_manual_reward), so no event claims a reward
+                    # the pump has not delivered.
+                    try:
+                        _note_request_id(ctx.record, self._queue_manual_reward())
+                    except RewardLatchedError as refused:
+                        log.error("manual reward refused: %s", refused)
+                        self._report_reward_completions(ctx)
+                        self._emit(
+                            ctx,
+                            "REWARD_CANCELLED",
+                            {
+                                "manual": True,
+                                **self._manual_reward_payload,
+                                "cancelled_by": CANCELLED_BY_LINE_FAULT,
+                            },
+                        )
+                        continue
+                    self._report_reward_completions(ctx)
+                    continue
                 if self._on_manual_reward is not None:
                     try:
                         self._on_manual_reward()
@@ -1010,9 +1072,20 @@ class TrialEngine:
         assert self._reward_requests is not None
         queued, ctx.pending_reward_requests = ctx.pending_reward_requests, []
         for request in queued:
-            stamped = RewardRequest(pulses=request.pulses, reason=request.reason, frame=frame)
+            stamped = RewardRequest(
+                pulses=request.pulses,
+                reason=request.reason,
+                frame=frame,
+                requested_t=request.requested_t,
+            )
             ahead = self._reward_requests.submit(stamped)
             payload: dict[str, Any] = {"manual": False, **stamped.payload()}
+            # The id every later event about this drop carries, from a sink
+            # that gives one (QueuedReward).
+            request_id = getattr(self._reward_requests, "last_request_id", None)
+            if request_id:
+                payload["request_id"] = request_id
+                _note_request_id(ctx.record, request_id)
             if ahead:
                 # Only when something is ahead of it: a rig whose pulse train
                 # is longer than the task's drop interval shows here that its
@@ -1040,9 +1113,12 @@ class TrialEngine:
         line faulted comes with the latch that does (the session's reward
         health check ends the trial on the next frame).
         """
-        if self._reward_requests is None:
+        if self._reward_worker is None:
             return
-        for done in self._reward_requests.completed():
+        for done in self._reward_worker.completed():
+            if done.manual:
+                self._report_manual_reward(ctx, done)
+                continue
             if done.cancelled_by is not None:
                 # Commanded — its REWARD is already in the record — and never
                 # delivered: a manual reward overrode the queue before it
@@ -1057,13 +1133,17 @@ class TrialEngine:
                 self._emit(
                     ctx,
                     "REWARD_CANCELLED",
-                    {**done.request.payload(), "cancelled_by": done.cancelled_by},
+                    {
+                        **done.request.payload(),
+                        "cancelled_by": done.cancelled_by,
+                        **done.trace(),
+                    },
                 )
             elif done.error is None:
                 ctx.record["n_mid_trial_rewards"] = ctx.record.get("n_mid_trial_rewards", 0) + 1
                 # Any pulse delivered this trial makes it a rewarded trial.
                 ctx.record["rewarded"] = True
-                self._emit(ctx, "REWARD_DELIVERED", done.request.payload())
+                self._emit(ctx, "REWARD_DELIVERED", {**done.request.payload(), **done.trace()})
             else:
                 ctx.record["n_mid_trial_reward_failures"] = (
                     ctx.record.get("n_mid_trial_reward_failures", 0) + 1
@@ -1089,8 +1169,51 @@ class TrialEngine:
                 self._emit(
                     ctx,
                     "REWARD_FAILED",
-                    {**done.request.payload(), "error": done.error, "uncertain": done.uncertain},
+                    {
+                        **done.request.payload(),
+                        "error": done.error,
+                        "uncertain": done.uncertain,
+                        **done.trace(),
+                    },
                 )
+
+    def _report_manual_reward(self, ctx: TrialContext, done: RewardCompletion) -> None:
+        """The end of a manual reward the key queued: its one event.
+
+        Delivered: REWARD, as the manual key always wrote, now after the
+        pump and with the delivery's id and times. Refused by the latch
+        while it waited: REWARD_CANCELLED. A zero-width reward: nothing was
+        delivered, said as REWARD_CANCELLED with ``cancelled_by:
+        "zero_width"``, never REWARD. Failed: REWARD_FAILED, counted for the
+        runner's pump-failure pause; an uncertain failure has also latched
+        the queue, and the reward health check ends the trial.
+        """
+        payload = {"manual": True, **self._manual_reward_payload, **done.trace()}
+        _note_request_id(ctx.record, done.request_id)
+        if done.cancelled_by is not None:
+            self._emit(ctx, "REWARD_CANCELLED", {**payload, "cancelled_by": done.cancelled_by})
+        elif done.delivered_nothing:
+            log.warning(
+                "manual reward %s delivers nothing (zero width or count): nothing was "
+                "delivered, and none is recorded",
+                done.request.pulses,
+            )
+            self._emit(ctx, "REWARD_CANCELLED", {**payload, "cancelled_by": "zero_width"})
+        elif done.error is None:
+            self._emit(ctx, "REWARD", payload)
+        else:
+            self.manual_reward_failures += 1
+            log.error(
+                "manual reward failed on trial %d%s: %s",
+                ctx.trial_index,
+                " (UNCERTAIN: it may have reached the pump)" if done.uncertain else "",
+                done.error,
+            )
+            self._emit(
+                ctx,
+                "REWARD_FAILED",
+                {**payload, "error": done.error, "uncertain": done.uncertain},
+            )
 
     def settle_rewards(self, ctx: TrialContext) -> None:
         """Wait for every mid-trial delivery to finish, and report them all.
@@ -1102,7 +1225,7 @@ class TrialEngine:
         also called at teardown, for a trial that a quit or a fault cut
         short. A no-op for a session with no mid-trial reward.
         """
-        if self._reward_requests is None:
+        if self._reward_worker is None:
             return
         if ctx.pending_reward_requests:
             # Queued in a phase's on_enter, and then the trial ended before
@@ -1117,7 +1240,7 @@ class TrialEngine:
                 ", ".join(request.reason for request in ctx.pending_reward_requests),
             )
             ctx.pending_reward_requests = []
-        self._reward_requests.wait_idle()
+        self._reward_worker.wait_idle()
         self._report_reward_completions(ctx)
 
     # ------------------------------------------------------------------

@@ -30,6 +30,7 @@ import queue
 import threading
 import time
 from collections import deque
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, runtime_checkable
 
@@ -72,6 +73,69 @@ SAMPLE_RATE_HZ = 1000
 # What cancelled a delivery the fault latch refused: the ``cancelled_by`` of
 # its RewardCompletion and REWARD_CANCELLED event (QueuedReward.latched).
 LINE_FAULTED = CANCELLED_BY_LINE_FAULT
+
+
+ZERO_WIDTH = "zero_width"
+
+# How a delivery's hardware times were obtained, and what they are times
+# of. They are of the output: the device call that starts the train on the
+# reward line, and the device's own report that the train's output ended.
+# They say nothing of the pump moving or of fluid at the spout. And no
+# backend alhazen drives latches that onset in hardware, so they are not
+# hardware timestamps either: each is a pair of software clock reads the
+# event lies between. A backend that cannot give those reads (the simulated
+# one, which has no line; any dispenser that only returns from deliver())
+# has no hardware times at all: a call that returned does not establish
+# when, or that, an output happened.
+TIMING_OUTPUT_COMMAND = (
+    "the output command, not pump movement or fluid delivery: software clock reads just "
+    "before and just after the device call that starts the train on the reward line; the "
+    "end is no earlier than that start plus the train's own length and no later than the "
+    "read at which the device reported its output finished"
+)
+
+
+def delivers_nothing(pulses: RewardPulses) -> bool:
+    """A zero-width or zero-count train: the line is never opened. Such a
+    reward is never sent to a device and never recorded as paid."""
+    return pulses.n_pulses < 1 or pulses.pulse_ms < 1
+
+
+@dataclass(frozen=True)
+class RewardTrace:
+    """One delivery's identity and what is known of when it happened.
+
+    ``timing`` is on the session clock: ``requested`` (the task or the
+    operator asked), ``queued`` (it joined the reward worker's line; None
+    for a request refused before it did), ``dispatched`` and ``returned``
+    (the worker called the dispenser, and the call came back), and
+    ``hardware_start`` / ``hardware_end``, each ``{not_before, not_after,
+    source}`` or None. Those two are of the output command and the device's
+    report that the output ended (TIMING_OUTPUT_COMMAND), never of pump
+    flow; they are intervals because they are bounded by software reads,
+    never latched by the device; and they are None, unknown, when the
+    delivery never reached the device or the backend reports no such reads
+    (the simulated dispenser, or any that only returns from ``deliver``).
+    """
+
+    request_id: str
+    timing: dict[str, Any]
+    delivered_nothing: bool = False
+
+    def payload(self) -> dict[str, Any]:
+        return {"request_id": self.request_id, "timing": self.timing}
+
+
+def reward_trace(device: object) -> RewardTrace | None:
+    """The trace of the synchronous delivery ``device`` last made on this
+    thread, or None for a dispenser that keeps none (a bare device)."""
+    trace = getattr(device, "last_record", None)
+    return trace if isinstance(trace, RewardTrace) else None
+
+
+def trace_payload(device: object) -> dict[str, Any]:
+    trace = reward_trace(device)
+    return {} if trace is None else trace.payload()
 
 
 @runtime_checkable
@@ -196,6 +260,9 @@ class SimulatedReward:
 
     def __init__(self) -> None:
         self.deliveries: list[RewardPulses] = []
+        # No line, so no output to time: a delivery here has no hardware
+        # times, whatever clock is read around the call.
+        self.last_timing: dict[str, float] | None = None
 
     def deliver(self, pulses: RewardPulses) -> None:
         self.deliveries.append(pulses)
@@ -234,8 +301,12 @@ class NidaqReward:
             ) from e
         self._cfg = cfg
         self._closed = False
+        # time.monotonic() reads around the last train (see deliver): a
+        # caller that keeps times maps them onto its own clock.
+        self.last_timing: dict[str, float] | None = None
 
     def deliver(self, pulses: RewardPulses) -> None:
+        self.last_timing = None
         if pulses.n_pulses == 0 or pulses.pulse_ms == 0:
             # A deliberately empty spec (a training stage that has not earned
             # juice yet) is a no-op, not an error — but it is logged, because
@@ -263,8 +334,17 @@ class NidaqReward:
                     samps_per_chan=len(waveform),
                 )
                 may_have_started = True
+                before_start = time.monotonic()
                 task.write(waveform.tolist(), auto_start=True)
+                # Kept from here, so a train that then faults still says
+                # between which two reads it was started.
+                self.last_timing = {
+                    "start_not_before": before_start,
+                    "start_not_after": time.monotonic(),
+                    "train_s": len(waveform) / SAMPLE_RATE_HZ,
+                }
                 task.wait_until_done(timeout=10.0 + len(waveform) / SAMPLE_RATE_HZ)
+                self.last_timing["end_seen_by"] = time.monotonic()
                 task.stop()
         except BaseException as e:  # a DAQ fault, a bug, an interrupt
             if not may_have_started:
@@ -1163,6 +1243,7 @@ class DatapixxReward:
     # ------------------------------------------------------------------
 
     def deliver(self, pulses: RewardPulses) -> None:
+        self.last_timing = None
         if self._closed:
             raise RewardError("reward delivery requested after the reward gate was closed")
         if pulses.n_pulses == 0 or pulses.pulse_ms == 0:
@@ -1196,10 +1277,19 @@ class DatapixxReward:
                 write_schedule_words(self._lib, self._out.address, words)
             except RewardError as e:
                 raise RewardError(f"reward train on {line} not started: {e}") from e
+            before_start = time.monotonic()
             try:
                 self._start_schedule(words)
             except BaseException as e:  # reported below, with the line's state
                 start_error = e
+            # Software reads either side of the call that starts the
+            # schedule: the gate opened between them, if it opened. Kept
+            # even when the start then reports a fault.
+            self.last_timing = {
+                "start_not_before": before_start,
+                "start_not_after": time.monotonic(),
+                "train_s": len(words) / SAMPLE_RATE_HZ,
+            }
         finally:
             self._link.lock.release()
         if start_error is not None:
@@ -1211,6 +1301,7 @@ class DatapixxReward:
         except BaseException as e:  # a fault, a stuck or unobserved schedule, an interrupt
             self._fail(f"waiting for the train on {line} to finish", e)
         done_s = time.monotonic() - started
+        self.last_timing["end_seen_by"] = time.monotonic()
         # The train has already played. A lock timeout or an SDK exception
         # in this last confirmation cannot become a definite no-delivery
         # failure just because it did not originate as RewardError.
@@ -1427,6 +1518,52 @@ class _Job:
     request: RewardRequest | None = None
     finished: threading.Event | None = None
     error: BaseException | None = None
+    # The delivery's id and its times on the worker's clock (RewardTrace).
+    request_id: str = ""
+    requested: float | None = None
+    queued: float | None = None
+    dispatched: float | None = None
+    returned: float | None = None
+    hardware_start: dict[str, Any] | None = None
+    hardware_end: dict[str, Any] | None = None
+    # Why they are unknown, when the dispenser's own timing was unusable.
+    hardware_timing_note: str | None = None
+    # A manual reward queued without a waiting caller (submit_manual).
+    manual: bool = False
+    delivered_nothing: bool = False
+
+    def trace(self) -> RewardTrace:
+        return RewardTrace(
+            request_id=self.request_id,
+            timing={
+                "clock": "session",
+                "requested": self.requested,
+                "queued": self.queued,
+                "dispatched": self.dispatched,
+                "returned": self.returned,
+                "hardware_start": self.hardware_start,
+                "hardware_end": self.hardware_end,
+                "hardware_timing_note": self.hardware_timing_note,
+            },
+            delivered_nothing=self.delivered_nothing,
+        )
+
+    def completion(self, **how: Any) -> RewardCompletion:
+        assert self.request is not None
+        trace = self.trace()
+        return RewardCompletion(
+            request=self.request,
+            request_id=trace.request_id,
+            timing=trace.timing,
+            manual=self.manual,
+            delivered_nothing=self.delivered_nothing,
+            **how,
+        )
+
+
+class _MonotonicClock:
+    def now(self) -> float:
+        return time.monotonic()
 
 
 class QueuedReward:
@@ -1474,8 +1611,22 @@ class QueuedReward:
     bus and recorder rely on holds.
     """
 
-    def __init__(self, dispenser: RewardDispenser) -> None:
+    def __init__(self, dispenser: RewardDispenser, clock: Any = None) -> None:
         self.dispenser = dispenser
+        # What every delivery's times are read on: the session clock, once
+        # the builder hands it over (configure). Read from the worker thread
+        # too; a clock's now() is a plain read.
+        self._clock: Any = clock if clock is not None else _MonotonicClock()
+        # Request ids: one per delivery asked for, in the order asked,
+        # whatever became of it. last_request_id is the newest one given
+        # out (a submit's, for the engine's REWARD).
+        self._next_id = 0
+        self._id_lock = threading.Lock()
+        self._timing_warned = False
+        self.last_request_id: str | None = None
+        # The trace of the last synchronous delivery (deliver,
+        # deliver_manual), set before that call returns or raises.
+        self.last_record: RewardTrace | None = None
         self._done: queue.Queue[RewardCompletion] = queue.Queue()
         # One lock guards everything the session thread and the worker share:
         # both lines below, _outstanding and _closed. One lock, not one per
@@ -1517,6 +1668,39 @@ class QueuedReward:
     # The session thread's side
     # ------------------------------------------------------------------
 
+    def configure(self, clock: Any) -> None:
+        """Give the worker the session clock (anything with ``now()``), so
+        every delivery's times are on the clock its events are stamped on."""
+        self._clock = clock
+
+    def submit_manual(self, pulses: RewardPulses) -> str:
+        """The experimenter's manual reward, without waiting for the pump.
+
+        The same place in line and the same override as ``deliver_manual``
+        (every waiting drop is cancelled, it goes after the train on the
+        valve), but this returns at once with the delivery's request id:
+        the frame the key was pressed on is not held for the train. How it
+        ended comes back through ``completed()`` with ``manual=True``, as a
+        drop's does. Raises RewardLatchedError when the queue is latched,
+        as ``deliver_manual`` does, with nothing queued; ``last_record``
+        then carries the refused request's id.
+        """
+        request = RewardRequest(pulses=pulses, reason="manual", requested_t=self._clock.now())
+        job = _Job(pulses=pulses, request=request, manual=True)
+        if delivers_nothing(pulses):
+            # Nothing to deliver, so nothing is cancelled for it and the
+            # worker is not asked: reported as it is, never as a delivery.
+            self._stamp(job)
+            job.delivered_nothing = True
+            self._done.put(job.completion())
+            return job.request_id
+        try:
+            self._enqueue(job, manual=True)
+        except RewardLatchedError:
+            self.last_record = job.trace()
+            raise
+        return job.request_id
+
     def submit(self, request: RewardRequest) -> int:
         """Queue a mid-trial drop; return how many deliveries are ahead of it.
 
@@ -1553,12 +1737,13 @@ class QueuedReward:
         end-of-trial pay (``deliver``) is never cancelled; one still waiting
         is delivered after this.
 
-        Its caller is the session thread: the ``r`` key blocks the frame it
-        was pressed on until the pump is done, so that the manual REWARD is
-        emitted after the delivery it records. The wait is at most the rest
-        of the train already on the valve plus this one's own. Several calls
-        go in the order made, each cancelling the drops waiting when it was
-        made (a session makes one at a time: the key is synchronous).
+        Its caller is the session thread, where no frame is waiting (the
+        pause menu, a procedure's Reward button; the ``r`` key during a
+        trial uses ``submit_manual``), and it blocks until the pump is done,
+        so that the manual REWARD is emitted after the delivery it records.
+        The wait is at most the rest of the train already on the valve plus
+        this one's own. Several calls go in the order made, each cancelling
+        the drops waiting when it was made.
 
         The train already on the valve is not cut short, for two reasons:
 
@@ -1689,13 +1874,30 @@ class QueuedReward:
         line, the end-of-trial pay at the end of the queue — and block until
         the worker has delivered it, re-raising its failure on this thread."""
         job = _Job(pulses=pulses, finished=threading.Event())
-        self._enqueue(job, manual=manual)
-        assert job.finished is not None
-        # No timeout: the worker sets this whatever the dispenser does, and
-        # a real dispenser bounds its own hardware wait (NidaqReward).
-        job.finished.wait()
+        try:
+            self._enqueue(job, manual=manual)
+            assert job.finished is not None
+            # No timeout: the worker sets this whatever the dispenser does,
+            # and a real dispenser bounds its own hardware wait (NidaqReward).
+            job.finished.wait()
+        finally:
+            # Whatever happened, an interrupt included: the caller's events
+            # carry this delivery's id and the times known so far.
+            self.last_record = job.trace()
         if job.error is not None:
             raise job.error
+
+    def _stamp(self, job: _Job) -> None:
+        """Give a job its id and its requested time. Called once, as it is
+        asked for, before anything can refuse it."""
+        with self._id_lock:
+            self._next_id += 1
+            job.request_id = f"rw{self._next_id:06d}"
+        asked = job.request.requested_t if job.request is not None else None
+        job.requested = asked if asked is not None else self._clock.now()
+        # `queued` is stamped where the job joins a line (_enqueue), and
+        # stays None for one refused before that.
+        self.last_request_id = job.request_id
 
     def _enqueue(self, job: _Job, *, manual: bool) -> int:
         """Put a job in line and wake the worker; return how many deliveries
@@ -1709,6 +1911,7 @@ class QueuedReward:
         is on the valve, and finishes.
         """
         cancelled: list[RewardRequest] = []
+        self._stamp(job)
         with self._lock:
             if self._closed:
                 raise RewardError("reward delivery requested after the reward worker was closed")
@@ -1723,9 +1926,9 @@ class QueuedReward:
                 # request still gets its completion (its REWARD is, or is
                 # about to be, on record); a synchronous caller gets the
                 # refusal as its exception.
-                if job.request is None:
+                if job.request is None or job.manual:
                     raise RewardLatchedError(_latched_message(self._fault))
-                self._done.put(RewardCompletion(request=job.request, cancelled_by=LINE_FAULTED))
+                self._done.put(job.completion(cancelled_by=LINE_FAULTED))
                 log.error(
                     "mid-trial reward %r (frame %s) cancelled, never delivered: %s",
                     job.request.reason,
@@ -1740,10 +1943,12 @@ class QueuedReward:
                 # outstanding except what is left in the queue, which can
                 # only be an end-of-trial pay, and which it goes ahead of.
                 ahead = self._outstanding - len(self._queue)
+                job.queued = self._clock.now()
                 self._manual.append(job)
             else:
                 # Everything outstanding goes before a job joining the queue.
                 ahead = self._outstanding
+                job.queued = self._clock.now()
                 self._queue.append(job)
             self._outstanding += 1
             # notify(), not notify_all(): the worker is the only thread that
@@ -1784,7 +1989,7 @@ class QueuedReward:
             # Put while holding our lock, which cannot deadlock: the
             # completion queue's own lock is only ever held inside its put and
             # get, and nothing waits for our lock while holding it.
-            self._done.put(RewardCompletion(request=waiting.request, cancelled_by="manual"))
+            self._done.put(waiting.completion(cancelled_by="manual"))
         self._queue = kept
         # Never reaches zero here — the manual reward that cancelled them is
         # counted next, in the same step — so nobody in wait_idle needs waking.
@@ -1820,22 +2025,23 @@ class QueuedReward:
             if job is None:
                 return
             error: BaseException | None = None
-            try:
-                self.dispenser.deliver(job.pulses)
-            except BaseException as e:  # reported, never allowed to kill the worker
-                # BaseException, not Exception: a worker that died here would
-                # leave _outstanding above zero for ever, and the next
-                # wait_idle — between trials — would never return.
-                log.exception("reward delivery of %s failed", job.pulses)
-                error = e
+            if delivers_nothing(job.pulses):
+                # Never sent to the device: a zero-width train opens nothing,
+                # and a backend's silent no-op must not read as a delivery.
+                job.delivered_nothing = True
+                log.info(
+                    "reward %s skipped: %s delivers nothing (zero width or count)",
+                    job.request_id,
+                    job.pulses,
+                )
+            else:
+                error = self._deliver_timed(job)
             uncertain = isinstance(error, RewardUncertainError)
             if job.request is not None:
                 # Reported BEFORE it counts as finished, so wait_idle
                 # returning guarantees the completion is already queued.
                 message = None if error is None else f"{type(error).__name__}: {error}"
-                self._done.put(
-                    RewardCompletion(request=job.request, error=message, uncertain=uncertain)
-                )
+                self._done.put(job.completion(error=message, uncertain=uncertain))
                 if uncertain:
                     # After this job's own completion, so the record reads in
                     # order (the failure, then what it cancelled), and before
@@ -1854,6 +2060,58 @@ class QueuedReward:
                 assert job.finished is not None
                 job.finished.set()
 
+    def _deliver_timed(self, job: _Job) -> BaseException | None:
+        """Call the dispenser for one job and keep what is known of when:
+        the reads either side of the call (`dispatched`, `returned`), and,
+        only from a backend that reports them, its own reads around the
+        output command that starts the train. Returns the
+        failure, if any; nothing is raised."""
+        error: BaseException | None = None
+        mono_at_dispatch = time.monotonic()
+        dispatched = job.dispatched = self._clock.now()
+        try:
+            self.dispenser.deliver(job.pulses)
+        except BaseException as e:  # reported, never allowed to kill the worker
+            # BaseException, not Exception: a worker that died here would
+            # leave _outstanding above zero for ever, and the next
+            # wait_idle — between trials — would never return.
+            log.exception("reward delivery of %s failed", job.pulses)
+            error = e
+        # What the dispenser says of its own timing is optional and is only
+        # read here: whatever it is, it changes neither the delivery's
+        # result (`error`) nor what is done about it, and nothing is sent
+        # to the line again.
+        start: dict[str, Any] | None = None
+        end: dict[str, Any] | None = None
+        try:
+            job.returned = self._clock.now()
+            start, end, note = _output_times(
+                getattr(self.dispenser, "last_timing", None),
+                dispatched - mono_at_dispatch,
+                ended=error is None,
+            )
+        except BaseException as e:  # a raising property, a mapping that raises
+            start, end = None, None
+            note = _bounded(f"reading the delivery's timing raised {type(e).__name__}: {e}")
+        job.hardware_start, job.hardware_end, job.hardware_timing_note = start, end, note
+        if note is not None:
+            if not self._timing_warned:
+                self._timing_warned = True
+                log.warning(
+                    "reward %s: hardware timing unknown (%s). The delivery's own result "
+                    "stands; further notes of this kind are logged at DEBUG.",
+                    job.request_id,
+                    note,
+                )
+            else:
+                log.debug("reward %s: hardware timing unknown (%s)", job.request_id, note)
+        # With no telemetry: unknown. A dispenser that reports no reads of
+        # its own (the simulated one, a stand-in, an unknown backend) leaves
+        # hardware_start and hardware_end None: that deliver() returned is
+        # on record as `dispatched` and `returned`, and is not evidence of
+        # when an output started or that one physically completed.
+        return error
+
     def _latch(self, fault: str) -> None:
         """Set the fault latch and cancel everything waiting, in one step
         under the lock: no job is taken, and none joins a line, in between.
@@ -1871,7 +2129,7 @@ class QueuedReward:
             self._queue.clear()
             for job in waiting:
                 if job.request is not None:
-                    self._done.put(RewardCompletion(request=job.request, cancelled_by=LINE_FAULTED))
+                    self._done.put(job.completion(cancelled_by=LINE_FAULTED))
                 else:
                     job.error = RewardLatchedError(_latched_message(fault))
             # The job that faulted is still counted (its _finish_one follows),
@@ -1892,6 +2150,61 @@ class QueuedReward:
         with self._idle:
             self._outstanding -= 1
             self._idle.notify_all()
+
+
+_NOTE_MAX = 200
+
+
+def _bounded(text: str) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= _NOTE_MAX else text[: _NOTE_MAX - 1] + "…"
+
+
+def _output_times(
+    reported: Any, shift: float, *, ended: bool
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, str | None]:
+    """A dispenser's ``last_timing`` as (hardware_start, hardware_end, note).
+
+    The reads are time.monotonic() values; ``shift`` places them on the
+    session clock. A bound is kept only if it is finite numbers in order
+    (and a train length that is not negative). Anything else is unknown,
+    with a short note saying why; a start that holds is kept when only the
+    end does not. ``ended`` is False for a delivery that failed: its end is
+    not claimed whatever was reported.
+    """
+    if reported is None:
+        return None, None, None
+    if not isinstance(reported, Mapping):
+        return None, None, _bounded(f"last_timing is a {type(reported).__name__}, not a mapping")
+    if "start_not_before" not in reported and "start_not_after" not in reported:
+        # Not this telemetry at all (a backend's own bookkeeping).
+        return None, None, None
+
+    def number(key: str) -> float | None:
+        value = reported.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return float(value) if math.isfinite(value) else None
+
+    lo, hi = number("start_not_before"), number("start_not_after")
+    if lo is None or hi is None:
+        return None, None, "last_timing start bounds are missing or not finite numbers"
+    if lo > hi:
+        return None, None, "last_timing start bounds are out of order"
+    start = {"not_before": lo + shift, "not_after": hi + shift, "source": TIMING_OUTPUT_COMMAND}
+    if not ended or ("end_seen_by" not in reported and "train_s" not in reported):
+        return start, None, None
+    train, seen = number("train_s"), number("end_seen_by")
+    if train is None or seen is None or train < 0:
+        return start, None, "last_timing end is missing, not a finite number, or a negative length"
+    if seen < hi or seen < lo + train:
+        return start, None, "last_timing end is before the start or before the train could end"
+    end = {
+        "not_before": lo + train + shift,
+        "not_after": seen + shift,
+        "source": TIMING_OUTPUT_COMMAND,
+    }
+    return start, end, None
 
 
 def _latched_message(fault: str) -> str:

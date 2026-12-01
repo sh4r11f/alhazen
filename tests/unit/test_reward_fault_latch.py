@@ -42,7 +42,6 @@ from alhazen.config.models import RewardHwConfig
 from alhazen.core.trial import (
     CANCELLED_BY_LINE_FAULT,
     FAULT_REWARD_LINE,
-    RewardCompletion,
     RewardRequest,
 )
 from alhazen.devices.reward import NidaqReward, QueuedReward, RewardFaultLatch
@@ -274,6 +273,55 @@ def queued_ni(ni):
     wrapper.close()
 
 
+class TestTheOutputCommandIsTimed:
+    """The NI-DAQ backend reads the clock either side of the write that
+    starts the train, which is what gives a delivery its hardware times
+    (review 5.5): of the output command, never of pump flow."""
+
+    def test_a_train_has_a_start_and_an_end_bracket(self, queued_ni):
+        import threading
+
+        from alhazen.devices.reward import TIMING_OUTPUT_COMMAND, reward_trace
+
+        wrapper, ni = queued_ni
+        pulses = request().pulses
+        train_s = pulses.n_pulses * (pulses.pulse_ms + pulses.inter_pulse_ms) / 1000.0
+        # The fake's wait returns when released: after the train's length,
+        # as a device that played it would.
+        ni.hold = True
+        threading.Timer(train_s + 0.05, ni.release.set).start()
+        wrapper.deliver(pulses)
+        timing = reward_trace(wrapper).timing
+        start, end = timing["hardware_start"], timing["hardware_end"]
+        assert timing["hardware_timing_note"] is None
+        assert start["source"] == end["source"] == TIMING_OUTPUT_COMMAND
+        assert timing["dispatched"] <= start["not_before"] <= start["not_after"]
+        assert start["not_after"] <= end["not_after"] <= timing["returned"]
+        assert end["not_before"] == pytest.approx(start["not_before"] + train_s, abs=0.002)
+        assert end["not_before"] <= end["not_after"]
+
+    def test_a_device_done_before_the_train_could_end_claims_no_end(self, queued_ni):
+        from alhazen.devices.reward import reward_trace
+
+        wrapper, ni = queued_ni  # this fake's wait returns at once
+        wrapper.deliver(request().pulses)
+        timing = reward_trace(wrapper).timing
+        assert timing["hardware_start"] is not None and timing["hardware_end"] is None
+        assert "before the train could end" in timing["hardware_timing_note"]
+        assert not wrapper.latched
+
+    def test_a_fault_after_the_start_keeps_the_start_and_claims_no_end(self, queued_ni):
+        from alhazen.devices.reward import reward_trace
+        from alhazen.errors import RewardUncertainError
+
+        wrapper, ni = queued_ni
+        ni.fail["wait"] = DaqError("wait failed")
+        with pytest.raises(RewardUncertainError):
+            wrapper.deliver(request().pulses)
+        timing = reward_trace(wrapper).timing
+        assert timing["hardware_start"] is not None and timing["hardware_end"] is None
+
+
 class TestTheLatch:
     def test_a_post_start_fault_latches_cancels_the_queue_and_refuses_new_jobs(self, queued_ni):
         wrapper, ni = queued_ni
@@ -293,9 +341,10 @@ class TestTheLatch:
         first, second = wrapper.completed()
         assert first.request.reason == "first"
         assert first.uncertain is True and first.cancelled_by is None
-        assert second == RewardCompletion(
-            request=request("second"), cancelled_by="reward line faulted"
-        )
+        assert (second.request, second.cancelled_by) == (request("second"), "reward line faulted")
+        assert second.error is None and second.uncertain is False
+        # Its id, and no hardware times: it never reached the device.
+        assert second.request_id == "rw000002" and second.timing["dispatched"] is None
         assert CANCELLED_BY_LINE_FAULT == "reward line faulted"
         # One train reached the device, then the 0 V write: the second job
         # never did.
@@ -305,9 +354,9 @@ class TestTheLatch:
 
         # A new mid-trial job completes at once as cancelled...
         assert wrapper.submit(request("third")) == 0
-        assert wrapper.completed() == [
-            RewardCompletion(request=request("third"), cancelled_by="reward line faulted")
-        ]
+        (third,) = wrapper.completed()
+        assert (third.request, third.cancelled_by) == (request("third"), "reward line faulted")
+        assert third.request_id == "rw000003" and third.timing["dispatched"] is None
         # ...and a synchronous one (the end-of-trial pay, a manual reward) is
         # refused; none of them touches the hardware.
         with pytest.raises(RewardLatchedError, match="cancelled: reward line faulted"):

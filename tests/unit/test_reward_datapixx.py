@@ -318,6 +318,11 @@ class TestDeliver:
         assert libdpx.dout_writes == [(1, 1), (1, 1), (1, 1)]
         assert libdpx.dout_register == (1 << 4) | 1
         assert reward.last_train["samples"] == len(expected)
+        # The clock was read either side of the call that starts the
+        # schedule, and when the device was seen finished (review 5.5).
+        timing = reward.last_timing
+        assert timing["start_not_before"] <= timing["start_not_after"] <= timing["end_seen_by"]
+        assert timing["train_s"] == len(expected) / 1000
 
     def test_an_empty_delivery_plays_nothing(self, libdpx):
         reward = make_reward(GATE)

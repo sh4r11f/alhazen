@@ -261,7 +261,10 @@ class TestTheRequest:
         # until the engine hands it over after the flip.
         ctx = self.ctx()
         ctx.request_reward(DROP, "hold")
-        assert ctx.pending_reward_requests == [RewardRequest(pulses=DROP, reason="hold")]
+        # ... with the time it was asked, read on the context's clock.
+        assert ctx.pending_reward_requests == [
+            RewardRequest(pulses=DROP, reason="hold", requested_t=ctx.clock.now())
+        ]
 
     def test_a_task_that_never_declared_it_is_refused_by_name(self):
         ctx = self.ctx(accepts=False)
@@ -727,6 +730,8 @@ class TestInTheFrameLoop:
             "pulses": DROP.model_dump(mode="json"),
             "reason": "hold",
             "frame": 2,
+            # The delivery's id, on every event about it (review 5.5).
+            "request_id": "rw000001",
         }
 
     def test_reward_carries_its_flip_however_long_the_frames_events_took(self, queued):
@@ -853,6 +858,9 @@ class TestInTheFrameLoop:
         # trial, between its REWARD and its TRIAL_END.
         assert names.index("REWARD") < names.index("REWARD_DELIVERED") < names.index("TRIAL_END")
         (delivered,) = events_named(harness.collector, "REWARD_DELIVERED")
+        # Its id and times are added to what it always carried (review 5.5).
+        assert delivered.payload.pop("request_id") == "rw000001"
+        assert delivered.payload.pop("timing")["returned"] is not None
         assert delivered.payload == {
             "pulses": DROP.model_dump(mode="json"),
             "reason": "hold",
@@ -1144,7 +1152,15 @@ class TestInASession:
 
         # Each cancelled drop ends with its own event, carrying its REWARD's
         # fields and what cancelled it.
-        assert [event.payload for event in events_named(harness.collector, "REWARD_CANCELLED")] == [
+        cancelled = [
+            dict(event.payload) for event in events_named(harness.collector, "REWARD_CANCELLED")
+        ]
+        # Each also has its own request id, and times that never reached the
+        # valve (review 5.5).
+        for payload in cancelled:
+            assert payload.pop("request_id").startswith("rw")
+            assert payload.pop("timing")["hardware_start"] is None
+        assert cancelled == [
             {
                 "pulses": DROP.model_dump(mode="json"),
                 "reason": "hold",

@@ -445,6 +445,25 @@ widths. Short
 pulses may deliver less than rate × time (the stepper ramps), so calibrate at
 the widths you will use, never extrapolate.
 
+**B3a. Single pulses, spaced trains, continuous trains (rig only; not run
+by any test).** A session's volume is taken from a calibration of the
+reward's width at the reward's spacing, and a zero-gap train is refused on a
+calibration made with separated pulses. Check that this matches the rig, at
+the fluid settings the session will use (same fluid, syringe or reservoir
+height, tubing, rate):
+
+1. Weigh N single pulses of the session's width, each delivered on its own
+   with several seconds between them.
+2. Weigh the same number of pulses as spaced trains at the session's
+   `inter_pulse_ms` (Juice per pulse, with that gap).
+3. Weigh a continuous train of the same total open time (Juice per pulse,
+   gap 0).
+4. Compare µL per pulse across the three. Where they differ by more than
+   your tolerance, store a calibration for each spacing the session uses
+   and give rewards at those spacings only. A continuous train's
+   calibration is of that one opening (width × pulses per train): weigh the
+   exact opening the session will deliver.
+
 **B4. Repeated gates and the target volume.** Set a small target volume and
 deliver rewards until it is reached and beyond. Record whether each gate
 resumes towards the target, whether the pump ignores gates after it, and what

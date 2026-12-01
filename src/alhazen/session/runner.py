@@ -84,7 +84,13 @@ from alhazen.data.percents import threshold_percent
 from alhazen.devices.eyetracker import EyeTracker, HostShape
 from alhazen.devices.eyetracker.protocol import CameraFrame
 from alhazen.devices.recording import RecordingSystem
-from alhazen.devices.reward import RewardDispenser, RewardFaultLatch
+from alhazen.devices.reward import (
+    ZERO_WIDTH,
+    RewardDispenser,
+    RewardFaultLatch,
+    delivers_nothing,
+    trace_payload,
+)
 from alhazen.devices.spikes import SpikeSource
 from alhazen.devices.sync import SyncOutput
 from alhazen.display.backend import DisplayBackend
@@ -983,6 +989,10 @@ class SessionRunner:
                 # and it is recorded below before a human looks at the pump.
                 if ctx.record.get("n_mid_trial_reward_failures", 0) > 0:
                     reward_failed = True
+                if getattr(self._engine, "manual_reward_failures", 0) > 0:
+                    # A manual reward the key queued failed at the pump
+                    # during the trial: the same pause as any pump failure.
+                    reward_failed = True
                 # The reward queue latched during this trial (a mid-trial drop
                 # or the pay above failed after it may have started): flagged
                 # on the row as a system fault before the row is written, and
@@ -1401,6 +1411,16 @@ class SessionRunner:
         """The live monitor's Reward button during an eye-tracker procedure:
         one manual reward, recorded as the pause menu's is."""
         assert self._manual_reward is not None
+        if self._manual_delivers_nothing():
+            self._emit_session_event(
+                "REWARD_CANCELLED",
+                {"manual": True, **self._manual_reward_payload, "cancelled_by": ZERO_WIDTH},
+            )
+            return (
+                "refused",
+                "the manual reward is zero-width: nothing was delivered",
+                "No reward — the manual reward is set to zero width.",
+            )
         try:
             self._manual_reward()
         except RewardLatchedError as e:
@@ -1410,6 +1430,7 @@ class SessionRunner:
                     "manual": True,
                     **self._manual_reward_payload,
                     "cancelled_by": CANCELLED_BY_LINE_FAULT,
+                    **trace_payload(self._reward),
                 },
             )
             return (
@@ -1426,11 +1447,27 @@ class SessionRunner:
                     **self._manual_reward_payload,
                     "error": str(e),
                     "uncertain": isinstance(e, RewardUncertainError),
+                    **trace_payload(self._reward),
                 },
             )
             return "failed", f"the reward failed: {e}", "Manual reward failed — check the pump."
-        self._emit_session_event("REWARD", {"manual": True, **self._manual_reward_payload})
+        self._emit_session_event(
+            "REWARD",
+            {"manual": True, **self._manual_reward_payload, **trace_payload(self._reward)},
+        )
         return "applied", "one reward delivered; the walk carries on", "Manual reward delivered."
+
+    def _manual_delivers_nothing(self) -> bool:
+        """Is the session's manual reward a zero-width train? Read from the
+        payload every manual event carries. Such a reward is never sent to
+        the pump and never recorded as delivered."""
+        pulses = self._manual_reward_payload.get("pulses") or {}
+        return (
+            isinstance(pulses, dict)
+            and "n_pulses" in pulses
+            and "pulse_ms" in pulses
+            and (pulses["n_pulses"] < 1 or pulses["pulse_ms"] < 1)
+        )
 
     def _procedure_camera(self) -> dict[str, Any]:
         """What the Trial view says of the camera while a procedure runs: it
@@ -1770,6 +1807,12 @@ class SessionRunner:
             "target_index": target_index,
             "pulses": pulses.model_dump(mode="json"),
         }
+        if delivers_nothing(pulses):
+            # Zero width: the pump is not asked and nothing is recorded as
+            # paid. Said once per target, so the record shows why a walk
+            # that should have paid did not.
+            self._emit_session_event("REWARD_CANCELLED", {**payload, "cancelled_by": ZERO_WIDTH})
+            return
         try:
             self._reward.deliver(pulses)
         except RewardLatchedError as refused:
@@ -1777,7 +1820,12 @@ class SessionRunner:
             # the hardware was not asked. Recorded as cancelled, and the
             # procedure unwinds as it does for a pump failure.
             self._emit_session_event(
-                "REWARD_CANCELLED", {**payload, "cancelled_by": CANCELLED_BY_LINE_FAULT}
+                "REWARD_CANCELLED",
+                {
+                    **payload,
+                    "cancelled_by": CANCELLED_BY_LINE_FAULT,
+                    **trace_payload(self._reward),
+                },
             )
             raise SessionError(
                 f"Reward refused during {procedure} target {target_index}: the reward line "
@@ -1791,6 +1839,7 @@ class SessionRunner:
                     **payload,
                     "error": str(error),
                     "uncertain": isinstance(error, RewardUncertainError),
+                    **trace_payload(self._reward),
                 },
             )
             # The procedure has no pump-check pause of its own. Unwind it
@@ -1800,7 +1849,7 @@ class SessionRunner:
                 "before starting another session."
             ) from error
         else:
-            self._emit_session_event("REWARD", payload)
+            self._emit_session_event("REWARD", {**payload, **trace_payload(self._reward)})
 
     def _note_recording_status(self) -> None:
         """Between trials: what the external recorder last said, when it is

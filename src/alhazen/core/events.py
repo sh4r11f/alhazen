@@ -46,6 +46,8 @@ RESERVED_EVENTS = frozenset(
         # uncertain fault (cancelled_by: "reward line faulted"): a mid-trial
         # drop, an end-of-trial pay, a manual or calibration-target reward.
         # The hardware was never asked for it.
+        # Also a reward that was asked for and delivers nothing
+        # (cancelled_by: "zero_width"): the pump was never asked.
         "REWARD_CANCELLED",
         # The reward queue latched: a delivery failed after it may have
         # started, so the line's state is unknown and every further reward is

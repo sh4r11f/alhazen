@@ -269,6 +269,11 @@ TRIAL_RECORD_COLUMNS: tuple[str, ...] = (
     "outcome_before_frame_qa",
     "frame_qa_reason",
     "rewarded",
+    # The request id of every reward delivery attempted during the trial
+    # (the end-of-trial pay, mid-trial drops, manual rewards), in the order
+    # they were asked for, joined by ";". Each id is on that delivery's
+    # events, with its times. Absent on a trial with none.
+    "reward_request_ids",
     # Mid-trial reward (TrialContext.request_reward): of the drops a phase
     # asked for during this trial, how many the pump delivered, how many it
     # failed, and how many a manual reward cancelled before they started.
@@ -486,6 +491,9 @@ class RewardRequest:
     pulses: RewardPulses
     reason: str
     frame: int | None = None
+    # Session-clock time the phase (or the operator) asked, read when it
+    # asked. Not in ``payload``: it is reported in each event's ``timing``.
+    requested_t: float | None = None
 
     def payload(self) -> dict[str, Any]:
         """The fields every event about this request carries, so a REWARD and
@@ -522,6 +530,22 @@ class RewardCompletion:
     # A failure whose outcome on the line is unknown (RewardUncertainError):
     # the train may have reached the pump in part or whole.
     uncertain: bool = False
+    # The delivery's id for the session and its times on the session clock
+    # (devices/reward.py, RewardTrace): None from a sink that keeps neither.
+    request_id: str | None = None
+    timing: dict[str, Any] | None = None
+    # The experimenter's manual reward, queued without waiting for the pump
+    # (QueuedReward.submit_manual), and not a drop a phase asked for.
+    manual: bool = False
+    # A zero-width or zero-count train: nothing was sent to the device and
+    # nothing was delivered. Never reported as delivered.
+    delivered_nothing: bool = False
+
+    def trace(self) -> dict[str, Any]:
+        """The keys every event about this delivery adds: its id and times."""
+        if self.request_id is None:
+            return {}
+        return {"request_id": self.request_id, "timing": self.timing}
 
 
 # ---------------------------------------------------------------------------
@@ -811,4 +835,6 @@ class TrialContext:
                 f"request_reward needs a non-empty reason string, got {reason!r}: it is "
                 f"what tells the drops apart in events.csv"
             )
-        self.pending_reward_requests.append(RewardRequest(pulses=pulses, reason=reason))
+        self.pending_reward_requests.append(
+            RewardRequest(pulses=pulses, reason=reason, requested_t=self.clock.now())
+        )

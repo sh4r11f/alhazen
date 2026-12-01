@@ -7,7 +7,8 @@ in a file beside the rig config, as the gamma fit is kept
 (config/gamma.py): ``rig-lab.yaml`` → ``rig-lab.reward.yaml``.
 
 The decision this module hides is what counts as a measured volume for a
-pulse: one entry per pulse width, measured on the same line (device/channel)
+pulse: one entry per pulse width, measured at the pulse spacing the reward
+uses (`spacing_refusal`), on the same line (device/channel)
 at the same voltage the rig drives now — and, for a pump driven through its
 gate (a DATAPixx3 line), with the same gate polarity and the same declared
 pump settings (``RewardHwConfig.calibration_identity``: a syringe pump's
@@ -94,8 +95,16 @@ def ul_per_pulse(
     line: str,
     voltage: float,
     identity: Mapping[str, Any] | None = None,
+    inter_pulse_ms: int | None = None,
+    n_pulses: int | None = None,
 ) -> dict[str, Any] | None:
     """The measurement for ``pulse_ms`` on this line at this voltage, or None.
+
+    ``inter_pulse_ms``, when given, is the spacing of the train the volume
+    is wanted for, and ``n_pulses`` its count: the entry must have been
+    measured as that train is delivered (`spacing_match`). Left None,
+    spacing is not asked about: for a caller that only lists what was
+    measured.
 
     Exact width only, and only when the line and voltage it was measured on
     are the ones given: anything else is a volume nobody measured.
@@ -113,11 +122,123 @@ def ul_per_pulse(
     for key, value in (identity or {}).items():
         if entry.get(key) != value:
             return None
+    if inter_pulse_ms is not None and spacing_refusal(entry, inter_pulse_ms, n_pulses) is not None:
+        return None
     return dict(entry)
 
 
+SPACING_MEASURED = "measured"
+SPACING_NOT_RECORDED = "not_recorded"
+
+
+def spacing_match(
+    entry: Mapping[str, Any], inter_pulse_ms: int, n_pulses: int | None = None
+) -> tuple[str | None, str | None]:
+    """Does a measurement give the volume of this train? Returns
+    ``(refusal, spacing)``: why not, in words, or None; and, when it does,
+    how the spacing is known: SPACING_MEASURED (the entry was measured as
+    this train is delivered) or SPACING_NOT_RECORDED (the entry does not
+    say how its pulses were spaced; accepted for files written before the
+    spacing was kept, and never called measured at this spacing).
+
+    What a pulse delivers depends on what the line was doing just before
+    it: a valve that has not closed, a pump that has not stopped, a column
+    of fluid still moving. So a calibration is of a width *at a spacing*,
+    and ``ul_per_pulse`` is the average over the trains that were weighed.
+
+    - Separated pulses (a gap above zero): the entry must have been
+      measured at that gap. The count may differ: the average is of
+      separated pulses, each on a line that had come to rest as far as that
+      gap lets it.
+    - A zero-gap train of more than one pulse is one continuous opening of
+      ``pulse_ms × n_pulses``, not pulses at all. It is given a volume only
+      by a zero-gap measurement of that same opening: the same width and
+      the same ``pulses_per_train``. Nothing is scaled from the per-pulse
+      average: an 80 ms opening weighed as 4 × 20 ms says nothing of a
+      40 ms one. ``n_pulses`` None (not known) is refused for the same
+      reason.
+    - One pulse has no spacing. It is a separated pulse, served by any
+      separated-pulse measurement of its width, and by a zero-gap one only
+      when that measured single openings (``pulses_per_train: 1``).
+    - An entry with no recorded spacing was not measured at any spacing
+      this module can name. It serves separated pulses and a single pulse,
+      marked SPACING_NOT_RECORDED, and never a continuous train.
+    """
+    wanted = int(inter_pulse_ms)
+    width = entry.get("pulse_ms")
+    measured = entry.get("inter_pulse_ms")
+    per_train = entry.get("pulses_per_train")
+    single = n_pulses == 1
+    continuous = wanted == 0 and not single
+    if measured is None:
+        if continuous:
+            return (
+                f"the {width} ms calibration does not say how its pulses were spaced, and a "
+                f"zero-gap (continuous) train is not what separated pulses measure",
+                None,
+            )
+        return None, SPACING_NOT_RECORDED
+    measured = int(measured)
+    if continuous:
+        if measured != 0:
+            return (
+                f"the {width} ms calibration was measured with pulses {measured} ms apart, "
+                f"and this reward is a zero-gap (continuous) train: one opening of the line, "
+                f"whose volume separated pulses do not measure",
+                None,
+            )
+        if n_pulses is None or per_train is None or int(per_train) != int(n_pulses):
+            was = (
+                f"one continuous opening of {per_train} x {width} ms"
+                if per_train is not None
+                else "a continuous opening whose pulse count was not recorded"
+            )
+            now = f"{n_pulses} x {width} ms" if n_pulses is not None else "of a count not known"
+            return (
+                f"the {width} ms zero-gap calibration measured {was}, and this reward is a "
+                f"continuous opening {now}: only the opening that was weighed has a volume, "
+                f"and none is worked out from its per-pulse average",
+                None,
+            )
+        return None, SPACING_MEASURED
+    if measured == 0:
+        if single and per_train is not None and int(per_train) == 1:
+            return None, SPACING_MEASURED
+        return (
+            f"the {width} ms calibration was measured as a zero-gap (continuous) train"
+            + (f" of {per_train} pulses" if per_train is not None else "")
+            + (
+                ", and this reward is a single pulse"
+                if single
+                else f", and this reward's pulses are {wanted} ms apart"
+            ),
+            None,
+        )
+    if single or measured == wanted:
+        return None, SPACING_MEASURED
+    return (
+        f"the {width} ms calibration was measured with pulses {measured} ms apart, and this "
+        f"reward's pulses are {wanted} ms apart",
+        None,
+    )
+
+
+def spacing_refusal(
+    entry: Mapping[str, Any], inter_pulse_ms: int, n_pulses: int | None = None
+) -> str | None:
+    """`spacing_match`'s refusal alone: why this measurement does not give
+    the volume of a train of ``n_pulses`` spaced ``inter_pulse_ms`` apart,
+    or None when it does."""
+    return spacing_match(entry, inter_pulse_ms, n_pulses)[0]
+
+
 def ul_per_pulse_on(
-    calibration: dict[str, Any] | None, *, pulse_ms: int, hardware: RewardHwConfig
+    calibration: dict[str, Any] | None,
+    *,
+    pulse_ms: int,
+    hardware: RewardHwConfig,
+    inter_pulse_ms: int | None = None,
+    n_pulses: int | None = None,
 ) -> dict[str, Any] | None:
     """``ul_per_pulse`` for a rig's reward line: its line, voltage and
     identity, from its config."""
@@ -127,6 +248,8 @@ def ul_per_pulse_on(
         line=hardware.line,
         voltage=hardware.voltage,
         identity=hardware.calibration_identity(),
+        inter_pulse_ms=inter_pulse_ms,
+        n_pulses=n_pulses,
     )
 
 

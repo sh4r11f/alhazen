@@ -733,7 +733,9 @@ def _reward_volume(ctx: JobContext) -> Measurement:
         ctx.number("pulses", "Pulses in each train", unit="pulses", low=1, high=MAX_PULSES)
     )
     pulse_ms = int(ctx.number("pulse_ms", "Pulse width", unit="ms", low=1, high=MAX_PULSE_MS))
-    gap_ms = int(ctx.number("inter_pulse_ms", "Gap between pulses", unit="ms", low=50, high=5000))
+    # 0 is a continuous train: its own measurement, never borrowed from
+    # separated pulses (config/reward_calibration.py spacing_refusal).
+    gap_ms = int(ctx.number("inter_pulse_ms", "Gap between pulses", unit="ms", low=0, high=5000))
     total_pulses = trains * n_pulses
     open_s = total_pulses * pulse_ms / 1000.0
     if total_pulses > MAX_PULSES:

@@ -864,6 +864,18 @@ class PauseController:
                 "paused", "Reward fault reset — no reward was delivered. Rewards are enabled."
             )
             return "applied", "reward fault reset; no reward was delivered"
+        pulses = self._manual_reward_payload.get("pulses") or {}
+        if isinstance(pulses, dict) and (
+            pulses.get("n_pulses", 1) < 1 or pulses.get("pulse_ms", 1) < 1
+        ):
+            # Zero width: the pump is not asked, and nothing is recorded as
+            # delivered.
+            self._emit_session_event(
+                "REWARD_CANCELLED",
+                {"manual": True, **self._manual_reward_payload, "cancelled_by": "zero_width"},
+            )
+            self._publish("paused", "No reward — the manual reward is set to zero width.")
+            return "refused", "the manual reward is zero-width: nothing was delivered"
         try:
             self._manual_reward()
         except RewardLatchedError as e:
@@ -875,6 +887,7 @@ class PauseController:
                     "manual": True,
                     **self._manual_reward_payload,
                     "cancelled_by": CANCELLED_BY_LINE_FAULT,
+                    **self._manual_trace(),
                 },
             )
             if self._note_reward_fault is not None:
@@ -894,6 +907,7 @@ class PauseController:
                     **self._manual_reward_payload,
                     "error": str(e),
                     "uncertain": isinstance(e, RewardUncertainError),
+                    **self._manual_trace(),
                 },
             )
             if self._note_reward_fault is not None:
@@ -914,9 +928,19 @@ class PauseController:
                     **self._manual_reward_payload,
                     "error": f"interrupted during delivery ({type(e).__name__})",
                     "uncertain": True,
+                    **self._manual_trace(),
                 },
             )
             raise
-        self._emit_session_event("REWARD", {"manual": True, **self._manual_reward_payload})
+        self._emit_session_event(
+            "REWARD", {"manual": True, **self._manual_reward_payload, **self._manual_trace()}
+        )
         self._publish("paused", "Manual reward delivered.")
         return "applied", "one reward delivered"
+
+    def _manual_trace(self) -> dict[str, Any]:
+        """The request id and times of the manual reward just attempted,
+        from the hook that made it (session/builder.py make_manual_reward);
+        empty for a hook that keeps none."""
+        trace = getattr(self._manual_reward, "trace", None)
+        return dict(trace()) if callable(trace) else {}

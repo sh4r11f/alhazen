@@ -44,7 +44,12 @@ from alhazen.config.models import (
     ir_refusal,
     resolve_refresh,
 )
-from alhazen.config.reward_calibration import load_reward_calibration, ul_per_pulse_on
+from alhazen.config.reward_calibration import (
+    SPACING_NOT_RECORDED,
+    load_reward_calibration,
+    spacing_match,
+    ul_per_pulse_on,
+)
 from alhazen.core.clock import Clock, MonotonicClock
 from alhazen.core.commands import CommandSource, KeyboardCommands, MergedCommands, NullCommands
 from alhazen.core.engine import FlipMarker, TrialEngine
@@ -71,6 +76,7 @@ from alhazen.devices.reward import (
     RewardDispenser,
     RewardFaultLatch,
     make_reward,
+    trace_payload,
 )
 from alhazen.devices.spikes import SpikeSource, make_spikes
 from alhazen.devices.stand_ins import (
@@ -274,6 +280,19 @@ def make_tracker_health_check(tracker: EyeTracker) -> Callable[[], HealthFault |
     return check
 
 
+def reward_line_open(task_params: object, rig_cfg: RigConfig) -> bool:
+    """May this session open, or use, a reward dispenser?
+
+    Not for a declared human (task/subject_kind.py). And not when the task
+    declares no subject_kind and the rig's tracker is explicitly set to
+    ``species: human``: the tracker's setting is then the only statement of
+    who is in the chair, and it says a human. A tracker with no species, or
+    no tracker, decides nothing, and a declared kind is never overridden.
+    """
+    tracker = rig_cfg.devices.eyetracker
+    return opens_reward_line(task_params, tracker.species if tracker is not None else None)
+
+
 def reward_in_pulses(
     policy: RewardPolicy,
     rig: RigConfig | str | Path,
@@ -296,6 +315,40 @@ def reward_in_pulses(
         entry = ul_per_pulse_on(calibration, pulse_ms=width, hardware=hardware)
         return None if entry is None else float(entry["ul_per_pulse"])
 
+    # A volume is of a width at a spacing, and of the train that was
+    # weighed. Checked against the count the volume comes to: an entry
+    # measured at another spacing, separated pulses for a zero-gap
+    # (continuous) train, or a continuous opening of another length is
+    # refused by name here; a width never measured is refused below.
+    entries = {**policy.by_outcome, "on_fault": policy.on_fault}
+    entries["on_calibration_target"] = policy.on_calibration_target
+    for name, pulses in entries.items():
+        if pulses is None or pulses.volume_ul is None or hardware is None:
+            continue
+        entry = ul_per_pulse_on(calibration, pulse_ms=pulses.pulse_ms, hardware=hardware)
+        if entry is None or not float(entry.get("ul_per_pulse") or 0.0) > 0:
+            continue
+        count = max(1, round(pulses.volume_ul / float(entry["ul_per_pulse"])))
+        why, spacing = spacing_match(entry, pulses.inter_pulse_ms, count)
+        if why is not None:
+            raise ConfigError(
+                f"task {task_name!r}: reward {name} asks for {pulses.volume_ul:g} µL "
+                f"({count} x {pulses.pulse_ms} ms), but {why}. Measure it as it is delivered "
+                f"(Measure rig, Reward, Juice per pulse), set the reward to what was "
+                f"measured, or give n_pulses instead of volume_ul"
+            )
+        if spacing == SPACING_NOT_RECORDED:
+            log.warning(
+                "task %r: reward %s (%g µL) uses the %d ms calibration, which does not "
+                "record how its pulses were spaced. It is accepted as a separated-pulse "
+                "measurement, not as one made at this reward's %d ms spacing: measure it "
+                "again to record the spacing.",
+                task_name,
+                name,
+                pulses.volume_ul,
+                pulses.pulse_ms,
+                pulses.inter_pulse_ms,
+            )
     try:
         return policy.in_pulses(measured)
     except ValueError as error:
@@ -334,8 +387,10 @@ def make_manual_reward(
     overrides the queue (``QueuedReward.deliver_manual``): every drop still
     waiting is cancelled, each with its own REWARD_CANCELLED, and the manual
     reward is delivered once, as soon as the train already on the valve
-    finishes. The key blocks the frame it was pressed on until the pump is
-    done, so that wait is at most that train plus its own. The end-of-trial
+    finishes. This hook delivers and waits; it is what the pause menu and
+    the procedure's Reward button call, where no frame is waiting. The `r`
+    key during a trial does not use it: build_session gives the engine
+    ``QueuedReward.submit_manual``, which queues and returns. The end-of-trial
     pay does not come through here — the runner calls ``deliver`` — so it is
     never cancelled and takes its turn as before.
 
@@ -347,9 +402,18 @@ def make_manual_reward(
     """
     if reward is None:
         return None
-    if isinstance(reward, QueuedReward):
-        return lambda: reward.deliver_manual(pulses)
-    return lambda: reward.deliver(pulses)
+    queued = reward if isinstance(reward, QueuedReward) else None
+
+    def manual_reward() -> None:
+        if queued is not None:
+            queued.deliver_manual(pulses)
+        else:
+            reward.deliver(pulses)
+
+    # What the caller's event adds about the delivery just attempted: its
+    # request id and times (empty for a bare device, which keeps neither).
+    manual_reward.trace = lambda: trace_payload(reward)  # type: ignore[attr-defined]
+    return manual_reward
 
 
 def validate_event_names(
@@ -641,6 +705,30 @@ def build_session(
                 else (reward_policy,)
             )
             if uses_volume:
+                # A continuous (zero-gap) volume is the one opening that was
+                # weighed. A scale that changes its pulse count makes it
+                # another opening, which nobody measured: refused, never
+                # delivered under the volume's name.
+                base = {**reward_policy.by_outcome, "on_fault": reward_policy.on_fault}
+                base["on_calibration_target"] = reward_policy.on_calibration_target
+                for name, pulses in base.items():
+                    if pulses is None or pulses.volume_ul is None:
+                        continue
+                    if pulses.inter_pulse_ms != 0 or pulses.n_pulses == 1:
+                        continue
+                    for policy in reward_policies:
+                        scaled = round(pulses.n_pulses * policy.scale)
+                        if scaled not in (0, pulses.n_pulses):
+                            raise ConfigError(
+                                f"task {task_name!r}: reward {name} is a zero-gap "
+                                f"(continuous) train of {pulses.n_pulses} x {pulses.pulse_ms} "
+                                f"ms given as a volume, and a reward scale of "
+                                f"{policy.scale:g} would make it {scaled} x "
+                                f"{pulses.pulse_ms} ms: another opening, which was not "
+                                f"measured. Use separated pulses (inter_pulse_ms above 0) for "
+                                f"a reward that is scaled, or give n_pulses instead of "
+                                f"volume_ul"
+                            )
                 # A curriculum can deliberately disable every payout with zero scales.
                 requests_payout = curriculum is None or any(
                     stage.reward_scale > 0 for stage in curriculum.stages
@@ -793,6 +881,30 @@ def build_session(
             "eye tracker (devices.eyetracker)"
         )
 
+    # Human safety also reads the tracker's species. A task that declares no
+    # subject_kind says nothing about who is in the chair, but a rig whose
+    # tracker is explicitly set to species: human does: the reward line is
+    # then closed as it is for a declared human, before any dispenser is
+    # opened or used, one handed in included. Only the line is decided here:
+    # nothing else infers the subject, and a declared kind is never
+    # overridden (a declared monkey on such a rig is the species mismatch).
+    line_open = reward_line_open(task_params, rig_cfg)
+    if not line_open and opens_reward_line(task_params):
+        if mid_trial_reward:
+            raise ConfigError(
+                f"task {task_name!r} declares mid_trial_reward = True and no subject_kind, "
+                f"and the rig's tracker is set to species: human, so the reward line is not "
+                f"opened. Declare subject_kind: monkey in the params for a monkey session, "
+                f"or run the task without mid-trial reward."
+            )
+        log.warning(
+            "the rig's tracker is set to species: human and the task declares no "
+            "subject_kind: the reward line is not opened and nothing is paid%s. Declare "
+            "subject_kind: monkey in the params for a monkey session.",
+            " (the dispenser handed in is not used)" if reward is not None else "",
+        )
+        reward = None
+
     if mid_trial_reward and reward is None and rig_cfg.devices.reward is None:
         raise ConfigError(
             f"task {task_name!r} declares mid_trial_reward = True, but the rig has no "
@@ -849,11 +961,7 @@ def build_session(
         "spikes": spikes,
         "response": response,
     }
-    unused_devices = (
-        ("reward",)
-        if rig_cfg.devices.reward is not None and not opens_reward_line(task_params)
-        else ()
-    )
+    unused_devices = ("reward",) if rig_cfg.devices.reward is not None and not line_open else ()
     device_ids = device_identities(
         rig_cfg, handed_in=handed_in, unused=unused_devices, substituted=substituted
     )
@@ -1235,7 +1343,7 @@ def build_session(
             on_failure.callback(
                 _release_on_abort, "shut down the eye tracker", tracker.shutdown, None
             )
-        if reward is None and devices.reward is not None and opens_reward_line(task_params):
+        if reward is None and devices.reward is not None and line_open:
             reward = make_reward(devices.reward)
         if reward is not None:
 
@@ -1578,6 +1686,9 @@ def build_session(
         if reward is not None:
             if not isinstance(reward, QueuedReward):
                 reward = QueuedReward(reward)
+            # Every delivery's times are read on the session clock, the one
+            # its events are stamped on.
+            reward.configure(clock)
             if mid_trial_reward:
                 queued_reward = reward
         health_checks: list[Callable[[], HealthFault | None]] = []
@@ -1592,6 +1703,15 @@ def build_session(
         # while the runner's end-of-trial pay calls deliver(), is never
         # cancelled, and takes its turn (make_manual_reward).
         on_manual_reward = make_manual_reward(reward, manual_pulses)
+        # The `r` key during a trial queues the manual reward and does not
+        # wait for the pump: the frame it was pressed on is flipped on time
+        # (QueuedReward.submit_manual). The pause menu's Reward, where no
+        # frame is waiting, still delivers and waits (on_manual_reward).
+        reward_worker = reward if isinstance(reward, QueuedReward) else None
+        queue_manual_reward: Callable[[], Any] | None = None
+        if reward_worker is not None:
+            worker = reward_worker
+            queue_manual_reward = lambda: worker.submit_manual(manual_pulses)  # noqa: E731
 
         engine = TrialEngine(
             display=display,
@@ -1608,6 +1728,8 @@ def build_session(
             ),
             health_checks=tuple(health_checks),
             on_manual_reward=on_manual_reward,
+            queue_manual_reward=queue_manual_reward,
+            reward_worker=reward_worker,
             manual_reward_payload={"pulses": manual_pulses.model_dump(mode="json")},
             flip_markers=flip_markers,
             # Commands the engine has no opinion about reach the runner, which

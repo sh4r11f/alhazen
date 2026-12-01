@@ -166,7 +166,17 @@ def reward_for(
     return policy
 
 
-def opens_reward_line(params: object) -> bool:
+def opens_reward_line(params: object, tracker_species: str | None = None) -> bool:
     """Whether a session with these params may open the rig's reward line:
-    False for a human session, True otherwise (a monkey's, or undeclared)."""
-    return subject_kind_of(params) is not SubjectKind.HUMAN
+    False for a human session, True otherwise (a monkey's, or undeclared).
+
+    ``tracker_species`` is the rig's eye-tracker ``species`` setting, when
+    the caller has a rig: with no subject_kind declared and a tracker
+    explicitly set to ``human``, the line stays closed too. That setting is
+    then the only statement of who is in the chair. It decides nothing else,
+    and never overrides a declared kind.
+    """
+    kind = subject_kind_of(params)
+    if kind is None and tracker_species == "human":
+        return False
+    return kind is not SubjectKind.HUMAN

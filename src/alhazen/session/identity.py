@@ -77,7 +77,11 @@ from alhazen.config.models import (
     normalize_age,
     normalize_sex,
 )
-from alhazen.config.reward_calibration import load_reward_calibration, ul_per_pulse_on
+from alhazen.config.reward_calibration import (
+    load_reward_calibration,
+    spacing_match,
+    ul_per_pulse_on,
+)
 from alhazen.config.rigs import rig_mapping
 from alhazen.config.snapshot import build_provenance, write_snapshot
 from alhazen.data.atomic import replace_atomically
@@ -508,14 +512,22 @@ def reward_record(
     given in µL shows the count it became.
 
     ``line_open`` is False for a human session (no dispenser is opened,
-    whatever the rig has) and for a rig with no reward line. ``backend`` is
+    whatever the rig has), for a session with no declared subject_kind on a
+    rig whose tracker says ``species: human``, and for a rig with no reward
+    line. ``backend`` is
     the rig's as the session ran it: ``simulated`` in test and simulate
     modes, which stand a real pump down. ``policy`` is the params file's
     ``reward`` block (a monkey session's), or null; a task with undeclared
     params pays its class policy, which the snapshot's task code records.
     """
     hardware = cfg.rig.devices.reward
-    line_open = hardware is not None and subject_kind is not SubjectKind.HUMAN
+    tracker = cfg.rig.devices.eyetracker
+    # Closed for a declared human, and for an undeclared session on a rig
+    # whose tracker says species: human (task/subject_kind.py).
+    closed_by_tracker = subject_kind is None and tracker is not None and tracker.species == "human"
+    line_open = (
+        hardware is not None and subject_kind is not SubjectKind.HUMAN and not closed_by_tracker
+    )
     policy = cfg.task_params.get("reward") if subject_kind is SubjectKind.MONKEY else None
     volumes: dict[str, Any] | None = None
     if line_open and hardware is not None and isinstance(policy, dict):
@@ -534,6 +546,18 @@ def reward_record(
                 count = max(1, round(float(asked) / per))
             else:
                 count = int(pulses.get("n_pulses", 2))
+            # As this train is delivered: a volume measured at another
+            # spacing, or of another continuous opening, is not this
+            # train's (config/reward_calibration.py spacing_match).
+            # `spacing` says whether the entry was measured that way or
+            # does not record its spacing.
+            spacing: str | None = None
+            if measured is not None:
+                refusal, spacing = spacing_match(
+                    measured, int(pulses.get("inter_pulse_ms", 200)), count
+                )
+                if refusal is not None:
+                    measured, per = None, None
             volumes[name] = {
                 "n_pulses": count,
                 "pulse_ms": width,
@@ -541,6 +565,7 @@ def reward_record(
                 "ul_per_pulse": per,
                 "ul": round(count * per, 1) if per else None,
                 "measured_at": measured.get("measured_at") if measured else None,
+                "calibration_spacing": spacing,
             }
     card: dict[str, Any] = {
         "line_open": line_open,

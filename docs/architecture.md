@@ -1531,22 +1531,26 @@ graph LR
   frame, cancelled_by: "manual"}`, and all of them named in one WARNING in
   the log. The train already on the valve finishes (next bullet), and the
   manual reward is delivered once, next. Drops asked for after it queue as
-  usual: the queue builds up again by itself. The key stays synchronous, so
-  its `REWARD {manual: true}` is still emitted after the pump and it still
-  blocks the frame it was pressed on — for **at most the rest of the train on
-  the valve plus its own**. The engine reports the cancellations, and any
-  drop that finished on the valve while the key waited, before it emits the
-  manual REWARD, so events.csv reads in the order things happened at the
-  valve: the REWARD_CANCELLED events, then that drop's REWARD_DELIVERED, then
-  the manual REWARD that caused them, all in the frame the key was pressed
-  on. A cancellation is not a failure: it takes no pause, and it leaves
-  `rewarded` alone. The end-of-trial pay is never cancelled — it is the
+  usual: the queue builds up again by itself. **The `r` key during a trial
+  does not wait for the pump** (`QueuedReward.submit_manual`): the frame it
+  was pressed on is flipped on time, in every session, with or without
+  mid-trial reward. The cancellations are reported on that frame; the manual
+  `REWARD {manual: true}` is emitted when the worker reports the train
+  finished (within a frame, or at the trial's `settle_rewards`), so it is
+  still emitted after the pump and events.csv still reads in the order
+  things happened at the valve: the REWARD_CANCELLED events, then the drop on
+  the valve's REWARD_DELIVERED, then the manual REWARD. A manual reward that
+  fails at the pump is a `REWARD_FAILED {manual: true}` and takes the
+  pump-failure pause once the trial is over; an uncertain one also latches
+  the queue. The pause menu's Reward and the live monitor's button during an
+  eye-tracker procedure, where no frame is waiting, still deliver and wait
+  (`deliver_manual`). A cancellation is not a failure: it takes no pause,
+  and it leaves `rewarded` alone. The end-of-trial pay is never cancelled — it is the
   trial's outcome, and it is made after `settle_rewards` has emptied the
   queue anyway. Between trials the queue is empty, so the pause menu's reward
-  cancels nothing and goes straight to the valve. A manual reward that fails
-  raises on the session thread, as it always has; what it cancelled stays
-  cancelled, and each of those drops still gets its REWARD_CANCELLED — from
-  teardown's settle, if the failure ended the session first.
+  cancels nothing and goes straight to the valve. What a failed manual
+  reward cancelled stays cancelled, and each of those drops still gets its
+  REWARD_CANCELLED.
 - **A train on the valve is never cut short** — neither a drop's nor
   anything else's: a manual reward cancels only what is still waiting. Pulse
   width is what sets the volume delivered (it is the pump's calibration), so
@@ -1573,11 +1577,58 @@ graph LR
   an end-of-trial or manual REWARD is already emitted after the pump),
   `REWARD_FAILED` with the request's `reason` and the `error`, or
   `REWARD_CANCELLED` with `cancelled_by` when a manual reward overrode the
-  queue. All three are stamped when drained — within a frame of the pump
-  finishing, or, while a manual reward holds the frame, just before its
-  REWARD — and carry the same `frame` as the REWARD they complete. The
+  queue. All three are stamped when drained, within a frame of the pump
+  finishing, and carry the same `frame` as the REWARD they complete. The
   live monitor's reward panel counts a drop at its `REWARD_DELIVERED`, not at
   its REWARD, so a cancelled drop is never counted as juice.
+- **Request ids and times.** Every delivery a session asks for (the
+  end-of-trial pay, a mid-trial drop, a manual reward, a calibration-target
+  pay) gets a `request_id` (`rw000001`, counting up through the session,
+  whatever became of it). Every event about it carries the id, and the
+  trial row lists the ids of its deliveries in `reward_request_ids`
+  (`;`-joined, absent when there were none). Events after the request also
+  carry `timing`, on the session clock:
+
+  | key | what it is |
+  |---|---|
+  | `requested` | the phase called `request_reward`, or the pay or manual reward was asked for |
+  | `queued` | it joined the reward worker's line; `null` if it was refused before that |
+  | `dispatched`, `returned` | the worker called the dispenser, and the call came back; `null` if it never reached the device |
+  | `hardware_start` | `{not_before, not_after, source}`: the output was commanded between these two reads; `null` when unknown |
+  | `hardware_end` | `{not_before, not_after, source}`: the device's output ended between these; `null` when unknown |
+  | `hardware_timing_note` | why a hardware time is unknown when the dispenser's own timing was unusable; otherwise `null` |
+
+  The hardware times are of the output command: the device call that
+  starts the train on the reward line, and the device's report that the
+  train's output ended. They are not of the pump moving or of fluid at the
+  spout. And no backend alhazen drives latches that onset in hardware, so
+  they are intervals between software clock reads, and `source` says so.
+  The NI-DAQ and DATAPixx backends read the clock just before and just
+  after the call that starts the train; the end is no earlier than that
+  start plus the train's own length and no later than the read at which
+  the device reported its output finished. Both are `null`, unknown, for
+  the simulated dispenser (it has no line) and for any dispenser that
+  reports no such reads: that `deliver()` returned is recorded as
+  `dispatched` and `returned`, and is not evidence of when an output
+  started or that one completed. They are also `null` for a delivery that
+  never reached the device (cancelled, refused by the latch, zero width)
+  or failed before anything was played; an uncertain failure keeps a
+  `hardware_start` the backend reported and has no `hardware_end`. A dispenser's
+  timing is optional and only read: reads that are missing, not finite
+  numbers, out of order (an end before the train could have ended
+  included), or that raise when read, are unknown times with a short
+  `hardware_timing_note`. They never change the delivery's result, its
+  uncertain fault or the latch, and nothing is sent to the line again.
+  `queued`
+  is `null` for a request refused before it joined the line. `request_id`
+  and `timing` are added keys: nothing an older reader used has changed.
+- **A zero-width reward is never recorded as paid.** A train with
+  `pulse_ms: 0` (or no pulses) opens nothing. It is not sent to the device.
+  At the end of a trial it is a `NO_REWARD {outcome, reason: "zero_width",
+  pulses}`, `rewarded` is left as it was, and `pay_recycled_once` does not
+  count it. A zero-width manual reward or calibration-target pay is a
+  `REWARD_CANCELLED {cancelled_by: "zero_width"}`, never a `REWARD`.
+  (`request_reward` already refuses one.)
 - **Accounting.** A task that declares `mid_trial_reward` writes
   `n_mid_trial_rewards` (delivered), `n_mid_trial_reward_failures` and
   `n_mid_trial_rewards_cancelled` on every row — 0, never empty, on a trial

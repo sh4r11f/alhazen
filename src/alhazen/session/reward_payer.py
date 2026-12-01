@@ -34,7 +34,7 @@ from typing import Any
 from alhazen.config.models import RewardPulses
 from alhazen.core.engine import TrialResult
 from alhazen.core.trial import CANCELLED_BY_LINE_FAULT, PAUSED, Outcome, TrialContext
-from alhazen.devices.reward import RewardDispenser
+from alhazen.devices.reward import ZERO_WIDTH, RewardDispenser, delivers_nothing, reward_trace
 from alhazen.display.backend import DisplayBackend
 from alhazen.errors import RewardLatchedError, RewardUncertainError
 from alhazen.session.streaks import cut_short_by_device
@@ -182,6 +182,24 @@ class RewardPayer:
             if outcome.completed and not earned_mid_trial(ctx.record):
                 self._emit(ctx, "NO_REWARD", {"outcome": outcome.name})
             return False
+        if delivers_nothing(pulses):
+            # A zero-width train opens nothing. The device is not asked, and
+            # the trial is not recorded as paid: `rewarded` stays as it was,
+            # and the event says nothing was delivered and why. Not counted
+            # by pay_recycled_once either, since nothing was paid.
+            log.warning(
+                "trial %d: the reward for %s is %s, which delivers nothing (zero width); "
+                "nothing was paid and none is recorded",
+                ctx.trial_index,
+                outcome.name,
+                pulses,
+            )
+            self._emit(
+                ctx,
+                "NO_REWARD",
+                {**paid_for, "reason": ZERO_WIDTH, "pulses": pulses.model_dump(mode="json")},
+            )
+            return False
         try:
             self._device.deliver(pulses)
         except RewardLatchedError as refused:
@@ -199,6 +217,7 @@ class RewardPayer:
                     **paid_for,
                     "pulses": pulses.model_dump(mode="json"),
                     "cancelled_by": CANCELLED_BY_LINE_FAULT,
+                    **self._trace(ctx),
                 },
             )
             return True
@@ -232,6 +251,7 @@ class RewardPayer:
                     "error": f"{type(error).__name__}: {error}",
                     "uncertain": uncertain,
                     "pulses": pulses.model_dump(mode="json"),
+                    **self._trace(ctx),
                 },
             )
             self._display.show_message(
@@ -256,6 +276,7 @@ class RewardPayer:
                     "error": f"interrupted during delivery ({type(interrupted).__name__})",
                     "uncertain": True,
                     "pulses": pulses.model_dump(mode="json"),
+                    **self._trace(ctx),
                 },
             )
             raise
@@ -263,11 +284,29 @@ class RewardPayer:
         self._emit(
             ctx,
             "REWARD",
-            {"manual": False, **paid_for, "pulses": pulses.model_dump(mode="json")},
+            {
+                "manual": False,
+                **paid_for,
+                "pulses": pulses.model_dump(mode="json"),
+                **self._trace(ctx),
+            },
         )
         if once:
             self._paid_plans.add(plan_key)
         return False
+
+    def _trace(self, ctx: TrialContext) -> dict[str, Any]:
+        """The id and times of the delivery just attempted, for its event,
+        with the id added to the trial row. Empty for a bare device, which
+        keeps neither."""
+        trace = reward_trace(self._device)
+        if trace is None:
+            return {}
+        known = ctx.record.get("reward_request_ids")
+        ids = known.split(";") if isinstance(known, str) and known else []
+        if trace.request_id not in ids:
+            ctx.record["reward_request_ids"] = ";".join([*ids, trace.request_id])
+        return trace.payload()
 
     def describe_fault_pay(self, result: TrialResult, fault: str, pay_failed: bool) -> str:
         """What a fault trial was paid at its end, in words, for its log line.

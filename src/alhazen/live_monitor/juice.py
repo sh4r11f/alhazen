@@ -56,27 +56,91 @@ def _trial(event: Mapping[str, Any]) -> int:
         return 0
 
 
+class MeasuredUl(dict[int, float]):
+    """µL per pulse by width, with how each width was measured: ``gaps``
+    (``inter_pulse_ms``, or None where the calibration does not say) and
+    ``trains`` (``pulses_per_train``, or None). A plain mapping, as callers
+    passed before, has neither and prices by width alone."""
+
+    gaps: dict[int, int | None]
+    trains: dict[int, int | None]
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.gaps = {}
+        self.trains = {}
+
+
+def _spacing(delivery: Mapping[str, Any], ul: Mapping[int, float] | None) -> str | None:
+    """How this delivery's volume is known: "measured", "not_recorded" (its
+    width's calibration does not record its spacing), "width_only" (nothing
+    to compare: a plain mapping, or an event with no spacing), or None when
+    it has no measured volume.
+
+    The calibration's own rule (config/reward_calibration.py
+    spacing_match): a train is priced only by a measurement made as it was
+    delivered; a zero-gap (continuous) train only by a measurement of that
+    same opening, never from a per-pulse average.
+    """
+    from alhazen.config.reward_calibration import spacing_match
+
+    width = delivery.get("pulse_ms")
+    if not ul or width not in ul:
+        return None
+    gaps = getattr(ul, "gaps", None)
+    gap = delivery.get("inter_pulse_ms")
+    if gaps is None or gap is None:
+        return "width_only"
+    entry = {
+        "pulse_ms": width,
+        "inter_pulse_ms": gaps.get(width),
+        "pulses_per_train": getattr(ul, "trains", {}).get(width),
+    }
+    refusal, spacing = spacing_match(entry, gap, delivery.get("n_pulses"))
+    return None if refusal is not None else spacing
+
+
+def _measured(delivery: Mapping[str, Any], ul: Mapping[int, float] | None) -> bool:
+    return _spacing(delivery, ul) is not None
+
+
+def _spacing_not_recorded(found: list[dict[str, Any]], ul: Mapping[int, float] | None) -> list[int]:
+    """The widths, among these deliveries, priced by a calibration that
+    does not record its spacing: their volume is a separated-pulse
+    measurement at a gap nobody wrote down, not one made at theirs."""
+    return sorted({d["pulse_ms"] for d in found if _spacing(d, ul) == "not_recorded"})
+
+
 def ul_by_width(
     calibration: dict[str, Any] | None,
     *,
     line: str,
     voltage: float,
     identity: Mapping[str, Any] | None = None,
-) -> dict[int, float]:
+) -> MeasuredUl:
     """µL per pulse for every width the calibration measured on this line at
     this voltage, and with this gate polarity and pump settings when
     ``identity`` gives them (config/reward_calibration.py ``ul_per_pulse``'s
     rule)."""
     from alhazen.config.reward_calibration import ul_per_pulse
 
-    found: dict[int, float] = {}
+    found = MeasuredUl()
     for width in (calibration or {}).get("widths", {}):
         entry = ul_per_pulse(
             calibration, pulse_ms=int(width), line=line, voltage=voltage, identity=identity
         )
         if entry and entry.get("ul_per_pulse"):
             found[int(width)] = float(entry["ul_per_pulse"])
+            gap = entry.get("inter_pulse_ms")
+            found.gaps[int(width)] = int(gap) if isinstance(gap, (int, float)) else None
+            train = entry.get("pulses_per_train")
+            found.trains[int(width)] = int(train) if isinstance(train, (int, float)) else None
     return found
+
+
+def _gap(pulses: Mapping[str, Any]) -> int | None:
+    gap = pulses.get("inter_pulse_ms")
+    return int(gap) if isinstance(gap, (int, float)) else None
 
 
 def deliveries(events: Iterable[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], list[int]]:
@@ -119,6 +183,7 @@ def deliveries(events: Iterable[Mapping[str, Any]]) -> tuple[list[dict[str, Any]
                 "outcome": payload.get("outcome"),
                 "n_pulses": int(n) if isinstance(n, (int, float)) else None,
                 "pulse_ms": int(width) if isinstance(width, (int, float)) else None,
+                "inter_pulse_ms": _gap(pulses),
             }
         )
     return found, failed
@@ -148,6 +213,7 @@ def uncertain_deliveries(events: Iterable[Mapping[str, Any]]) -> list[dict[str, 
                 "trial_index": _trial(event),
                 "n_pulses": int(n) if isinstance(n, (int, float)) else None,
                 "pulse_ms": int(width) if isinstance(width, (int, float)) else None,
+                "inter_pulse_ms": _gap(pulses),
             }
         )
     return found
@@ -160,7 +226,7 @@ def _uncertain_tally(
     have been delivered on top of the known total. ``volume_ul`` is null when
     any of them has no commanded train on record or an unmeasured width."""
     known = all(d["n_pulses"] is not None and d["pulse_ms"] is not None for d in uncertain)
-    measured = known and bool(ul) and all(d["pulse_ms"] in (ul or {}) for d in uncertain)
+    measured = known and bool(ul) and all(_measured(d, ul) for d in uncertain)
     return {
         "deliveries": len(uncertain),
         "pulses": sum(d["n_pulses"] for d in uncertain) if known else None,
@@ -175,7 +241,7 @@ def _uncertain_tally(
 
 def _unit(found: list[dict[str, Any]], ul: Mapping[int, float] | None) -> str:
     """µL when every delivery's width was measured; pulses otherwise."""
-    if found and ul and all(d["pulse_ms"] in ul and d["n_pulses"] is not None for d in found):
+    if found and ul and all(_measured(d, ul) and d["n_pulses"] is not None for d in found):
         return UL
     return PULSES
 
@@ -234,6 +300,10 @@ def juice_totals(
         "uncertain": _uncertain_tally(uncertain, ul),
         "by_kind": {kind: tally([d for d in found if d["kind"] == kind]) for kind in KINDS},
         "ul_per_pulse": {str(k): v for k, v in sorted((ul or {}).items())} or None,
+        # Widths whose volume above rests on a calibration that does not
+        # record its pulse spacing (accepted for older files; not measured
+        # at these deliveries' spacing). Empty when every one was.
+        "calibration_spacing_not_recorded": _spacing_not_recorded(found, ul),
     }
 
 
@@ -251,7 +321,9 @@ class JuiceLedger:
     """Incremental session accounting; only the plot needs the past trials."""
 
     def __init__(self, ul: Mapping[int, float] | None = None) -> None:
-        self._ul = dict(ul or {})
+        # Kept as given: a MeasuredUl carries each width's spacing, which
+        # decides whether a delivery's volume is measured (_measured).
+        self._ul: Mapping[int, float] = ul if ul is not None else {}
         self._calibrated = bool(self._ul)
         self._counts = dict.fromkeys(KINDS, 0)
         self._pulses = 0
@@ -281,7 +353,7 @@ class JuiceLedger:
             self._open_ms += (n or 0) * (width or 0)
             if kind in ("outcome", "fault", "mid_trial"):
                 self._paid.add(trial)
-            self._calibrated &= width in self._ul and n is not None
+            self._calibrated &= _measured(delivery, self._ul) and n is not None
             volume = (n or 0) * self._ul.get(width, 0.0)
             self._volume += volume
             self._per_trial.setdefault(trial, dict.fromkeys(KINDS, 0.0))[kind] += n or 0
