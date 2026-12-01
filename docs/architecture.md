@@ -2088,6 +2088,108 @@ manifest verification remain available. Other CSV parsing errors still raise.
 too — the failure that actually happens is an acquisition host's share that
 did not mount, and it should be found on an empty rig.
 
+### 7.1a Is it saving? (`recording.verify`)
+
+A reachable data folder is not a recording: SpikeGLX can be acquiring with
+saving off, or saving under yesterday's run name. With
+`devices.recording.verify` set, its command server is asked, with the SDK's
+documented calls:
+
+| Call | What it says |
+|---|---|
+| `isRunning` | "currently acquiring data" |
+| `isSaving` | "currently running AND saving data" |
+| `getRunName` | the run's base name |
+| `getLastGT` | the gate and trigger in use; `{-1,-1}` if no file is written yet |
+| `getDataDir` | the recorder's data directory, as its own machine names it |
+
+The answer (`RecordingStatus`) is one of `saving`, `acquiring_not_saving`,
+`not_acquiring` or `unavailable`. It is **verified** only when every call
+answered with what that call returns, and the answers say this session is
+being saved:
+
+- acquiring and saving;
+- a run name that is not empty or blank, and a data directory likewise;
+- a gate and trigger that have a file (not `-1`);
+- what the rig file declares: `expected_run` if it names one, and
+  `run_glob`, which the run's folder `<run>_g<gate>` must match (the
+  default `*_g0` therefore expects gate 0);
+- once a session has started, the run, gate and reported directory it
+  started on. The trigger may move on: a triggered run writes a file per
+  trigger. The directory is compared with the recorder's own earlier
+  reply, never with this machine's name for the share (`D:/SGL_DATA` there
+  is `/mnt/acq/SGL_DATA` here): the same run name reported somewhere else
+  is another recording, and is a `RECORDING_STATUS` change.
+
+`unavailable`, which is never a pass, is everything that is not an answer:
+a call that fails or raises anything at all, bindings that are not
+installed or are older than a call (`getLastGT` missing from a legacy
+wrapper), a server that does not answer, a reply of the wrong kind (`None`
+for a name, a gate that is not an integer), `isSaving` without
+`isRunning`. None of these escapes as an error: `record` writes it and
+runs, `require` refuses with the reason.
+
+The calls are sequential, so the recorder can change between them.
+All five are therefore asked a second time; if any answer differs the
+query is made once more, and a recorder still changing is `unavailable`. Answers from two
+moments are never put together.
+
+**What verified does not say.** It is the recorder's word. The file base
+and directory are what SpikeGLX reports, not a file this machine saw. What
+it did see is written beside it, as `files_on_share`, and kept apart:
+
+- `data_dir` is taken to be this machine's view of the recorder's data
+  directory. It is optional evidence: a share that is absent or unreadable
+  is said (`run_folder_found: false`, or `looked: false`) and changes
+  nothing.
+- Only SpikeGLX's own files for the named trigger count:
+  `<run>_g<N>_t<M>.` followed by `nidq`, `imec<K>.ap`, `imec<K>.lf` or
+  `obx<K>.obx`. `binaries` lists each `.bin` with its place inside the
+  run folder and its size (two probes' folders may hold the same name;
+  both are listed); `metadata` counts the `.meta` files. A notes file or a
+  sorter's output with the same beginning is not the recording.
+- `growing`, from the second look on, compares a binary with itself only:
+  the same place in the run folder, the same device and inode, not
+  smaller, and still beginning with the bytes it began with (the first
+  64). A file that was moved, replaced or rewritten is another file and is
+  not compared. `growing` is true when a file so compared is larger,
+  false when none is, and absent when continuity could be shown for no
+  file (or the filesystem gives no inode). It is given only for the same
+  reported recording (run, gate, trigger and directory).
+- The device, inode and first bytes are held in memory for the comparison
+  and written nowhere; nothing above the run folder is written.
+- None of it changes `verified`: "the server says it is saving" and "a
+  file was seen to grow here" are two statements.
+
+| `verify` | At session start | Between trials |
+|---|---|---|
+| `off` (default) | nothing asked, as before | nothing |
+| `record` | asked, written, nothing refused | read, changes written |
+| `require` | asked; not verified: the session does not start | read, changes written |
+
+- **The pass belongs to the run.** It is taken in `annotate_session`, for
+  this subject, session and run, and written into that run's
+  `recording_pointer.yaml` (`verification`: state, run name, gate, trigger,
+  the file base `<run>_g<N>_t<M>`, when it was asked and for which run).
+  `check-rig` reports the same status as evidence, marked rig-level: it is
+  bound to no session.
+  The two are separate questions: `check-rig` says the recorder was saving
+  when the rig was checked, the pointer says it was saving when this run
+  began, and neither stands in for the other. This answers the finding
+  that "the check only confirms that a folder exists, and the session
+  records a wildcard, not the actual run": the pointer keeps the wildcard
+  (`expected`) and now also the run SpikeGLX named.
+- **Between trials nothing waits.** A `RecordingMonitor` thread owns the
+  connection and asks every `poll_s`. The session reads the stored answer
+  after each trial. An answer not renewed for three poll periods (and at
+  least 5 s) reads as `unavailable`.
+- **A change is written, and the session carries on.** A different answer
+  than the last one reported becomes a `RECORDING_STATUS` event and a log
+  line, a warning when unverified. `session.json` gets `recording`: the
+  start and end status, the reads, how many found it unverified, the
+  changes. Stopping a session with an animal in the chair is the operator's
+  decision; `require` refuses only before trial 1.
+
 ### 7.2 Alignment
 
 Two machines, two crystals, two ideas of what a second is. The TTL pulses put

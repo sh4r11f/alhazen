@@ -1951,11 +1951,36 @@ class RecordingConfig(Model):
     backend: Literal["spikeglx", "simulated"]
     data_dir: Path = Path(".")
     run_glob: str = "*_g0"
+    # Whether the session asks SpikeGLX's command server if it is acquiring
+    # AND saving, and to which run and file (devices/recording.py).
+    # "off", the default: nothing is asked, as before this existed.
+    # "record": asked at session start and between trials, written down,
+    # nothing refused. "require": also, the session does not start unless
+    # the recorder is verified to be saving.
+    verify: Literal["off", "record", "require"] = "off"
+    host: str = "127.0.0.1"
+    port: int = 4142
+    # The SpikeGLX run name this rig's sessions are to be saved under. None:
+    # any run name is accepted, and recorded.
+    expected_run: str | None = None
+    # How often the background thread asks. The session never waits on it.
+    poll_s: float = 2.0
 
     @model_validator(mode="after")
     def _valid(self) -> RecordingConfig:
         if not self.run_glob:
             raise ValueError("run_glob must name the recording run's directory pattern")
+        if self.verify != "off" and self.backend != "spikeglx":
+            raise ValueError(
+                f"recording.verify is {self.verify!r} on the {self.backend!r} backend, "
+                f"which has no recorder to ask: only spikeglx can be verified"
+            )
+        if not 1 <= self.port <= 65535:
+            raise ValueError(f"recording.port must be 1..65535, got {self.port}")
+        if not (math.isfinite(self.poll_s) and self.poll_s > 0):
+            raise ValueError(f"recording.poll_s must be a positive number, got {self.poll_s}")
+        if self.expected_run is not None and not self.expected_run.strip():
+            raise ValueError("recording.expected_run is empty; leave it out to accept any run")
         return self
 
 

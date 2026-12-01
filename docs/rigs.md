@@ -361,6 +361,29 @@ The one file a build used to write, the recording pointer
 (`recording_pointer.yaml`), is now written right after the snapshot, so the
 build itself writes no file at all.
 
+To have a session ask SpikeGLX whether it is saving, and to which run:
+
+```yaml
+devices:
+  recording:
+    backend: spikeglx
+    data_dir: /mnt/acq/SGL_DATA
+    verify: require          # off (default) | record | require
+    host: 10.0.0.5           # SpikeGLX's command server (default 127.0.0.1:4142)
+    expected_run: monkeyA_day3   # optional: the run name sessions must be saved under
+```
+
+`record` writes what SpikeGLX says and refuses nothing; `require` also
+refuses to start a session that is not verified to be saving. Neither ends
+a session that is under way: a recorder that stops saving mid-session is a
+`RECORDING_STATUS` event, a warning in the log and a count in
+`session.json`. It needs the SpikeGLX-CPP-SDK's Python bindings on this
+machine; without them the status is `unavailable`, which `require` refuses.
+
+With `verify` set, `run_glob` is checked as well: the folder SpikeGLX is
+saving into, `<run>_g<gate>`, must match it. The default `*_g0` expects
+gate 0; a rig that records other gates sets `run_glob: "*_g*"`.
+
 | Refusal | Where | Before | Now |
 |---|---|---|---|
 | run mode on a development rig | the command line, before params | (new) | nothing written |

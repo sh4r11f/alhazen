@@ -222,6 +222,18 @@ class _SglxConnection:
         raw = self._sglx.c_sglx_getError(self._handle)
         return raw.decode(errors="replace") if raw else "no error text"
 
+    def _call(self, name: str) -> Any:
+        """An SDK function by name. Bindings older than a function do not
+        have it, and that is a refusal with a remedy rather than an
+        AttributeError."""
+        function = getattr(self._sglx, name, None)
+        if function is None:
+            raise SpikeSourceError(
+                f"the installed SpikeGLX bindings have no {name}: they are older than "
+                f"this call. Install the current SpikeGLX-CPP-SDK Python bindings"
+            )
+        return function
+
     def version(self) -> str:
         raw = self._sglx.c_sglx_getVersion(self._handle)
         return raw.decode(errors="replace") if raw else "unknown"
@@ -233,6 +245,44 @@ class _SglxConnection:
         if not self._sglx.c_sglx_isRunning(byref(running), self._handle):
             raise SpikeSourceError(f"SpikeGLX isRunning query failed ({self._error()})")
         return bool(running.value)
+
+    def is_saving(self) -> bool:
+        """SpikeGLX's isSaving: "currently running AND saving data"."""
+        from ctypes import byref, c_bool
+
+        saving = c_bool()
+        if not self._call("c_sglx_isSaving")(byref(saving), self._handle):
+            raise SpikeSourceError(f"SpikeGLX isSaving query failed ({self._error()})")
+        return bool(saving.value)
+
+    def run_name(self) -> str:
+        """SpikeGLX's getRunName: the run's base name."""
+        from ctypes import byref, c_char_p
+
+        name = c_char_p()
+        if not self._call("c_sglx_getRunName")(byref(name), self._handle):
+            raise SpikeSourceError(f"SpikeGLX getRunName query failed ({self._error()})")
+        return name.value.decode(errors="replace") if name.value else ""
+
+    def last_gt(self) -> tuple[int, int]:
+        """SpikeGLX's getLastGT: the most recently used gate and trigger
+        indices, (-1, -1) when no file has been written yet."""
+        from ctypes import byref, c_int
+
+        gate, trigger = c_int(), c_int()
+        if not self._call("c_sglx_getLastGT")(byref(gate), byref(trigger), self._handle):
+            raise SpikeSourceError(f"SpikeGLX getLastGT query failed ({self._error()})")
+        return int(gate.value), int(trigger.value)
+
+    def data_dir(self) -> str:
+        """SpikeGLX's getDataDir(0): its main data directory, as that
+        machine names it."""
+        from ctypes import byref, c_char_p
+
+        directory = c_char_p()
+        if not self._call("c_sglx_getDataDir")(byref(directory), self._handle, 0):
+            raise SpikeSourceError(f"SpikeGLX getDataDir query failed ({self._error()})")
+        return directory.value.decode(errors="replace") if directory.value else ""
 
     def sample_rate(self, js: int, ip: int) -> float:
         rate = float(self._sglx.c_sglx_getStreamSampleRate(self._handle, js, ip))

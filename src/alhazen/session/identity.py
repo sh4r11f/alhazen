@@ -574,6 +574,29 @@ def record_reward_delivered(path: Path, totals: dict[str, Any]) -> None:
     replace_atomically(path, json.dumps(card, indent=2, ensure_ascii=False) + "\n")
 
 
+def record_recording(path: Path, summary: dict[str, Any]) -> None:
+    """Set session.json's ``recording`` at teardown: what the external
+    recorder said at the start and the end, how often it was read between
+    trials and how many of those reads found it unverified
+    (devices/recording.py). A new key, no schema bump; a card without it is
+    a run that did not ask."""
+    unverified = summary.get("unverified_reads", 0)
+    start = summary.get("start") or {}
+    log.log(
+        logging.WARNING if unverified or not start.get("verified") else logging.INFO,
+        "recording: %s at start, %d of %d between-trial read(s) unverified, %d change(s)",
+        "verified" if start.get("verified") else "NOT verified",
+        unverified,
+        summary.get("between_trial_reads", 0),
+        summary.get("changes", 0),
+    )
+    if not path.exists():
+        return
+    card = json.loads(path.read_text(encoding="utf-8"))
+    card["recording"] = summary
+    replace_atomically(path, json.dumps(card, indent=2, ensure_ascii=False) + "\n")
+
+
 def record_visual_trigger(path: Path, summary: dict[str, int]) -> None:
     """Set session.json's ``visual_trigger`` at teardown: ``words`` raised
     and marks ``missing`` (VISUAL_TRIGGER_MISSING rows). A new key, no

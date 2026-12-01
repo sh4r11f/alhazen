@@ -648,13 +648,35 @@ def _check_recording(rig: RigConfig) -> CheckResult:
         "returned": None,
     }
     try:
-        problem = make_recording(cfg).check()
+        recorder = make_recording(cfg)
+        problem = recorder.check()
     except AlhazenError as e:
         return CheckResult("recording", False, str(e), {**evidence, "error": str(e)})
     evidence["returned"] = problem
     if problem is not None:
         return CheckResult("recording", False, problem, evidence)
-    return CheckResult("recording", True, f"{cfg.backend} at {cfg.data_dir}{simulated}", evidence)
+    detail = f"{cfg.backend} at {cfg.data_dir}{simulated}"
+    if cfg.verify != "off":
+        # What the recorder says it is doing, now. A rig-level answer: it
+        # belongs to no session, and each session takes its own at its start
+        # (recording_pointer.yaml). Under "require" a recorder that is not
+        # verified to be saving fails here as it would fail the session.
+        status = recorder.verify_now()  # type: ignore[attr-defined]
+        evidence["verification"] = {
+            "mode": cfg.verify,
+            "expected_run": cfg.expected_run,
+            "scope": "rig-level: bound to no session",
+            **status.to_dict(),
+        }
+        said = (
+            f"verified saving {status.file_base}"
+            if status.verified
+            else f"NOT verified ({status.state}: {status.reason})"
+        )
+        detail = f"{detail}; {said}"
+        if cfg.verify == "require" and not status.verified:
+            return CheckResult("recording", False, detail, evidence)
+    return CheckResult("recording", True, detail, evidence)
 
 
 def _check_spikes(rig: RigConfig) -> CheckResult:

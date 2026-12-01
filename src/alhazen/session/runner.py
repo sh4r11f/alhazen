@@ -932,6 +932,7 @@ class SessionRunner:
                     self._trial_state.end()
                 outcome = result.outcome
                 self._log_trial(attempt, result.record, outcome)
+                self._note_recording_status()
                 # The system fault this trial was lost to — the display
                 # dropped frames, or the eye tracker stopped before its outcome
                 # was decided — or None. Such a trial is not the subject's
@@ -1800,6 +1801,37 @@ class SessionRunner:
             ) from error
         else:
             self._emit_session_event("REWARD", payload)
+
+    def _note_recording_status(self) -> None:
+        """Between trials: what the external recorder last said, when it is
+        not what it said before. A read of a stored answer (the asking is on
+        another thread, devices/recording.py), so it costs the trial loop no
+        wait. The session carries on whatever it finds: it is written down,
+        and said loudly."""
+        changed = getattr(self._recording, "status_change", None)
+        if changed is None:
+            return
+        try:
+            status = changed()
+        except Exception:  # a record of the recorder, not the session
+            log.exception("reading the recording status failed")
+            return
+        if status is None:
+            return
+        self._emit_session_event("RECORDING_STATUS", status.to_dict())
+        if status.verified:
+            log.info(
+                "recording after trial %d: verified, saving %s",
+                self._trial_index,
+                status.file_base,
+            )
+        else:
+            log.warning(
+                "recording after trial %d: NOT VERIFIED (%s): %s",
+                self._trial_index,
+                status.state,
+                status.reason,
+            )
 
     def _emit_session_event(self, name: str, payload: dict[str, Any]) -> None:
         """An event between trials, with no trial record to mirror it into."""

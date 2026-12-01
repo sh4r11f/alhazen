@@ -110,6 +110,7 @@ from alhazen.session.identity import (
     SubjectDemographics,
     complete_rig,
     merged_rig,
+    record_recording,
     record_visual_trigger,
     recorded_command,
     source_file,
@@ -1261,6 +1262,27 @@ def build_session(
             if rig_cfg.devices.recording is not None
             else None
         )
+        recording_summary: tuple[tuple[str, Callable[[], None]], ...] = ()
+        if recording is not None and getattr(recording, "verifies", False):
+            verified_recording: Any = recording
+            # Under "require", asked once here as well, where a refusal
+            # leaves no run folder behind. The run's own pass is taken by
+            # the runner, at its start, and written into its pointer.
+            if verified_recording.requires:
+                verified_recording.refuse_unless_verified(
+                    verified_recording.verify_now(), "before the session was built"
+                )
+
+            def write_recording_summary() -> None:
+                summary = verified_recording.summary()
+                verified_recording.close()
+                if summary is not None:
+                    record_recording(paths.session_json_path, summary)
+
+            recording_summary = (("recording.summary", write_recording_summary),)
+            on_failure.callback(
+                _release_on_abort, "stop the recording monitor", verified_recording.close
+            )
         if spikes is None and devices.spikes is not None:
             spikes = make_spikes(devices.spikes)
         if spikes is not None:
@@ -1674,6 +1696,7 @@ def build_session(
             before_release=(
                 *((("tracker_messages.close", messages.close),) if messages is not None else ()),
                 *visual_trigger_summary,
+                *recording_summary,
             ),
             reward_policy=reward_policy,
             training=training,

@@ -145,6 +145,13 @@ RESERVED_EVENTS = frozenset(
         # flash is the first flip after them. A flash for an event queued on
         # a flip needs no such row: the event is the row.
         "PHOTODIODE_FLASH",
+        # What the external recorder reported, read between trials, when it
+        # differs from what it reported before (devices/recording.py): it
+        # stopped saving, it is writing another run or file, or it stopped
+        # answering. Carries the status: ``state``, ``verified``, ``run_name``,
+        # ``gate``, ``trigger``, ``reason``. Only on a rig that set
+        # ``recording.verify``; the session carries on.
+        "RECORDING_STATUS",
     }
 )
 
