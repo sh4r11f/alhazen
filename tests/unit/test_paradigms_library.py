@@ -190,6 +190,7 @@ class TestQuestPlus:
             intensities=np.linspace(0.05, 1.0, 20),
             thresholds=np.linspace(0.05, 1.0, 20),
             slopes=[2.0, 3.5, 5.0],
+            lower_asymptotes=[0.05],
         )
         for _ in range(64):
             intensity = estimator.next_intensity()
@@ -201,7 +202,9 @@ class TestQuestPlus:
         assert estimator.entropy() < np.log(20 * 20 * 3)
 
     def test_entropy_only_falls(self):
-        estimator = QuestPlusEstimator(intensities=[0.2, 0.5, 0.8], thresholds=[0.2, 0.5, 0.8])
+        estimator = QuestPlusEstimator(
+            intensities=[0.2, 0.5, 0.8], thresholds=[0.2, 0.5, 0.8], lower_asymptotes=[0.05]
+        )
         before = estimator.entropy()
         estimator.add_response(0.5, True)
         assert estimator.entropy() < before
@@ -209,7 +212,12 @@ class TestQuestPlus:
     def test_incomplete_trials_re_serve_the_same_intensity_untouched(self):
         # Scoring a fixation break as a failure would drag the threshold
         # toward wherever the subject stopped cooperating.
-        source = QuestPlus("contrast", intensities=[0.2, 0.5, 0.8], thresholds=[0.2, 0.5, 0.8])
+        source = QuestPlus(
+            "contrast",
+            intensities=[0.2, 0.5, 0.8],
+            thresholds=[0.2, 0.5, 0.8],
+            lower_asymptotes=[0.05],
+        )
         first = source.next()
         source.record(first, result(BROKE))
         second = source.next()
@@ -218,10 +226,14 @@ class TestQuestPlus:
         assert int(source.summary()["n_trials"].iloc[0]) == 0
 
     def test_interleaved_levels_round_robin(self):
+        # The fixed cycle is now asked for; the default order is random
+        # (test_paradigms_questplus.py).
         source = QuestPlus(
             "contrast",
             intensities=[0.2, 0.5, 0.8],
             thresholds=[0.2, 0.5, 0.8],
+            lower_asymptotes=[0.05],
+            interleave_order="round_robin",
             n_trials=3,
             interleave_by="speed",
             interleave_levels=[2.0, 8.0],
@@ -238,6 +250,7 @@ class TestQuestPlus:
             "contrast",
             intensities=[0.2, 0.5],
             thresholds=[0.2, 0.5],
+            lower_asymptotes=[0.05],
             n_trials=2,
             score=lambda r: seen.append(r) or True,
         )
@@ -250,6 +263,7 @@ class TestQuestPlus:
             "contrast",
             intensities=[0.2],
             thresholds=[0.2],
+            lower_asymptotes=[0.05],
             interleave_by="speed",
             interleave_levels=[2.0],
         )
@@ -261,9 +275,11 @@ class TestQuestPlus:
             "contrast",
             intensities=[0.2, 0.5],
             thresholds=[0.2, 0.5],
+            lower_asymptotes=[0.05],
             n_trials=1,
             interleave_by="speed",
             interleave_levels=[2.0, 8.0],
+            rng=np.random.default_rng(0),
         )
         drain(source)
         summary = source.summary()
@@ -587,7 +603,12 @@ class TestAScorerMustAnswerTrueOrFalse:
 
     def quest(self, score):
         return QuestPlus(
-            "contrast", intensities=[0.2, 0.5], thresholds=[0.2, 0.5], n_trials=4, score=score
+            "contrast",
+            intensities=[0.2, 0.5],
+            thresholds=[0.2, 0.5],
+            lower_asymptotes=[0.05],
+            n_trials=4,
+            score=score,
         )
 
     @pytest.fixture(params=["staircase", "quest"])

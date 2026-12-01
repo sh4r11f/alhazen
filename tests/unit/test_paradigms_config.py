@@ -154,6 +154,7 @@ class TestQuestPlusFromAConfig:
                 parameter="contrast",
                 intensities=[0.01, 0.05, 0.1, 0.2, 0.4],
                 thresholds=[0.02, 0.05, 0.1, 0.2],
+                lower_asymptotes=[0.05],
                 n_trials=8,
                 **overrides,
             ),
@@ -212,7 +213,11 @@ def a_quest(blocks: BlockConfig | None = None) -> SchedulerConfig:
     return SchedulerConfig(
         kind="questplus",
         quest=QuestConfig(
-            parameter="contrast", intensities=[0.2, 0.5], thresholds=[0.2, 0.5], n_trials=3
+            parameter="contrast",
+            intensities=[0.2, 0.5],
+            thresholds=[0.2, 0.5],
+            lower_asymptotes=[0.05],
+            n_trials=3,
         ),
         blocks=blocks,
     )
@@ -631,6 +636,7 @@ class TestAdaptiveBlocksLastAsLongAsTheEstimator:
                 parameter="contrast",
                 intensities=[0.2, 0.5],
                 thresholds=[0.2, 0.5],
+                lower_asymptotes=[0.05],
                 n_trials=3,
                 interleave_by="side",
             ),

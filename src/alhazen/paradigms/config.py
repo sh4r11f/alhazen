@@ -28,7 +28,13 @@ from alhazen.paradigms.adjustment import AdjustmentTrials
 from alhazen.paradigms.base import Condition, SimpleSequence, TrialSource
 from alhazen.paradigms.blocks import BlockPlan
 from alhazen.paradigms.constant import ConstantStimuli
-from alhazen.paradigms.questplus import QuestPlus, StimScale
+from alhazen.paradigms.questplus import (
+    LAPSE_GRIDS,
+    InterleaveOrder,
+    QuestPlus,
+    StimScale,
+    guess_rates,
+)
 from alhazen.paradigms.staircase import InterleavedStaircases, UpDownStaircase
 
 
@@ -57,17 +63,33 @@ class StaircaseConfig(Model):
 
 
 class QuestConfig(Model):
-    """A QUEST+ staircase: the grids its posterior lives on."""
+    """A QUEST+ staircase: the grids its posterior lives on.
+
+    The prior is uniform over every combination of the four grids
+    (``paradigms/questplus.py``).
+    """
 
     parameter: str
     intensities: list[float]
     thresholds: list[float]
     slopes: list[float] = [3.5]
-    lower_asymptotes: list[float] = [0.05]
+    # The guess rate has no default. Give n_alternatives (the rate is then
+    # 1/n and is filled in here, so the run's saved config states it) or
+    # lower_asymptotes (a task with no forced choice). Both are accepted
+    # only when they agree; neither is refused.
+    lower_asymptotes: list[float] | None = None
+    n_alternatives: int | None = None
     lapse_rates: list[float] = [0.02]
+    # A named lapse grid (questplus.LAPSE_GRIDS) in place of lapse_rates:
+    # "monkey" is 0 to 20%. Unset keeps lapse_rates as written.
+    lapse_grid: Literal["monkey"] | None = None
     n_trials: int = 60
     scale: StimScale = "linear"
     interleave_by: str | None = None
+    # How the next interleaved level is chosen: drawn at random among the
+    # levels with trials left, or "round_robin", the fixed cycle of earlier
+    # versions.
+    interleave_order: InterleaveOrder = "random"
 
     @model_validator(mode="after")
     def _valid(self) -> QuestConfig:
@@ -75,6 +97,19 @@ class QuestConfig(Model):
             raise ValueError("intensities and thresholds must both be non-empty")
         if self.n_trials < 1:
             raise ValueError("n_trials must be >= 1")
+        # The model is frozen, so the two derived grids are set past it. A
+        # saved config then holds both the request and what it came to, and
+        # reads back to the same block.
+        rates = guess_rates(self.lower_asymptotes, self.n_alternatives)
+        object.__setattr__(self, "lower_asymptotes", list(rates))
+        if self.lapse_grid is not None:
+            grid = list(LAPSE_GRIDS[self.lapse_grid])
+            if "lapse_rates" in self.model_fields_set and self.lapse_rates != grid:
+                raise ValueError(
+                    f"lapse_grid: {self.lapse_grid} is the lapse rates {grid}, but "
+                    f"lapse_rates gives {self.lapse_rates}. Give one of the two"
+                )
+            object.__setattr__(self, "lapse_rates", grid)
         return self
 
 
@@ -417,6 +452,9 @@ def _make_inner(
         interleave_by=quest.interleave_by,
         interleave_levels=_levels(conditions, quest.interleave_by),
         score=score,
+        n_alternatives=quest.n_alternatives,
+        rng=rng,
+        interleave_order=quest.interleave_order,
     )
 
 

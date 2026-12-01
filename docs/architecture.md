@@ -1622,7 +1622,7 @@ graph LR
 | `SimpleSequence` | a fixed list, shuffled | none |
 | `ConstantStimuli` | full factorial × `n_per_condition` | per-cell attempts and completions |
 | `UpDownStaircase` / `InterleavedStaircases` | transformed up-down, one or many interleaved | final value, reversals, reversal mean |
-| `QuestPlus` | the most informative intensity, per interleaved level | posterior mean of each parameter, entropy |
+| `QuestPlus` | the most informative intensity, per interleaved level | posterior mean and SD of each parameter, entropy, the prior, the number of alternatives |
 | `AdjustmentTrials` | one condition per setting to be made | completed / remaining |
 | `BlockPlan` | any of the above, in blocks | completed trials per block |
 
@@ -1660,6 +1660,34 @@ arithmetic, and a scheduler that dragged in the display stack would make
 adaptive experiments impossible to run, or test, on a machine with no
 renderer. Its test simulates an observer with a known threshold and checks
 the estimate converges.
+
+What a `quest` block must and may say:
+
+- **The guess rate has no default.** Give `n_alternatives` (the lower
+  asymptote is then 1/n: 0.5 for two alternatives) or `lower_asymptotes`
+  (a task with no forced choice, such as `[0.0]` for yes/no detection).
+  A block with neither is refused, and so is one where the two disagree.
+  Older versions assumed 0.05, which puts the threshold of a
+  two-alternative observer too low; a file that relied on it reads as
+  before with `lower_asymptotes: [0.05]`. The derived rate is filled into
+  the block, so the run's saved config states it.
+- **The prior is uniform over the grid**: every combination of the listed
+  thresholds, slopes, lower asymptotes and lapse rates starts equally
+  likely. The spacing of a grid is part of the prior (log-spaced thresholds
+  are a prior flat in log threshold), and a value not on a grid cannot be
+  estimated. The summary names it (`prior: uniform_over_grid`).
+- **The summary gives the posterior SD beside each mean** (`threshold`,
+  `threshold_sd`, and the same for `slope`, `lower_asymptote` and
+  `lapse_rate`), in the grid's own units. The SD is 0 for a parameter whose
+  grid has one value: it was fixed, not estimated.
+- **`lapse_grid: monkey`** replaces `lapse_rates` with 0, 2, 5, 10 and 20%
+  (`questplus.LAPSE_GRIDS`). The default stays `lapse_rates: [0.02]`. A
+  named grid beside different `lapse_rates` is refused.
+- **Interleaved levels are drawn at random** from the scheduler's rng among
+  the levels with trials left, so the next level cannot be told from the
+  last. `interleave_order: round_robin` keeps the fixed cycle of earlier
+  versions. One level draws nothing from the rng, so its seeded sessions
+  are unchanged.
 
 Two composition rules fall out of blocks and are worth stating:
 

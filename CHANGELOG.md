@@ -30,6 +30,27 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Changed
 
+- QUEST+ (scientific review 4.1: D-01, D-02, D-18; "Schedulers" in
+  docs/architecture.md). No QUEST+ session has been run yet.
+  - Changed: the guess rate has no default. A `quest` block gives
+    `n_alternatives` (the lower asymptote is 1/n) or `lower_asymptotes`;
+    a block with neither is refused, and so is one where they disagree.
+    The old default of 0.05 put the threshold of a two-alternative observer
+    too low. A file that relied on it reads as before with
+    `lower_asymptotes: [0.05]`; a file that states `lower_asymptotes` needs
+    no change. `QuestPlus` and `QuestPlusEstimator` follow the same rule.
+  - Changed: interleaved levels are drawn at random among the levels with
+    trials left (they were served in a fixed cycle). `interleave_order:
+    round_robin` keeps the cycle. `QuestPlus` built by hand with several
+    levels now needs `rng=` or `interleave_order="round_robin"`. A block
+    with one level draws nothing, so its seeded sessions are unchanged.
+  - Added: `<base>_paradigm.csv` has the posterior SD beside each mean
+    (`threshold_sd`, `slope_sd`, `lower_asymptote_sd`, `lapse_rate_sd`),
+    `prior` (`uniform_over_grid`) and `n_alternatives`. The old columns
+    keep their names and meanings.
+  - Added: `lapse_grid: monkey` (lapse rates 0, 2, 5, 10, 20%). The default
+    stays `lapse_rates: [0.02]`.
+  - The prior (uniform over the grid) is documented.
 - Gamma on every launch path (scientific review 3.1: E-03, A-03, A-20;
   "Calibrations and measurements of a shared rig" in docs/rigs.md). Not yet
   checked with a photometer on a rig.

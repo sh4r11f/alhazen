@@ -242,6 +242,7 @@ class TestAdaptiveBounds:
                 parameter="c",
                 intensities=[0.1, 0.2],
                 thresholds=[0.1, 0.2],
+                lower_asymptotes=[0.05],
                 n_trials=25,
                 interleave_by="side",
             ),

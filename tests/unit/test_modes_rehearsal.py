@@ -110,7 +110,11 @@ class TestAdaptiveRuns:
                 paradigm=SchedulerConfig(
                     kind="questplus",
                     quest=QuestConfig(
-                        parameter="x", intensities=[1.0], thresholds=[1.0], n_trials=60
+                        parameter="x",
+                        intensities=[1.0],
+                        thresholds=[1.0],
+                        lower_asymptotes=[0.05],
+                        n_trials=60,
                     ),
                 )
             ),
