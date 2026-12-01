@@ -438,6 +438,11 @@ is for: [data layout](data.md).
         parser_onsets, eyelink_onsets, viewpixx_onsets, compare_onsets,
         compare_with_window_exit, ONSET_STATUSES, PARSER_STATUSES]
 
+::: alhazen.analysis.visual_angle
+    options:
+      members: [linear_to_visual_angle, visual_angle_to_linear, eccentricity, separation,
+        visual_angle_model, require_linear]
+
 ::: alhazen.analysis.sync
     options:
       members: [AlignmentFit, event_bit_map, align_run, fit_alignment]

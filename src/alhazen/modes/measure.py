@@ -35,7 +35,6 @@ thin wrappers around them.
 from __future__ import annotations
 
 import json
-import math
 import statistics
 import time
 from collections.abc import Callable, Sequence
@@ -209,8 +208,7 @@ def accuracy(
     if not targets:
         raise ValueError("no targets to check")
     errors = [
-        screen.px2deg(math.dist(target, sample))
-        for target, sample in zip(targets, gaze, strict=True)
+        screen.separation_deg(target, sample) for target, sample in zip(targets, gaze, strict=True)
     ]
     return {
         **summarise(errors),
@@ -492,7 +490,7 @@ def ruler_measurement(rig: RigConfig, size_dva: float = RULER_DVA) -> Measuremen
     separate command, expected a bar, and did not get one.
     """
     screen = Screen.from_monitor(rig.monitor)
-    width_px = screen.deg2px(size_dva)
+    width_px = screen.size2px(size_dva)
     width_cm = width_px * rig.monitor.width_cm / rig.monitor.width_px
     return Measurement(
         "display ruler",
@@ -719,7 +717,7 @@ def _measure_tracker_on_rig(
         tracker.start_trial(0, "accuracy check")
         dot = visual.Circle(
             display.window,
-            radius=max(4.0, screen.deg2px(0.2) / 2.0),
+            radius=max(4.0, screen.size2px(0.2) / 2.0),
             fillColor="white",
             lineColor="white",
             units="pix",

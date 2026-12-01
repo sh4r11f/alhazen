@@ -499,8 +499,8 @@ def _eye_in_dva(
     if check_bounds:
         _check_on_panel(x_px, y_px, tracked, screen, gaze_frame, loaded.samples_path, eye)
     return (
-        np.where(tracked, x_px / screen.px_per_deg, np.nan),
-        np.where(tracked, y_px / screen.px_per_deg, np.nan),
+        np.where(tracked, screen.px2deg_array(x_px), np.nan),
+        np.where(tracked, screen.px2deg_array(y_px), np.nan),
         tracked,
         None if pupil is None else np.where(tracked, pupil, np.nan),
     )
@@ -609,8 +609,18 @@ def read_run(
     drift_y = np.zeros(len(t_session))
     if applied:
         dx_px, dy_px = correction_at(timeline, t_session)
-        drift_x = dx_px / loaded.screen.px_per_deg
-        drift_y = dy_px / loaded.screen.px_per_deg
+        if loaded.screen.model == "linear":
+            drift_x = dx_px / loaded.screen.px_per_deg
+            drift_y = dy_px / loaded.screen.px_per_deg
+        else:
+            # The offset is in px, and under the tangent model px do not add
+            # in degrees: correct the position in px, convert that, and
+            # report what it moved the angle by, so x_dva is still
+            # x_dva_raw + drift_x_dva.
+            d = loaded.screen.distance_px
+            to_deg = loaded.screen.px2deg_array
+            drift_x = to_deg(d * np.tan(np.radians(x_dva)) + dx_px) - x_dva
+            drift_y = to_deg(d * np.tan(np.radians(y_dva)) + dy_px) - y_dva
         log.info(
             "%s: %d drift-correction change(s) applied; x_dva/y_dva are the corrected "
             "positions, x_dva_raw/y_dva_raw the device's",

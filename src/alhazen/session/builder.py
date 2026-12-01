@@ -1058,6 +1058,13 @@ def build_session(
             )
 
         screen = Screen.from_monitor(rig_cfg.monitor)
+        # How this run's degrees convert (display/screen.py), beside the
+        # display it was shown on. The snapshot's monitor block holds the
+        # option itself; this says it where the display is described.
+        display_record["visual_angle"] = {
+            "model": screen.model,
+            "px_per_deg": screen.px_per_deg,
+        }
         # The one session clock, and from here every consumer below takes
         # this object: the tracker the rig config builds and any tracker
         # handed in (configure), the eye-tracker monitor, the spike source,
@@ -1471,6 +1478,7 @@ def build_session(
                     publish_gaze,
                     screen.px_per_deg,
                     enabled=getattr(live_monitor_controller, "gaze_traces_on", None),
+                    px2deg=None if screen.model == "linear" else screen.px2deg,
                 ),
             )
 

@@ -961,9 +961,7 @@ class LandingCheck:
         # perfect aim. A distance from the target the trial was actually given
         # stays meaningful however the trials are grouped.
         center = ctx.regions[self._region].center
-        ctx.record[f"{self._prefix}_error_dva"] = ctx.screen.px2deg(
-            math.hypot(gaze[0] - center[0], gaze[1] - center[1])
-        )
+        ctx.record[f"{self._prefix}_error_dva"] = ctx.screen.separation_deg(gaze, center)
 
     def on_frame(self, ctx: TrialContext) -> str | Outcome:
         now = ctx.clock.now()
@@ -1394,7 +1392,7 @@ class LandingSample:
         (x0, y0), t0 = previous
         # Real time between the two samples, not the frame period: a tracker
         # sample can arrive late, early or twice in one frame's span.
-        distance_dva = ctx.screen.px2deg(math.hypot(gaze[0] - x0, gaze[1] - y0))
+        distance_dva = ctx.screen.separation_deg(gaze, (x0, y0))
         return distance_dva / (gaze_t - t0) < threshold
 
     def _reference_px(self, ctx: TrialContext) -> tuple[float, float]:
@@ -1429,9 +1427,7 @@ class LandingSample:
             # coordinates average away across targets on opposite sides.
             ctx.record[f"{p}_x_dva"] = ctx.screen.px2deg(x)
             ctx.record[f"{p}_y_dva"] = ctx.screen.px2deg(y)
-            ctx.record[f"{p}_error_dva"] = ctx.screen.px2deg(
-                math.hypot(x - reference[0], y - reference[1])
-            )
+            ctx.record[f"{p}_error_dva"] = ctx.screen.separation_deg((x, y), reference)
             ctx.record[f"{p}_latency_ms"] = (t - self._onset_t) * 1000.0
             # Emitted only for a real landing: a trial that saw no eye, or
             # whose eye never settled before the cap, did not "land".

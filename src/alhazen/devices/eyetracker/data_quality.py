@@ -8,7 +8,10 @@ What a validation can say about the gaze signal beyond "how far off":
   *physical* angle is the one between the two lines of sight, from an eye on
   the screen's normal through its centre at the viewing distance
   (:func:`physical_angle_deg`). They agree at the centre and part with
-  eccentricity; both are reported, neither replaces the other.
+  eccentricity; both are reported, neither replaces the other. On a rig
+  that asked for ``monitor.visual_angle: tangent`` the model that placed
+  the stimuli *is* the physical one, so the two are the same number, and
+  ``rms_s2s_deg``/``sd_deg`` below are angles between lines of sight too.
 - **Precision.** RMS of the sample-to-sample distances (``rms_s2s_deg``) and
   the spread about the mean (``sd_deg``: sqrt of the x and y variances
   summed, population variance), over one target's measurement window.
@@ -145,8 +148,18 @@ def measure_quality(
         dot = ax * bx + ay * by + 1.0
         steps = np.degrees(np.arctan2(cross, dot))
         rms_physical = float(np.sqrt(np.mean(steps * steps)))
+        if screen.model != "linear":
+            rms = rms_physical
     if n_valid >= 2:
-        sd = screen.px2deg(float(np.sqrt(np.var(xs[valid]) + np.var(ys[valid]))))
+        if screen.model == "linear":
+            sd = screen.px2deg(float(np.sqrt(np.var(xs[valid]) + np.var(ys[valid]))))
+        else:
+            centre = (float(np.mean(xs[valid])), float(np.mean(ys[valid])))
+            away = [
+                screen.separation_deg((float(px), float(py)), centre)
+                for px, py in zip(xs[valid], ys[valid], strict=True)
+            ]
+            sd = float(np.sqrt(np.mean(np.square(away))))
     return {
         "sample_source": source,
         "sample_time_base": time_base,
@@ -242,7 +255,10 @@ def session_summary(
     return {
         "schema": SUMMARY_SCHEMA,
         "angles": {
-            "error_deg": "nominal: px / px_per_deg, the model that placed the stimuli",
+            "error_deg": (
+                "nominal: the model that placed the stimuli (px / px_per_deg unless "
+                "the rig's monitor.visual_angle is tangent, then the physical angle)"
+            ),
             "physical_error_deg": (
                 "angle between the lines of sight to target and gaze, eye on the "
                 "screen normal through its centre"

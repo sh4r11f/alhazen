@@ -152,8 +152,10 @@ def trial_view(
         "attempt": attempt,
         "t": t,
         "screen": {
-            "width_dva": screen.px2deg(screen.width_px),
-            "height_dva": screen.px2deg(screen.height_px),
+            # full centred widths: edge to edge, the edges being where
+            # px2deg puts them
+            "width_dva": screen.px2size(screen.width_px),
+            "height_dva": screen.px2size(screen.height_px),
         },
         "source": "task" if schematic is not None else "regions",
         "shapes": [shape.payload() for shape in shapes],

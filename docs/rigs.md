@@ -463,6 +463,62 @@ and SHA-256, and the exponents. A rig with no gamma file runs as before
 `gamma_b` for one exponent per gun (a CSV with a `gun` column gives those).
 Measure mode is the exception: it opens on the identity ramp.
 
+### Degrees: linear or tangent
+
+Degrees and pixels convert with one pixels-per-degree for the whole screen
+(`px_per_cm * distance_cm * tan(1°)`): the linear model, and the default.
+It is exact at the screen centre and overstates the angle away from it, by
+about 1% at 10° and 4% at 20°. A rig can ask for the exact flat-screen model
+instead:
+
+```yaml
+monitor:
+  visual_angle: tangent     # default: linear
+```
+
+Then a position's x and y are each the true angle from the screen centre
+along that axis, positions read back with the matching arctangent, and a
+gaze error is the true angle between the two lines of sight. `Screen` has
+one conversion for each kind of quantity, and under `tangent` they differ:
+
+| API | For | Linear | Tangent |
+|---|---|---|---|
+| `deg2px` / `px2deg` | one coordinate: a point's distance from the centre along an axis | `deg * px_per_deg` | `d * tan(deg)` |
+| `size2px` / `px2size` | a full width or diameter, centred, endpoint to endpoint | `deg * px_per_deg` | `2 * d * tan(deg / 2)` |
+| `separation_deg(a, b)` | the angle between two points, such as a gaze error | distance in px over `px_per_deg` | angle between the lines of sight |
+
+Use `size2px` for a width: a 20° bar drawn `deg2px(20)` wide has its ends at
+`±d*tan(20°)/2`, which are 20.63° apart; `size2px(20)` puts them at
+`±d*tan(10°)`, 20° apart. The fixation point's diameter, the calibration
+picture's longer side and the ruler bar use `size2px`. Under `linear` the
+two are the same number, so nothing a linear rig draws has moved.
+
+Not rescaled under either model: a size is the pixels it has centred on the
+screen centre, and a shape drawn elsewhere keeps those pixels and subtends
+less. Radius-like settings (a fixation window's radius, a stability limit)
+go through `deg2px`: the distance from the centre of a point that many
+degrees out. A task that sizes its own stimuli with `deg2px` keeps doing
+so; nothing downstream is rewritten.
+
+Measure mode's gaze accuracy, bias, precision and gain follow the model
+too (angles at the eye under `tangent`). Three things stay on the linear
+centre scale under either model and say so: `analysis.saccades.
+eyelink_onsets` takes the caller's `px_per_deg`; the TRACKPixx3 calibration's
+raw-vector stability spread has no screen position to convert; and the
+simulated subject's gaze noise is added in px at `px_per_deg`.
+
+The model assumes a flat screen viewed along its normal from `distance_cm`,
+with the eye in line with the screen centre.
+
+The option is part of the monitor block, so it is in the run's
+`config_snapshot.yaml` and analysis reads each run back with the model that
+placed it; `session.json` `display.visual_angle` names it too. A snapshot
+without the key is a linear run. Runs under the two models are not in the
+same units away from the centre, so do not pool their positions in degrees
+without converting: `alhazen.analysis.visual_angle` turns a linear run's
+degrees into true visual angle (`linear_to_visual_angle`, `eccentricity`,
+`separation`) and refuses a run that is already tangent (`require_linear`).
+
 ### The display on record
 
 Before the first trial `session.json` gets a `display` block: what the

@@ -281,7 +281,12 @@ class ProcedureControl:
         channel."""
         if not self._gaze or self._gaze_sink is None:
             return tracker
-        feed = GazeFeed(self._gaze_sink, self._screen.px_per_deg, enabled=self._gaze_switch)
+        feed = GazeFeed(
+            self._gaze_sink,
+            self._screen.px_per_deg,
+            enabled=self._gaze_switch,
+            px2deg=None if self._screen.model == "linear" else self._screen.px2deg,
+        )
         return _GazeTee(tracker, feed, self._screen, correction, self._trial_index(), self._clock)
 
     # ------------------------------------------------------------------

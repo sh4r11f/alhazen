@@ -218,7 +218,7 @@ def _refresh(ctx: JobContext) -> Measurement:
 def _geometry(ctx: JobContext) -> Measurement:
     monitor = ctx.rig.monitor
     screen = ctx.screen
-    bar_px = screen.deg2px(RULER_DVA)
+    bar_px = screen.size2px(RULER_DVA)
     distance = ctx.number(
         "distance_cm",
         "Measure the viewing distance: from the eye (at the chin rest) to the screen centre",
@@ -1295,7 +1295,7 @@ def gaze_collector(
 
     dot = visual.Circle(
         display.window,
-        radius=max(4.0, screen.deg2px(0.2) / 2.0),
+        radius=max(4.0, screen.size2px(0.2) / 2.0),
         fillColor="white",
         lineColor="white",
         units="pix",

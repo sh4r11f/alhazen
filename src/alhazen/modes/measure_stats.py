@@ -93,6 +93,10 @@ def geometry_check(
 # ----------------------------------------------------------------------
 
 
+def _rms(values: Sequence[float]) -> float:
+    return float(np.sqrt(np.mean(np.square(values))))
+
+
 def gaze_quality(
     targets_px: Sequence[tuple[float, float]],
     samples_px: Sequence[Sequence[tuple[float, float]]],
@@ -115,6 +119,14 @@ def gaze_quality(
     reads as 10°; 0.9 means the calibration compresses the screen. It needs
     at least two distinct target positions on an axis, and is None without.
 
+    Under ``monitor.visual_angle: linear`` every figure is px over
+    ``px_per_deg``, as it always was. Under ``tangent`` they are angles at
+    the eye: bias is the difference of the two positions' coordinates,
+    accuracy the angle between the lines of sight to the mean gaze and the
+    target, RMS-S2S and SD the root mean square of the angles between
+    successive samples and between each sample and their mean, and gain is
+    fitted on positions in degrees.
+
     Precision here is of the reads this loop polled, at the rate it polled
     them; a device-rate figure needs the device's own recording, and the
     report says which this is.
@@ -135,15 +147,32 @@ def gaze_quality(
         steps = np.diff(points, axis=0)
         rms_s2s = float(np.sqrt(np.mean(np.sum(steps**2, axis=1)))) if len(points) > 1 else None
         sd = float(np.sqrt(np.sum(points.var(axis=0)))) if len(points) > 1 else None
+        if screen.model == "linear":
+            bias_dva = [screen.px2deg(float(bias_px[0])), screen.px2deg(float(bias_px[1]))]
+            accuracy_dva = screen.px2deg(float(np.hypot(*bias_px)))
+            rms_s2s_dva = None if rms_s2s is None else screen.px2deg(rms_s2s)
+            sd_dva = None if sd is None else screen.px2deg(sd)
+        else:
+            here = (float(mean[0]), float(mean[1]))
+            there = (float(target[0]), float(target[1]))
+            bias_dva = [screen.px2deg(here[i]) - screen.px2deg(there[i]) for i in (0, 1)]
+            accuracy_dva = screen.separation_deg(here, there)
+            rows = [(float(x), float(y)) for x, y in points]
+            rms_s2s_dva = sd_dva = None
+            if len(rows) > 1:
+                rms_s2s_dva = _rms(
+                    [screen.separation_deg(a, b) for a, b in zip(rows, rows[1:], strict=False)]
+                )
+                sd_dva = _rms([screen.separation_deg(row, here) for row in rows])
         per_target.append(
             {
                 "target_px": [float(target[0]), float(target[1])],
                 "n_samples": int(len(points)),
                 "mean_px": [float(mean[0]), float(mean[1])],
-                "bias_dva": [screen.px2deg(float(bias_px[0])), screen.px2deg(float(bias_px[1]))],
-                "accuracy_dva": screen.px2deg(float(np.hypot(*bias_px))),
-                "precision_rms_s2s_dva": None if rms_s2s is None else screen.px2deg(rms_s2s),
-                "dispersion_sd_dva": None if sd is None else screen.px2deg(sd),
+                "bias_dva": bias_dva,
+                "accuracy_dva": accuracy_dva,
+                "precision_rms_s2s_dva": rms_s2s_dva,
+                "dispersion_sd_dva": sd_dva,
             }
         )
     accuracies: list[float] = [float(t["accuracy_dva"]) for t in per_target]
@@ -160,8 +189,14 @@ def gaze_quality(
         if len(np.unique(targets[:, axis])) < 2:
             gain[name], offset[name] = None, None
             continue
-        slope, intercept = np.polyfit(targets[:, axis], measured[:, axis], 1)
-        gain[name], offset[name] = float(slope), screen.px2deg(float(intercept))
+        if screen.model == "linear":
+            slope, intercept = np.polyfit(targets[:, axis], measured[:, axis], 1)
+            gain[name], offset[name] = float(slope), screen.px2deg(float(intercept))
+        else:
+            slope, intercept = np.polyfit(
+                screen.px2deg_array(targets[:, axis]), screen.px2deg_array(measured[:, axis]), 1
+            )
+            gain[name], offset[name] = float(slope), float(intercept)
     return {
         "n_targets": len(per_target),
         "accuracy_mean_dva": float(np.mean(accuracies)),

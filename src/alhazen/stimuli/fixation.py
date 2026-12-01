@@ -13,7 +13,11 @@ from alhazen.stimuli.base import NullStimulus, Stimulus
 
 
 class FixationPoint:
-    """A filled circle at a centered-px position (default: screen center)."""
+    """A filled circle at a centered-px position (default: screen center).
+
+    ``size_dva`` is its diameter (``Screen.size2px``): the pixels a diameter
+    of that angle has at the screen centre, kept wherever it is drawn.
+    """
 
     def __init__(
         self,
@@ -27,7 +31,7 @@ class FixationPoint:
 
         self._stim: Any = visual.Circle(
             display.window,
-            radius=screen.deg2px(size_dva) / 2.0,
+            radius=screen.size2px(size_dva) / 2.0,
             pos=pos,
             fillColor=fill_color,
             lineColor=fill_color,

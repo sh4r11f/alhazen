@@ -66,6 +66,7 @@ class GazeFeed:
         flush_s: float = FLUSH_S,
         capacity: int = CAPACITY,
         enabled: GazeSwitch | None = None,
+        px2deg: Callable[[float], float] | None = None,
     ) -> None:
         if px_per_deg <= 0:
             raise ValueError(f"px_per_deg must be greater than 0, got {px_per_deg!r}")
@@ -75,6 +76,10 @@ class GazeFeed:
         # None: always on (a controller without switches, a test's sink).
         self._enabled = enabled
         self._px_per_deg = float(px_per_deg)
+        # The session's own conversion when it is not the linear one
+        # (Screen.px2deg under monitor.visual_angle: tangent); None divides
+        # by px_per_deg, as before.
+        self._px2deg = px2deg
         # A hair under the period, so a 60 Hz display feeding a 60 Hz cap is
         # not decimated to 30 Hz by frame-time jitter.
         self._min_gap_s = 0.9 / max_hz
@@ -139,8 +144,11 @@ class GazeFeed:
                     (
                         trial_index,
                         sample_t,
-                        gaze[0] / self._px_per_deg,
-                        gaze[1] / self._px_per_deg,
+                        *(
+                            (gaze[0] / self._px_per_deg, gaze[1] / self._px_per_deg)
+                            if self._px2deg is None
+                            else (self._px2deg(gaze[0]), self._px2deg(gaze[1]))
+                        ),
                     )
                 )
                 self._last_kept_t = sample_t

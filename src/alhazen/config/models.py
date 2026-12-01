@@ -299,6 +299,12 @@ class MonitorConfig(Model):
     # file says otherwise. The default here is what a config built in code
     # gets.
     name: str = "alhazen"
+    # How degrees and pixels convert (display/screen.py). "linear" is the
+    # model every run so far used: one px_per_deg for the whole screen.
+    # "tangent" is the exact flat-screen model, for placement and readback
+    # alike. It is recorded with the run (this block is in the snapshot), so
+    # analysis reads a run back with the model that placed its stimuli.
+    visual_angle: Literal["linear", "tangent"] = "linear"
 
     @model_validator(mode="after")
     def _positive(self) -> MonitorConfig:

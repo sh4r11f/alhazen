@@ -841,7 +841,7 @@ class _Walk:
                 f"gaze in {(fraction or 0.0):.0%} of the window (minimum {self._min_valid:.0%})",
             )
         centre = _median(points)
-        error = self._screen.px2deg(math.dist(position, centre))
+        error = self._screen.separation_deg(position, centre)
         return TargetError(
             position,
             centre,
@@ -1296,7 +1296,7 @@ def drift_correct(
         log.warning(result.summary())
         return result
     offset = (target[0] - outcome.gaze_px[0], target[1] - outcome.gaze_px[1])
-    offset_deg = screen.px2deg(math.hypot(*offset))
+    offset_deg = screen.separation_deg(target, outcome.gaze_px)
     if offset_deg > cfg.drift_limit_deg:
         result = DriftResult(
             target,

@@ -16,9 +16,9 @@ class Bar:
         self._stim = visual.Rect(
             display.window,
             units="pix",
-            width=screen.deg2px(length_dva),
-            height=screen.deg2px(0.1),
-            pos=tuple(screen.deg2px(value) for value in pos_dva),
+            width=screen.size2px(length_dva),     # a full width: size2px
+            height=screen.size2px(0.1),
+            pos=tuple(screen.deg2px(value) for value in pos_dva),  # a coordinate: deg2px
         )
 
     def update(self, dt): ...                # advance any time-varying state
@@ -60,7 +60,7 @@ from alhazen.stimuli import StimulusImage
 
 
 def stimulus_images(screen):
-    size = int(round(screen.deg2px(2.0)))
+    size = int(round(screen.size2px(2.0)))
     return [
         StimulusImage("square-grey", np.full((size, size), 0.5), "a grey square, 2 deg across"),
         StimulusImage("square-white", np.ones((size, size)), "the same square at full white"),

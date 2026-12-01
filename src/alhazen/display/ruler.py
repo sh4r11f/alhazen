@@ -32,11 +32,11 @@ def ruler_report(rig: RigConfig, size_dva: float = 10.0) -> str:
     the ruler.
     """
     screen = Screen.from_monitor(rig.monitor)
-    width_px = screen.deg2px(size_dva)
+    width_px = screen.size2px(size_dva)
     cm_per_px = rig.monitor.width_cm / rig.monitor.width_px
     width_cm = width_px * cm_per_px
-    # The same length worked out from the geometry directly, as a check on
-    # the linear approximation the Screen model uses.
+    # The same length worked out from the geometry directly: a check on the
+    # linear approximation, and what a tangent rig's bar is (Screen.size2px).
     exact_cm = 2.0 * rig.monitor.distance_cm * math.tan(math.radians(size_dva / 2.0))
     return "\n".join(
         [
@@ -44,7 +44,7 @@ def ruler_report(rig: RigConfig, size_dva: float = 10.0) -> str:
             f"  {width_px:.1f} px wide",
             f"  {width_cm:.2f} cm on the panel  (measure this with a tape)",
             f"  {exact_cm:.2f} cm by exact trigonometry at {rig.monitor.distance_cm:g} cm",
-            f"  px per degree: {screen.px_per_deg:.2f}",
+            f"  px per degree: {screen.px_per_deg:.2f}  (visual angle: {screen.model})",
             "",
             "If the tape disagrees with the second line, fix monitor.width_cm or",
             "monitor.distance_cm in the rig config — every stimulus size on this rig",
@@ -66,7 +66,7 @@ def draw_ruler_on(display: Any, rig: RigConfig, size_dva: float = 10.0) -> None:
     from psychopy import event, visual
 
     screen = Screen.from_monitor(rig.monitor)
-    width_px = screen.deg2px(size_dva)
+    width_px = screen.size2px(size_dva)
     # A white bar of the computed width, plus end ticks, on black: the
     # thing a tape measure is held against. Drawn in pixels, because the
     # px<->cm question is exactly what is being checked.

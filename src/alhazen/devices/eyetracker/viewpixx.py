@@ -475,7 +475,9 @@ class FixationGate:
             cx = sum(point[0] for point in measured) / len(measured)
             cy = sum(point[1] for point in measured) / len(measured)
             spread = max(math.dist((cx, cy), point) for point in measured)
-            deg = self._screen.px2deg(spread * scale)
+            # A spread of raw vectors has no place on the screen, so this is
+            # the centre scale under either visual-angle model.
+            deg = spread * scale / self._screen.px_per_deg
             worst = deg if worst is None else max(worst, deg)
         return worst
 
@@ -2161,7 +2163,7 @@ class ViewPixxTracker:
                     eyes[eye] = (None, None)
                     continue
                 gx, gy = evaluate_calibration(rx, ry, fits[eye][:9], fits[eye][9:])
-                eyes[eye] = ((gx, gy), self._screen.px2deg(math.hypot(gx - tx, gy - ty)))
+                eyes[eye] = ((gx, gy), self._screen.separation_deg((gx, gy), (tx, ty)))
             fitted.append(
                 CalibrationTarget(
                     target_px=(tx, ty),

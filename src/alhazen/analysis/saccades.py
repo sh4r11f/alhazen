@@ -588,7 +588,11 @@ def eyelink_onsets(
 
     ``eye`` defaults to the first eye recorded. ``px_per_deg`` turns the
     recording's gaze px into degrees for the detector, about the screen's
-    centre and linearly (the session's own ``Screen.px_per_deg``).
+    centre and linearly (the session's own ``Screen.px_per_deg``). The scale
+    is always linear, whatever ``monitor.visual_angle`` the run used: it is
+    a number the caller passes, and velocities and amplitudes come out in
+    linear degrees. ``alhazen.analysis.visual_angle`` turns positions and
+    separations in linear degrees into true visual angle.
 
     A recording whose blocks differ is measured trial by trial. A trial is
     ``unmeasured``, with the reason in ``saccade_onset_reason``, when the

@@ -77,6 +77,10 @@ class GazeNoise:
         dx, dy = noise.offset_dva(clock.now())
         gaze_px = (aim_px[0] + dx * px_per_deg, aim_px[1] + dy * px_per_deg)
 
+    The offset is scaled by ``px_per_deg`` (the centre scale) under either
+    ``monitor.visual_angle``: simulated noise of a degree or less, for which
+    the two models do not differ in any way that matters.
+
     Give it **its own generator**, not the one the subject draws its trials
     from. How many numbers it draws depends on how many samples are taken,
     and that depends on the frame timing; a generator shared with the trial

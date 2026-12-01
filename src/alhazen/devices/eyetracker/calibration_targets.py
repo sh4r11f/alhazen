@@ -86,7 +86,7 @@ def picture_size_px(
     """A picture's still size in px: its longer side ``image_size_dva``, the
     other side in proportion, so the picture is never stretched."""
     image = catalog()[name]
-    longer = screen.deg2px(config.image_size_dva)
+    longer = screen.size2px(config.image_size_dva)
     if image.width_px >= image.height_px:
         return longer, longer * image.height_px / image.width_px
     return longer * image.width_px / image.height_px, longer
@@ -98,7 +98,7 @@ def largest_extent_px(config: CalibrationTargetConfig, screen: Screen) -> float:
     still = (
         config.dot_size_px
         if config.appearance == "standard"
-        else screen.deg2px(config.image_size_dva)
+        else screen.size2px(config.image_size_dva)
     )
     return still * (config.pulse.max_scale if config.motion == "pulse" else 1.0)
 
