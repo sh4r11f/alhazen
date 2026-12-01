@@ -266,6 +266,7 @@ class SessionRunner:
         iti_error_timeout_after: str | None = None,
         iti_timed_from: str = "trial_end",
         display_timing: dict[str, Any] | None = None,
+        display_record: dict[str, Any] | None = None,
         score: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         on_pause: Callable[[PauseMenu], str] | None = None,
         eyetracker: EyeTrackerMonitor | None = None,
@@ -385,6 +386,7 @@ class SessionRunner:
                 f"{iti_error_timeout_after!r}"
             )
         self._display_timing = display_timing
+        self._display_record = display_record
         self._iti_error_timeout_s = iti_error_timeout_s
         self._iti_error_timeout_after = iti_error_timeout_after
         self._iti_timed_from = iti_timed_from
@@ -2408,6 +2410,9 @@ class SessionRunner:
             # (display/frames.py measure_display_timing), and how the
             # inter-trial interval was timed.
             **({"display_timing": self._display_timing} if self._display_timing else {}),
+            # What the window showed through: the gamma applied and the hash
+            # of the file it came from (config/gamma.py apply_stored_gamma).
+            **({"display": self._display_record} if self._display_record else {}),
             inter_trial_interval={
                 "iti_s": self._iti_s,
                 "timed_from": self._iti_timed_from,

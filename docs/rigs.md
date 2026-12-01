@@ -455,6 +455,14 @@ where the experiment's own file of that name would be —
 by an experiment rig of that name if one is added later. Run from a folder
 with no `configs/`, it refuses before fitting anything.
 
+The stored gamma is applied when the window opens, however the session is
+launched (run, simulate, demo, from the dashboard), and `session.json`
+records it under `display.gamma`: whether one was applied, the file's name
+and SHA-256, and the exponents. A rig with no gamma file runs as before
+(`applied: false`). The file holds `gamma`, or `gamma_r`, `gamma_g` and
+`gamma_b` for one exponent per gun (a CSV with a `gun` column gives those).
+Measure mode is the exception: it opens on the identity ramp.
+
 Measure mode's reports are data, not configuration: a reading of the machine
 as it was that day. From the command line they go under the rig's data root,
 `<data_root>/measurements/rig-<name>_<stamp>.json`, shared rig or not, beside

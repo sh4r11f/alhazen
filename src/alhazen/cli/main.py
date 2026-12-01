@@ -1095,6 +1095,8 @@ def _dispatch_session(
     # has always been a path, so a name typed on the command line is recorded
     # beside it (`rig_name`, `rig_source`; _trial_session) and not in its place.
     args.rig = str(args.rig_ref.path)
+    # Where this rig's measured gamma is kept (_gamma_beside), for the session.
+    args.gamma_beside = _gamma_beside(args.rig_ref, root)
 
     # Run mode on a development rig (`real_data: false`: the shared laptop
     # every run.py starts on, the mac, the lab rehearsal) is refused as soon
@@ -1581,7 +1583,9 @@ def _list_measurements() -> int:
     return 0
 
 
-def _measure_selected(args: argparse.Namespace, rig: Any, beside: Path) -> int:
+def _measure_selected(
+    args: argparse.Namespace, rig: Any, beside: Path, gamma_beside: Path | None = None
+) -> int:
     """Run the measurements named with --measure, in their own order, into
     one report beside the rig config (alhazen.modes.measure_jobs)."""
     from alhazen.core.clock import MonotonicClock
@@ -1656,6 +1660,7 @@ def _measure_selected(args: argparse.Namespace, rig: Any, beside: Path) -> int:
             on_finish=lambda r: saved.append(r.save(destination)),
             subject=args.sub,
             live=live,
+            gamma_beside=gamma_beside,
         )
     finally:
         # The page's server is this process's child: stopped here whatever
@@ -1734,7 +1739,7 @@ def _measure_rig(args: argparse.Namespace, rig: Any, root: Callable[[], Path]) -
                 file=sys.stderr,
             )
             return 2
-        return _measure_selected(args, rig, beside)
+        return _measure_selected(args, rig, beside, _gamma_beside(args.rig_ref, root))
     if (
         getattr(args, "measure_input", None)
         or getattr(args, "measure_status", None)
@@ -1807,6 +1812,16 @@ def _measurement_path(rig: Any, rig_name: str, out: str | None = None) -> Path:
     return Path(rig.data_root).resolve() / "measurements" / name
 
 
+def _gamma_beside(ref: Any, root: Any) -> Path | None:
+    """The file this rig's measured gamma is kept beside, as `alhazen calibrate
+    gamma` settles it (config.rigs.local_rig_file); None for a shared rig with
+    no experiment configs/ folder here, which can have no gamma kept."""
+    try:
+        return local_rig_file(ref, root)
+    except ConfigError:
+        return None
+
+
 def _demo_task(args: argparse.Namespace, rig: Any, task: Any, params: Any) -> int:
     """Show the task's stimulus, with no trials and no data."""
     from alhazen.modes.demo import run_demo
@@ -1815,6 +1830,8 @@ def _demo_task(args: argparse.Namespace, rig: Any, task: Any, params: Any) -> in
         return run_demo(
             task.demo_views,
             rig=rig,
+            # Through the rig's measured gamma, as a session shows it.
+            gamma_beside=(getattr(args, "rig", None), getattr(args, "gamma_beside", None)),
             params=params,
             controls=task.demo_controls,
             extent=task.demo_stimulus_extent,
@@ -1957,6 +1974,9 @@ def _trial_session(args: argparse.Namespace, rig: Any, task: Any, params: Any, m
                 "rig_source": args.rig_ref.source,
                 "task": str(args.params or "<defaults>"),
             },
+            # Where this rig's measured gamma is kept when that is not beside
+            # the rig's own file (a shared rig: config.rigs.local_rig_file).
+            gamma_beside=getattr(args, "gamma_beside", None),
             # Recorded and checked against the registry, never in a path.
             initials=args.initials,
             # Who runs it, when the command line said (--experimenter):
@@ -2051,8 +2071,9 @@ def _calibrate(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
         # installation, which a reinstall would take the fit away with.
         # Settled before the CSV is read, so a refusal costs nothing.
         beside = local_rig_file(ref, root)
-        levels, luminances = calibration.read_measurements(args.measurements)
-        fit = calibration.fit_gamma(levels, luminances)
+        # One exponent from a grey ramp; one per gun from a CSV whose `gun`
+        # column has a ramp of each of r, g and b.
+        fit = calibration.fit_measurements(args.measurements)
         written = calibration.write_gamma(beside, fit)
     except (ConfigError, DisplayError) as e:
         # DisplayError: the ruler's window could not open (PsychoPy missing
@@ -2060,7 +2081,7 @@ def _calibrate(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
         print(f"CANNOT CALIBRATE: {e}", file=sys.stderr)
         return 1
     print(
-        f"gamma {fit['gamma']:.3f} from {fit['n_measurements']} measurements "
+        f"gamma {calibration.format_fit(fit)} from {fit['n_measurements']} measurements "
         f"(residual {fit['residual_rms']:.4f})"
     )
     print(f"written: {written}")
@@ -2077,7 +2098,7 @@ def _monitor(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     matches its config is worse, because the two then describe the same panel
     differently. Hence three commands: write one, list them, compare one.
     """
-    from alhazen.config.gamma import gamma_path, load_gamma
+    from alhazen.config.gamma import exponents, gamma_path, load_gamma
     from alhazen.config.loader import load_rig
     from alhazen.display import monitors as registry
 
@@ -2112,7 +2133,8 @@ def _monitor(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
                 # as a rig never measured, and is said below with the reason.
                 beside = None
             fit = load_gamma(beside) if beside is not None else None
-            gamma = fit["gamma"] if fit else None
+            # One exponent, or one per gun when the fit has the three.
+            gamma = exponents(fit) if fit else None
             notes = f"{registry.NOTES_PREFIX} {get_version()} from {ref.path.name}"
             written = registry.register(rig.monitor, gamma=gamma, notes=notes)
             print(f"registered {rig.monitor.name!r} with psychopy")

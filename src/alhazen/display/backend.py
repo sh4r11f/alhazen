@@ -10,7 +10,7 @@ is exactly one clock and one stamping site (photodiode reconciliation, phase
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any, Protocol, TypeVar, runtime_checkable
 
@@ -77,8 +77,11 @@ class DisplayBackend(Protocol):
         """
         ...
 
-    def set_gamma(self, gamma: float) -> None:
-        """Apply a measured gamma correction (`alhazen calibrate gamma`).
+    def set_gamma(self, gamma: float | Sequence[float]) -> None:
+        """Apply a measured gamma correction (`alhazen calibrate gamma`): one
+        exponent for all three guns, or three, one per gun (r, g, b). 1.0 is
+        the identity ramp, which is what a luminance measurement is made
+        through.
 
         Without one, a stimulus asking for 50% contrast gets whatever 50% of
         the panel's raw code values happens to look like — which is not 50%

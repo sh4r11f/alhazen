@@ -66,7 +66,7 @@ class FakeDisplay:
         self.message_calls: list[tuple[str, bool]] = []
         self.menus: list[tuple[str, str, tuple[float, float, float]]] = []
         self.closed = False
-        self.gamma: float | None = None
+        self.gamma: Any = None
 
     def open(self) -> None:
         self.closed = False
@@ -96,7 +96,7 @@ class FakeDisplay:
         self.menus.append((title, body, color))
         self.messages.append(title)
 
-    def set_gamma(self, gamma: float) -> None:
+    def set_gamma(self, gamma: Any) -> None:
         # Recorded, not ignored: this fake must satisfy the whole
         # DisplayBackend protocol, or a session that applies a stored gamma
         # would run everywhere except in the tests that are meant to pin it.
@@ -149,7 +149,7 @@ class VsyncDisplay:
         self.messages: list[str] = []
         self.menus: list[tuple[str, str, tuple[float, float, float]]] = []
         self.closed = False
-        self.gamma: float | None = None
+        self.gamma: Any = None
 
     def open(self) -> None:
         self.closed = False
@@ -181,7 +181,7 @@ class VsyncDisplay:
         self.menus.append((title, body, color))
         self.messages.append(title)
 
-    def set_gamma(self, gamma: float) -> None:
+    def set_gamma(self, gamma: Any) -> None:
         self.gamma = gamma
 
 

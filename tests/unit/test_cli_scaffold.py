@@ -871,6 +871,26 @@ class TestRunCommand:
         assert next((tmp_path / "data-rehearsal").glob("v0.1.0/sub-sim/ses-001/run-*")).is_dir()
         assert not (tmp_path / "data").exists()
 
+    def test_the_command_line_applies_and_records_the_rigs_gamma(self, monkeypatch, tmp_path):
+        """`alhazen run` loads the rig before the builder sees it, and that
+        launch used to skip the gamma file beside it (review 3.1)."""
+        import hashlib
+        import json
+
+        rig = self.registered(monkeypatch, tmp_path)
+        written = write_gamma(rig, {"gamma": 2.31})
+
+        assert (
+            main(self.run_args(rig, "--mode", "simulate", "--headless", "--no-live-monitor")) == 0
+        )
+
+        run_dir = next((tmp_path / "data-rehearsal").glob("v0.1.0/sub-sim/ses-001/run-*"))
+        record = json.loads((run_dir / "session.json").read_text(encoding="utf-8"))
+        gamma = record["display"]["gamma"]
+        assert gamma["applied"] is True and gamma["exponent"] == [2.31, 2.31, 2.31]
+        assert gamma["file"] == written.name
+        assert gamma["sha256"] == hashlib.sha256(written.read_bytes()).hexdigest()
+
 
 class TestGammaReachesTheDisplay:
     """`calibrate gamma` wrote a file that nothing ever read. A measurement

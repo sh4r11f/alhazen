@@ -1186,7 +1186,8 @@ def drift_correct(
     The offset is measured with the corrections already in force, so what is
     added to ``correction`` is the residual. An offset over the rig's
     drift limit (``drift_max_deg``, by default the accuracy limit) is refused
-    and reported: that is a calibration to redo, not a drift to absorb. The target is the calibration's, as validate()'s.
+    and reported: that is a calibration to redo, not a drift to absorb. The
+    target is the calibration's, as validate()'s.
 
     The shift is applied only from a fixation that was measured: enough
     unique samples, with a position in enough of the window (the module

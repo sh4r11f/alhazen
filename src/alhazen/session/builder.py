@@ -31,7 +31,7 @@ import numpy as np
 from pydantic import BaseModel
 
 from alhazen.config.experiment import Experiment, session_experiment
-from alhazen.config.gamma import gamma_path, load_gamma
+from alhazen.config.gamma import apply_stored_gamma
 from alhazen.config.loader import build_session_config, load_rig
 from alhazen.config.models import (
     DEFAULT_MAX_CONSECUTIVE_DROPOUTS,
@@ -461,6 +461,7 @@ def build_session(
     rig_origin: dict[str, Any] | None = None,
     substituted: Collection[str] = (),
     rehearsal: bool = False,
+    gamma_beside: str | Path | None = None,
 ) -> SessionRunner:
     """Wire one runnable session.
 
@@ -515,6 +516,11 @@ def build_session(
     (``alhazen.training.ladder.ResolvedStage.record``), recorded in
     session.json as ``training`` and stamped on every row as
     ``training_ladder``/``training_stage``; None for every other session.
+
+    ``gamma_beside`` is a second rig file to look for a measured gamma beside,
+    after the rig's own: for a shared rig, whose own file is inside alhazen's
+    installation, the experiment's file of that name
+    (`config.rigs.local_rig_file`), where `alhazen calibrate gamma` keeps it.
 
     ``rig_origin`` is where the rig came from when the experiment workspace
     launched the session on its machine rig (``--rig-origin``), recorded in
@@ -996,18 +1002,22 @@ def build_session(
         display.open()
 
         # The other half of `alhazen calibrate gamma`. The fit is stored beside
-        # the rig config, so it can only be found when the rig arrived as a path —
-        # a caller that hand-built a RigConfig has no file for one to sit beside.
-        # Without this the measurement was written and never used, and every
-        # "50% contrast" on a calibrated rig was 50% of code value rather than of
-        # luminance.
-        if not isinstance(rig, RigConfig):
-            stored_gamma = load_gamma(rig)
-            if stored_gamma is not None:
-                log.info(
-                    "applying stored gamma %.3f from %s", stored_gamma["gamma"], gamma_path(rig)
-                )
-                display.set_gamma(stored_gamma["gamma"])
+        # the rig config: the path the rig arrived as, or, when the caller
+        # loaded the rig itself (every `alhazen run` does), the file its
+        # sources name. A shared rig's fit is kept beside the experiment's
+        # file of that name (``gamma_beside``, config.rigs.local_rig_file).
+        # Only a RigConfig built in code with no file named has nowhere for one
+        # to sit. Without this the measurement was written and never used, and
+        # every "50% contrast" on a calibrated rig was 50% of code value rather
+        # than of luminance. What was applied, and the file's hash, go to
+        # session.json (display.gamma).
+        display_record: dict[str, Any] = {
+            "gamma": apply_stored_gamma(
+                display,
+                rig if not isinstance(rig, RigConfig) else given_sources.get("rig"),
+                gamma_beside,
+            )
+        }
 
         # Frame math runs on the MEASURED rate; a measured rate that disagrees
         # with the rig config's nominal one is a loud error (config.models).
@@ -1492,6 +1502,7 @@ def build_session(
             task_rng=streams["task"],
             iti_s=iti.seconds(refresh_hz) if iti is not None else 0.0,
             display_timing=display_timing,
+            display_record=display_record,
             # A params field typed loosely (a mapping) is read as an
             # ErrorTimeout here, and refused here if it is not one: before
             # the first trial, never during the session.

@@ -35,6 +35,7 @@ from typing import Any
 
 import numpy as np
 
+from alhazen.config.gamma import apply_stored_gamma
 from alhazen.display.backend import DisplayBackend, opened_display
 from alhazen.display.psychopy_backend import HEADING_FONT, MONO_FONT
 from alhazen.display.screen import Screen
@@ -616,6 +617,7 @@ def run_demo(
     windowed: bool = False,
     screenshot_dir: Any = None,
     echo: Callable[[str], None] = print,
+    gamma_beside: Sequence[Any] = (),
 ) -> int:
     """Open a window, draw the views, and read the keyboard until Q.
 
@@ -647,6 +649,12 @@ def run_demo(
     # with an environment that had alhazen but no PsychoPy.
     with opened_display(display):
         from psychopy import core, event, visual
+
+        # The rig's measured gamma, as a session applies it: a stimulus is
+        # judged here, and should be judged through the ramp it will run on.
+        # ``gamma_beside`` names the rig files to look beside; with none, or
+        # with no gamma file there, the window is left as it opened.
+        apply_stored_gamma(display, *gamma_beside)
 
         setup = DemoSetup(
             display=display, screen=screen, params=params, rng=np.random.default_rng(seed)

@@ -40,7 +40,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from alhazen.config.gamma import fit_gamma, gamma_path, load_gamma, read_measurements
+from alhazen.config.gamma import (
+    GREY,
+    GUNS,
+    THROUGH_CORRECTION,
+    THROUGH_IDENTITY,
+    VERIFY_TOLERANCE,
+    find_gamma,
+    fit_guns,
+    format_fit,
+    gamma_path,
+    open_on_identity_ramp,
+    read_measurements_by_gun,
+)
 from alhazen.config.models import RewardHwConfig, RewardPulses, RigConfig, dac_channel_of
 from alhazen.config.reward_calibration import record_reward_calibration
 from alhazen.display.ruler import draw_ruler_on
@@ -256,119 +268,234 @@ def _geometry(ctx: JobContext) -> Measurement:
     )
 
 
+_GUN_WORDS = {GREY: "grey", "r": "red", "g": "green", "b": "blue"}
+
+
+def _set_ramp(display: Any, gamma: Any) -> bool:
+    """Put the display on this ramp; False for a stand-in with no ramp to set."""
+    setter = getattr(display, "set_gamma", None)
+    if setter is None:
+        return False
+    setter(gamma)
+    return True
+
+
 def _luminance(ctx: JobContext) -> Measurement:
     instrument = (
         ctx.input("instrument")
         or "not named (give --measure-input monitor.luminance.instrument=...)"
     )
+    # What the patches are shown through: the identity ramp, which a fit is
+    # made from, or the stored correction, which verifies it and is never a fit.
+    through = (ctx.input("through") or THROUGH_IDENTITY).strip().lower()
+    if through not in (THROUGH_IDENTITY, THROUGH_CORRECTION):
+        raise ValueError(
+            f"monitor.luminance.through must be {THROUGH_IDENTITY} or {THROUGH_CORRECTION}"
+        )
+    which = (ctx.input("guns") or GREY).strip().lower()
+    if which not in (GREY, "gray", "rgb"):
+        raise ValueError("monitor.luminance.guns must be grey or rgb")
+    guns = GUNS if which == "rgb" else (GREY,)
+    stored = find_gamma(ctx.rig_path, ctx.gamma_beside)
+    verifying = through == THROUGH_CORRECTION
+    if verifying and stored is None:
+        raise ValueError(
+            "there is no stored gamma to verify: measure through the identity ramp and apply "
+            "that fit first"
+        )
+    ramp: dict[str, Any] = {"through": through}
+    if verifying and stored is not None:
+        ramp.update(
+            file=stored.path.name, sha256=stored.sha256, exponent=_exponent_list(stored.exponents)
+        )
     readings = ctx.input("readings")
     if readings is not None:
-        levels, luminances = read_measurements(readings)
+        ramps = read_measurements_by_gun(readings)
         source = f"imported from {readings}"
+        # Readings made elsewhere: what they were shown through is what the
+        # operator says here, or not known.
+        ramp["set_by"] = "stated" if ctx.input("through") else "not stated"
+        if not ctx.input("through"):
+            ramp["through"] = None
     else:
         n_levels = int(ctx.input("levels") or 9)
         if not 3 <= n_levels <= 33:
             raise ValueError("monitor.luminance.levels must be between 3 and 33")
         display = ctx.devices.get("display")
         values = [i / (n_levels - 1) for i in range(n_levels)]
+        what = "grey screens" if guns == (GREY,) else "screens of each of red, green and blue"
         # Said once, before the first patch, because a patch is shown with
         # nothing written on it: any text would add its own light to the
         # reading, and a prompt drawn over the patch is what the meter would
         # be pointed at.
         if not ctx.confirm(
             "ready",
-            f"Luminance: {n_levels} grey screens, darkest to brightest. Each one fills the "
+            f"Luminance: {n_levels} {what}, darkest to brightest"
+            + (", through the stored gamma correction" if verifying else "")
+            + ". Each one fills the "
             "screen with nothing written on it. Point the photometer at the middle of the "
-            "screen, read it, then press SPACE and type the reading (cd/m²). ESC on a grey "
+            "screen, read it, then press SPACE and type the reading (cd/m²). ESC on a "
             "screen stops the measurement. Is the photometer ready?",
         ):
             raise OperatorCancelled("the operator was not ready to read the photometer")
         hold = patch_holder(display)
-        measured = []
-        for index, level in enumerate(values):
-            # The patch stays up, alone, until the operator has the reading.
-            # Only then does the prompt for the number replace it.
-            ctx.set_waiting(
-                f"grey screen {index + 1} of {n_levels}: read the photometer, then press SPACE"
-            )
-            try:
-                hold(level)
-            finally:
-                ctx.set_waiting(None)
-            measured.append(
-                ctx.number(
-                    f"level_{index}",
-                    f"Photometer reading of the grey screen just shown, level {level:.3f} "
-                    f"({index + 1} of {n_levels})",
-                    unit="cd/m²",
-                    low=0.0,
-                    high=100000.0,
-                )
-            )
         import numpy as np
 
-        levels, luminances = np.asarray(values), np.asarray(measured)
+        # The ramp the patches go through, set here and not assumed: identity
+        # for a fit, the stored correction for a verification. Identity again
+        # afterwards, which is what measure mode's window opened with.
+        target = stored.exponents if verifying and stored is not None else 1.0
+        ramp["set_by"] = "measure mode" if _set_ramp(display, target) else "not set"
+        ramps = {}
+        try:
+            for gun in guns:
+                measured = []
+                word = _GUN_WORDS[gun]
+                for index, level in enumerate(values):
+                    # The patch stays up, alone, until the operator has the
+                    # reading. Only then does the prompt for the number replace it.
+                    ctx.set_waiting(
+                        f"{word} screen {index + 1} of {n_levels}: read the photometer, "
+                        "then press SPACE"
+                    )
+                    try:
+                        if gun == GREY:
+                            hold(level)
+                        else:
+                            hold(level, gun)
+                    finally:
+                        ctx.set_waiting(None)
+                    measured.append(
+                        ctx.number(
+                            f"level_{index}" if gun == GREY else f"{gun}_level_{index}",
+                            f"Photometer reading of the {word} screen just shown, level "
+                            f"{level:.3f} ({index + 1} of {n_levels})",
+                            unit="cd/m²",
+                            low=0.0,
+                            high=100000.0,
+                        )
+                    )
+                ramps[gun] = (np.asarray(values), np.asarray(measured))
+        finally:
+            if verifying:
+                _set_ramp(display, 1.0)
         source = "read by the operator from the photometer"
-    table = stats.luminance_summary(list(levels), list(luminances))
-    fit = fit_gamma(levels, luminances)
+    tables = {
+        gun: stats.luminance_summary(list(levels), list(luminances))
+        for gun, (levels, luminances) in ramps.items()
+    }
+    fit = fit_guns(ramps)
+    per_gun = "gamma_r" in fit
+    # The top-level table is the grey ramp's, as it always was; a per-gun
+    # measurement with no grey ramp shows the first gun's there and all of
+    # them under ``guns``.
+    table = tables[GREY] if GREY in tables and not per_gun else tables[next(iter(tables))]
     ctx.output_dir.mkdir(parents=True, exist_ok=True)
     csv_path = ctx.output_dir / "luminance.csv"
     with csv_path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
-        writer.writerow(["level", "luminance"])
-        writer.writerows(zip(table["levels"], table["luminance_cd_m2"], strict=True))
-    stored = load_gamma(ctx.rig_path)
-    notes = [
-        f"Readings {source}; instrument: {instrument}. Units: cd/m² as entered.",
-        "Nothing was applied. To use this fit, run it explicitly: "
-        f"alhazen calibrate gamma --rig {ctx.rig_path} --measurements {csv_path} — it writes "
-        f"{gamma_path(ctx.rig_path).name}; keep the current file to roll back.",
-    ]
-    if stored is not None:
+        if set(tables) == {GREY}:
+            writer.writerow(["level", "luminance"])
+            writer.writerows(zip(table["levels"], table["luminance_cd_m2"], strict=True))
+        else:
+            writer.writerow(["level", "luminance", "gun"])
+            for gun, gun_table in tables.items():
+                for level, luminance in zip(
+                    gun_table["levels"], gun_table["luminance_cd_m2"], strict=True
+                ):
+                    writer.writerow([level, luminance, gun])
+    stored_fit = dict(stored.fit) if stored is not None else None
+    notes = [f"Readings {source}; instrument: {instrument}. Units: cd/m² as entered."]
+    if ramp["through"] == THROUGH_CORRECTION:
         notes.append(
-            f"The gamma in use now is {stored['gamma']:.3f} ({gamma_path(ctx.rig_path).name})."
+            "Shown through the stored correction: this verifies it and cannot be applied as a "
+            "gamma. An exponent of 1 means the correction makes luminance linear in level."
         )
-    if not table["monotonic"]:
+    else:
+        notes.append(
+            "Nothing was applied. To use this fit, run it explicitly: "
+            f"alhazen calibrate gamma --rig {ctx.rig_path} --measurements {csv_path} — it "
+            f"writes {gamma_path(ctx.rig_path).name}; keep the current file to roll back."
+        )
+        if ramp["through"] is None:
+            notes.append(
+                "What these readings were shown through was not stated "
+                "(monitor.luminance.through=identity or correction): apply the fit only if "
+                "they were made through the identity ramp."
+            )
+    if stored is not None:
+        notes.append(f"The gamma in use now is {format_fit(stored.fit)} ({stored.path.name}).")
+    if not all(t["monotonic"] for t in tables.values()):
         notes.append("The readings do not rise with level: check the meter was on the patch.")
-    return Measurement(
-        "luminance and gamma",
-        f"gamma {fit['gamma']:.3f}, {table['min_cd_m2']:g}–{table['max_cd_m2']:g} cd/m² over "
-        f"{fit['n_measurements']} levels (fitted, not applied)",
-        None,
-        {
-            **table,
-            "fit": fit,
-            "instrument": instrument,
-            "source": source,
-            "readings_csv": str(csv_path),
-            "stored_gamma": stored,
-            "notes": notes,
-        },
-    )
+    exponents_now = [fit[f"gamma_{gun}"] for gun in GUNS] if per_gun else [fit["gamma"]]
+    ok: bool | None = None
+    low = min(t["min_cd_m2"] for t in tables.values())
+    high = max(t["max_cd_m2"] for t in tables.values())
+    if ramp["through"] == THROUGH_CORRECTION:
+        worst = max(abs(value - 1.0) for value in exponents_now)
+        ok = bool(worst <= VERIFY_TOLERANCE)
+        summary = (
+            f"through the stored correction: exponent {format_fit(fit)} "
+            f"({'within' if ok else 'outside'} {VERIFY_TOLERANCE:g} of 1), "
+            f"{low:g}–{high:g} cd/m² over {fit['n_measurements']} readings (verification)"
+        )
+    else:
+        summary = (
+            f"gamma {format_fit(fit)}, {low:g}–{high:g} cd/m² over "
+            f"{fit['n_measurements']} levels (fitted, not applied)"
+        )
+    detail: dict[str, Any] = {
+        **table,
+        "fit": fit,
+        "instrument": instrument,
+        "source": source,
+        "readings_csv": str(csv_path),
+        "stored_gamma": stored_fit,
+        "ramp": ramp,
+        "notes": notes,
+    }
+    if set(tables) != {GREY}:
+        detail["guns"] = tables
+    if ramp["through"] == THROUGH_CORRECTION:
+        detail["verification"] = {
+            "tolerance": VERIFY_TOLERANCE,
+            "worst_exponent_error": max(abs(value - 1.0) for value in exponents_now),
+            "ok": ok,
+        }
+    return Measurement("luminance and gamma", summary, ok, detail)
 
 
-def show_patch(display: Any, level: float) -> None:
-    """Fill the window with one grey level (0 black, 1 white) for a
-    photometer, through the window's own colour pipeline."""
+def _exponent_list(values: Any) -> list[float]:
+    return [float(values)] * 3 if isinstance(values, (int, float)) else [float(v) for v in values]
+
+
+_GUN_COLOURS = {"r": (1.0, 0.0, 0.0), "g": (0.0, 1.0, 0.0), "b": (0.0, 0.0, 1.0)}
+
+
+def show_patch(display: Any, level: float, gun: str = GREY) -> None:
+    """Fill the window with one level (0 black, 1 full) of grey, or of one
+    gun (``r``, ``g``, ``b``) with the other two off, for a photometer,
+    through the window's own colour pipeline."""
     from psychopy import visual
 
-    grey = 2.0 * level - 1.0
+    weights = _GUN_COLOURS.get(gun, (1.0, 1.0, 1.0))
+    colour = tuple(2.0 * level * weight - 1.0 for weight in weights)
     rect = visual.Rect(
         display.window,
         width=display.window.size[0],
         height=display.window.size[1],
         units="pix",
-        fillColor=(grey, grey, grey),
+        fillColor=colour,
         lineColor=None,
     )
     rect.draw()
     display.flip()
 
 
-def patch_holder(display: Any) -> Callable[[float], None]:
-    """A patch shower on the real window: fills it with one grey level and
-    keeps it there, with nothing drawn over it, until SPACE. ESC raises
-    OperatorCancelled.
+def patch_holder(display: Any) -> Callable[..., None]:
+    """A patch shower on the real window: fills it with one level of grey (or
+    of the gun named) and keeps it there, with nothing drawn over it, until
+    SPACE. ESC raises OperatorCancelled.
 
     The patch is drawn again on every frame it is held. One draw and one flip
     would leave it up only until the next thing drew — and the next thing
@@ -377,10 +504,13 @@ def patch_holder(display: Any) -> Callable[[float], None]:
     """
     from psychopy import event
 
-    def hold(level: float) -> None:
+    def hold(level: float, gun: str = GREY) -> None:
         event.clearEvents()
         while True:
-            show_patch(display, level)
+            if gun == GREY:
+                show_patch(display, level)
+            else:
+                show_patch(display, level, gun)
             pressed = event.getKeys(keyList=["space", "escape"])
             if "escape" in pressed:
                 raise OperatorCancelled("the operator stopped the luminance readings")
@@ -1160,13 +1290,20 @@ def builtin_jobs() -> list[MeasurementJob]:
             "monitor.luminance",
             "Monitor",
             "Luminance & gamma",
-            "Photometer readings (cd/m²) of grey levels, fitted; never applied.",
+            "Photometer readings (cd/m²) of grey levels through the identity ramp, fitted; "
+            "never applied. through=correction verifies the stored gamma instead.",
             60,
             _luminance,
             affects=("gamma",),
             needs=frozenset({"display", "operator"}),
             unavailable=_needs_window,
-            inputs=("readings (CSV path)", "levels (count)", "instrument (text)"),
+            inputs=(
+                "readings (CSV path)",
+                "levels (count)",
+                "instrument (text)",
+                "through (identity or correction)",
+                "guns (grey or rgb)",
+            ),
             duration=JobDuration(operator="a photometer reading per grey level, or a CSV import"),
         ),
         MeasurementJob(
@@ -1265,6 +1402,8 @@ def rig_devices(rig: RigConfig, *, windowed: bool = False, clock: Any = None) ->
         display = PsychoPyDisplay(rig.monitor, windowed=windowed)
         stack.callback(display.close)
         display.open()
+        # Measure mode opens with the identity ramp (config.gamma).
+        open_on_identity_ramp(display)
         return display
 
     def tracker(stack: ExitStack) -> Any:

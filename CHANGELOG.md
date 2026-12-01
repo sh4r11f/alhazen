@@ -30,6 +30,22 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Changed
 
+- Gamma on every launch path (scientific review 3.1: E-03, A-03, A-20;
+  "Calibrations and measurements of a shared rig" in docs/rigs.md). Not yet
+  checked with a photometer on a rig.
+  - Fixed: a rig's `_gamma.yaml` was applied only when the session was built
+    from a rig path. The command line (and so the dashboard) loads the rig
+    first, and ran uncorrected. It is now applied on run, simulate and demo,
+    for a shared rig too.
+  - Added: `session.json` records `display.gamma` before trial 1 (applied or
+    not, file name, SHA-256, exponents). A rig with no gamma file runs as
+    before and records `applied: false`.
+  - Changed: Measure rig opens its window on the identity ramp, and
+    **Apply gamma** refuses readings made through a correction.
+  - Added: `monitor.luminance.through=correction` verifies the stored gamma,
+    and `monitor.luminance.guns=rgb` (or a `gun` column in the CSV) fits one
+    exponent per gun (`gamma_r`, `gamma_g`, `gamma_b`). Files with only
+    `gamma` read as before.
 - EyeLink: each connect opens its EDF on the Host PC under a new name
   (follow-up to scientific review 2.3; "The EDF's name on the Host PC" in
   docs/eye-tracker.md). Not yet checked on an EyeLink.

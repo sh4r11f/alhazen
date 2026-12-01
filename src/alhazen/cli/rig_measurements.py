@@ -51,7 +51,12 @@ from pathlib import Path
 from typing import Any
 
 from alhazen.cli import machine_rig as mr
-from alhazen.config.gamma import GAMMA_FILENAME_SUFFIX, fit_gamma, read_measurements, write_gamma
+from alhazen.config.gamma import (
+    GAMMA_FILENAME_SUFFIX,
+    THROUGH_CORRECTION,
+    fit_measurements,
+    write_gamma,
+)
 from alhazen.config.reward_calibration import REWARD_CALIBRATION_SUFFIX
 from alhazen.data.atomic import replace_atomically
 from alhazen.modes.measure_jobs import RESULT_STATES
@@ -299,6 +304,10 @@ class RigMeasurementStore:
                         "ok": job.get("ok"),
                         "summary": _short(job.get("summary")),
                         "affects": list(by_key.get(job["key"]) or []),
+                        # What a luminance ramp was shown through, when its
+                        # report says: one read through a correction verifies
+                        # it and is never offered as a gamma to apply.
+                        **({"through": through} if (through := _through(job)) else {}),
                     }
                 )
             entry = {
@@ -360,8 +369,18 @@ class RigMeasurementStore:
         file it replaces is kept in ``replaced/``. Recorded on the entry with the config
         revision it was applied to; returns that record."""
         csv_path = self.luminance_csv(entry_id)
-        levels, luminances = read_measurements(csv_path)
-        fit = fit_gamma(levels, luminances)
+        for record in self.report(entry_id).get("jobs") or []:
+            if (
+                isinstance(record, dict)
+                and record.get("key") == "monitor.luminance"
+                and _through(record) == THROUGH_CORRECTION
+            ):
+                raise ValueError(
+                    "These readings were made through a gamma correction: they verify "
+                    "it and cannot be applied. Measure through the identity ramp to fit "
+                    "a gamma."
+                )
+        fit = fit_measurements(csv_path)
         target = companions(Path(rig_file))["gamma"]
         kept = None
         with self.lock:
@@ -377,12 +396,26 @@ class RigMeasurementStore:
                 "what": "gamma",
                 "file": written.name,
                 "value": round(float(fit["gamma"]), 4),
+                **(
+                    {"per_gun": [round(float(fit[f"gamma_{g}"]), 4) for g in "rgb"]}
+                    if "gamma_r" in fit
+                    else {}
+                ),
                 "at": _now(),
                 "config": config,
                 "replaced": kept,
                 "sha256": _sha(written),
             }
             return self.record_applied(entry_id, applied)
+
+
+def _through(job: dict[str, Any]) -> str | None:
+    """What a report's luminance job says its patches were shown through (``identity`` or
+    ``correction``); None when it does not say, as every report before this was recorded."""
+    detail = job.get("detail")
+    ramp = detail.get("ramp") if isinstance(detail, dict) else None
+    through = ramp.get("through") if isinstance(ramp, dict) else None
+    return through if isinstance(through, str) else None
 
 
 def applied_by_run(

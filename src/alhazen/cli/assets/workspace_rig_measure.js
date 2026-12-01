@@ -136,8 +136,9 @@ const RigMeasure = (() => {
   }
 
   function canApplyGamma(entry) {
+    // Readings made through a gamma correction verify it; they are never a gamma to apply.
     return ((entry && entry.jobs) || []).some((j) => j.key === 'monitor.luminance'
-      && ['measured', 'passed'].includes(j.state));
+      && ['measured', 'passed'].includes(j.state) && j.through !== 'correction');
   }
 
   /* -------------------------------------------------------------- */

@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from alhazen.display.text import reflow as reflow_text
 
@@ -90,7 +90,7 @@ class SimulatedDisplay:
         self._release_timer: Callable[[], None] | None = None
         # None until a calibration is applied, so "no gamma" and "gamma 1.0"
         # stay distinguishable.
-        self.gamma: float | None = None
+        self.gamma: float | tuple[float, ...] | None = None
 
     @property
     def frame_period_s(self) -> float:
@@ -174,11 +174,11 @@ class SimulatedDisplay:
         self.messages.append(title)
         log.info("display menu: %s\n%s", title, body)
 
-    def set_gamma(self, gamma: float) -> None:
+    def set_gamma(self, gamma: float | Sequence[float]) -> None:
         # Recorded rather than ignored: a simulated session should still be
         # able to say what correction a real one would have applied.
-        self.gamma = gamma
-        log.info("simulated display gamma set to %.3f", gamma)
+        self.gamma = gamma if isinstance(gamma, (int, float)) else tuple(gamma)
+        log.info("simulated display gamma set to %s", self.gamma)
 
 
 def _wait_until(

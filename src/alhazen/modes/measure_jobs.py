@@ -419,6 +419,9 @@ class JobContext:
     provided: dict[str, Any] = field(default_factory=dict)
     # The run's live monitor, or None when it has none (see LiveView).
     live: LiveView | None = None
+    # A second rig file the rig's measured gamma may be kept beside, after
+    # ``rig_path`` (a shared rig: config.rigs.local_rig_file); None for none.
+    gamma_beside: str | None = None
 
     def keep_tracker_recording(self, destination: Path) -> Path:
         """End the tracker now and leave its native recording at
@@ -713,6 +716,7 @@ def run_jobs(
     on_finish: Callable[[JobsReport], None] | None = None,
     subject: str | None = None,
     live: LiveView | None = None,
+    gamma_beside: str | Path | None = None,
 ) -> JobsReport:
     """Run the planned jobs in order and return the report.
 
@@ -797,6 +801,7 @@ def run_jobs(
                 set_waiting=waiting,
                 later_needs=later,
                 live=live,
+                gamma_beside=str(gamma_beside) if gamma_beside is not None else None,
             )
             record.state, record.started = RUNNING, _stamp()
             status.write(report, job.key)

@@ -22,6 +22,8 @@ import logging
 from alhazen.config.gamma import (
     GAMMA_FILENAME_SUFFIX,
     fit_gamma,
+    fit_measurements,
+    format_fit,
     gamma_path,
     load_gamma,
     read_measurements,
@@ -47,6 +49,8 @@ __all__ = [
     "draw_ruler",
     "draw_ruler_on",
     "fit_gamma",
+    "fit_measurements",
+    "format_fit",
     "gamma_path",
     "load_gamma",
     "read_measurements",

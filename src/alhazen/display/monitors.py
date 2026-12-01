@@ -219,7 +219,7 @@ def differences(monitor: MonitorConfig, registration: Registration) -> list[str]
 
 def register(
     monitor: MonitorConfig,
-    gamma: float | None = None,
+    gamma: float | tuple[float, ...] | None = None,
     notes: str | None = None,
 ) -> Path:
     """Write this rig's monitor into PsychoPy's database, and return the file.
@@ -243,9 +243,11 @@ def register(
     mon.setWidth(monitor.width_cm)
     mon.setDistance(monitor.distance_cm)
     if gamma is not None:
-        if gamma <= 0:
+        values = (gamma,) if isinstance(gamma, (int, float)) else tuple(gamma)
+        if any(value <= 0 for value in values) or len(values) not in (1, 3):
             raise DisplayError(f"gamma must be positive, got {gamma}")
-        mon.setGamma(gamma)
+        # One value for all three guns, or one per gun (r, g, b).
+        mon.setGamma(gamma if isinstance(gamma, (int, float)) else list(values))
     if notes is not None:
         mon.setNotes(notes)
     mon.setCalibDate()

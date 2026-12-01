@@ -118,6 +118,11 @@ describe('the pure part', () => {
     const [newer, older] = view().history;
     assert.equal(RigMeasure.canApplyGamma(newer), false);
     assert.equal(RigMeasure.canApplyGamma(older), true);
+    // Readings made through the stored correction verify it: never a gamma to apply.
+    const verified = { jobs: [{ key: 'monitor.luminance', state: 'passed', through: 'correction' }] };
+    assert.equal(RigMeasure.canApplyGamma(verified), false);
+    const fitted = { jobs: [{ key: 'monitor.luminance', state: 'measured', through: 'identity' }] };
+    assert.equal(RigMeasure.canApplyGamma(fitted), true);
   });
 
   test('the Run page checklist shows what each measurement last said, ids kept apart', () => {

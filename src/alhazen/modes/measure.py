@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from alhazen.config.gamma import open_on_identity_ramp
 from alhazen.config.models import RigConfig
 from alhazen.display.backend import opened_display
 from alhazen.display.ruler import draw_ruler_on, ruler_report
@@ -545,6 +546,9 @@ def run_measurements(
     screen = Screen.from_monitor(rig.monitor)
     display = PsychoPyDisplay(rig.monitor, windowed=windowed)
     with opened_display(display):
+        # Measure mode shows through the identity ramp: what is measured is
+        # the panel, not the panel through a correction it may be given.
+        open_on_identity_ramp(display)
         if "display" not in skip:
             echo(f"timing {n_flips} flips...")
             report.measurements.append(measure_display(rig, display, n_flips, echo=echo))

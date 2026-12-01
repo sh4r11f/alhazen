@@ -14,6 +14,7 @@ import importlib
 import logging
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -346,6 +347,18 @@ def split_menu_title(title: str) -> tuple[str, str | None]:
     return headline.strip(), instruction.strip()
 
 
+def _gamma_values(gamma: Any) -> tuple[float, ...] | None:
+    """A window's gamma as plain numbers; None when it has none it can say."""
+    if gamma is None:
+        return None
+    try:
+        if isinstance(gamma, (int, float)):
+            return (float(gamma),) * 3
+        return tuple(float(value) for value in gamma)
+    except (TypeError, ValueError):
+        return None
+
+
 class PsychoPyDisplay:
     kind = "psychopy"
 
@@ -354,7 +367,10 @@ class PsychoPyDisplay:
         self._windowed = windowed
         self.window: Any = None
         # None until a calibration is applied.
-        self.gamma: float | None = None
+        self.gamma: float | tuple[float, ...] | None = None
+        # The gamma the window opened with by itself: the one stored on a
+        # monitor registered with PsychoPy, or None when it has none.
+        self.inherited_gamma: tuple[float, ...] | None = None
 
     def open(self) -> None:
         # Before anything that could create a window or ask for the screen's
@@ -404,6 +420,7 @@ class PsychoPyDisplay:
             # extra's floor) to 2026.2.4, read in their window.py.
             checkTiming=False,
         )
+        self.inherited_gamma = _gamma_values(getattr(self.window, "gamma", None))
         # Until the rate is measured, PsychoPy's frame bookkeeping holds the
         # rig's nominal rate rather than its own 60 Hz guess.
         try:
@@ -949,18 +966,28 @@ class PsychoPyDisplay:
         rows.draw()
         self.flip()
 
-    def set_gamma(self, gamma: float) -> None:
-        """Apply a measured gamma correction to the open window.
+    def set_gamma(self, gamma: float | Sequence[float]) -> None:
+        """Apply a measured gamma correction to the open window: one exponent,
+        or one per gun (r, g, b).
 
         psychopy applies it through the window's own gamma ramp, which is
         what every stimulus then inherits — rather than each stimulus
         correcting itself and one of them forgetting.
         """
         self._require_open()
-        if gamma <= 0:
-            raise DisplayError(f"gamma must be positive, got {gamma}")
-        self.window.gamma = gamma
-        self.gamma = gamma
+        if isinstance(gamma, (int, float)):
+            if gamma <= 0:
+                raise DisplayError(f"gamma must be positive, got {gamma}")
+            self.window.gamma = gamma
+            self.gamma = gamma
+            return
+        values = tuple(float(value) for value in gamma)
+        if len(values) != 3 or any(value <= 0 for value in values):
+            raise DisplayError(
+                f"a gamma per gun is three positive numbers (r, g, b), got {list(values)}"
+            )
+        self.window.gamma = list(values)
+        self.gamma = values
 
     def _require_open(self) -> None:
         if self.window is None:
