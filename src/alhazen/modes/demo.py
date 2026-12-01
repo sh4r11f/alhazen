@@ -688,6 +688,14 @@ def run_demo(
             hint = block(layout.hint, color=KEYS_COLOR, align="left", font=KEYS_FONT)
             hint.text = state.keys_hint()
         echo(state.key_table())
+
+        # The display now showing, said each time it changes: the one thing a
+        # demo reports, for whoever follows it from somewhere else (the
+        # dashboard's Run page reads it, alhazen.cli.viewer_report).
+        def say_showing() -> None:
+            echo(f"showing: {state.view.name} ({state.index + 1} of {len(views)})")
+
+        say_showing()
         for warning in layout.warnings:
             echo(f"WARNING: {warning}")
         if not state.keys_shown:
@@ -729,3 +737,4 @@ def run_demo(
                     # Restart the clock so an animated view begins at its
                     # start rather than resuming mid-cycle.
                     started = clock.getTime()
+                    say_showing()

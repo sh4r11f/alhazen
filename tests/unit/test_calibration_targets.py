@@ -388,7 +388,7 @@ def test_a_built_wheel_carries_every_picture_and_reads_them_offline(tmp_path):
             assert hashlib.sha256(archive.read(member)).hexdigest() == entry["sha256"]
         assert "alhazen/calibration_images/manifest.json" in files
         assert "alhazen/calibration_images/README.md" in files
-        assert "alhazen/cli/assets/workspace_calibration.js" in files
+        assert "alhazen/cli/assets/workspace_dialogs.js" in files
         archive.extractall(tmp_path / "installed")
     check = (
         "from alhazen.config.calibration_images import IMAGE_DIR, image_names, verified_bytes\n"

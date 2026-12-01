@@ -15,7 +15,7 @@
 
 .up-eyebrow {
   margin: 0 0 4px;
-  font: 700 11px/1.4 var(--mono);
+  font: 700 12px/1.4 var(--mono);
   letter-spacing: 1.2px;
   color: var(--muted);
 }
@@ -35,7 +35,7 @@
 }
 
 .up-run { color: var(--ink); font-weight: 600; }
-.up-arrow { color: var(--accent); }
+.up-arrow { color: var(--accent-ink); }
 
 .up-actions {
   display: flex;
@@ -50,7 +50,7 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font: 700 11px/1 var(--mono);
+  font: 700 12px/1 var(--mono);
   letter-spacing: 1.1px;
   white-space: nowrap;
   color: var(--muted);
@@ -150,7 +150,7 @@
 
 .up-table th {
   text-align: left;
-  font: 700 10px var(--mono);
+  font: 700 12px var(--mono);
   letter-spacing: 1px;
   text-transform: uppercase;
   color: var(--muted);

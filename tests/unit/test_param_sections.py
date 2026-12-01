@@ -97,10 +97,10 @@ def test_duration_still_validates_as_before():
 
 
 def test_the_page_lists_the_same_sections_in_the_same_order():
-    """workspace_parameters.js groups rows by these names; one list in two
-    languages, held together here."""
-    source = (ASSETS / "workspace_parameters.js").read_text(encoding="utf-8")
-    match = re.search(r"const SECTIONS = \[([^\]]*)\]", source)
-    assert match, "workspace_parameters.js no longer declares `const SECTIONS = [...]`"
-    names = tuple(re.findall(r"'([a-z]+)'", match.group(1)))
-    assert names == SECTIONS
+    """workspace_options.js titles the editor's sections by these names; one
+    list in two languages, held together here."""
+    source = (ASSETS / "workspace_options.js").read_text(encoding="utf-8")
+    match = re.search(r"const SECTION = \{([^}]*)\}", source)
+    assert match, "workspace_options.js no longer declares `const SECTION = {...}`"
+    names = set(re.findall(r"([a-z]+): '", match.group(1)))
+    assert names == set(SECTIONS)

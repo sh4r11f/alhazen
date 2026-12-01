@@ -288,6 +288,25 @@ class TestSessions:
         with pytest.raises(ValueError, match="no rig config yet"):
             workspace.start(Launch(project=pid, mode="simulate"))
 
+    def test_before_the_first_rig_config_the_run_page_is_answered_not_refused(self, workspace):
+        pid = workspace.projects[0]["id"]
+        start = workspace.session_rig(pid, None, "simulate")
+        assert start["missing"] == "no-rig-config"
+        assert "no rig config yet" in start["message"]
+        assert start["configs"] == [] and start["values"] == {}
+        assert start["machine"] is None and start["config"] is None
+        # What does not depend on a rig is still told.
+        assert start["events"] and "calibration_presets" in start
+        # A config that is named but not there is still refused, once there is one.
+        set_up(workspace)
+        assert "missing" not in workspace.session_rig(pid, None, "simulate")
+        with pytest.raises(ValueError, match="no rig config 'nope'"):
+            workspace.session_rig(pid, None, "simulate", "nope")
+        # A default whose file is gone does not stand in the way of another config.
+        other = set_up(workspace, name="second")
+        workspace.machine.find(None).file.unlink()
+        assert workspace.session_rig(pid, None, "simulate", other["id"])["config"]
+
     def test_a_session_runs_its_own_copy_and_records_what_changed(self, workspace):
         set_up(workspace, "configs/rig-lab.yaml", "lab")
         machine_file = workspace.machine.require().path
@@ -614,6 +633,11 @@ class TestTheDashboardRoutes:
                 status == 200 and rigs["configs"] == [] and rigs["machine"]["id"].startswith("mc_")
             )
             assert rigs["sync"]["state"] == "not-connected"
+            # A machine before its first rig config is an ordinary state: the page's
+            # read of the session's rig is answered, not refused.
+            status, fresh = call(f"/api/session-rig?project={pid}&mode=simulate")
+            assert status == 200 and fresh["missing"] == "no-rig-config"
+            assert "no rig config yet" in fresh["message"]
             status, templates = call("/api/machine-rigs/templates")
             assert f"{pid}:configs/rig-lab.yaml" in {t["id"] for t in templates["templates"]}
             status, made = call(
@@ -677,3 +701,27 @@ def test_a_carried_setting_the_rigs_backend_refuses_is_named():
     assert backend_ignoring({"devices": {"eyetracker": {"backend": "eyelink"}}}, edf) is None
     assert backend_ignoring({"devices": {}}, edf) is None
     assert backend_ignoring({}, ("devices", "sync", "event_lines")) is None
+
+
+def test_each_config_is_checked_against_the_screens_drawing_size(workspace, monkeypatch):
+    """A Retina Mac under its logical size: said before the run, in the run's sentence."""
+    config = set_up(workspace)
+    monitor = config["values"]["monitor"]
+    half = (monitor["width_px"] * 2, monitor["height_px"] * 2)
+    monkeypatch.setattr(workspace_module, "drawing_sizes", lambda: [half])
+    shown = workspace.machine_status()["configs"][0]["display"]
+    assert shown["surface"] == list(half)
+    if monitor.get("fullscreen") is False:
+        # A windowed config is not refused; the same config fullscreen is.
+        assert shown["problem"] is None
+        shown = workspace_module.display_check({**monitor, "fullscreen": True}, [half])
+    assert shown["problem"].startswith(
+        f"The fullscreen drawing surface is {half[0]}x{half[1]} pixels but the rig config "
+        f"says the monitor is {monitor['width_px']}x{monitor['height_px']}."
+    )
+    monkeypatch.setattr(
+        workspace_module, "drawing_sizes", lambda: [(monitor["width_px"], monitor["height_px"])]
+    )
+    assert workspace.machine_status()["configs"][0]["display"]["problem"] is None
+    monkeypatch.setattr(workspace_module, "drawing_sizes", lambda: [])
+    assert workspace.machine_status()["configs"][0]["display"] is None

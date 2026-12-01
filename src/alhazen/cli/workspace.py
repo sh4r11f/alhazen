@@ -41,6 +41,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from alhazen.cli import machine_rig as mr
 from alhazen.cli.launch_failure import launch_failure
 from alhazen.cli.machine_rig_sync import rig_sync_view
+from alhazen.cli.monitor_proxy import can_adapt as monitor_adapts
 from alhazen.cli.people import Conflict as PeopleConflict
 from alhazen.cli.people import PeopleError, PeopleRegistry
 from alhazen.cli.rig_measurements import ANSWERS as MEASURE_ANSWERS
@@ -52,8 +53,11 @@ from alhazen.cli.rig_measurements import (
     check_inputs,
     companion_state,
     config_stamp,
+    hear_the_interrupt,
     report_of,
 )
+from alhazen.cli.stop_fold import stop_report
+from alhazen.cli.viewer_report import viewer_report
 from alhazen.cli.workspace_schema import EVENTS_KEY, TASK_EVENTS_KEY, TASK_NAME_KEY
 from alhazen.config.calibration_images import NAME_PATTERN
 from alhazen.config.calibration_presets import (
@@ -91,6 +95,7 @@ from alhazen.config.rigs import (
 from alhazen.data.atomic import replace_atomically
 from alhazen.data.participants import check_participant
 from alhazen.devices.stand_ins import device_identities, stand_in_refusal
+from alhazen.display.drawing_size import display_check, drawing_sizes
 from alhazen.errors import AlhazenError, ConfigError
 from alhazen.modes import Mode, flag_refusal, real_data_refusal
 from alhazen.modes.rehearsal import rehearsal_root
@@ -3123,6 +3128,7 @@ class Workspace:
         data = None
         if not status.get("error"):
             data = self.machine.index()
+        sizes = drawing_sizes()
         for config in status["configs"]:
             config["reward_calibration"] = (
                 _reward_calibration_summary(Path(config["file"])) if config.get("text") else None
@@ -3130,6 +3136,10 @@ class Workspace:
             entry = (data or {}).get("configs", {}).get(config["id"], {})
             config["sync"] = rig_sync_view(config, entry.get("sync") or {}, self.rig_sync)
             config["measured"] = self._measured(config)
+            # The config's monitor against the screen itself, where the system
+            # tells its drawing size: what a fullscreen run would refuse for,
+            # said before the launch (alhazen.display.drawing_size).
+            config["display"] = display_check((config.get("values") or {}).get("monitor"), sizes)
         status["sync"] = (
             self.rig_sync.state()
             if self.rig_sync is not None
@@ -3621,10 +3631,35 @@ class Workspace:
         none), the settings a session of ``task`` starts with, the task's events and where
         the carried settings came from, and every config the chooser offers."""
         project = self.project(key)
-        machine = self.machine.require(config or None)
         task = task or None
         is_mode = mode is None or mode in {m.value for m in Mode}
         declared = self._declared_events(project, task) if is_mode else None
+        calibration_presets = None
+        if (project.get("calibration_targets") or {}).get("presets"):
+            try:
+                calibration_presets = self._calibration_catalog(Path(project["path"]))
+            except ConfigError as exc:
+                calibration_presets = {"error": str(exc)}
+        if not self.machine.index()["configs"]:
+            # A machine before its first rig config: the ordinary state of a first
+            # run, so an answer the page reads, not a refusal. What does not depend
+            # on a rig (the task's events, the calibration presets) is still told.
+            return {
+                "missing": "no-rig-config",
+                "message": mr.NOT_SET_UP,
+                "machine": None,
+                "config": None,
+                "configs": [],
+                "values": {},
+                "events": declared,
+                "task_events": self._task_events(project, task) if declared is not None else None,
+                "events_source": None,
+                "dropped": [],
+                "reward_calibration": None,
+                "calibration_presets": calibration_presets,
+                "live_streams": None,
+            }
+        machine = self.machine.require(config or None)
         source: dict[str, Any] | None
         dropped: list[str]
         if mode == Mode.MEASURE.value:
@@ -3633,12 +3668,6 @@ class Workspace:
             values, source, dropped = self._prefilled(project, task, machine, declared)
         choices = self._machine_choices() or {"default": None, "configs": []}
         problem = next((c["problem"] for c in choices["configs"] if c["id"] == machine.id), None)
-        calibration_presets = None
-        if (project.get("calibration_targets") or {}).get("presets"):
-            try:
-                calibration_presets = self._calibration_catalog(Path(project["path"]))
-            except ConfigError as exc:
-                calibration_presets = {"error": str(exc)}
         return {
             "machine": {
                 "id": machine.id,
@@ -3665,7 +3694,14 @@ class Workspace:
         page's rig fields take their choices (enums, defaults) from it, and
         from ``x-backend-ignores`` the settings to take out when a device's
         backend is changed (config.models.backend_ignored_fields)."""
-        return {**RigConfig.model_json_schema(), "x-backend-ignores": backend_ignored_fields()}
+        from alhazen.config.calibration_presets import CalibrationPreset
+
+        return {
+            **RigConfig.model_json_schema(),
+            "x-backend-ignores": backend_ignored_fields(),
+            # One calibration preset (configs/calibration.yaml), for its editor.
+            "x-calibration-preset": CalibrationPreset.model_json_schema(),
+        }
 
     def _resolve_rig(self, project: dict[str, Any], request: Launch, run_dir: Path) -> LaunchRig:
         """The rig this launch runs on; see LaunchRig. Every refusal comes
@@ -4230,6 +4266,9 @@ class Workspace:
             self._save_run(run)
             env = _child_env(project)
             env["PYTHONUNBUFFERED"] = "1"
+            # So that a stop ends the console with who asked for it
+            # (alhazen.cli.main.STOPPED_BY_ENV).
+            env["ALHAZEN_STOPPED_BY"] = "the dashboard"
             try:
                 with (run_dir / "console.log").open("wb") as log:
                     self.process = subprocess.Popen(
@@ -4243,6 +4282,7 @@ class Workspace:
                         creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
                         if os.name == "nt"
                         else 0,
+                        preexec_fn=hear_the_interrupt if os.name != "nt" else None,
                     )
             except OSError as exc:
                 run.update(status="failed", finished=now(), error=str(exc))
@@ -4395,6 +4435,14 @@ class Workspace:
             # strand the run as "stopping" for the next start to call interrupted.
             self.worker.join(timeout=STOP_GRACE_S + 5)
 
+    def _run_alhazen(self, run: dict[str, Any]) -> str | None:
+        """The alhazen the run's project is pinned to, or None when the
+        project is no longer registered."""
+        try:
+            return self.project(run.get("project") or "").get("alhazen_version")
+        except (ValueError, KeyError):
+            return None
+
     def detail(self, key: str) -> dict[str, Any]:
         with self.lock:
             if key not in self.runs:
@@ -4438,6 +4486,17 @@ class Workspace:
             # (alhazen.cli.launch_failure); None for any other run.
             "failure": launch_failure(tail, run),
             "artifacts": artifacts,
+            # What a launch without trials (demo, movies, a script) says it is
+            # doing, read from its console; None for one that runs trials.
+            "viewer": viewer_report(run.get("mode"), tail),
+            # After a stop asked for here: the interrupt's tracebacks, for the
+            # page to fold under one line (alhazen.cli.stop_fold); else None.
+            "stop": stop_report(run, tail),
             "monitor": urls[-1] if urls else None,
+            # Whether the dashboard can serve its own live monitor page for
+            # this run's alhazen (cli/monitor_proxy.py); else the page frames
+            # the session's own, and says so.
+            "monitor_adapted": monitor_adapts(self._run_alhazen(run)),
+            "alhazen_version": self._run_alhazen(run),
             "measurement": measurement_status(directory),
         }

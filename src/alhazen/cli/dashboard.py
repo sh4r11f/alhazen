@@ -24,6 +24,7 @@ from pydantic import ValidationError
 from alhazen import __version__
 from alhazen.cli.console_break import interrupt_on_console_break
 from alhazen.cli.machine_rig_sync import RigSync
+from alhazen.cli.monitor_proxy import GONE, Gone, MonitorProxy, saved_page
 from alhazen.cli.people import Conflict
 from alhazen.cli.workspace import (
     MEDIA_TYPES,
@@ -38,6 +39,7 @@ from alhazen.cli.workspace_account import AccountView
 from alhazen.cli.workspace_data import DataView
 from alhazen.cli.workspace_estimate import DurationEstimator, EstimateRequest
 from alhazen.cli.workspace_library import Library, session_summaries
+from alhazen.cli.workspace_live import LiveReports, system_info
 from alhazen.cli.workspace_manage import Management
 from alhazen.cli.workspace_upload import Uploads
 from alhazen.errors import AlhazenError
@@ -46,73 +48,47 @@ from alhazen.experiment_platform.library import LibraryError
 ASSETS = Path(__file__).with_name("assets")
 # The page's own files, by URL: (file under ASSETS, content type). Served to
 # anyone who can reach the loopback port, without the token: none of them
-# holds anything but the page itself. The font is the workspace's own
-# (Inter, SIL OFL, assets/fonts/OFL.txt), since the page may load nothing
-# from outside (the CSP below) and a rig may have no internet.
+# holds anything but the page itself. The fonts are the workspace's own
+# (Albert Sans and JetBrains Mono, SIL OFL, assets/fonts/OFL-*.txt), since the
+# page may load nothing from outside (the CSP below) and a rig may have no
+# internet.
 PAGE_ASSETS = {
     "/": ("workspace.html", "text/html; charset=utf-8"),
-    "/workspace.js": ("workspace.js", "text/javascript; charset=utf-8"),
-    "/workspace_parameters.js": ("workspace_parameters.js", "text/javascript; charset=utf-8"),
-    "/workspace_calibration.js": ("workspace_calibration.js", "text/javascript; charset=utf-8"),
-    # Measure rig's checklist and progress (workspace_measure.js, a module
-    # any shell mounts into containers it owns).
+    # The page: its data layer (boot), then the kit, the live feed, the blocks,
+    # the shell, the backend actions and the listbox, menu and dialog system.
+    "/workspace_boot.js": ("workspace_boot.js", "text/javascript; charset=utf-8"),
+    "/workspace_kit.js": ("workspace_kit.js", "text/javascript; charset=utf-8"),
+    "/workspace_feed.js": ("workspace_feed.js", "text/javascript; charset=utf-8"),
+    "/workspace_blocks.js": ("workspace_blocks.js", "text/javascript; charset=utf-8"),
+    "/workspace_shell.js": ("workspace_shell.js", "text/javascript; charset=utf-8"),
+    "/workspace_actions.js": ("workspace_actions.js", "text/javascript; charset=utf-8"),
+    "/workspace_ui.js": ("workspace_ui.js", "text/javascript; charset=utf-8"),
+    "/workspace_options.js": ("workspace_options.js", "text/javascript; charset=utf-8"),
+    "/workspace_dialogs.js": ("workspace_dialogs.js", "text/javascript; charset=utf-8"),
+    "/workspace_page.js": ("workspace_page.js", "text/javascript; charset=utf-8"),
+    "/workspace_rams.css": ("workspace_rams.css", "text/css; charset=utf-8"),
+    "/workspace_shell.css": ("workspace_shell.css", "text/css; charset=utf-8"),
+    "/workspace_ui.css": ("workspace_ui.css", "text/css; charset=utf-8"),
+    # Parts the page mounts where it leaves a place for them: a rig's
+    # measurements (Measure rig), an upload's login, preview and progress, the
+    # juice a session delivered and the training ladders' history.
     "/workspace_measure.js": ("workspace_measure.js", "text/javascript; charset=utf-8"),
+    "/workspace_forms.js": ("workspace_forms.js", "text/javascript; charset=utf-8"),
+    "/workspace_gate.js": ("workspace_gate.js", "text/javascript; charset=utf-8"),
+    "/workspace_safe.js": ("workspace_safe.js", "text/javascript; charset=utf-8"),
+    "/workspace_problem.js": ("workspace_problem.js", "text/javascript; charset=utf-8"),
     "/workspace_measure.css": ("workspace_measure.css", "text/css; charset=utf-8"),
-    # A rig config's measurements on the Rigs page (workspace_rig_measure.js; GET
-    # /api/machine-rigs/measurements, POST /api/machine-rigs/measure).
     "/workspace_rig_measure.js": ("workspace_rig_measure.js", "text/javascript; charset=utf-8"),
     "/workspace_rig_measure.css": ("workspace_rig_measure.css", "text/css; charset=utf-8"),
-    # The launch's duration estimate (workspace_duration.js; POST /api/estimate,
-    # workspace_estimate.py, answers it).
-    "/workspace_duration.js": ("workspace_duration.js", "text/javascript; charset=utf-8"),
-    "/workspace_duration.css": ("workspace_duration.css", "text/css; charset=utf-8"),
-    # The Training panel and History's training summary (workspace_training.js;
-    # GET /api/training).
-    "/workspace_training.js": ("workspace_training.js", "text/javascript; charset=utf-8"),
-    "/workspace_training.css": ("workspace_training.css", "text/css; charset=utf-8"),
-    # The juice a session delivered, on History's session details.
-    "/workspace_juice.js": ("workspace_juice.js", "text/javascript; charset=utf-8"),
-    "/workspace_juice.css": ("workspace_juice.css", "text/css; charset=utf-8"),
-    # This machine's rig: the Run page's Rig section and the General page's
-    # panel (workspace_rig.js; /api/machine-rig, /api/session-rig).
-    "/workspace_rig.js": ("workspace_rig.js", "text/javascript; charset=utf-8"),
-    "/workspace_rig.css": ("workspace_rig.css", "text/css; charset=utf-8"),
-    "/workspace.css": ("workspace.css", "text/css; charset=utf-8"),
-    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
-    "/fonts/Inter-latin.woff2": ("fonts/Inter-latin.woff2", "font/woff2"),
-    # The Split design layer (loaded last) and the sidebar's page icons,
-    # drawn as CSS masks in the text colour.
-    "/workspace_split.css": ("workspace_split.css", "text/css; charset=utf-8"),
-    "/icon-experiments.svg": ("icon-experiments.svg", "image/svg+xml"),
-    "/icon-general.svg": ("icon-general.svg", "image/svg+xml"),
-    "/icon-run.svg": ("icon-run.svg", "image/svg+xml"),
-    "/icon-data.svg": ("icon-data.svg", "image/svg+xml"),
-    "/icon-history.svg": ("icon-history.svg", "image/svg+xml"),
-    "/icon-rigs.svg": ("icon-rigs.svg", "image/svg+xml"),
-    "/icon-servers.svg": ("icon-servers.svg", "image/svg+xml"),
-    "/icon-account.svg": ("icon-account.svg", "image/svg+xml"),
-    # The Data view (workspace_data.py serves its reads).
-    "/workspace_data.js": ("workspace_data.js", "text/javascript; charset=utf-8"),
-    "/workspace_data.css": ("workspace_data.css", "text/css; charset=utf-8"),
-    # The management pages: Experiments (home), General and History
-    # (workspace_manage.py serves their reads and writes).
-    "/workspace_manage.js": ("workspace_manage.js", "text/javascript; charset=utf-8"),
-    "/workspace_manage.css": ("workspace_manage.css", "text/css; charset=utf-8"),
-    # Upload to the archive: the Run page's action after a session and
-    # the batch on Data and History (workspace_upload.py serves the routes).
     "/workspace_upload.js": ("workspace_upload.js", "text/javascript; charset=utf-8"),
     "/workspace_upload.css": ("workspace_upload.css", "text/css; charset=utf-8"),
-    # The Servers page (the upload servers, synced with the account).
-    "/workspace_servers.js": ("workspace_servers.js", "text/javascript; charset=utf-8"),
-    # The Account page: the library's account, read only (workspace_account.py).
-    "/workspace_account.js": ("workspace_account.js", "text/javascript; charset=utf-8"),
-    # The library: the owner's copies on a platform, downloaded on demand
-    # (workspace_library.py serves /api/library).
-    "/workspace_library.js": ("workspace_library.js", "text/javascript; charset=utf-8"),
-    "/workspace_library.css": ("workspace_library.css", "text/css; charset=utf-8"),
-    # The AI support chat panel (accounts-and-ai.md).
-    "/workspace_ai.js": ("workspace_ai.js", "text/javascript; charset=utf-8"),
-    "/workspace_ai.css": ("workspace_ai.css", "text/css; charset=utf-8"),
+    "/workspace_juice.js": ("workspace_juice.js", "text/javascript; charset=utf-8"),
+    "/workspace_juice.css": ("workspace_juice.css", "text/css; charset=utf-8"),
+    "/workspace_training.js": ("workspace_training.js", "text/javascript; charset=utf-8"),
+    "/workspace_training.css": ("workspace_training.css", "text/css; charset=utf-8"),
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+    "/fonts/AlbertSans-latin.woff2": ("fonts/AlbertSans-latin.woff2", "font/woff2"),
+    "/fonts/JetBrainsMono-latin.woff2": ("fonts/JetBrainsMono-latin.woff2", "font/woff2"),
 }
 # Written beside the lock by the server that holds it: its process id, when it
 # took the workspace and, once bound, the address of its page. The lock alone
@@ -127,6 +103,12 @@ PAGE_CSP = (
     # on another loopback port; nothing else may be framed.
     "connect-src 'self'; frame-src http://127.0.0.1:*; "
     "frame-ancestors 'none'; base-uri 'none'"
+)
+# The live monitor page the dashboard serves for a run (cli/monitor_proxy.py):
+# one self-contained document, framed only by this dashboard, asking only it.
+MONITOR_PAGE_CSP = (
+    "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'"
 )
 # A figure from a data folder (/data/file). Shown in an <img>, where no
 # policy matters; opened on its own, an SVG is a document that could carry
@@ -143,6 +125,9 @@ SAVED_PAGE_CSP = (
     "img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; "
     "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 )
+# The same page framed by the workspace's Live session page, for a run that has
+# ended (?framed=1): the one difference is that this dashboard may frame it.
+SAVED_FRAMED_CSP = SAVED_PAGE_CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
 
 
 def record_holder(directory: Path, *, url: str | None = None) -> None:
@@ -272,6 +257,10 @@ class DashboardServer(ThreadingHTTPServer):
         self.manage = Management(workspace, self.data)
         # The Run page's duration estimate (workspace_estimate.py).
         self.estimates = DurationEstimator(workspace)
+        # Live session's reports, read from a session's own live monitor
+        # (workspace_live.py).
+        self.live = LiveReports(workspace)
+        self.monitors = MonitorProxy(workspace)
         # Uploads of saved sessions to an upload server (workspace_upload.py), and the
         # servers, synced with the library's account like the rig configs (upload_servers.py).
         self.uploads = Uploads(workspace, self.data, connection=self._rig_connection)
@@ -361,6 +350,23 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy", csp)
+
+    def _monitor(self, ask: Any) -> None:
+        """A live monitor's answer, passed on; 204 marked gone once the run
+        has ended or its monitor no longer answers (cli/monitor_proxy.py)."""
+        try:
+            status, data, kind, passed = ask()
+        except Gone:
+            self._headers(204, "text/plain", 0)
+            self.send_header(GONE, "gone")
+            self.end_headers()
+            return
+        self._headers(status, kind, len(data))
+        for name, value in passed.items():
+            self.send_header(name, value)
+        self.end_headers()
+        if status != 204:
+            self.wfile.write(data)
 
     def _json(self, payload: Any, status: int = 200) -> None:
         data = json.dumps(payload, allow_nan=False).encode()
@@ -479,6 +485,41 @@ class Handler(BaseHTTPRequestHandler):
                         query.get("config", [None])[0] or None,
                     )
                 )
+            elif path == "/api/system":
+                # The rail and the Rig check: this dashboard's alhazen, this
+                # machine's name and the free space where the experiment writes.
+                self._json(system_info(workspace, query.get("project", [""])[0] or None))
+            elif path.startswith("/api/runs/") and path.endswith("/monitor-page"):
+                # This alhazen's live monitor page for the run, whatever
+                # alhazen the run's project is pinned to (cli/monitor_proxy.py).
+                run_id = path.removeprefix("/api/runs/")[: -len("/monitor-page")]
+                data = self.server.monitors.page(run_id).encode()
+                self._headers(200, "text/html; charset=utf-8", len(data), MONITOR_PAGE_CSP)
+                self.end_headers()
+                self.wfile.write(data)
+            elif path.startswith("/api/runs/") and "/monitor/api/" in path:
+                run_id, name = path.removeprefix("/api/runs/").split("/monitor/api/", 1)
+                asked = {k: v[0] for k, v in query.items()}
+                self._monitor(lambda: self.server.monitors.get(run_id, name, asked))
+            elif path.startswith("/api/runs/") and path.endswith("/monitor"):
+                # Live session's trial view: the running trial's picture, gaze
+                # and phase, asked of the run's monitor for the page.
+                run_id = path.removeprefix("/api/runs/")[: -len("/monitor")]
+
+                def number(name: str) -> int:
+                    text = query.get(name, ["0"])[0]
+                    if not text.isdigit():
+                        raise ValueError(f"{name} must be a whole number")
+                    return int(text)
+
+                self._json(
+                    self.server.live.feed(run_id, number("trial"), number("gaze"), number("state"))
+                )
+            elif path.startswith("/api/runs/") and path.endswith("/live"):
+                # Live session: what the run's own live monitor reports
+                # (workspace_live.LiveReports), or the last report kept.
+                run_id = path.removeprefix("/api/runs/")[: -len("/live")]
+                self._json(self.server.live.report(run_id))
             elif path.startswith("/api/runs/"):
                 self._json(workspace.detail(path.removeprefix("/api/runs/")))
             elif path.startswith("/media/"):
@@ -535,7 +576,22 @@ class Handler(BaseHTTPRequestHandler):
                 )
             elif path.startswith("/data-page/"):
                 target = self.server.data.page(path.removeprefix("/data-page/"))
-                self._file(target, "text/html; charset=utf-8", csp=SAVED_PAGE_CSP)
+                framed = query.get("framed", [""])[0] == "1"
+                ours = saved_page(target.read_text(encoding="utf-8")) if framed else None
+                if ours is not None:
+                    data = ours.encode()
+                    self._headers(200, "text/html; charset=utf-8", len(data), SAVED_FRAMED_CSP)
+                    self.end_headers()
+                    self.wfile.write(data)
+                else:
+                    self._file(
+                        target,
+                        "text/html; charset=utf-8",
+                        # A file whose snapshot cannot be read is the file's own
+                        # script: it is never framed, where it would run inside
+                        # this dashboard's page.
+                        csp=SAVED_PAGE_CSP,
+                    )
             elif path in PAGE_ASSETS:
                 name, kind = PAGE_ASSETS[path]
                 self._file(ASSETS / name, kind)
@@ -586,7 +642,11 @@ class Handler(BaseHTTPRequestHandler):
             body = self._body()
             path, _ = self._request()
             workspace = self.server.workspace
-            if path == "/api/projects":
+            if path.startswith("/api/runs/") and "/monitor/api/" in path:
+                run_id, name = path.removeprefix("/api/runs/").split("/monitor/api/", 1)
+                sent = json.dumps(body).encode()
+                self._monitor(lambda: self.server.monitors.post(run_id, name, sent))
+            elif path == "/api/projects":
                 if not isinstance(body.get("path"), str) or not isinstance(
                     body.get("python", ""), str
                 ):
@@ -650,6 +710,9 @@ class Handler(BaseHTTPRequestHandler):
                 # serve loop ends and _serve's finally releases everything.
                 self.server.request_shutdown()
                 self._json({"ok": True})
+            elif path == "/api/data/notes":
+                # The operator's notes on a saved session (workspace_data.py).
+                self._json(self.server.data.save_notes(body))
             elif path.startswith("/api/manage/"):
                 self._json(self.server.manage.post(path.removeprefix("/api/manage/"), body))
             elif path.startswith("/api/upload/"):

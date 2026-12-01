@@ -301,9 +301,6 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 - `FEEDBACK_TONE`, a reserved event after each feedback tone that was played.
   Its time is the session clock just before the sound backend's `play()` was
   called (`onset: "software_request"`), not the acoustic onset.
-- TRACKPixx3 rigs can request human or non-human primate (`nhp`) species
-  optimization in the rig YAML or Eye tracker settings. Leaving it unset
-  preserves the device setting.
 - A session that dies without a teardown (a killed process, a segfault, a
   power cut) now loses at most the trial in progress. Each run writes
   `<base>_journal.jsonl` beside its tables: every trial's row, events and
@@ -423,6 +420,100 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   `mode` (`mode=None`) is unaffected. A custom hardware class handed in for a
   real session declares `is_stand_in = False`.
 
+### Changed
+
+- The Experiment Platform has a new look, Rams + Signal (`docs/design/rams-signal.md`), on Mana
+  and on the standalone hosts. Matte warm greys and raised pill keys; filled buttons are orange
+  with a dark label, there are no black buttons; inputs and search bars are white; state is a
+  lamp with words; commands, a machine's state and other system output sit in dark display
+  windows in JetBrains Mono. Text is Albert Sans. Light and dark themes both; every text colour
+  pair passes WCAG AA.
+- Home opens on a header with the Penrose logo and the hero with the alhazen bird in orange. Below
+  it, a strip names the journals the classics were rebuilt from (read from their citations), then
+  every experiment as a circle in one panel with a search above it, Watch every trial (an
+  illustration of the dashboard, labelled as one), How it runs with the real commands, and footer
+  columns. Shared with you and Featured stay below the catalogue.
+- The other pages have a rail on the left (pages with counts, collections, and on Mana the paired
+  machines with lamps) and a search bar on top that searches the catalogue (`/` puts the cursor
+  there); My library and My machines put their actions on the right of it. Below about 760 px the
+  rail becomes a top bar.
+- Browse is three columns: the rail, the list and a detail pane. Choosing a row fills the pane
+  without leaving the list: the experiment's stimulus display from its task guide (its emblem until
+  the guide is there), its facts, its actions (Run on a machine with a menu of machines, Change
+  with Mana, a copy) and its activity (recorded versions and the runs of your copy); choosing it
+  again, or Open page, opens it. Below about 1100 px a row opens its page. Above the list:
+  categories as a segmented control, hardware, subjects and protocol as switches, collections, and
+  a range for the year of the original paper. Rows are larger, with the number of assumed values;
+  grid stays a choice.
+- An experiment page keeps its actions on the top bar (the orange Run on a machine last) and opens
+  on Overview: the stimulus display drawn from its task guide in a dark monitor, the trial phases
+  from its timeline, the description, and its first parameters with the file and line each value
+  is read from, with Design, Versions, Recent runs and About (who can see it, needs, subjects,
+  alhazen, licence, source links) beside it. Tabs: Overview, Methods, Tasks & parameters,
+  Versions and Files (a copy adds Changes and Runs).
+- My library is one table: the experiment, its last change, its kind, its last run, and Change,
+  Run and More (publish, delete, remove from library). An Ask bar above it sends a change to one
+  of your copies on Mana.
+- My machines shows each machine as a card: what it is doing in a small display (running a copy,
+  its dashboard open, idle with its terminal windows, or offline), its system, user, alhazen
+  version, rig configs and when it was paired, Open dashboard and Rig configs, then Shut down,
+  History and Delete; a last card says how to pair one. The list stays a choice.
+- The standalone build vendors Albert Sans and JetBrains Mono with their licences; Manrope stays
+  for the lettering inside the experiment emblems. Exported method figures keep a white page.
+- The dashboard (`alhazen dashboard`) has the Rams + Signal look
+  (`docs/design/rams-signal.md`): matte warm-grey panels and raised pill keys,
+  white fields, one orange for filled buttons and Start (no black buttons),
+  dark display windows in JetBrains Mono for the console, the live monitor and
+  the rig's readout, and lamps with words for every state. Text is set in
+  Albert Sans and every number, id, path and time in JetBrains Mono, both
+  shipped with the page; Inter is gone. Light and dark both, as before.
+- The dashboard is arranged as the Rams + Signal screens. The rail shows the
+  logo with the alhazen version in mono, a machine chip (this machine's name
+  and the open experiment) in a display window, the open experiment's pages
+  (Session setup, Live session, Sessions, Results, then General and Data),
+  Experiments here with each version in mono, and the rig as lamps with words
+  (display, eye tracker, reward line, disk). Settings at the foot holds
+  Experiments, Rigs, Servers, Account, Ask AI, Shut down and the theme. The
+  favicon is the Penrose triangle in the new ink and orange. Old addresses
+  still land: `?view=run` is Session setup and `?view=history` is Sessions.
+- Session setup (the Run page) opens with the signal path: experiment, rig
+  config, eye tracker, subject and mode as keys joined by wires, Simulate
+  first (switches the form to Simulate and starts it) and the round orange
+  Start. Under it, three panels side by side: Rig check (the rig config, then
+  one lamp row per part with its readout in mono, lit by its latest
+  measurement, plus the disk, the experiment's alhazen against the
+  dashboard's and the upload servers; the display's measured timing in a
+  display window once Measure rig has timed it), Calibration (the preset, its
+  preview on the grey field and its settings; accuracy is measured during the
+  session) and Session (subject, the mode knob over the real modes, seed and
+  trials, task parameters, the estimate and the launch summary). Every other
+  option (session number, experimenter, headless, mouse as gaze, windowed,
+  live monitor streams, movie options, extra arguments, the rig as the session
+  runs it) is under More options; none was dropped.
+- Live session is a page of its own. It opens when a run starts from Session
+  setup and shows the last run when none is running: the run's keys, its
+  state and running time in a display window and Stop; the session's live
+  monitor framed large, the last trial's events with their times, and the
+  console; on the right, the trial count and outcomes in a display window,
+  dials for correct and median reaction time, trials per condition, the
+  experiment's own grouped means (its bias by condition) and the rig's lamps.
+  The values come from the session's live monitor (`GET /api/runs/<id>/live`,
+  kept beside the run as `live.json` once the monitor closes); anything a
+  session does not report is left out.
+- Sessions (the History page) is one list in the mockup's form: a heading
+  with the count and the machine, New session, the modes as a segmented
+  control with counts (and Failed), Sort by, status rings, then the totals in
+  a display window (sessions, trials recorded, launches, failed launches, not
+  uploaded) and the launches.
+- Results shows one session: a Session picker (the runs from this dashboard),
+  dials from its trials file (correct, median reaction time with its IQR,
+  rewarded, completed), each saved figure as a panel with the notes alhazen
+  wrote beside it, Open in Data, the saved live monitor, Download trials, and
+  the run's own images and movies. The Data page can read a figure's notes
+  (`figures/<name>.txt`).
+- Console lines that report something good are green and warnings orange.
+  The top bar holds a page's search where it has one (Experiments, Sessions).
+
 ### Fixed
 
 - Reward hardware faults are made safe and stop further rewards (audit C-04,
@@ -494,6 +585,17 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   `CALIBRATION_CHOICE` with the reason and the failed numbers
   (`on_failed_validation`, as RESUMED does; that record also gained
   `n_targets`, `aborted`, `fault` and `summary`).
+
+## 3.18.0 - 2026-11-30
+
+### Added
+
+- TRACKPixx3 rigs can request human or non-human primate (`nhp`) species
+  optimization in the rig YAML or Eye tracker settings. Leaving it unset
+  preserves the device setting.
+
+### Fixed
+
 - Clearing TRACKPixx3 species removes the setting in both rig editors. The
   Experiment Platform checks rig field types and choices before saving and
   removes incompatible settings when changing device backends.
