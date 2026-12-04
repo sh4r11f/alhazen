@@ -1180,6 +1180,10 @@ def _tracker_calibration(ctx: JobContext) -> Measurement:
             layout=result.layout,
             n_targets=result.n_targets,
             eye=result.eye,
+            # Whose left and right the eye and the targets' errors name
+            # (a TRACKPixx3: "subject" or "camera"), and the camera eye read.
+            eye_naming=result.eye_naming,
+            camera_eye=result.camera_eye,
             advance=result.advance,
             aborted=result.aborted,
             note=result.note,

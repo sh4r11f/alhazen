@@ -939,11 +939,15 @@ devices:
     eye: right        # required with monocular: left or right, never average
 ```
 
+On a TRACKPixx3 `eye` is the subject's eye when the rig file sets
+`camera_left_is`, and the side of the camera image when it does not
+(["Which eye is which"](#which-eye-is-which-on-a-trackpixx3)).
+
 | | EyeLink | TRACKPixx3 |
 |---|---|---|
-| What the tracker is told | `binocular_enabled = NO` and `active_eye = LEFT/RIGHT`, sent to the Host PC over the link at set-up and again before every calibration | each calibration target's `eyeToVerify` is 1 (left) or 2 (right) instead of 3: VPixx's "Calibration Mode: Left Eye Only / Right Eye Only" |
+| What the tracker is told | `binocular_enabled = NO` and `active_eye = LEFT/RIGHT`, sent to the Host PC over the link at set-up and again before every calibration | each calibration target's `eyeToVerify` is 1 (the camera's left) or 2 (the camera's right) instead of 3: VPixx's "Calibration Mode: Left Eye Only / Right Eye Only". `eye` is converted to the camera's side through `camera_left_is` |
 | Calibration and validation | the Host PC's, on that eye | only that eye is fitted; a target is accepted when **that** eye is in the camera image, the other may be anywhere or nowhere |
-| Recording | the EDF and link samples carry that eye only | the device has no one-eye mode: its CSV keeps both eyes, the other **uncalibrated**. Every trial writes `CALIBRATED_EYE <eye>` beside `EYE_USED`, and `read_run` / `read_run_binocular` refuse the other eye of such a run |
+| Recording | the EDF and link samples carry that eye only | the device has no one-eye mode: its CSV keeps both eyes, the other **uncalibrated**. Every trial writes `CALIBRATED_EYE <eye> file:<Left\|Right>` beside `EYE_USED`, naming the side of the file that was calibrated, and `read_run` / `read_run_binocular` refuse the other side of such a run |
 | Checked | every trial: the recording must report that eye (`eyeAvailable()`), or the trial is refused with what to do (recalibrate, which sends the commands again) | at set-up, in the log: `TRACKPixx3 is MONOCULAR ...` |
 | Live monitor | the result names the eye | the eye line and the camera circle are about that eye only |
 
@@ -954,122 +958,221 @@ the eye). The stand-ins (`mouse_sim`, `scripted`) refuse both fields.
 **Not yet tested on hardware**: with the other eye covered, a
 TRACKPixx3 calibration should complete and validate; an EyeLink's Host PC
 should show monocular on its setup screen and record the configured eye. The
-cover-one-eye test below is the check.
+last step of the cover-one-eye test below is the check.
 
 ## Which eye is which on a TRACKPixx3
 
-The TRACKPixx3 hands back both eyes in every per-eye array: the gaze report
-and its raw eye vectors, the pupil sizes, the calibration's raw vectors and
-coefficients. The pupil sizes and pupil centres are read **left eye first**,
-as pypixxlib documents those two calls. For the others the order alhazen
-reads is **right eye first**. Until 2.2.1 the
-backend read the gaze report left eye first instead, because pypixxlib's
-docstring for `TRACKPixx3.getEyePosition` says "screen_x_left_eye,
-screen_y_left_eye, screen_x_right_eye, screen_y_right_eye". Everything else
-puts the right eye first:
+VPixx's `left` and `right` are the sides of the camera image, not the
+subject's eyes. Its documentation says so:
 
-- VPixx documents its calibration calls right first: the raw vectors of
-  `TPxGetEyePositionDuringCalib_returnsRaw` and the coefficients of
-  `TPxGetCalibCoeffs`. The backend's calibration plot always read them that
-  way.
-- VPixx's own CSV writer files the gaze report's first pair under
-  `Right Screen X/Y`. On the amodal-averaging pilot (`eyetracker.eye: left`,
-  so the first pair under the old reading), the session's online gaze at
-  each landing matches the file's `Right Screen X/Y` to a median 0.049° over
-  its 128 completed trials, and its `Left Screen X/Y` only to 1.46°.
-- On the same pilot the calibration's first pair is the one that fits (worst
-  target 0.49°, against 2.62° for the second), and the session, reading the
-  gaze report's first pair, validated at 0.21°.
+> In all TRACKPixx3 tools, the directions 'left' and 'right' refer to the
+> sides of the camera view as it appears on the display ... these labels may
+> not correspond to the left and right eyes from your participant's point of
+> view.
+>
+> — VPixx, *TRACKPixx3 Calibration Walkthrough*
 
-So before 2.2.1 one camera channel had two names inside alhazen: the live
-gaze read called it `left`, and the calibration plot, like the recording,
-called it `right`.
+> In tabletop and MEG setups, this view is typically the inverse of the
+> participant's first-person perspective.
+>
+> — VPixx, *Recording Eye Tracking Data with the TRACKPixx3*
 
-```mermaid
-flowchart LR
-  A["the device's first pair<br/>(one camera channel)"]
-  A -->|"VPixx's order: right eye first"| NOW["alhazen 2.2.1:<br/>eyetracker.eye: right<br/>EYE_USED right file:Right"]
-  A -->|"pypixxlib's getEyePosition docstring"| OLD["alhazen up to 2.2.0:<br/>eyetracker.eye: left<br/>EYE_USED left"]
-  A -->|"VPixx's CSV writer"| F["the run's _gaze.csv<br/>Right Screen X/Y · Right Blink · …"]
-  A -->|"VPixx's calibration calls"| C["calibration plot: right"]
+So alhazen keeps two vocabularies apart:
+
+- **camera eye**: VPixx's left and right, the side of the camera image the
+  eye is on. The device's per-eye arrays, its `eyeToVerify` bits and the
+  recording's `Left ...` / `Right ...` columns use it.
+- **subject eye**: the subject's own left and right.
+
+The rig file says how the two relate, in one field:
+
+```yaml
+devices:
+  eyetracker:
+    backend: viewpixx
+    camera_left_is: subject_right   # or subject_left; left out: not tested
+    eye: right                      # with camera_left_is set: the SUBJECT's right eye
 ```
 
-What 2.2.1 changes:
+| `camera_left_is` | Means | What `eye` names |
+|---|---|---|
+| `subject_right` | the eye on the left of the camera image is the subject's right eye: a camera facing the subject, which VPixx calls typical for tabletop and MEG setups | the subject's eye, also with `monocular: true` |
+| `subject_left` | it is the subject's left eye: the camera sees a mirror image | the subject's eye, also with `monocular: true` |
+| left out | not tested on this rig | the camera eye: the side of the camera image |
 
-- **The live backend names the eyes as VPixx does**, in one place:
-  `NATIVE_EYE_ORDER = ("right", "left")` in `devices/eyetracker/viewpixx.py`.
-  The gaze read, the raw-vector check, the pupil sizes behind the `eyes:`
-  line and the calibration plot all split their arrays through it.
-- **`eyetracker.eye: left` now tracks the eye VPixx calls left: a different
-  camera channel from the one the same config tracked before 2.2.1.** A rig
-  that wants to keep tracking the channel its sessions have tracked so far
-  (the amodal-averaging pilot's) sets `eyetracker.eye: right`.
-- **Every trial's mark names its columns:** `EYE_USED left file:Left`. A run
-  says which channel it tracked in the file's own words, whatever a later
-  version calls its eyes. The eye stays the mark's second word, so a parser
-  that takes `split()[1]` still reads it.
-- **Runs recorded before 2.2.1 are read correctly through their mark.** An
-  `EYE_USED` without `file:` was written by the old naming, so the reader
-  reads `EYE_USED left` from the file's `Right` columns (the channel that
-  session tracked) and says so in an INFO line. An explicit
-  `read_run(eye=...)` always names the file's own side, and
-  `read_run_binocular` is unchanged: its `left_*` columns are the file's
-  `Left` columns, as before. Code that reads one of the device's own
-  columns, such as its saccade flags, gets the name from
-  `file_columns(recording.eye)`.
+With the field set, the backend converts `eye` to the camera eye for
+everything it asks of the device or reads from it: the gaze pair read, the
+raw vector checked, the pupil that must be in the image for a target to be
+accepted, the `eyeToVerify` mask, the columns named in the marks, the per-eye
+calibration fits. The conversion is one pair of functions,
+`camera_eye_of` and `subject_eye_of` in `devices/eyetracker/eye_naming.py`;
+nothing else swaps eyes. The device's arrays are still split in VPixx's
+names: the gaze report, its raw vectors, the calibration's raw vectors and
+coefficients are right camera eye first (`NATIVE_EYE_ORDER`), the pupil
+sizes and pupil centres left camera eye first (`PUPIL_EYE_ORDER`).
 
-**Still not known: whether VPixx's `left` is the subject's left eye.** The
-test below now checks VPixx's own naming against the subject.
+With the field left out, nothing about what is read changes: `eye: left`
+reads VPixx's left channel. Every label then says it is the camera's side
+("camera's left"), every record says its names are the camera's, and the
+rig is told, without being refused: a WARNING before trial 1, a line in
+`alhazen check-rig`, a note on the live monitor's Camera panel, and a notice
+in the dashboard beside the rig's eye tracker. A set field is logged once at
+set-up: `eye: right is the subject's right eye, the TRACKPixx3's Left
+channel (camera_left_is: subject_right)`.
+
+### Where each naming appears
+
+| Where | `camera_left_is` set | left out |
+|---|---|---|
+| The device's per-eye arrays, `split_by_eye` | camera | camera |
+| `eyeToVerify` (1 left, 2 right) | camera, converted from `eye` | camera, `eye` as written |
+| The recording's `Left ...` / `Right ...` columns | camera | camera |
+| `devices.eyetracker.eye` | subject | camera |
+| `EYE_USED <eye> file:<Left\|Right\|Left+Right>` | `<eye>` is the rig's `eye` (subject); `file:` is the columns read (camera) | both camera |
+| `SUBJECT_EYES ...`, on every trial after `EYE_USED` | `file:Left=right file:Right=left`, or `file:Left=left file:Right=right` | `unknown` |
+| `CALIBRATED_EYE <eye> file:<Left\|Right>` (monocular) | `<eye>` subject; `file:` camera | both camera |
+| `session.json`, `eyetracker.configured` | `camera_left_is`, `camera_eye`, `subject_eye`, `eye_naming: subject` | `camera_left_is: null`, `camera_eye`, `subject_eye: null` (`average` stays `average`), `eye_naming: camera` |
+| The eye line of the calibration guide, the log's messages about an eye | subject (`eyes: left only`) | camera, said (`eyes: camera's left only`) |
+| The camera circles' L and R (`CameraEye.eye`) | subject | camera, with a note on the Camera panel |
+| `CalibrationTarget.left_px / right_px / left_error_deg / right_error_deg`, the `CALIBRATION` event's `targets`, the calibration plot, Measure rig's calibration report | subject; the event and the report carry `eye_naming: subject` and `camera_eye` | camera; `eye_naming: camera`, the plot's series are "camera's left eye" and "camera's right eye" |
+| `CalibrationResult.eye`, the calibration ledger | subject (`right (both eyes calibrated)`); the ledger keeps `eye_naming` and `camera_eye` | camera, said (`camera's right (both eyes calibrated)`) |
+| Reusing a calibration | compared by the camera eye as well as by `eye` | the same |
+| `read_run(eye=...)`, `GazeRecording.eye`, `file_columns(side)` | camera (a side of the file) | camera |
+| `GazeRecording.subject_eye` | subject, from the run's `SUBJECT_EYES` | `None` |
+| `read_run_binocular`: `left_*`, `right_*` | subject (`eye_naming: subject`) | camera (`eye_naming: camera`), unless `camera_left_is=` is passed |
+
+The marks keep a run self-describing. `EYE_USED` has three words and its
+second is the eye, so a parser that takes `split()[1]` still reads it. With
+`camera_left_is: subject_right` and `eye: right` a trial writes:
+
+```text
+TRIAL 7 attempt 1
+EYE_USED right file:Left
+SUBJECT_EYES file:Left=right file:Right=left
+```
+
+`SUBJECT_EYES` is one of the backend's own marks, like `TRIAL` and
+`EYE_USED`: it is in `<base>_gaze-messages.csv` and raises no session event.
+
+### Reading a run
+
+`read_run` reads the columns the `file:` word names, and an explicit `eye=`
+names a side of the file. The recording says both: `eye` is the side read,
+`subject_eye` the subject's eye it is, or `None` when the run does not say.
+
+`read_run_binocular` names its columns by the subject's eyes when the run
+says which is which, so `left_x_dva - right_x_dva` is positive for
+convergence. The run's `SUBJECT_EYES` marks must agree, or the read is
+refused. For a run that does not say (no `SUBJECT_EYES` mark, or `unknown`),
+state it at read time:
+
+```python
+recording = read_run_binocular(run_dir, camera_left_is="subject_right")
+recording.eye_naming       # "subject"
+recording.naming_source    # "caller" ("run" when the marks say it)
+recording.file_side("left")                    # "right": the file's Right columns
+file_columns(recording.file_side("left"))      # the device's own columns for that eye
+```
+
+An argument that disagrees with the run's own marks is refused. With neither,
+the columns keep the file's names, `eye_naming` is `"camera"`, and one
+WARNING says the sign of left minus right is not known for the run.
+
+An `EYE_USED` mark without the `file:` word was written before alhazen
+2.2.1, whose backend read the gaze report left eye first: its `left` tracked
+the file's `Right` columns and its `right` the `Left` ones, and `read_run`
+reads it that way, with an INFO line. A two-word `CALIBRATED_EYE left` names
+the file's side by its eye word.
+
+### The evidence
+
+The rig measurement of 3 December 2026, on a tabletop TRACKPixx3 rig with
+the camera facing the subject (pypixxlib 1.9.2), one eye closed at a time,
+with a calibration on the device:
+
+| Array | Only the subject's LEFT eye open | Only the RIGHT eye open |
+|---|---|---|
+| Gaze report (`TPxBestPolyGetEyePosition`, calibrated) | the first pair holds the eye | the second pair |
+| Pupil size (`TPxGetPupilSize`) | the second position | the first |
+| Pupil centre (`TPxGetPupilCoordinatesInPixels`) | the second position, x about 1000 px | the first, x about 300 px |
+| Raw eye vectors (same call as the gaze report) | an eye in both positions | an eye in both positions |
+
+The camera image is 1280 px wide, so the subject's right eye is on the left
+of it. The gaze report's first pair is VPixx's right and the pupil arrays'
+second position is VPixx's right: both orders are as alhazen reads them, and
+VPixx's right is the subject's left eye. On this rig that is
+`camera_left_is: subject_right`.
+
+The raw eye vectors did not drop for a closed eye, with or without a
+calibration, so they do not decide which eye is which and the cover test
+does not use them.
+
+In a recording of the same day with `eye: right` and the field left out
+(VPixx's right, so the subject's left eye), the session's own gaze at each
+validation target matches the file's `Right Screen X/Y` to a median 0.5 px
+(0.01°; worst 5.9 px) over 8 targets, and the `Left` columns are a median
+90 px (1.7°) away. Every per-eye column of one side of the file (screen
+position, pupil diameter, raw vector, blink) is present or missing together
+in all 185,924 rows: a side of the file is one eye.
+
+**Not yet measured on hardware:** a rig whose camera sees the subject in a
+mirror (`subject_left`), and monocular mode (`eyeToVerify` 1 or 2) with one
+eye covered.
 
 ### The rig test: cover one eye
 
-The quickest form needs no session: `uv run python scripts/trackpixx_eye_order.py`
-prints, twice a second, which position of each of the device's per-eye
-arrays (gaze, raw vectors, pupil sizes, pupil centres) holds an eye. Cover
-the subject's left eye, read the line, then the right. The position that
-goes `--` is the covered eye's, which settles whether an array is left or
-right eye first. The checklist below does the same through a session, and
-also checks the recording's columns.
+Do it once per rig, and again after the camera or a mirror is moved or
+pypixxlib or the firmware is updated. It needs a subject, a card to hold in
+front of one eye, and no session running:
 
-Do it once per rig, and again after a pypixxlib or firmware update. It needs
-a subject, a card to hold in front of one eye, and a rig config with
-`eyetracker.eye: left` on alhazen 2.2.1 or later.
+```bash
+uv run python scripts/trackpixx_eye_order.py --guided
+```
 
-- [ ] Start a session in `--mode test` and calibrate with both eyes in the
-      camera image (**C** on the pause screen).
-- [ ] **Camera line.** Press **C** again. The live monitor's procedure guide
-      shows the eye line under its instruction (VPixx's pupil-size call; the subject
-      display stays empty) should say `both tracked`. Hold the card in front of
-      the subject's **left** eye. Expect `right only`, and write down what it
-      says. Take the card away; ESC leaves the guide and keeps the
-      calibration.
-- [ ] **Camera circles.** While paused, open the live monitor's Camera
-      panel. Expect a green circle on each pupil, following it as the subject
-      looks around, with the iris just inside it. Hold the card in front of
-      the subject's **left** eye: expect the circle marked **L** to go.
-      Write down where the circles are if they are not on the pupils
-      (mirrored, upside down, shifted), and which letter went.
-- [ ] **Live gaze.** With the card in front of the subject's **left** eye,
-      press **V**. Expect the validation to end
-      `validation FAILED: no target measured`, since the session reads the
-      left eye. Write down what it does.
-- [ ] **Recording.** Keep the card in front of the **left** eye and resume
-      for two or three trials; write down their trial numbers. (They may end
-      as fixation breaks, which does not matter here.) Quit, and open
-      `<base>_gaze.csv` in the run directory. Over those trials, expect the
-      `Left Blink` column to be 1 and `Left Screen X/Y` to be NaN. A trial's
-      rows lie between the device times of its `TRIAL <n>` mark and the next
-      one in `<base>_gaze-messages.csv`.
-- [ ] Repeat the three steps with the card in front of the **right** eye.
-      Every answer should flip.
-- [ ] Report the answers. If they are all as expected, VPixx's names are
-      the subject's own, and so is every `left` and `right` in alhazen from
-      2.2.1 on. If the three agree with each other but are the other way
-      round, VPixx names the eyes as the camera sees them, and every name is
-      mirrored; say so before any analysis leans on which eye is which,
-      vergence's sign above all. If they disagree with each other, one of
-      VPixx's calls is ordered differently from the rest (the pupil-size call
-      behind the `eyes:` line is the one taken on trust): report which.
+1. Seat the subject so the camera sees both eyes.
+2. The script asks for the subject's **LEFT** eye to be covered (the
+   subject's own left). Cover it and press Enter. It reads the device for
+   about two seconds.
+3. It asks for the subject's **RIGHT** eye. Cover it, uncover the left, and
+   press Enter.
+4. It prints what each array did and the line for the rig file.
+
+| The script prints | Meaning | Put in the rig file |
+|---|---|---|
+| `camera_left_is: subject_right` | covering the subject's left eye emptied the camera's right side: the camera faces the subject | `camera_left_is: subject_right` |
+| `camera_left_is: subject_left` | covering the subject's left eye emptied the camera's left side: the camera sees a mirror image | `camera_left_is: subject_left` |
+| `NO VERDICT: the arrays disagree with each other` | the gaze report and the pupil arrays name different eyes | nothing; report it |
+| `NO VERDICT: covering an eye changed nothing` | the card did not hide the eye from the camera, or the camera did not see both eyes | nothing; fix the view and run it again |
+
+The script decides from the gaze report when the device holds a calibration,
+and from the pupil sizes and pupil centres when it does not. It never decides
+from the raw eye vectors, and it writes nothing to the device. Without
+`--guided` it prints the same arrays twice a second, for watching them.
+
+Then check the result in a session, with the field set. Every expected
+result is in the subject's terms:
+
+- [ ] `alhazen check-rig` prints `eyetracker eyes: eye: ... is the subject's
+      ... eye, the TRACKPixx3's ... channel`.
+- [ ] **Eye line.** Start a session in `--mode test`, press **C** on the
+      pause screen. With the card in front of the subject's **left** eye the
+      guide says `eyes: right only`; in front of the right eye, `eyes: left
+      only`.
+- [ ] **Camera circles.** In the live monitor's Camera panel, cover the
+      subject's **left** eye: the circle marked **L** goes, and the circle
+      marked **R** stays on the subject's right eye.
+- [ ] **Live gaze.** With `eye: left`, cover the subject's left eye and press
+      **V**: the validation ends `validation FAILED: no target measured`.
+      Covering the right eye instead, it validates.
+- [ ] **Recording.** Record two or three trials with the subject's **left**
+      eye covered. In `<base>_gaze-messages.csv` each trial has `SUBJECT_EYES
+      file:Left=... file:Right=...`; in `<base>_gaze.csv` the side that mark
+      gives for the subject's left eye has its `Blink` column at 1 and its
+      `Screen X/Y` empty over those trials, and
+      `read_run_binocular(run).samples["left_tracked"]` is False there.
+- [ ] **Monocular.** With `monocular: true` and `eye: left`, cover the
+      subject's **right** eye: the calibration completes and validates.
+      Cover the left eye instead: no target is accepted.
 
 ## When the tracker drops out mid-trial
 
@@ -1442,8 +1545,12 @@ Every run with an eye tracker writes what the tracker was set to into
 - **`configured`** is what the rig file asked for, in one place: the
   accuracy limits and their rule, the drift limit and where it came from,
   the validation targets, `sample_time`, `recording_path`, `message_tags`,
-  the species and the camera settings. The `tracker` block of
-  `<base>_data-quality.json` is this same record.
+  the species and the camera settings. On a TRACKPixx3 it also says whose
+  left and right the run uses: `camera_left_is` as the rig file states it
+  (null when it does not), `camera_eye` (the camera eye read: the device's
+  and the file's name for it), `subject_eye` (the subject's eye that is;
+  null when not known) and `eye_naming` (`subject` or `camera`). The
+  `tracker` block of `<base>_data-quality.json` is this same record.
 - **`reported`** is what the device or its vendor library answered before
   trial 1. `values` holds the answers, `read_by` the call each came from,
   and `not_reported` every setting that has no answer, with the reason.
@@ -1499,7 +1606,9 @@ the record and a warning in `session.log`. Runs recorded before this have no
 devices:
   eyetracker:
     backend: viewpixx
-    eye: left
+    eye: left                      # TRACKPixx3: the subject's eye with camera_left_is set, else the camera's side
+    # camera_left_is: subject_right  # TRACKPixx3 only: subject_right (camera faces the subject) or
+                                   #   subject_left (mirror image); left out: not tested, and said so
     monocular: false               # true: track only `eye` (both trackers; see "Tracking one eye")
     calibration_type: HV5          # H3 · HV3 · HV5 · HV9 · HV13 (EyeLink); HV5 · HV9 · HV13 (TRACKPixx3)
                                    # left out: HV5, or HV13 on a TRACKPixx3 with species: human

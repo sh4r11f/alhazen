@@ -59,6 +59,7 @@ from pathlib import Path
 from typing import Any
 
 from alhazen.config.models import EyeTrackerConfig, MonitorConfig
+from alhazen.devices.eyetracker.eye_naming import camera_eye_of
 from alhazen.devices.eyetracker.protocol import CalibrationResult
 from alhazen.session.eyetracker import failed_validation_record
 from alhazen.session.operator_commands import Offer, OperatorCommands
@@ -110,8 +111,22 @@ COMPATIBILITY_FIELDS = (
 # without them is from before, and is not offered. The others may be None on
 # both sides (the rig does not state it, the tracker does not report it):
 # that is said beside the request, not passed off as a match.
+# ``camera_eye`` is the camera channel read, the device's own name for it
+# (devices/eyetracker/eye_naming.py): on a TRACKPixx3 the same ``eye`` names
+# the other channel once the rig file says ``camera_left_is: subject_right``,
+# and a calibration kept before that is of the other channel. A record
+# without it was written when ``eye_setting`` was the camera eye, and is
+# compared as such.
 STATED_FIELDS = ("eye_setting", "monocular")
-MEASUREMENT_FIELDS = (*STATED_FIELDS, "species", "tracking_mode", "device_id", "device")
+CAMERA_EYE_FIELD = "camera_eye"
+MEASUREMENT_FIELDS = (
+    *STATED_FIELDS,
+    CAMERA_EYE_FIELD,
+    "species",
+    "tracking_mode",
+    "device_id",
+    "device",
+)
 
 
 def _now() -> str:
@@ -179,6 +194,7 @@ def measurement_of(cfg: EyeTrackerConfig, tracker: Any = None) -> dict[str, Any]
     out: dict[str, Any] = {
         "eye_setting": cfg.eye,
         "monocular": cfg.monocular,
+        CAMERA_EYE_FIELD: camera_eye_of(cfg.eye, getattr(cfg, "camera_left_is", None)),
         "species": cfg.species,
         "tracking_mode": cfg.tracking_mode,
         "device_id": cfg.device_id,
@@ -244,6 +260,9 @@ def ledger_entry(
         "run_dir": run_dir,
         "ok": result.ok,
         "eye": result.eye,
+        # Whose left and right ``eye`` names, "subject" or "camera"; null
+        # for a tracker with no such distinction.
+        "eye_naming": result.eye_naming,
         "advance": result.advance,
         "note": result.note,
         "n_targets": result.n_targets,
@@ -386,6 +405,8 @@ def previous_calibration(
             f"and eye mode it was of ({', '.join(unstated)}; recorded before these were kept).",
         )
     measurement = measurement_of(cfg, tracker)
+    # A record from before the camera eye was kept: its eye_setting was it.
+    record = {CAMERA_EYE_FIELD: record.get("eye_setting"), **record}
     different = [k for k in MEASUREMENT_FIELDS if record.get(k) != measurement[k]]
     if different:
         return PreviousCalibration(

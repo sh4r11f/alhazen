@@ -927,7 +927,7 @@ because the two devices are not the same shape of thing.
 | Native recording | an EDF the Host PC writes to its own disk, retrieved at teardown | samples in the DATAPixx3's RAM ring buffer, drained to CSV by this machine |
 | Gaze frame | screen px, y down | **centered px, y up** — converted once, in the backend |
 | "No eye" | coordinates set to `-32768` | coordinates parked at `±9000`, or NaN |
-| Eyes | tracker reports which one; binocular ties break to left | always binocular; `eyetracker.eye` picks `left`/`right`/`average` |
+| Eyes | tracker reports which one; binocular ties break to left | always binocular; `eyetracker.eye` picks `left`/`right`/`average`: the subject's eye once the rig sets `camera_left_is`, the side of the camera image until then |
 | Calibration | `doTrackerSetup()` runs it on the Host PC, after alhazen's guide screen | alhazen shows the guide, draws the target grid in the session window with a live "eyes:" line, and fits from it |
 | Calibration state | the Host PC's | read from the device at `configure()` and after each `calibrate()`; **the gaze report is a calibrated read**, NaN without one, so `get_gaze()` is gated on it, `gaze_status()` says whether it was the calibration or the eye that was missing (the raw eye vectors are read beside the calibrated positions to tell), and the runner pauses before trial 1 with that reason. The device keeps a calibration across runs; the log says so at `configure()` |
 | Validation, drift correction | `devices/eyetracker/procedures.py`, the same on both: generic over `get_gaze()`, results on the live monitor ([eye-tracker.md](eye-tracker.md)) | |
@@ -2556,10 +2556,16 @@ the panel, which is what the wrong frame looks like. `read_run_binocular`
 reads the same file keeping both eyes, for an experiment whose measurement is
 the relation between them: one eye is not a reduced version of a vergence
 measurement but none of it, and each eye carries its own `tracked` flag so
-that one eye lost while the other tracks stays visible and usable. Both
-readers name eyes as the file does, which since 2.2.1 is how the live backend
-names them too; a run recorded before 2.2.1, whose `EYE_USED` named VPixx's
-eyes the other way round, is read through its mark — see [Which eye is which
+that one eye lost while the other tracks stays visible and usable. The
+file's `Left` and `Right` are VPixx's, the sides of the camera image:
+`read_run` reads the side a run's `EYE_USED` mark names and reports the
+subject's eye it is, and `read_run_binocular` names its columns by the
+subject's eyes when the run's `SUBJECT_EYES` marks, or the caller's
+`camera_left_is=`, say which side is which. The rig file states it
+(`eyetracker.camera_left_is`) and `devices/eyetracker/eye_naming.py` is the
+one place the two namings are converted; a run recorded before 2.2.1, whose
+`EYE_USED` named VPixx's eyes the other way round, is read through its mark
+— see [Which eye is which
 on a TRACKPixx3](eye-tracker.md#which-eye-is-which-on-a-trackpixx3)), and `session` (a run directory, manifest-verified, returned as
 typed pandas DataFrames — a `csv.DictReader` row hands back
 `row["success"] == "False"`, and `"False"` is truthy). All are tested against

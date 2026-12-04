@@ -184,7 +184,7 @@ class TestTheDevicesEyeOrder:
 
         tracker = calibrating(fake_pypixxlib, fake_psychopy, calibration_type="HV5", eye="right")
         fake_pypixxlib.libdpx.pupils = per_eye(right=(3.0, 2.0), left=(0.0, 0.0))
-        assert tracker.eye_status() == "eyes: right only"
+        assert tracker.eye_status() == "eyes: camera's right only"
         fake_pypixxlib.libdpx.raw_at_target = lambda x, y: tuple(
             per_eye(right=(x / 100.0 + 1.0, y / 100.0 + 1.0), left=(0.0, 0.0))
         )
@@ -576,7 +576,7 @@ class TestTrialLifecycle:
         tracker.start_trial(7, "attempt 2")
         texts = [text for _, _, text in tracker._messages]
         # The mark names the file's columns too, since 2.2.1 (eye_used_message).
-        assert texts == ["TRIAL 7 attempt 2", "EYE_USED left file:Left"]
+        assert texts == ["TRIAL 7 attempt 2", "EYE_USED left file:Left", "SUBJECT_EYES unknown"]
 
 
 class TestMessages:
@@ -1032,7 +1032,7 @@ class TestCalibrationGuide:
         assert len(guide) == 2  # reread every refresh while it waits
         # Which eyes are seen, and the keys that answer the wait: what the
         # screen used to say, said where the experimenter looks.
-        assert all("eyes: left only" in detail for detail in guide)
+        assert all("eyes: camera's left only" in detail for detail in guide)
         assert all("press SPACE to start" in detail for detail in guide)
         assert tracker._display.texts == []  # type: ignore[union-attr]
 
@@ -1110,7 +1110,7 @@ class TestCalibrationWalk:
         assert result.ok is True and not result.aborted
         assert result.verdict == "calibrated"
         assert (result.layout, result.n_targets, result.advance) == ("HV5", 5, "manual")
-        assert result.eye.startswith("left")
+        assert result.eye.startswith("camera's left")
         assert result.t == tracker._clock.now()
 
     def test_redo_steps_back_to_the_previous_target(self, fake_pypixxlib, fake_psychopy):
@@ -1962,7 +1962,9 @@ class TestCalibrationRecording:
         # And each refused SPACE is in the log, naming the target, so a
         # session log alone explains why the walk did not move.
         refusals = [r.message for r in caplog.records if "not accepted" in r.message]
-        assert refusals == ["target 1 of 5 not accepted: no left eye in the camera image"] * 2
+        assert (
+            refusals == ["target 1 of 5 not accepted: no camera's left eye in the camera image"] * 2
+        )
 
     def test_the_tracked_eyes_reach_the_live_monitor_and_the_log_not_the_screen(
         self, fake_pypixxlib, fake_psychopy, caplog
@@ -1982,7 +1984,8 @@ class TestCalibrationRecording:
             if "TRACKPixx3 calibration, target" in r.getMessage()
         ]
         assert logged == [
-            f"TRACKPixx3 calibration, target {i} of 5: eyes: left only" for i in range(1, 6)
+            f"TRACKPixx3 calibration, target {i} of 5: eyes: camera's left only"
+            for i in range(1, 6)
         ]
         assert fake_psychopy.texts == []  # no status line is made, let alone drawn
         assert len(fake_pypixxlib.calibration_points) == 5
@@ -2168,7 +2171,7 @@ class TestCameraEyes:
         libdpx.pupils = per_eye(right=(3.0, 2.0), left=(0.0, 0.0))
         assert [eye.eye for eye in tracker.camera_frame().eyes] == ["right"]
         # The same test the "eyes:" line uses, so the two cannot disagree.
-        assert tracker.eye_status() == "eyes: right only"
+        assert tracker.eye_status() == "eyes: camera's right only"
 
     def test_no_eye_found_is_an_empty_tuple_not_none(self, fake_pypixxlib):
         # Empty says "looked, and found no eye", which clears the circles;
@@ -2279,7 +2282,7 @@ class TestEyeStatus:
         tracker = connected()
         assert tracker.eye_status() == "eyes: both tracked"
         fake_pypixxlib.libdpx.pupils = per_eye(right=(3.0, 2.0), left=(0.0, 0.0))
-        assert tracker.eye_status() == "eyes: right only"
+        assert tracker.eye_status() == "eyes: camera's right only"
         fake_pypixxlib.libdpx.pupils = (0.0, 0.0, 0.0, 0.0)
         assert "NO EYE" in tracker.eye_status()
 
@@ -2784,7 +2787,7 @@ class TestMonocular:
         result = tracker.calibrate()
         assert [eye for _, _, eye in fake_pypixxlib.calibration_points] == [2] * 5
         assert result.ok is True
-        assert result.eye == "right (monocular: only this eye calibrated)"
+        assert result.eye == "camera's right (monocular: only this eye calibrated)"
 
     def test_the_other_eye_missing_does_not_hold_a_target_up(self, fake_pypixxlib, fake_psychopy):
         tracker = calibrating(
@@ -2816,9 +2819,9 @@ class TestMonocular:
 
     def test_the_eye_line_is_about_the_tracked_eye(self, fake_pypixxlib):
         tracker = connected(monocular=True, eye="right")
-        assert tracker.eye_status() == "eye: right tracked (monocular)"
+        assert tracker.eye_status() == "eye: camera's right tracked (monocular)"
         fake_pypixxlib.libdpx.pupils = per_eye(right=(0.0, 0.0), left=(3.0, 2.0))
-        assert tracker.eye_status().startswith("NO RIGHT EYE IN THE CAMERA IMAGE")
+        assert tracker.eye_status().startswith("NO CAMERA'S RIGHT EYE IN THE CAMERA IMAGE")
 
     def test_the_guide_says_only_one_eye_is_calibrated(self, fake_pypixxlib, fake_psychopy, caplog):
         caplog.set_level(logging.INFO)
@@ -2831,7 +2834,12 @@ class TestMonocular:
         tracker = connected(monocular=True, eye="right")
         tracker.start_trial(7, "attempt 2")
         texts = [text for _, _, text in tracker._messages]
-        assert texts == ["TRIAL 7 attempt 2", "EYE_USED right file:Right", "CALIBRATED_EYE right"]
+        assert texts == [
+            "TRIAL 7 attempt 2",
+            "EYE_USED right file:Right",
+            "SUBJECT_EYES unknown",
+            "CALIBRATED_EYE right file:Right",
+        ]
         assert viewpixx_module.parse_calibrated_eye(texts[-1]) == "right"
 
 

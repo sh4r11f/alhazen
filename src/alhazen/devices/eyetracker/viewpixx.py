@@ -19,10 +19,14 @@ Three facts about the device decide most of what follows:
   -32768, with the same consequence if it is read as a position.
 - **Binocular.** The device always reports both eyes; a ``GazeSample``
   carries one. Which one is configuration (``eyetracker.eye``), not a guess
-  made here — and every per-eye array the device returns is right eye
-  first, which ``NATIVE_EYE_ORDER`` says once for the whole backend (before
-  2.2.1 the gaze report was read left first, and ``eyetracker.eye`` named
-  the other eye; see there).
+  made here. The device's ``left`` and ``right`` are the sides of its camera
+  image (the camera eye), not the subject's eyes: the rig file says which
+  is which (``eyetracker.camera_left_is``), ``eye`` is then the subject's
+  eye, and it is converted to the camera eye in one place
+  (eye_naming.py) for everything asked of the device or read from it. The
+  gaze report, its raw vectors and the calibration arrays are right camera
+  eye first (``NATIVE_EYE_ORDER``); the pupil sizes and centres are left
+  camera eye first (``PUPIL_EYE_ORDER``).
 
 And a fourth, learned on the rig: **the gaze report is a *calibrated* read.**
 ``TPxBestPolyGetEyePosition`` evaluates the device's calibration polynomial,
@@ -89,6 +93,16 @@ from alhazen.core.clock import Clock
 from alhazen.core.commands import DEFAULT_KEYMAP, Command
 from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets, TargetPresenter
 from alhazen.devices.eyetracker.data_quality import NativeSamples
+from alhazen.devices.eyetracker.eye_naming import (
+    CAMERA_LEFT_IS,
+    camera_eye_of,
+    eye_naming,
+    eye_words,
+    set_eyes_line,
+    shown_eye_of,
+    subject_eye_of,
+    unknown_eyes_notice,
+)
 from alhazen.devices.eyetracker.guide import GUIDE_TITLE, calibration_guide
 from alhazen.devices.eyetracker.procedures import ABORT_KEY, ACCEPT_KEYS, REDO_KEY
 from alhazen.devices.eyetracker.protocol import (
@@ -167,29 +181,45 @@ _NATIVE_COLUMNS = (0, 1, 2, 4, 5)
 #     (worst target 0.49 deg, against 2.62 deg for the second), and the
 #     session, reading the gaze report's first pair, validated at 0.21 deg.
 # Three sources against one docstring, so the docstring is the one taken to be
-# wrong. Since 2.2.1 `eyetracker.eye: left` therefore tracks the eye
-# VPixx calls left: a different camera channel from the one the same config
-# tracked before. Whether VPixx's "left" is the subject's anatomical left eye
-# no recording can say; docs/eye-tracker.md has the cover-one-eye test.
+# wrong. Since 2.2.1 the eye VPixx calls left is the one this backend calls
+# left: a different camera channel from the one the same config tracked
+# before.
+#
+# These names are VPixx's, and VPixx's left and right are the sides of the
+# camera image ("these labels may not correspond to the left and right eyes
+# from your participant's point of view", TRACKPixx3 Calibration
+# Walkthrough). On a rig whose camera faces the subject, VPixx's left is the
+# subject's RIGHT eye (the rig measurement of 3 December 2026, a tabletop
+# TRACKPixx3 rig; docs/eye-tracker.md). The rig file says which it is
+# (`eyetracker.camera_left_is`), and eye_naming.py converts.
 NATIVE_EYE_ORDER: tuple[str, str] = ("right", "left")
 
 # The camera-side arrays are the exception, read as pypixxlib documents them:
 # ``TPxGetPupilSize`` is "(leftMajor, leftMinor, rightMajor, rightMinor)" and
 # ``TPxGetPupilCoordinatesInPixels`` is "[leftX, leftY, rightX, rightY]".
 # Until 3.17 both were read right eye first, by analogy with the arrays above
-# and never measured; nothing contradicts the documentation for these two, so
-# the documentation is what is followed. They decide which eye the
-# calibration screen says the camera sees, and so which targets it accepts.
+# and never measured. The rig measurement of 3 December 2026 confirms the
+# documentation: with one eye closed at a time, the pupil left open is in the
+# position this order gives it, the opposite position from the gaze report's.
+# The names are VPixx's, the sides of the camera image, like the ones above.
+# They decide which eye the calibration screen says the camera sees, and so
+# which targets it accepts.
 PUPIL_EYE_ORDER: tuple[str, str] = ("left", "right")
 
-# How each `eyetracker.eye` names the recording's own columns, written into
-# every EYE_USED mark (eye_used_message) so that a run states its channel in
-# the file's words. Since 2.2.1 the backend names eyes as VPixx does, so each
-# is the same eye; a mark with no `file:` word was written before 2.2.1, when
-# `left` meant the file's Right columns (analysis/io/viewpixx.py reads both).
+# How each CAMERA eye names the recording's own columns, written into every
+# EYE_USED mark (eye_used_message) so that a run states its channel in the
+# file's words. The file's Left and Right are VPixx's, the sides of the
+# camera image, so the camera eye names its own columns; the rig's `eye` is
+# converted to it first when the rig says `camera_left_is`. A mark with no
+# `file:` word was written before 2.2.1, when `left` meant the file's Right
+# columns (analysis/io/viewpixx.py reads both).
 RECORDED_COLUMNS: dict[str, str] = {"left": "Left", "right": "Right", "average": "Left+Right"}
 EYE_USED_PREFIX = "EYE_USED "
 FILE_TOKEN = "file:"
+# The mark every trial writes after EYE_USED: which of the subject's eyes each
+# side of the file is, or that the rig does not say.
+SUBJECT_EYES_PREFIX = "SUBJECT_EYES "
+SUBJECT_EYES_UNKNOWN = "unknown"
 
 
 def split_by_eye(
@@ -227,8 +257,9 @@ def split_by_eye(
 # invalid. Bit 0 is the left eye and bit 1 the right, in VPixx's own naming
 # (its docstring, and the comment in its TPxCalibrationTesting.py example:
 # "0 - ignore both eyes, 1 - calibrate left eye only, 2 - calibrate right eye
-# only, 3 - calibrate both eyes"), which is alhazen's naming since 2.2.1
-# (NATIVE_EYE_ORDER). pypixxlib's TRACKPixx3 starts at 3, both.
+# only, 3 - calibrate both eyes"): the sides of the camera image. Keyed by
+# the CAMERA eye; eyes_to_verify converts the rig's `eye` first.
+# pypixxlib's TRACKPixx3 starts at 3, both.
 EYES_TO_VERIFY: dict[str, int] = {"left": 1, "right": 2}
 BOTH_EYES_TO_VERIFY = 3
 
@@ -242,45 +273,99 @@ CALIBRATED_EYE_PREFIX = "CALIBRATED_EYE "
 
 def eyes_to_verify(cfg: EyeTrackerConfig) -> int:
     """The ``eyeToVerify`` mask a calibration hands the device: only the
-    session's eye when the rig is monocular, both eyes otherwise."""
+    session's eye when the rig is monocular, both eyes otherwise. The mask's
+    bits are camera eyes, so the rig's ``eye`` goes through
+    ``camera_left_is`` first."""
     if cfg.monocular:
-        return EYES_TO_VERIFY[cfg.eye]
+        return EYES_TO_VERIFY[camera_eye_of(cfg.eye, cfg.camera_left_is)]
     return BOTH_EYES_TO_VERIFY
 
 
-def calibrated_eye_message(eye: str) -> str:
-    """``CALIBRATED_EYE left``: the mark a monocular run writes every trial."""
-    if eye not in EYES_TO_VERIFY:
-        raise TrackerError(f"a monocular run calibrates left or right, not {eye!r}")
-    return f"{CALIBRATED_EYE_PREFIX}{eye}"
+def calibrated_eye_message(eye: str, camera_eye: str | None = None) -> str:
+    """``CALIBRATED_EYE right file:Left``: the mark a monocular run writes
+    every trial. ``eye`` is the rig's ``eye`` and ``camera_eye`` the side of
+    the file that was calibrated (``eye`` itself when left out)."""
+    side = eye if camera_eye is None else camera_eye
+    if eye not in EYES_TO_VERIFY or side not in EYES_TO_VERIFY:
+        raise TrackerError(f"a monocular run calibrates left or right, not {eye!r} ({side!r})")
+    return f"{CALIBRATED_EYE_PREFIX}{eye} {FILE_TOKEN}{RECORDED_COLUMNS[side]}"
 
 
 def parse_calibrated_eye(text: str) -> str:
-    """The eye one CALIBRATED_EYE mark names. Raises ValueError, saying what is
-    wrong, for a mark this backend could not have written."""
+    """The side of the file one CALIBRATED_EYE mark says was calibrated,
+    ``left`` or ``right``.
+
+    ``CALIBRATED_EYE <eye> file:<Left|Right>`` names the side in its
+    ``file:`` word. The two-word form of earlier runs, ``CALIBRATED_EYE
+    left``, named the file's side by its eye word. Raises ValueError, saying
+    what is wrong, for a mark this backend could not have written.
+    """
     parts = text.split()
+    sides = {RECORDED_COLUMNS[name]: name for name in EYES_TO_VERIFY}
     if (
-        len(parts) != 2
+        len(parts) not in (2, 3)
         or parts[0] != CALIBRATED_EYE_PREFIX.strip()
         or parts[1] not in EYES_TO_VERIFY
     ):
-        raise ValueError(f"{text!r} is not a 'CALIBRATED_EYE left|right' mark")
-    return parts[1]
+        raise ValueError(f"{text!r} is not a 'CALIBRATED_EYE left|right [file:Left|Right]' mark")
+    if len(parts) == 2:
+        return parts[1]
+    token = parts[2]
+    if not token.startswith(FILE_TOKEN) or token[len(FILE_TOKEN) :] not in sides:
+        raise ValueError(
+            f"{text!r} does not end in one of "
+            f"{', '.join(FILE_TOKEN + columns for columns in sides)}"
+        )
+    return sides[token[len(FILE_TOKEN) :]]
 
 
-def eye_used_message(eye: str) -> str:
-    """The mark every trial opens with: which eye the session reads, and the
-    recording's columns that eye is in, in the file's own words —
-    ``EYE_USED left file:Left``.
+def subject_eyes_message(camera_left_is: str | None) -> str:
+    """The mark every trial writes after EYE_USED: which of the subject's
+    eyes each side of the file is — ``SUBJECT_EYES file:Left=right
+    file:Right=left`` — or ``SUBJECT_EYES unknown`` when the rig file does
+    not say (``camera_left_is`` unset)."""
+    if camera_left_is is None:
+        return f"{SUBJECT_EYES_PREFIX}{SUBJECT_EYES_UNKNOWN}"
+    if camera_left_is not in CAMERA_LEFT_IS:
+        raise TrackerError(
+            f"unknown eyetracker.camera_left_is {camera_left_is!r} — expected "
+            f"{' or '.join(CAMERA_LEFT_IS)}"
+        )
+    return SUBJECT_EYES_PREFIX + " ".join(
+        f"{FILE_TOKEN}{RECORDED_COLUMNS[side]}={subject_eye_of(side, camera_left_is)}"
+        for side in ("left", "right")
+    )
 
-    The eye alone would say what the config said, and the config's meaning
-    changed in 2.2.1 (NATIVE_EYE_ORDER). Naming the file's columns makes a run
-    self-describing whatever a later version calls its eyes; the eye word
-    stays second so that a parser taking ``split()[1]`` still reads it.
+
+def parse_subject_eyes(text: str) -> str | None:
+    """The ``camera_left_is`` one SUBJECT_EYES mark states, or None for
+    ``SUBJECT_EYES unknown``. Raises ValueError, saying what is wrong, for a
+    mark this backend could not have written."""
+    for stated in (None, *CAMERA_LEFT_IS):
+        if text.strip() == subject_eyes_message(stated):
+            return stated
+    raise ValueError(
+        f"{text!r} is not one of "
+        + ", ".join(repr(subject_eyes_message(stated)) for stated in (None, *CAMERA_LEFT_IS))
+    )
+
+
+def eye_used_message(eye: str, camera_eye: str | None = None) -> str:
+    """The mark every trial opens with: the rig's ``eye``, and the
+    recording's columns actually read, in the file's own words —
+    ``EYE_USED left file:Left``, or ``EYE_USED right file:Left`` on a rig
+    whose ``camera_left_is`` is ``subject_right``.
+
+    ``camera_eye`` is the camera eye read (``eye`` itself when left out).
+    The eye alone would say what the config said, and what the config means
+    depends on the version and on the rig file. Naming the file's columns
+    makes a run self-describing; the eye word stays second so that a parser
+    taking ``split()[1]`` still reads it.
     """
-    if eye not in RECORDED_COLUMNS:
+    side = eye if camera_eye is None else camera_eye
+    if eye not in RECORDED_COLUMNS or side not in RECORDED_COLUMNS:
         raise TrackerError(f"unknown eyetracker.eye {eye!r} — expected left, right or average")
-    return f"{EYE_USED_PREFIX}{eye} {FILE_TOKEN}{RECORDED_COLUMNS[eye]}"
+    return f"{EYE_USED_PREFIX}{eye} {FILE_TOKEN}{RECORDED_COLUMNS[side]}"
 
 
 def parse_eye_used(text: str) -> tuple[str, str | None]:
@@ -782,7 +867,8 @@ def arm_recording(
 
 
 def eyes_detected(libdpx: Any) -> tuple[bool, bool]:
-    """(left, right): is the camera fitting a pupil in each eye right now?
+    """(left, right), camera eyes: is the camera fitting a pupil on each
+    side of its image right now?
 
     ``TPxGetPupilSize`` is the semi-axes of the ellipse fitted to each pupil,
     and all four are 0.0 when there is no eye in the image. The gaze report
@@ -790,33 +876,38 @@ def eyes_detected(libdpx: Any) -> tuple[bool, bool]:
     sentinel until then — so this is what the calibration screen shows the
     experimenter, who otherwise accepts every target blind.
 
-    Read left eye first (PUPIL_EYE_ORDER), as pypixxlib documents this call;
-    the rig test in docs/eye-tracker.md checks it (the calibration screen's
-    "eyes:" line with one eye covered).
+    Read left camera eye first (PUPIL_EYE_ORDER), as pypixxlib documents
+    this call and the rig measurement of 3 December 2026 confirms.
     """
     sizes = split_by_eye(libdpx.TPxGetPupilSize(), 2, "pupil size", PUPIL_EYE_ORDER)
     # Each eye's pair is (major, minor) semi-axis; a found pupil has a major axis.
     return sizes["left"][0] > 0.0, sizes["right"][0] > 0.0
 
 
-def eye_status_text(left: bool, right: bool, only: str | None = None) -> str:
+def eye_status_text(
+    left: bool, right: bool, only: str | None = None, *, camera_names: bool = False
+) -> str:
     """The calibration screen's one line of feedback.
 
-    ``only`` is the eye a monocular rig tracks: then the line is about that
-    eye alone, since the other is neither calibrated nor read.
+    ``left`` and ``right`` are in the names the line is to use: the
+    subject's, or with ``camera_names`` the sides of the camera image, which
+    the line then says ("camera's left"). ``only`` is the eye a monocular rig
+    tracks, in the same names: then the line is about that eye alone, since
+    the other is neither calibrated nor read.
     """
+    whose = "camera's " if camera_names else ""
     if only is not None:
         seen = left if only == "left" else right
         if seen:
-            return f"eye: {only} tracked (monocular)"
+            return f"eye: {whose}{only} tracked (monocular)"
         return (
-            f"NO {only.upper()} EYE IN THE CAMERA IMAGE — check position, focus and LED "
-            "(accept is refused)"
+            f"NO {(whose + only).upper()} EYE IN THE CAMERA IMAGE — check position, focus "
+            "and LED (accept is refused)"
         )
     if left and right:
         return "eyes: both tracked"
     if left or right:
-        return f"eyes: {'left' if left else 'right'} only"
+        return f"eyes: {whose}{'left' if left else 'right'} only"
     return "NO EYE IN THE CAMERA IMAGE — check position, focus and LED (accept is refused)"
 
 
@@ -857,7 +948,7 @@ def shrink_image(pixels: np.ndarray, max_px: int = CAMERA_MAX_PX) -> np.ndarray:
 
 
 def camera_eyes(
-    libdpx: Any, height: int, width: int, step: int
+    libdpx: Any, height: int, width: int, step: int, camera_left_is: str | None = None
 ) -> tuple[tuple[CameraEye, ...] | None, dict[str, tuple[float, float]]]:
     """Where the device found each eye in its camera image: (eyes, outside).
 
@@ -886,8 +977,10 @@ def camera_eyes(
       is the circle's diameter. It is the setting the camera panel adjusts,
       so the circle shows what a change to it did.
 
-    Both per-eye arrays are read left eye first (PUPIL_EYE_ORDER), as
-    pypixxlib documents them.
+    Both per-eye arrays are read left camera eye first (PUPIL_EYE_ORDER),
+    as pypixxlib documents them. Each eye found is named, in ``CameraEye.eye``
+    and in ``outside``, as the subject's eye when ``camera_left_is`` says
+    which is which, and as the camera's side otherwise.
     """
     read_centres = getattr(libdpx, "TPxGetPupilCoordinatesInPixels", None)
     if read_centres is None:
@@ -903,10 +996,11 @@ def camera_eyes(
         x, y = centres[eye]
         # Written so that a NaN centre fails it too: no comparison with NaN
         # is true.
+        name = shown_eye_of(eye, camera_left_is)
         if not (0.0 <= x < width and 0.0 <= y < height):
-            outside[eye] = (x, y)
+            outside[name] = (x, y)
             continue
-        eyes.append(CameraEye(eye=eye, x=x / step, y=y / step, iris_px=iris_px / step))
+        eyes.append(CameraEye(eye=name, x=x / step, y=y / step, iris_px=iris_px / step))
     return tuple(eyes), outside
 
 
@@ -1405,9 +1499,11 @@ def is_tracking_lost(x: float, y: float) -> bool:
 def select_eye(positions: Sequence[float], eye: str) -> tuple[float, float] | None:
     """Reduce the device's binocular report to the one gaze a sample carries.
 
+    ``eye`` is a CAMERA eye, VPixx's own name for a side of the camera image:
+    the backend converts the rig's ``eye`` first (``camera_eye_of``).
     ``positions`` is the device's calibrated gaze report
-    (``DeviceGaze.screen``): four values in VPixx's own order, right eye
-    first (NATIVE_EYE_ORDER) — ``[x_right, y_right, x_left, y_left]``,
+    (``DeviceGaze.screen``): four values in VPixx's own order, right camera
+    eye first (NATIVE_EYE_ORDER) — ``[x_right, y_right, x_left, y_left]``,
     centered px. Returns None when the requested eye is not being tracked,
     which the caller passes on as "no verifiable position" (protocol.py).
 
@@ -1421,9 +1517,9 @@ def select_eye(positions: Sequence[float], eye: str) -> tuple[float, float] | No
     **Before 2.2.1 this read the first pair as the left eye**, as pypixxlib's
     docstring for ``getEyePosition`` says. VPixx's recording, its calibration
     calls and the device's own calibration fits all say that pair is the
-    right eye (NATIVE_EYE_ORDER has the evidence), so the same
-    ``eyetracker.eye`` now reads the other camera channel: ``left`` is the
-    eye VPixx calls left, the one its recording files under ``Left ...``.
+    right eye (NATIVE_EYE_ORDER has the evidence), so the same name now
+    reads the other camera channel: ``left`` is the eye VPixx calls left,
+    the one its recording files under ``Left ...``.
     Runs recorded before 2.2.1 say so by their EYE_USED mark having no
     ``file:`` word, and the offline reader reads them accordingly.
     """
@@ -1445,7 +1541,7 @@ def select_eye(positions: Sequence[float], eye: str) -> tuple[float, float] | No
 
 
 def eye_in_raw(raw: Sequence[float], eye: str) -> bool:
-    """Did the camera measure the configured eye, calibration or not?
+    """Did the camera measure this camera eye, calibration or not?
 
     ``raw`` is the uncalibrated vector from :func:`read_device_gaze`, in the
     device's own order, right eye first (NATIVE_EYE_ORDER): ``[x_right,
@@ -1466,7 +1562,8 @@ def eye_in_raw(raw: Sequence[float], eye: str) -> bool:
 
 def eye_in_view(eyes: tuple[bool, bool], eye: str) -> bool:
     """Is the eye the session reads in the camera image? ``eyes`` is what
-    :func:`eyes_detected` returned.
+    :func:`eyes_detected` returned and ``eye`` the camera eye, both in
+    VPixx's names.
 
     What auto advance waits for before accepting a target. ``average`` needs
     both, for the reason :func:`select_eye` gives: a calibration point taken
@@ -1564,6 +1661,14 @@ class ViewPixxTracker:
         subject_kind: str | None = None,
     ) -> None:
         self._cfg = cfg
+        # Whose left and right. ``cfg.eye`` is the subject's eye when the rig
+        # says which side of the camera image is which, and the camera's side
+        # when it does not; ``_camera_eye`` is what the device is asked for
+        # and read by either way, and ``_eye_words`` how a text names
+        # ``cfg.eye`` ("left", or "camera's left"). eye_naming.py converts.
+        self._camera_left_is = cfg.camera_left_is
+        self._camera_eye = camera_eye_of(cfg.eye, cfg.camera_left_is)
+        self._eye_words = eye_words(cfg.eye, cfg.camera_left_is)
         # Who the session's subject is, as its task declares ("human",
         # "monkey"), or None when nobody said. Only a declared monkey on a
         # rig that says species: nhp may be given an IR level above the
@@ -1799,9 +1904,13 @@ class ViewPixxTracker:
                 "TRACKPixx3 is MONOCULAR: only the %s eye is calibrated and read "
                 "(eyeToVerify %d). The camera still images both eyes and the device's CSV "
                 "keeps both, the other uncalibrated.",
-                self._cfg.eye,
+                self._eye_words,
                 self._tracker.eye_to_verify,
             )
+        if self._camera_left_is is None:
+            log.warning("TRACKPixx3: %s.", unknown_eyes_notice())
+        else:
+            log.info("TRACKPixx3 %s", set_eyes_line(self._cfg.eye, self._camera_left_is))
 
         # The device library picks its own filename inside whatever folder it
         # is given (``<folder>/data/TPx_<timestamp>.csv``), and the run
@@ -2116,9 +2225,11 @@ class ViewPixxTracker:
         each for the right eye's x and y, then the left eye's) is evaluated on
         the raw vectors measured at each target (evaluate_calibration), which
         is how VPixx's own calibration example plots a result. Both arrays are
-        in NATIVE_EYE_ORDER, right eye first, and are split by it — the same
-        order the gaze report is read in, so the eye this plot calls ``left``
-        is the eye ``eyetracker.eye: left`` tracks. A calibration is a fit to
+        in NATIVE_EYE_ORDER, right camera eye first, and are split by it — the
+        same order the gaze report is read in. Each target's ``left_*`` and
+        ``right_*`` are then filed under the name the eye is shown by: the
+        subject's when the rig says which is which, the camera's otherwise
+        (``CalibrationResult.eye_naming`` says which). A calibration is a fit to
         these very fixations, so the errors flatter it; the validation that
         follows measures the fit on fresh ones.
 
@@ -2154,7 +2265,7 @@ class ViewPixxTracker:
             eyes: dict[str, tuple[tuple[float, float] | None, float | None]] = {}
             for eye in NATIVE_EYE_ORDER:
                 rx, ry = vectors[eye]
-                if self._cfg.monocular and eye != self._cfg.eye:
+                if self._cfg.monocular and eye != self._camera_eye:
                     # Not calibrated: whatever the device's coefficients for
                     # this eye hold, they are not a fit to these targets.
                     eyes[eye] = (None, None)
@@ -2164,6 +2275,7 @@ class ViewPixxTracker:
                     continue
                 gx, gy = evaluate_calibration(rx, ry, fits[eye][:9], fits[eye][9:])
                 eyes[eye] = ((gx, gy), self._screen.separation_deg((gx, gy), (tx, ty)))
+            eyes = {shown_eye_of(eye, self._camera_left_is): fit for eye, fit in eyes.items()}
             fitted.append(
                 CalibrationTarget(
                     target_px=(tx, ty),
@@ -2179,7 +2291,15 @@ class ViewPixxTracker:
         """One look at the camera: which eyes it sees, and the line that says so."""
         with self._device_lock:
             eyes = eyes_detected(self._libdpx)
-        return eyes, eye_status_text(*eyes, only=self._cfg.eye if self._cfg.monocular else None)
+        # The line names eyes as they are shown; ``eyes`` stays the camera's.
+        seen = dict(zip(PUPIL_EYE_ORDER, eyes, strict=True))
+        shown = {shown_eye_of(eye, self._camera_left_is): found for eye, found in seen.items()}
+        return eyes, eye_status_text(
+            shown["left"],
+            shown["right"],
+            only=self._cfg.eye if self._cfg.monocular else None,
+            camera_names=self._camera_left_is is None,
+        )
 
     def _report(self, stage: str, detail: str) -> None:
         """Tell the progress hook, if there is one — outside the device lock,
@@ -2212,9 +2332,10 @@ class ViewPixxTracker:
             # (fixation windows, gaze contingency) will be judged on.
             # Monocular, only that eye is calibrated at all.
             eye=(
-                f"{cfg.eye.upper()} eye only (monocular): only this eye is calibrated and read"
+                f"{self._eye_words.upper()} eye only (monocular): only this eye is "
+                "calibrated and read"
                 if cfg.monocular
-                else f"{cfg.eye.upper()} eye read by the session; both eyes are calibrated"
+                else f"{self._eye_words.upper()} eye read by the session; both eyes are calibrated"
             ),
             layout=cfg.calibration_type,
             n_targets=n_targets,
@@ -2302,10 +2423,12 @@ class ViewPixxTracker:
                 layout=cfg.calibration_type,
                 n_targets=n,
                 eye=(
-                    f"{cfg.eye} (monocular: only this eye calibrated)"
+                    f"{self._eye_words} (monocular: only this eye calibrated)"
                     if cfg.monocular
-                    else f"{cfg.eye} (both eyes calibrated)"
+                    else f"{self._eye_words} (both eyes calibrated)"
                 ),
+                eye_naming=eye_naming(self._camera_left_is),
+                camera_eye=self._camera_eye,
                 advance=self._advance,
                 t=self._clock.now(),
                 note=note,
@@ -2324,7 +2447,7 @@ class ViewPixxTracker:
         self._clear_device_calibration()
         gate = (
             FixationGate(
-                cfg.eye,
+                self._camera_eye,
                 cfg.calibration_auto_settle_ms / 1000.0,
                 cfg.calibration_fixation_tolerance_deg,
                 self._screen,
@@ -2360,7 +2483,11 @@ class ViewPixxTracker:
             while pressed is None:
                 eyes, status = self._eye_status()
                 if gate is not None:
-                    gate.add(self._clock.now(), eye_in_view(eyes, cfg.eye), self._raw_eye_vectors())
+                    gate.add(
+                        self._clock.now(),
+                        eye_in_view(eyes, self._camera_eye),
+                        self._raw_eye_vectors(),
+                    )
                 if status != logged_status:
                     log.info("TRACKPixx3 calibration, target %d of %d: %s", index + 1, n, status)
                     logged_status = status
@@ -2404,13 +2531,13 @@ class ViewPixxTracker:
                             "it within %g s of the key; press SPACE again",
                             index + 1,
                             n,
-                            cfg.eye,
+                            self._eye_words,
                             FIXATION_WAIT_S,
                         )
                 elif self._advance == "auto":
                     # The configured eye has to stay in the image, without
                     # a gap, for the fixation time; one lost refresh restarts it.
-                    if not eye_in_view(eyes, cfg.eye):
+                    if not eye_in_view(eyes, self._camera_eye):
                         steady_since = None
                     elif steady_since is None:
                         steady_since = now
@@ -2438,7 +2565,7 @@ class ViewPixxTracker:
                 # accepted, not the one still on screen.
                 index = max(0, index - 1)
                 continue
-            if not eye_in_view(eyes, cfg.eye):
+            if not eye_in_view(eyes, self._camera_eye):
                 # A target accepted with no eye in the image fits the model
                 # to nothing, and the device reports the whole calibration as
                 # absent at the end (it did, on the rig). Stay on this one.
@@ -2452,7 +2579,7 @@ class ViewPixxTracker:
                     n,
                     "an eye is missing from the camera image (eye: average needs both)"
                     if cfg.eye == "average"
-                    else f"no {cfg.eye} eye in the camera image",
+                    else f"no {self._eye_words} eye in the camera image",
                 )
                 continue
             # Screen coordinates here are the device's own frame — centered
@@ -2548,7 +2675,7 @@ class ViewPixxTracker:
                 f"the newest sample is {(now - stamped.t) * 1000:.0f} ms old by the device's "
                 f"own timestamp (limit {self._max_age_s * 1000:g} ms): too old to be a position"
             )
-        eye = self._cfg.eye
+        eye = self._camera_eye
         raw_seen = eye_in_raw(gaze.raw, eye)
         if self._calibrated is False:
             seen = "the camera SEES the eye" if raw_seen else "and no eye in the camera image"
@@ -2622,7 +2749,7 @@ class ViewPixxTracker:
         stays the same, because this runs for every frame.
         """
         try:
-            eyes, outside = camera_eyes(self._libdpx, height, width, step)
+            eyes, outside = camera_eyes(self._libdpx, height, width, step, self._camera_left_is)
         except TrackerError as e:
             # A per-eye array shorter than two eyes' worth (split_by_eye).
             self._marker_warning(f"read: {e}", f"eye markers left off the camera image: {e}")
@@ -2644,12 +2771,15 @@ class ViewPixxTracker:
             return None
         if self._cfg.monocular:
             # Only the eye being tracked is marked: a circle on the other eye
-            # would say it is tracked, and monocular it is not.
-            eyes = tuple(eye for eye in eyes if eye.eye == self._cfg.eye)
-            outside = {eye: at for eye, at in outside.items() if eye == self._cfg.eye}
+            # would say it is tracked, and monocular it is not. The markers
+            # carry shown names, and so does the eye that is kept.
+            only = shown_eye_of(self._camera_eye, self._camera_left_is)
+            eyes = tuple(eye for eye in eyes if eye.eye == only)
+            outside = {eye: at for eye, at in outside.items() if eye == only}
         if outside:
             places = ", ".join(
-                f"{eye} eye at ({x:.0f}, {y:.0f})" for eye, (x, y) in outside.items()
+                f"{eye_words(eye, self._camera_left_is)} eye at ({x:.0f}, {y:.0f})"
+                for eye, (x, y) in outside.items()
             )
             self._marker_warning(
                 # Keyed on which eyes, not on where: the place changes with
@@ -2992,14 +3122,16 @@ class ViewPixxTracker:
             # eye each trial's samples came from. Written per trial rather
             # than once, so a trial's segment is self-describing — the same
             # reason the EyeLink backend re-sends EYE_USED every trial. It
-            # names the recording's columns too (eye_used_message), because
-            # what `left` meant changed in 2.2.1.
+            # names the recording's columns too (eye_used_message), and
+            # SUBJECT_EYES says which of the subject's eyes each side of the
+            # file is, or that the rig does not say.
             self.send_message(f"TRIAL {trial_index} {status}")
-            self.send_message(eye_used_message(self._cfg.eye))
+            self.send_message(eye_used_message(self._cfg.eye, self._camera_eye))
+            self.send_message(subject_eyes_message(self._camera_left_is))
             if self._cfg.monocular:
                 # The other eye is in the CSV but was never calibrated; this
                 # is what tells analysis so (analysis/io/viewpixx.py).
-                self.send_message(calibrated_eye_message(self._cfg.eye))
+                self.send_message(calibrated_eye_message(self._cfg.eye, self._camera_eye))
         except Exception as e:  # pypixxlib's exception type cannot be named off the rig
             # The device answered the check a moment ago and not these. The
             # segment is open, and the runner's finally will drain it from
@@ -3329,11 +3461,11 @@ class ViewPixxTracker:
                     "get_gaze(): the TRACKPixx3 has no calibration, so there is no gaze "
                     "position to report (%s). Calibrate before the trials that need it.",
                     "the camera sees the eye"
-                    if eye_in_raw(gaze.raw, self._cfg.eye)
+                    if eye_in_raw(gaze.raw, self._camera_eye)
                     else "and no eye is in the camera image",
                 )
             return None
-        chosen = select_eye(gaze.screen, self._cfg.eye)
+        chosen = select_eye(gaze.screen, self._camera_eye)
         if chosen is None:
             return None
         # The device speaks CENTERED, y-up px; every GazeSample in alhazen is
@@ -3527,7 +3659,7 @@ class ViewPixxTracker:
                 | (np.abs(y) >= TRACKING_LOST_PX)
             )
 
-        eye = self._cfg.eye
+        eye = self._camera_eye
         if eye == "left":
             x, y, gone = lx, ly, lost(lx, ly)
         elif eye == "right":

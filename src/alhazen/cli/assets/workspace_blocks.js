@@ -24,7 +24,10 @@
   B.fRig = (withLamps = true) => `<div class="stack tight">${f('Rig config', `<select data-bind="rig" name="rig">${K.opts(K.rigs.map((r) => [r.name, r.name + (r.default ? ' (default)' : '')]), S().rig)}</select>`)}
     ${withLamps ? '<div class="well stack tight" data-rig-lamps></div>' : ''}
     <div class="row">${key('Rig settings', 'rig-settings')}${key('Measure rig', 'measure')}</div></div>`;
-  B.fEye = () => `<div class="stack tight"><div class="label">Eye tracker</div><p data-eye-line></p>
+  /* A TRACKPixx3 rig whose file does not say which eye is on the left of the camera image (eyetracker.camera_left_is). Never blocks a session. */
+  B.eyesUnknown = (et) => (et && et.backend === 'viewpixx' && !et.camera_left_is ? 'Left and right on this rig are the sides of the camera image. Which is the subject’s left eye is not tested: run the cover test and set “Left of the camera image” in Rig settings.' : '');
+  B.eyeLine = (et) => `${et.backend === 'viewpixx' ? 'TRACKPixx3 (viewpixx)' : et.backend} · ${et.calibration_type}${et.eye ? ' · ' + (B.eyesUnknown(et) && et.eye !== 'average' ? 'camera’s ' : '') + et.eye + ' eye' : ''}`;
+  B.fEye = () => `<div class="stack tight"><div class="label">Eye tracker</div><p data-eye-line></p><p class="small muted" data-eye-naming role="status" hidden></p>
     <div data-eye-species>${f('TRACKPixx3 species', `<select data-bind="species" name="species">${K.opts([['', 'Not set'], 'human', 'nhp'], S().species)}</select>`, 'Human or non-human primate optimization. Not set keeps the device setting.')}</div></div>`;
   B.fSeed = () => f('Seed', `<input class="num" data-bind="seed" name="seed" inputmode="numeric" autocomplete="off" placeholder="New seed each run…" value="${esc(S().seed)}">`);
   B.fTrials = () => `<div class="stack tight">${f('Trials per condition', `<input class="num" type="number" min="1" data-bind="trials" name="trials" value="${esc(S().trials)}">`, 'The task file says 100; rehearsal modes reduce it.')}
@@ -87,7 +90,8 @@
     },
     function eyeLines() {
       const et = (K.rig(S().rig).values.devices || {}).eyetracker;
-      document.querySelectorAll('[data-eye-line]').forEach((n) => { n.textContent = et ? `${et.backend === 'viewpixx' ? 'TRACKPixx3 (viewpixx)' : et.backend} · ${et.calibration_type}${et.eye ? ' · ' + et.eye + ' eye' : ''}` : `None in “${S().rig}”. Simulate brings a simulated tracker; Test session can use the mouse as gaze.`; });
+      document.querySelectorAll('[data-eye-line]').forEach((n) => { n.textContent = et ? B.eyeLine(et) : `None in “${S().rig}”. Simulate brings a simulated tracker; Test session can use the mouse as gaze.`; });
+      document.querySelectorAll('[data-eye-naming]').forEach((n) => { const t = B.eyesUnknown(et); n.textContent = t; n.hidden = !t; });
       document.querySelectorAll('[data-eye-species]').forEach((n) => { n.hidden = !(et && et.backend === 'viewpixx'); });
     },
     function presetPreview() {

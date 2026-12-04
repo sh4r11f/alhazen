@@ -32,6 +32,12 @@ from alhazen.config.models import EyeTrackerConfig, RewardPulses, RigConfig, dac
 from alhazen.core.clock import Clock, MonotonicClock
 from alhazen.devices.eyetracker import EyeTracker, make_tracker
 from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets
+from alhazen.devices.eyetracker.eye_naming import (
+    camera_eye_of,
+    eye_naming,
+    set_eyes_line,
+    unknown_eyes_notice,
+)
 from alhazen.devices.eyetracker.procedures import PROCEDURE_TRIAL_INDEX
 from alhazen.devices.recording import make_recording
 from alhazen.devices.reward import make_reward
@@ -103,6 +109,7 @@ def check_rig(rig: RigConfig, pulse: bool = False) -> list[CheckResult]:
         _check_monitor(rig),
         _check_data_root(rig),
         _check_eyetracker(rig),
+        *_check_eye_naming(rig),
         _check_reward(rig, pulse),
         _check_sync(rig, pulse),
         _check_recording(rig),
@@ -134,6 +141,29 @@ def _check_config(rig: RigConfig) -> CheckResult:
             "data_root": str(rig.data_root),
         },
     )
+
+
+def _check_eye_naming(rig: RigConfig) -> list[CheckResult]:
+    """A TRACKPixx3 rig's line on whose left and right its ``eye`` names.
+
+    Never a failure: a rig file that does not say which eye is which still
+    runs, and this line is where the checkout says so.
+    """
+    cfg = rig.devices.eyetracker
+    if cfg is None or cfg.backend != "viewpixx":
+        return []
+    evidence = {
+        "camera_left_is": cfg.camera_left_is,
+        "camera_eye": camera_eye_of(cfg.eye, cfg.camera_left_is),
+        "eye_naming": eye_naming(cfg.camera_left_is),
+    }
+    if cfg.camera_left_is is None:
+        return [
+            CheckResult("eyetracker eyes", True, f"NOT KNOWN: {unknown_eyes_notice()}", evidence)
+        ]
+    return [
+        CheckResult("eyetracker eyes", True, set_eyes_line(cfg.eye, cfg.camera_left_is), evidence)
+    ]
 
 
 def _check_monitor(rig: RigConfig) -> CheckResult:

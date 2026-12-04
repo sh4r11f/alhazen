@@ -52,6 +52,7 @@ from alhazen.config.models import (
 from alhazen.core.clock import Clock
 from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets
 from alhazen.devices.eyetracker.data_quality import session_summary
+from alhazen.devices.eyetracker.eye_naming import CAMERA_NAMING
 from alhazen.devices.eyetracker.guide import TARGET_COUNTS
 from alhazen.devices.eyetracker.procedures import (
     Advance,
@@ -124,6 +125,12 @@ SettingsSource = Callable[[], list[tuple[str, object]]]
 CameraSwitch = Callable[[], bool]
 
 # What the Camera panel and the Trial view say while the eye camera is off.
+# Under the Camera panel's legend on a TRACKPixx3 whose rig file does not say
+# which eye is which (eyetracker.camera_left_is).
+CAMERA_NAMES_NOTE = (
+    "L and R are the sides of the camera image. Which is the subject's left eye is not "
+    "known on this rig: run the cover test and set eyetracker.camera_left_is."
+)
 CAMERA_OFF = "Eye camera is off. Turn it on with Eye camera in the live monitor's View controls."
 
 # The tracker settings the live monitor can change, by the name the page sends
@@ -479,6 +486,15 @@ class EyeTrackerMonitor:
                 "layout": result.layout,
                 "n_targets": result.n_targets,
                 "eye": result.eye,
+                # A TRACKPixx3's: whose left and right ``eye`` and the
+                # targets' fields name ("subject", or "camera" when the rig
+                # file does not say which eye is which), and the camera eye
+                # read. Absent for a tracker with no such distinction.
+                **(
+                    {"eye_naming": result.eye_naming, "camera_eye": result.camera_eye}
+                    if result.eye_naming is not None
+                    else {}
+                ),
                 "advance": result.advance,
                 "note": result.note,
                 # The drift corrections were dropped with the old gaze model,
@@ -962,6 +978,13 @@ class EyeTrackerMonitor:
             data["width"], data["height"] = int(width), int(height)
             data["stats"].append({"label": "read at", "value": f"{frame.t:.1f} s"})
             markers = eye_markers(frame) if image else None
+            if (
+                markers is not None
+                and self._cfg.backend == "viewpixx"
+                and self._cfg.camera_left_is is None
+            ):
+                # The circles' L and R are the sides of the camera image.
+                data["eye_names_note"] = CAMERA_NAMES_NOTE
             if markers is not None:
                 # The page explains the circles only on a panel that can have
                 # them. A streamed frame brings its own markers with it
@@ -1209,15 +1232,18 @@ class EyeTrackerMonitor:
                 **({"status": "critical"} if result.ok is False else {}),
             }
         ]
-        for slot, eye in ((1, "left"), (2, "right")):
-            positions = [getattr(target, f"{eye}_px") for target in result.targets]
+        # Camera naming: the sides of the camera image, said in every label.
+        whose = "camera's " if result.eye_naming == CAMERA_NAMING else ""
+        for slot, side in ((1, "left"), (2, "right")):
+            eye = f"{whose}{side}"
+            positions = [getattr(target, f"{side}_px") for target in result.targets]
             points = [[deg(p[0]), deg(p[1])] for p in positions if p is not None]
             if points:
                 series.append({"name": f"{eye} eye", "slot": slot, "points": points})
             errors = [
                 error
                 for target in result.targets
-                if (error := getattr(target, f"{eye}_error_deg")) is not None
+                if (error := getattr(target, f"{side}_error_deg")) is not None
             ]
             if errors:
                 stats.append({"label": f"{eye} mean", "value": f"{sum(errors) / len(errors):.2f}°"})

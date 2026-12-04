@@ -601,6 +601,7 @@ VIEWPIXX_ONLY_FIELDS = (
     "sample_time",
     "max_sample_age_ms",
     "recording_path",
+    "camera_left_is",
 )
 
 # The TRACKPixx3's expected iris size, in camera px: from 1 up to the height of
@@ -1125,9 +1126,23 @@ class EyeTrackerConfig(Model):
     # Which eye the session reads. The TRACKPixx3 always images both eyes and
     # a GazeSample carries one position, so on it this is always stated rather
     # than guessed; "average" needs both eyes tracked (devices/eyetracker/
-    # viewpixx.py explains why). On the EyeLink the Host PC chooses the eye
-    # unless `monocular` is on, so `eye` is set there only together with it.
+    # viewpixx.py explains why). On a TRACKPixx3 whose rig file sets
+    # `camera_left_is` this is the SUBJECT's eye; without it, it is the side
+    # of the camera image, which is what VPixx's own "left" and "right" mean
+    # (devices/eyetracker/eye_naming.py). On the EyeLink the Host PC chooses
+    # the eye unless `monocular` is on, so `eye` is set there only together
+    # with it.
     eye: Literal["left", "right", "average"] = "left"
+    # TRACKPixx3: which of the subject's eyes is on the LEFT of the camera
+    # image. VPixx's "left" and "right" are the sides of that image, in the
+    # device's arrays, its calibration and its recording. "subject_right": it
+    # is the subject's right eye (a camera facing the subject, which VPixx
+    # calls typical for tabletop and MEG setups). "subject_left": it is the
+    # subject's left eye (the camera sees a mirror image). None: not tested
+    # on this rig; `eye` and every label then name the camera's side, and
+    # each session, check-rig, the live monitor and the dashboard say so.
+    # The test is scripts/trackpixx_eye_order.py --guided.
+    camera_left_is: Literal["subject_right", "subject_left"] | None = None
     # Track ONE eye, `eye`, end to end: the tracker is told to calibrate only
     # that eye, the session's validation, drift correction, fixation windows
     # and live monitor read only it, and the run records that it was
@@ -1140,7 +1155,9 @@ class EyeTrackerConfig(Model):
     #     recording the Host PC reports on any other eye.
     #   - TRACKPixx3: the camera still images both eyes (the device has no
     #     one-eye mode), but its calibration verifies only `eye` (VPixx's
-    #     "Calibration Mode: Left Eye Only / Right Eye Only"), so the other eye
+    #     "Calibration Mode: Left Eye Only / Right Eye Only", which are sides
+    #     of the camera image: `eye` is converted through `camera_left_is`
+    #     when the rig sets it), so the other eye
     #     is never fitted and can never hold up a target. Its samples stay in
     #     the device's CSV, uncalibrated, and the run is marked so that
     #     analysis/io/viewpixx.py refuses to read that eye.

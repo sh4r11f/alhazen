@@ -190,6 +190,28 @@ describe('the eye-tracker panels', () => {
     assert.match(card.querySelector('.legend-slot').textContent, /Expected iris size/);
   });
 
+  it('say when L and R are the sides of the camera image, and nothing when they are the subject\'s', () => {
+    const pixels = Buffer.from(new Array(8 * 4).fill(90)).toString('base64');
+    const camera = (extra) => loadLiveMonitor({
+      staticState: stateWith([{
+        title: 'camera',
+        data: {
+          form: 'image', pixels: pixels, width: 8, height: 4, marks_eyes: true,
+          eyes: [{ eye: 'left', x: 2, y: 1.5, iris_px: 3 }, { eye: 'right', x: 6, y: 2, iris_px: 3 }],
+          ...extra,
+        },
+      }]),
+    });
+    const note = 'L and R are the sides of the camera image. Which is the subject\'s left eye is not known on this rig.';
+    const unknown = cards(camera({ eye_names_note: note }))[0];
+    assert.equal(unknown.querySelector('.camera-eye-names').textContent, note);
+    // The letters are drawn as they always are: only the note differs.
+    assert.deepEqual(unknown.querySelector('svg.camera-eyes').querySelectorAll('text').map((t) => t.textContent), ['L', 'R']);
+    const known = cards(camera({}))[0];
+    assert.equal(known.querySelector('.camera-eye-names'), null);
+    assert.deepEqual(known.querySelector('svg.camera-eyes').querySelectorAll('text').map((t) => t.textContent), ['L', 'R']);
+  });
+
   it('draw no marker and no key on a picture whose tracker does not say where the eyes are', () => {
     const pixels = Buffer.from([0, 128, 255, 64]).toString('base64');
     const live_monitor = loadLiveMonitor({

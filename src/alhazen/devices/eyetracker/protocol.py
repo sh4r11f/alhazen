@@ -184,7 +184,9 @@ class CalibrationTarget:
 
     Positions are the device's own frame, centered px with y up, which is the
     frame the target was drawn in. An eye the device did not measure at this
-    target has no fitted position and no error.
+    target has no fitted position and no error. ``left`` and ``right`` are
+    the subject's eyes or the sides of the camera image, as the result's
+    ``eye_naming`` says.
     """
 
     target_px: tuple[float, float]
@@ -276,6 +278,12 @@ class CalibrationResult:
     # own. ``ok`` is the calibration's. None: not run, or not such a tracker.
     host_calibration: HostOutcome | None = None
     host_validation: HostOutcome | None = None
+    # A TRACKPixx3's: whose left and right ``eye`` and ``targets`` name,
+    # "subject" or "camera" (the sides of the camera image, when the rig file
+    # does not say which is the subject's left eye), and the camera eye the
+    # session reads. None for a tracker that has no such distinction.
+    eye_naming: str | None = None
+    camera_eye: str | None = None
 
     @property
     def verdict(self) -> str:
@@ -304,7 +312,9 @@ class CameraEye:
     the live monitor shrinks these with it.
     """
 
-    eye: str  # "left" or "right", as the backend names eyes
+    # "left" or "right": the subject's eye where the backend knows it, else
+    # the side of the camera image (a TRACKPixx3 whose rig file does not say)
+    eye: str
     x: float
     y: float
     iris_px: float

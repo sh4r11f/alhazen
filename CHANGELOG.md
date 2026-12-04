@@ -30,6 +30,63 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Added
 
+- On a TRACKPixx3 rig, left and right mean the subject's own eyes, through
+  one mapping that the rig file states and every run records (scientific
+  review B2-01). VPixx's left and right are the sides of the camera image;
+  on a rig whose camera faces the subject, VPixx's left is the subject's
+  right eye (the rig measurement of 3 December 2026, a tabletop TRACKPixx3
+  rig). "Which eye is which on a TRACKPixx3" in docs/eye-tracker.md.
+  - `devices.eyetracker.camera_left_is: subject_right | subject_left`
+    (TRACKPixx3 only, unset by default): which of the subject's eyes is on
+    the left of the camera image. Set, `eye` names the subject's eye, also
+    with `monocular: true`, and the backend converts it to the camera eye
+    for the gaze pair read, the raw vector and pupil checked, the
+    `eyeToVerify` mask, the marks and the calibration fits. One pair of
+    functions converts (`devices/eyetracker/eye_naming.py`).
+  - With the field set, the eye line of the calibration guide, the camera
+    circles' L and R, messages about an eye, the calibration targets, plot,
+    `CALIBRATION` event, ledger and Measure rig report name the subject's
+    eyes. Unset, they stay the camera's and say so ("camera's left"); the
+    event, the ledger and the report carry `eye_naming` and `camera_eye`
+    either way.
+  - Every trial writes `SUBJECT_EYES file:Left=right file:Right=left` (or
+    `file:Left=left file:Right=right`, or `unknown`) after `EYE_USED`.
+    `session.json` (`eyetracker.configured`) has `camera_left_is`,
+    `camera_eye`, `subject_eye` and `eye_naming`.
+  - An unset field is said, and refuses nothing: a WARNING before trial 1,
+    a line in `alhazen check-rig` (`eyetracker eyes`), a note on the live
+    monitor's Camera panel, a notice beside the rig's eye tracker in the
+    dashboard. The rig editor has the field ("Left of the camera image").
+  - `read_run_binocular` names `left_*` and `right_*` by the subject's eyes
+    when the run's `SUBJECT_EYES` marks say which is which, and takes
+    `camera_left_is=` (keyword only) for a run that does not.
+    `BinocularRecording` has `eye_naming`, `naming_source`, `camera_left_is`,
+    `file_sides` and `file_side(eye)`; `GazeRecording` has `subject_eye`.
+  - `scripts/trackpixx_eye_order.py --guided` runs the cover test and prints
+    the line for the rig file.
+  - A calibration is offered for reuse only when the camera eye matches as
+    well as `eye`.
+  - Migration: a rig file without `camera_left_is` reads the same camera
+    channel, accepts the same targets and sends the device the same
+    `eyeToVerify` as before; what changes for it is the warnings and the
+    wording ("camera's left" where a text said "left"). Setting the field
+    changes which camera channel `eye: left` or `eye: right` reads on a rig
+    whose camera faces the subject (`subject_right`): run the cover test,
+    set the field, and set `eye` to the subject's eye that is wanted; a
+    calibration kept before is then not offered for reuse. A run recorded
+    before this change, or on a rig without the field, does not say whose
+    eyes its columns are: a binocular analysis that takes vergence as left
+    minus right passes `read_run_binocular(..., camera_left_is=...)`, and
+    without it gets the file's names and a WARNING that the sign is not
+    known. On disk: `EYE_USED <eye> file:<columns>` is unchanged in form
+    (its `file:` word is the columns read, which with the field set need
+    not carry the name of `<eye>`); `SUBJECT_EYES` is a new mark on every
+    trial; `CALIBRATED_EYE <eye>` is now `CALIBRATED_EYE <eye>
+    file:<Left|Right>`, and the two-word form of earlier runs is still read,
+    as naming the file's side. `session.json`, the `CALIBRATION` event and
+    the calibration ledger gain keys and lose none; no schema version
+    changes. Code that calls `parse_calibrated_eye` gets the side of the
+    file, as before.
 - Records and data sharing (scientific review E-10, E-11, E-12).
   - The rig's command keys and a pause a fault opened are recorded as
     `OPERATOR_COMMAND` events, as the live monitor's buttons are: `source:

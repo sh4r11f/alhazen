@@ -889,7 +889,12 @@ circle of the expected iris size on each. On the stream they ride in one more
 header of the same answer, `X-Frame-Eyes`: JSON, a list of `{eye, x, y,
 iris_px}` in the frame's own px. An empty list means no eye was found, and
 clears the circles. No header means the tracker cannot say, and the page
-draws the picture alone. A frame sent in the state instead (no live page, so
+draws the picture alone. `eye` is the subject's eye where the tracker knows
+it. A TRACKPixx3 whose rig file does not set `eyetracker.camera_left_is`
+names the side of the camera image instead, and the panel's data then
+carries `eye_names_note`, a sentence the page shows in the legend; the
+letters are drawn the same way either way
+([Which eye is which on a TRACKPixx3](eye-tracker.md#which-eye-is-which-on-a-trackpixx3)). A frame sent in the state instead (no live page, so
 no stream) carries the same list as the panel's `eyes`. The circles are an
 SVG laid over the canvas, in the image's px, so they are redrawn with every
 frame and never sit on an older one.
@@ -938,7 +943,10 @@ trial; the *Trail* menu, remembered per browser). The trail starts again with
 every trial. A frame with no gaze sample (a blink, a lost eye) breaks the
 trail and hides the point, and the line under the picture says so. Beside the
 picture is the camera box. On TRACKPixx3, green circles with L or R mark the
-pupils found in the displayed camera frame. The camera is live while paused
+pupils found in the displayed camera frame: the subject's left and right eye
+when the rig file sets `eyetracker.camera_left_is`, and the sides of the
+camera image when it does not, which the Camera panel then says beside its
+legend. The camera is live while paused
 or calibrating. Under the picture are the task controls (the same buttons as
 the sidebar's, rendered into `<div data-controls-host>`). The saved copy in
 `figures/` has no Trial view: it has no trial running.

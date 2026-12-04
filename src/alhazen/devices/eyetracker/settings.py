@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from alhazen.config.models import EyeTrackerConfig, led_intensity_range
+from alhazen.devices.eyetracker.eye_naming import camera_eye_of, eye_naming, subject_eye_of
 
 log = logging.getLogger(__name__)
 
@@ -131,6 +132,17 @@ def configured_settings(cfg: EyeTrackerConfig, px_per_deg: float | None = None) 
                 "recording_path": cfg.recording_path,
                 "calibration_fixation_check": cfg.calibration_fixation_check,
                 "calibration_fixation_tolerance_deg": cfg.calibration_fixation_tolerance_deg,
+                # Whose left and right (eye_naming.py): what the rig file
+                # says of the camera image's left side, the camera eye the
+                # session reads (the device's and the file's name for it),
+                # the subject's eye that is (null when the rig does not
+                # say), and which naming this run's left and right use.
+                "camera_left_is": cfg.camera_left_is,
+                "camera_eye": camera_eye_of(cfg.eye, cfg.camera_left_is),
+                "subject_eye": subject_eye_of(
+                    camera_eye_of(cfg.eye, cfg.camera_left_is), cfg.camera_left_is
+                ),
+                "eye_naming": eye_naming(cfg.camera_left_is),
             }
         )
     return record

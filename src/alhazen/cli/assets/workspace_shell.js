@@ -230,6 +230,7 @@
       ${f('<span data-when="mode=run|test|simulate|demo|movie|measure">Extra run.py arguments (optional)</span><span data-when="mode=preview">Extra script arguments (optional)</span>', `<input class="mono" data-bind="extra" name="extra" autocomplete="off" spellcheck="false" placeholder="e.g. --curriculum configs/shaping.yaml…" value="${esc(s.extra)}">`)}`));
     const rig = part('Session setup, rig', () => stage('rig', 'Rig', `<div class="pick three">${f('Rig config', `<select data-bind="rig" name="rig">${K.opts(K.rigs.length ? K.rigs.map((r) => [r.name, r.name + (r.default ? ' (default)' : '')]) : [['', 'No rig config on this machine']], s.rig)}</select>`)}${key('Settings', 'r4-rig', '', 'setkey')}${key('Measure rig', 'measure')}</div>
       <div class="display lamps" data-r4-lamps role="group" aria-label="What this rig config reports"></div>
+      <p class="small muted" data-eye-naming role="status" hidden></p>
       <div data-eye-species>${f('TRACKPixx3 species', `<select data-bind="species" name="species">${K.opts([['', 'Not set (keep the device setting)'], 'human', 'nhp'], s.species)}</select>`)}</div>
       ${Object.keys(presets).length
         ? `<div class="pick three" data-when="mode=run|test|simulate">${f('Calibration preset', `<select data-bind="preset" name="preset">${K.opts(Object.entries(presets).map(([k, v]) => [k, v.label]), s.preset)}</select>`)}${key('Settings', 'r4-cal', '', 'setkey')}<div class="calprev" data-preset-preview role="img" aria-label="Calibration target preview"></div></div>`
@@ -517,6 +518,9 @@
     function rigLamps() {
       const s = S(), et = (K.rig(s.rig).values.devices || {}).eyetracker;
       document.querySelectorAll('[data-r4-lamps]').forEach((n) => { n.innerHTML = K.lamps(s.rig).map((l) => `<div class="lrow"><span class="lamp ${l.state}" aria-hidden="true"></span><span><b>${esc(l.name)}</b> · ${esc(l.word)}</span><span class="reading">${esc(l.name === 'Eye tracker' && et ? `${et.backend === 'viewpixx' ? 'TRACKPixx3 (viewpixx)' : et.backend} · ${et.calibration_type}${et.backend === 'viewpixx' ? ` · species ${s.species || 'not set'}` : ''}` : l.reading)}</span></div>`).join(''); });
+      /* The notice follows what a launch would run: "Use for this run" values stand in for the saved ones, as in S4.draft. */
+      const r = K.rig(s.rig), run = K.tempRig && K.tempRig.name === r.name ? (K.tempRig.values.devices || {}).eyetracker : et;
+      document.querySelectorAll('[data-eye-naming]').forEach((n) => { const t = B.eyesUnknown(run); n.textContent = t; n.hidden = !t; });
     },
     /* An interpreter with no PsychoPy: said beside Mode, with the mode the launcher can still run there. */
     function modeCaution() { const c = S4.caution(), none = proj.id && 'psychopy_version' in proj && proj.psychopy_version === null;

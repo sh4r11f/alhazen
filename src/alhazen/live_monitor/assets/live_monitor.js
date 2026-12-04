@@ -2034,7 +2034,8 @@ function drawCameraAlert(host, data) {
  * come and go as an eye is lost and found change the height of nothing.
  *
  * A panel whose tracker marks the eyes (`marks_eyes`) also says, in its
- * legend slot, what the circle is.
+ * legend slot, what the circle is, and whose left and right L and R are when
+ * the session says they are not the subject's (`eye_names_note`).
  */
 function cameraBox(legendHost, host, data) {
   const box = htmlEl('div', 'camera-box', null, host);
@@ -2047,6 +2048,9 @@ function cameraBox(legendHost, host, data) {
     const item = htmlEl('span', null, null, legend);
     htmlEl('i', 'ring', null, item).style.borderColor = 'var(--eye-marker)';
     htmlEl('span', null, 'Expected iris size, on each pupil the tracker found', item);
+    /* Whose L and R: said only when they are the camera's sides, not the
+     * subject's eyes (a TRACKPixx3 whose rig file does not say which is which). */
+    if (data.eye_names_note) htmlEl('span', 'camera-eye-names', data.eye_names_note, legend);
   }
   return canvas;
 }

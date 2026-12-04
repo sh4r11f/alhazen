@@ -26,28 +26,38 @@ fixtures that used the guessed names and could not open a real file. The
 fixture in ``tests/fixtures/trackpixx3/`` is the real header, for that reason.
 
 **Which eye is which.** The file's ``Left ...`` and ``Right ...`` columns are
-VPixx's own names for the eyes, and since 2.2.1 they are the live backend's
-names too: ``eyetracker.eye: left`` tracks the eye VPixx calls left, so a
-run's ``EYE_USED`` mark and its columns agree. Before 2.2.1 they did not.
-The live backend read the device's gaze report left eye first, as
-pypixxlib's docstring for ``getEyePosition`` says, while everything else —
-VPixx's calibration calls, its own recording writer and the device's own
-calibration fits — puts the right eye first (devices/eyetracker/viewpixx.py,
-``NATIVE_EYE_ORDER``, has the evidence). So a run recorded before 2.2.1 with
-``EYE_USED left`` tracked the channel its file calls ``Right``: on the
-amodal-averaging pilot the session's online gaze at each landing matches the
-file's ``Right Screen X/Y`` to a median 0.049 degrees over its 128 completed
-trials, and its ``Left Screen X/Y`` only to 1.46 degrees.
+VPixx's names, and VPixx's left and right are the sides of the camera image
+(the camera eye), not the subject's eyes. On a rig whose camera faces the
+subject the file's ``Left`` columns are the subject's RIGHT eye (the rig
+measurement of 3 December 2026, a tabletop TRACKPixx3 rig;
+docs/eye-tracker.md, "Which eye is which on a TRACKPixx3"). The rig file says
+which it is (``eyetracker.camera_left_is``) and every trial records it:
 
-This reader handles both kinds of run. From 2.2.1 every mark also names the
-columns (``EYE_USED left file:Left``) and is read exactly as it says. A mark
-without the ``file:`` word was written before 2.2.1, and is read through the
-naming of its time — ``left`` from the ``Right`` columns, ``right`` from the
-``Left`` ones — with an INFO line saying so. An explicit ``eye=`` always names
-the file's own side, and :func:`read_run_binocular` keeps the file's names,
-exactly as in 2.2.0. Whether VPixx's ``left`` is the subject's anatomical
-left eye no recording can say; docs/eye-tracker.md has the cover-one-eye
-test on the rig.
+- ``EYE_USED <eye> file:<Left|Right|Left+Right>``: the rig's ``eye`` and the
+  columns the session read. The ``file:`` word decides which columns
+  :func:`read_run` reads.
+- ``SUBJECT_EYES file:Left=right file:Right=left`` (or ``file:Left=left
+  file:Right=right``, or ``unknown``): which of the subject's eyes each side
+  of the file is. :func:`read_run` reports the subject's eye read
+  (``GazeRecording.subject_eye``) from it, and :func:`read_run_binocular`
+  names its ``left_*`` and ``right_*`` columns by the subject's eyes.
+- ``CALIBRATED_EYE <eye> file:<Left|Right>`` (monocular runs): the side of
+  the file that was calibrated. The two-word form of earlier runs names the
+  file's side by its eye word.
+
+A run without ``SUBJECT_EYES``, or with ``unknown``, does not say whose eyes
+its columns are. ``read_run_binocular(camera_left_is=...)`` states it for
+such a run; without it the columns keep the file's names, the recording says
+its names are the camera's, and a WARNING says the sign of left minus right
+is not known. An explicit ``read_run(eye=...)`` always names the file's own
+side, and :func:`file_columns` takes a side of the file.
+
+An ``EYE_USED`` mark without the ``file:`` word was written before 2.2.1,
+when the live backend read the device's gaze report left eye first while the
+device puts the right eye first (devices/eyetracker/viewpixx.py,
+``NATIVE_EYE_ORDER``, has the evidence): such a run's ``left`` tracked the
+file's ``Right`` columns and its ``right`` the ``Left`` ones, and it is read
+that way, with an INFO line saying so.
 
 **Which way is up has now been measured.** The backend hands the device its
 calibration targets in centered px with y up (the frame PsychoPy draws in),
@@ -90,12 +100,20 @@ from pydantic import ValidationError
 
 from alhazen.analysis.io.drift import correction_at, correction_timeline
 from alhazen.config.models import MonitorConfig
+from alhazen.devices.eyetracker.eye_naming import (
+    CAMERA_LEFT_IS,
+    CAMERA_NAMING,
+    SUBJECT_NAMING,
+    camera_eye_of,
+    subject_eye_of,
+)
 from alhazen.devices.eyetracker.trackpixx_recording import Continuity
 from alhazen.devices.eyetracker.viewpixx import (
     RECORDED_COLUMNS,
     is_tracking_lost,
     parse_calibrated_eye,
     parse_eye_used,
+    parse_subject_eyes,
 )
 from alhazen.display.screen import Screen
 from alhazen.errors import DataError
@@ -166,11 +184,13 @@ def file_columns(side: str) -> dict[str, str]:
     Each per-eye quantity (``screen_x``, ``screen_y``, ``pupil``,
     ``blink``, ``fixation``, ``saccade``, ``x_vector``, ``y_vector``) maps to
     the column the device wrote it in: ``file_columns("right")["saccade"]``
-    is ``"Right Eye Saccade"``. The side is the file's own word, which since
-    2.2.1 is also what ``eyetracker.eye`` and :func:`read_run`'s ``eye``
-    mean. For code that reads one of the device's own columns directly —
-    its saccade or fixation flags — beside the samples the readers return;
-    ``GazeRecording.eye`` is the side to pass, so the flags come from the
+    is ``"Right Eye Saccade"``. The side is the file's own word, VPixx's
+    name for a side of the camera image, which is what :func:`read_run`'s
+    ``eye`` means; it is not the subject's eye. For code that reads one of
+    the device's own columns directly — its saccade or fixation flags —
+    beside the samples the readers return: ``GazeRecording.eye`` is the side
+    to pass for a monocular read, and ``BinocularRecording.file_side(eye)``
+    for one of a binocular recording's eyes, so the flags come from the
     channel the samples did.
 
     ``average`` is refused rather than answered: it is the mean of both
@@ -344,8 +364,9 @@ class GazeRecording(RecordingViews):
     as it always did.
 
     ``eye`` is the side read, in the file's own words (``right`` is the
-    ``Right ...`` columns). For a run recorded before 2.2.1 it is not the
-    word its ``EYE_USED`` mark says; the module docstring says why.
+    ``Right ...`` columns): the camera eye. ``subject_eye`` is the subject's
+    eye that side is, from the run's ``SUBJECT_EYES`` marks, and None when
+    the run does not say (the module docstring has both).
     """
 
     samples: pd.DataFrame
@@ -358,6 +379,9 @@ class GazeRecording(RecordingViews):
     # correction_timeline), and whether ``x_dva``/``y_dva`` carry it.
     drift: pd.DataFrame = field(default_factory=lambda: correction_timeline(None))
     drift_applied: bool = False
+    # The subject's eye read: left, right or average; None when the run does
+    # not say which of the subject's eyes each side of the file is.
+    subject_eye: str | None = None
 
 
 @dataclass(frozen=True)
@@ -370,8 +394,18 @@ class BinocularRecording(RecordingViews):
     ``left_y_dva``, ``left_tracked``, ``left_pupil`` and the four ``right_``
     equivalents. Degrees from the screen centre with y up, exactly as
     :class:`GazeRecording` uses them, so a reader who knows one knows the
-    other. ``left`` and ``right`` are the file's own names, whatever a run's
-    ``EYE_USED`` mark says, exactly as in 2.2.0.
+    other.
+
+    **Whose left and right.** ``eye_naming`` says it. ``"subject"``:
+    ``left_*`` is the subject's left eye and ``right_*`` the right, because
+    the run says which side of the file each is (its ``SUBJECT_EYES`` marks;
+    ``naming_source`` is ``"run"``) or the caller did
+    (``read_run_binocular(camera_left_is=...)``; ``"caller"``). ``"camera"``:
+    neither said, and ``left_*`` and ``right_*`` are the file's ``Left`` and
+    ``Right`` columns, the sides of the camera image (``naming_source`` is
+    None). ``file_sides`` maps each eye here to the side of the file it was
+    read from; ``file_columns(recording.file_side("left"))`` are the device's
+    own columns for this recording's left eye.
 
     **Two tracked flags, never one.** A single flag meaning "both eyes" would
     be a different predicate wearing the same name, and it would hide the case
@@ -392,9 +426,11 @@ class BinocularRecording(RecordingViews):
     tonic vergence and both eyes' calibration offsets, so it means nothing
     until it is baseline-subtracted against a window the experiment defines. A
     column here would invite somebody to plot it raw. "Positive for
-    convergence" also assumes the file's ``Left`` columns are the subject's
-    left eye, which is VPixx's naming and not yet checked on the rig
-    (docs/eye-tracker.md, "Which eye is which on a TRACKPixx3").
+    convergence" holds when ``eye_naming`` is ``"subject"``. With
+    ``"camera"`` the sign is not known: on a rig whose camera faces the
+    subject the file's ``Left`` columns are the subject's right eye, and the
+    difference has the opposite sign (docs/eye-tracker.md, "Which eye is
+    which on a TRACKPixx3").
     """
 
     samples: pd.DataFrame
@@ -402,6 +438,20 @@ class BinocularRecording(RecordingViews):
     fit: ClockFit
     screen: Screen
     gaze_frame: GazeFrame
+    # Whose left and right the columns are ("subject" or "camera"), who said
+    # so ("run", "caller" or None), what was said (``camera_left_is``, None
+    # when nobody did), and the side of the file each eye was read from.
+    eye_naming: str = CAMERA_NAMING
+    naming_source: str | None = None
+    camera_left_is: str | None = None
+    file_sides: dict[str, str] = field(default_factory=lambda: {"left": "left", "right": "right"})
+
+    def file_side(self, eye: str) -> str:
+        """The side of the file (``left`` or ``right``, for
+        :func:`file_columns`) this recording's ``eye`` was read from."""
+        if eye not in self.file_sides:
+            raise DataError(f"a binocular recording has a left and a right eye, not {eye!r}")
+        return self.file_sides[eye]
 
 
 @dataclass(frozen=True)
@@ -587,10 +637,19 @@ def read_run(
     calibrated = _calibrated_eye(loaded.messages, loaded.messages_path)
     if calibrated is not None and eye != calibrated:
         raise DataError(
-            f"{loaded.messages_path.name}: this run was MONOCULAR (CALIBRATED_EYE "
-            f"{calibrated}): only the {calibrated} eye was calibrated, so the file's "
-            f"{RECORDED_COLUMNS.get(eye, eye)} positions are not gaze. Read eye={calibrated!r}."
+            f"{loaded.messages_path.name}: this run was MONOCULAR (CALIBRATED_EYE, the "
+            f"file's {RECORDED_COLUMNS[calibrated]} columns): only that side of the file "
+            f"was calibrated, so the file's {RECORDED_COLUMNS.get(eye, eye)} positions are "
+            f"not gaze. Read eye={calibrated!r}."
         )
+    stated = _subject_eyes(loaded.messages, loaded.messages_path)
+    if len(stated) > 1:
+        log.warning(
+            "%s: its SUBJECT_EYES marks change within the run, so which of the subject's "
+            "eyes was read is not known",
+            loaded.messages_path.name,
+        )
+    run_says = next(iter(stated)) if len(stated) == 1 else None
 
     x_dva, y_dva, tracked, pupil = _eye_in_dva(loaded, eye, gaze_frame, check_bounds)
     t_session = loaded.fit.to_session(loaded.device_t)
@@ -649,6 +708,7 @@ def read_run(
         gaze_frame=gaze_frame,
         drift=timeline,
         drift_applied=applied,
+        subject_eye=subject_eye_of(eye, run_says),
     )
 
 
@@ -677,14 +737,29 @@ def read_run_binocular(
     max_residual_s: float | None = None,
     gaze_frame: GazeFrame = "centered_y_up",
     check_bounds: bool = True,
+    *,
+    camera_left_is: str | None = None,
 ) -> BinocularRecording:
     """Read a run keeping **both** eyes, for an experiment whose measurement
     is the relation between them.
 
     Vergence is ``left_x_dva - right_x_dva`` and version is their mean;
     neither survives the reduction :func:`read_run` performs, which is why
-    this is a separate entry point rather than an argument to that one. It
-    reads the file once and selects each eye from it, so the header mapping,
+    this is a separate entry point rather than an argument to that one.
+
+    ``left_*`` and ``right_*`` are the SUBJECT's eyes when the run says which
+    side of the file each is, through its ``SUBJECT_EYES`` marks;
+    ``left_x_dva - right_x_dva`` is then positive for convergence. The marks
+    must agree across the run, or the read is refused. ``camera_left_is``
+    (``"subject_right"`` or ``"subject_left"``, the rig file's
+    ``eyetracker.camera_left_is``) states it for a run that does not say: one
+    recorded before the mark existed, or on a rig whose file did not set the
+    field. A run that does say is refused when the argument disagrees with
+    it. With neither, the columns keep the file's names, the recording's
+    ``eye_naming`` is ``"camera"``, and one WARNING says the sign of left
+    minus right is not known for this run.
+
+    It reads the file once and selects each eye from it, so the header mapping,
     the clock fit, the blink rule and the bounds check are literally the same
     code the monocular reader is tested through.
 
@@ -707,16 +782,48 @@ def read_run_binocular(
         # The device recorded both eyes, but calibrated one: the other eye's
         # columns hold positions from a fit nobody made for this subject.
         raise DataError(
-            f"{loaded.messages_path.name}: this run was MONOCULAR (CALIBRATED_EYE "
-            f"{calibrated}): only the {calibrated} eye was calibrated, so there is no "
-            f"binocular recording to read. Use read_run(..., eye={calibrated!r})."
+            f"{loaded.messages_path.name}: this run was MONOCULAR (CALIBRATED_EYE, the "
+            f"file's {RECORDED_COLUMNS[calibrated]} columns): only that side of the file "
+            f"was calibrated, so there is no binocular recording to read. Use "
+            f"read_run(..., eye={calibrated!r})."
         )
+    if camera_left_is is not None and camera_left_is not in CAMERA_LEFT_IS:
+        raise DataError(
+            f"camera_left_is must be {' or '.join(repr(v) for v in CAMERA_LEFT_IS)}, or left "
+            f"out; got {camera_left_is!r}"
+        )
+    stated = _subject_eyes(loaded.messages, loaded.messages_path)
+    if len(stated) > 1:
+        raise DataError(
+            f"{loaded.messages_path} says which of the subject's eyes is which changed "
+            f"within the run (SUBJECT_EYES: "
+            f"{', '.join(sorted(str(value or 'unknown') for value in stated))}). Split the "
+            f"run before analysing it; one table cannot name its eyes two ways."
+        )
+    run_says = next(iter(stated)) if stated else None
+    if run_says is not None and camera_left_is is not None and camera_left_is != run_says:
+        raise DataError(
+            f"{loaded.messages_path.name}: the run's SUBJECT_EYES marks say camera_left_is "
+            f"{run_says}, and camera_left_is={camera_left_is!r} was passed. The run's own "
+            f"record is not overridden; leave the argument out, or find out which is wrong."
+        )
+    said = run_says or camera_left_is
+    source = "run" if run_says is not None else "caller" if camera_left_is is not None else None
+    if said is None:
+        log.warning(
+            "%s: the run does not say which of the subject's eyes each side of the file is "
+            "(no SUBJECT_EYES mark, or 'unknown'), and no camera_left_is= was passed. left_* "
+            "and right_* are the file's Left and Right columns, the sides of the camera "
+            "image: the sign of left minus right (vergence) is not known for this run.",
+            loaded.samples_path.name,
+        )
+    sides = {eye: camera_eye_of(eye, said) for eye in ("left", "right")}
     data: dict[str, np.ndarray] = {
         "t_session": loaded.fit.to_session(loaded.device_t),
         "t_device": loaded.device_t,
     }
     for eye in ("left", "right"):
-        x_dva, y_dva, tracked, pupil = _eye_in_dva(loaded, eye, gaze_frame, check_bounds)
+        x_dva, y_dva, tracked, pupil = _eye_in_dva(loaded, sides[eye], gaze_frame, check_bounds)
         data[f"{eye}_x_dva"] = x_dva
         data[f"{eye}_y_dva"] = y_dva
         data[f"{eye}_tracked"] = tracked
@@ -728,6 +835,10 @@ def read_run_binocular(
         fit=loaded.fit,
         screen=loaded.screen,
         gaze_frame=gaze_frame,
+        eye_naming=CAMERA_NAMING if said is None else SUBJECT_NAMING,
+        naming_source=source,
+        camera_left_is=said,
+        file_sides=sides,
     )
 
 
@@ -1120,9 +1231,29 @@ def _eye_used(messages: pd.DataFrame, path: Path) -> tuple[str, str | None]:
     )
 
 
+def _subject_eyes(messages: pd.DataFrame, path: Path) -> set[str | None]:
+    """What the run's SUBJECT_EYES marks say ``camera_left_is`` is: every
+    distinct value, None standing for ``unknown``. Empty for a run without
+    the mark. A mark the backend could not have written is refused.
+    """
+    stated: set[str | None] = set()
+    for message in messages["message"]:
+        text = str(message).strip()
+        if text.split()[:1] != ["SUBJECT_EYES"]:
+            continue
+        try:
+            stated.add(parse_subject_eyes(text))
+        except ValueError as error:
+            raise DataError(
+                f"{path} has a SUBJECT_EYES mark alhazen's viewpixx backend could not have "
+                f"written: {error}."
+            ) from error
+    return stated
+
+
 def _calibrated_eye(messages: pd.DataFrame, path: Path) -> str | None:
-    """The one eye a monocular run calibrated (its CALIBRATED_EYE marks), or
-    None for a binocular run, which writes no such mark.
+    """The side of the file a monocular run calibrated (its CALIBRATED_EYE
+    marks), or None for a binocular run, which writes no such mark.
 
     A mark the backend could not have written, or marks naming two eyes, is
     refused: which eye has calibrated positions would then be unknown.

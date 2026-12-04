@@ -89,12 +89,20 @@ devices:
     # and that file is what to install: `pip install <file>`, or in a uv project
     # `uv pip install --python .venv <file>` (and again after a plain `uv sync`,
     # which removes it). alhazen check-rig gives the exact command if it is missing.
-    # Monocular is sufficient for most designs, but the TRACKPixx3 always
-    # reports both eyes, so which one a sample carries has to be stated rather
-    # than guessed. An experiment that wants the other eye, or the average of
-    # both, says so in its own rig-vpixx.yaml. One that wants ONLY that eye
-    # calibrated and read (the other tracks badly) adds `monocular: true`
-    # (docs/eye-tracker.md, "Tracking one eye").
+    # Which of the subject's eyes is on the LEFT of the camera image. Find out
+    # with `uv run python scripts/trackpixx_eye_order.py --guided` (cover one
+    # eye at a time), then uncomment and set: subject_right or subject_left.
+    # camera_left_is: subject_right
+    # One eye is sufficient for most designs, but the TRACKPixx3 always
+    # reports both, so which one a sample carries has to be stated rather
+    # than guessed. With camera_left_is set, `eye` is the SUBJECT's eye.
+    # While it is left out, `eye` is the side of the camera image (VPixx's
+    # own left and right), which on a camera facing the subject is the
+    # subject's other eye; every session then says so. An experiment that
+    # wants the other eye, or the average of both, says so in its own
+    # rig-vpixx.yaml. One that wants ONLY that eye calibrated and read (the
+    # other tracks badly) adds `monocular: true` (docs/eye-tracker.md,
+    # "Tracking one eye").
     eye: left
     # Drawn in the session's own window: the TRACKPixx3 has no Host PC, so
     # alhazen lays out the target grid itself. HV5, HV9 and HV13 are the
