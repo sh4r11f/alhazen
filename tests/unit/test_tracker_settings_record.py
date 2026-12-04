@@ -75,7 +75,10 @@ class TestTheTrackpixxReportsItsSettings:
         assert reported.values["iris_size_px"] == 120
         assert reported.values["median_filter"] is True
         assert reported.values["hdr"] is False
+        # TPxGetDistance answers in mm; the cm value is that over 10.
+        assert reported.values["distance_mm"] == 600
         assert reported.values["distance_cm"] == 60
+        assert reported.read_by["distance_mm"] == "TPxGetDistance"
         assert (reported.values["lens"], reported.values["lens_mm"]) == (1, 50)
         assert reported.values["firmware_revision"] == device.libdpx.firmware_rev
         assert reported.values["part_number"] == 3410
@@ -191,6 +194,7 @@ class TestTheTrackpixxReportsItsSettings:
         device.libdpx.TPxGetDistance = failing
         reported = tracker.reported_settings()
         assert reported.not_reported["lens"] == "this VPixx library has no TPxGetLens"
+        assert "DPX_ERR_USB_REQ_FAILED" in reported.not_reported["distance_mm"]
         assert "DPX_ERR_USB_REQ_FAILED" in reported.not_reported["distance_cm"]
         assert "lens_mm" not in reported.values
         assert reported.values["led_intensity"] == 6

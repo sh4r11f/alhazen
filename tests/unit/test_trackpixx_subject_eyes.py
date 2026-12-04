@@ -410,14 +410,18 @@ class TestACameraFacingTheSubject:
         tracker = connected(**self.CFG)
         fake_pypixxlib.libdpx.iris_size = 6
         assert set(tracker.camera_frame().eyes) == {
-            CameraEye(eye="right", x=8.0, y=10.0, iris_px=6.0),
-            CameraEye(eye="left", x=20.0, y=12.0, iris_px=6.0),
+            CameraEye(eye="right", x=8.0, y=10.0, iris_px=6.0, reflection_x=9.0, reflection_y=11.0),
+            CameraEye(
+                eye="left", x=20.0, y=12.0, iris_px=6.0, reflection_x=21.0, reflection_y=13.0
+            ),
         }
 
     def test_a_monocular_rig_marks_only_the_subjects_eye(self, fake_pypixxlib):
         tracker = connected(monocular=True, **self.CFG)
         fake_pypixxlib.libdpx.iris_size = 6
-        assert tracker.camera_frame().eyes == (CameraEye(eye="right", x=8.0, y=10.0, iris_px=6.0),)
+        assert tracker.camera_frame().eyes == (
+            CameraEye(eye="right", x=8.0, y=10.0, iris_px=6.0, reflection_x=9.0, reflection_y=11.0),
+        )
 
     def test_an_eye_outside_the_image_is_named_as_the_subjects(self, fake_pypixxlib, caplog):
         tracker = connected(**self.CFG)
@@ -506,7 +510,11 @@ class TestAMirrorImage:
         assert fake_pypixxlib.eye_to_verify == 2
         fake_pypixxlib.libdpx.iris_size = 6
         assert tracker.eye_status() == "eye: right tracked (monocular)"
-        assert tracker.camera_frame().eyes == (CameraEye(eye="right", x=20.0, y=12.0, iris_px=6.0),)
+        assert tracker.camera_frame().eyes == (
+            CameraEye(
+                eye="right", x=20.0, y=12.0, iris_px=6.0, reflection_x=21.0, reflection_y=13.0
+            ),
+        )
 
     def test_the_binocular_eye_line_has_no_camera_in_it(self, fake_pypixxlib):
         tracker = connected(**self.CFG)
@@ -584,8 +592,10 @@ class TestARigThatDoesNotSay:
         tracker = connected()
         fake_pypixxlib.libdpx.iris_size = 6
         assert tracker.camera_frame().eyes == (
-            CameraEye(eye="left", x=8.0, y=10.0, iris_px=6.0),
-            CameraEye(eye="right", x=20.0, y=12.0, iris_px=6.0),
+            CameraEye(eye="left", x=8.0, y=10.0, iris_px=6.0, reflection_x=9.0, reflection_y=11.0),
+            CameraEye(
+                eye="right", x=20.0, y=12.0, iris_px=6.0, reflection_x=21.0, reflection_y=13.0
+            ),
         )
 
     def test_the_average_of_both_eyes_is_known_without_it(self):

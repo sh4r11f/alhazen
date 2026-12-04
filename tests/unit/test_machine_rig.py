@@ -396,6 +396,55 @@ class TestSessions:
             workspace.start(Launch(project=pid, mode="simulate", rig_values=values))
         assert not list((workspace.directory / "runs").iterdir())
 
+    def test_a_machine_rig_that_names_the_species_is_what_the_session_runs(self, workspace):
+        # The session is handed the machine's file itself, species and all.
+        root = Path(workspace.projects[0]["path"])
+        text = RIG.read_text(encoding="utf-8") + (
+            "\ndevices:\n  eyetracker:\n    backend: viewpixx\n    species: nhp\n"
+        )
+        (root / "configs/rig-tpx.yaml").write_text(text)
+        set_up(workspace, "configs/rig-tpx.yaml", "tpx")
+        pid = workspace.projects[0]["id"]
+        assert (
+            workspace.session_rig(pid, None, "simulate")["values"]["devices"]["eyetracker"][
+                "species"
+            ]
+            == "nhp"
+        )
+        run = finish(workspace, workspace.start(Launch(project=pid, mode="simulate")))
+        argv = json.loads(run["log"].splitlines()[0])
+        ran = yaml.safe_load(Path(argv[argv.index("--rig") + 1]).read_text())
+        assert ran["devices"]["eyetracker"]["species"] == "nhp"
+        recorded = yaml.safe_load((Path(run["directory"]) / "rig.yaml").read_text())
+        assert recorded["devices"]["eyetracker"]["species"] == "nhp"
+        assert run["rig_changes"] == []
+
+    def test_the_run_pages_species_choice_reaches_the_sessions_rig_file(self, workspace):
+        # What the Run page sends for "species: human" on a rig that names
+        # none (tests/js/workspace_trackpixx_setup.test.mjs: the draft).
+        root = Path(workspace.projects[0]["path"])
+        text = (
+            RIG.read_text(encoding="utf-8") + "\ndevices:\n  eyetracker:\n    backend: viewpixx\n"
+        )
+        (root / "configs/rig-tpx.yaml").write_text(text)
+        set_up(workspace, "configs/rig-tpx.yaml", "tpx")
+        machine_file = workspace.machine.require().path
+        pid = workspace.projects[0]["id"]
+        values = workspace.session_rig(pid, None, "simulate")["values"]
+        assert values["devices"]["eyetracker"].get("species") is None
+        values["devices"]["eyetracker"]["species"] = "human"
+        run = finish(
+            workspace, workspace.start(Launch(project=pid, mode="simulate", rig_values=values))
+        )
+        argv = json.loads(run["log"].splitlines()[0])
+        ran = yaml.safe_load(Path(argv[argv.index("--rig") + 1]).read_text())
+        assert ran["devices"]["eyetracker"]["species"] == "human"
+        assert run["rig_changes"] == [
+            {"path": "devices.eyetracker.species", "session": "human", "absent": "machine"}
+        ]
+        # The machine's own file still names none.
+        assert "species" not in machine_file.read_text()
+
     def test_a_named_rig_still_launches_as_before(self, workspace):
         pid = workspace.projects[0]["id"]
         run = finish(

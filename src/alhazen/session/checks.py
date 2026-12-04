@@ -39,6 +39,7 @@ from alhazen.devices.eyetracker.eye_naming import (
     unknown_eyes_notice,
 )
 from alhazen.devices.eyetracker.procedures import PROCEDURE_TRIAL_INDEX
+from alhazen.devices.eyetracker.trackpixx_setup import unset_species_notice
 from alhazen.devices.recording import make_recording
 from alhazen.devices.reward import make_reward
 from alhazen.devices.spikes import (
@@ -110,6 +111,7 @@ def check_rig(rig: RigConfig, pulse: bool = False) -> list[CheckResult]:
         _check_data_root(rig),
         _check_eyetracker(rig),
         *_check_eye_naming(rig),
+        *_check_species(rig),
         _check_reward(rig, pulse),
         _check_sync(rig, pulse),
         _check_recording(rig),
@@ -163,6 +165,19 @@ def _check_eye_naming(rig: RigConfig) -> list[CheckResult]:
         ]
     return [
         CheckResult("eyetracker eyes", True, set_eyes_line(cfg.eye, cfg.camera_left_is), evidence)
+    ]
+
+
+def _check_species(rig: RigConfig) -> list[CheckResult]:
+    """A TRACKPixx3 rig's line when its file names no species. Never a
+    failure: the session runs, on whatever mode the device holds."""
+    cfg = rig.devices.eyetracker
+    if cfg is None or cfg.backend != "viewpixx" or cfg.species is not None:
+        return []
+    return [
+        CheckResult(
+            "eyetracker species", True, f"NOT SET: {unset_species_notice()}", {"species": None}
+        )
     ]
 
 

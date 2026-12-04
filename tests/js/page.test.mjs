@@ -187,7 +187,7 @@ describe('the eye-tracker panels', () => {
     assert.equal(svg.querySelectorAll('line.camera-eye').length, 4);
     assert.deepEqual(svg.querySelectorAll('text').map((t) => t.textContent), ['L', 'R']);
     // ...and the panel says what the circle is.
-    assert.match(card.querySelector('.legend-slot').textContent, /Expected iris size/);
+    assert.match(card.querySelector('.legend-slot').textContent, /The iris the tracker is looking for/);
   });
 
   it('say when L and R are the sides of the camera image, and nothing when they are the subject\'s', () => {

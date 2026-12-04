@@ -74,6 +74,27 @@
     "fault_detail",
     "experiment_version"
   ],
+  "calibration_record_fields": [
+    "targets_verified",
+    "required_eyes",
+    "max_fit_error_deg",
+    "device_state"
+  ],
+  "calibration_required_eye_fields": [
+    "eye",
+    "n_measured",
+    "unmeasured_targets",
+    "worst_error_deg",
+    "worst_target",
+    "mean_error_deg",
+    "reflection_at_accept"
+  ],
+  "calibration_device_state_fields": [
+    "calibration",
+    "pupil_size_calibration",
+    "search_limits",
+    "search_limits_cleared"
+  ],
   "schema_versions": {
     "database": 3,
     "results_bundle": 1,

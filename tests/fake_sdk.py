@@ -439,6 +439,19 @@ class FakeLibdpx:
         self.awake = False
         self.cache_updates = 0
         self.calibration_clears = 0
+        # Every call that goes through _call(), in order.
+        self.call_log: list[str] = []
+        # The pupil-size calibration (a correction by pupil size the device
+        # keeps across sessions) and how often it was cleared.
+        self.pupil_size_calibrated = False
+        self.pupil_size_clears = 0
+        self.search_limit_clears = 0
+        # Each corneal reflection's centre in the camera image, right eye
+        # first like every array kept here; (0, 0) is "no reflection".
+        self.reflections: list[float] = per_eye(right=(21.0, 13.0), left=(9.0, 11.0))
+        # px per mm at the lens and distance set; None: 12 px/mm is not
+        # reported (the call answers 0).
+        self.pixel_density = 0.0
         self.error = "DPX_SUCCESS"
         self.error_string = "Function executed successfully"
         # The sample ring: where the device says it is, and whether it runs.
@@ -562,7 +575,7 @@ class FakeLibdpx:
     # What the device reports of its camera setup (the run's settings record).
     median_filter = 1
     hdr = 0
-    distance_cm = 60
+    distance_mm = 600  # TPxGetDistance answers in mm
     lens = 1
     search_limits = ([0, 0, 0, 0], [0, 0, 0, 0])
     part_number = 3410
@@ -574,7 +587,7 @@ class FakeLibdpx:
         return self.hdr
 
     def TPxGetDistance(self) -> int:  # noqa: N802 - vendor's name
-        return self.distance_cm
+        return self.distance_mm
 
     def TPxGetLens(self) -> int:  # noqa: N802 - vendor's name
         return self.lens
@@ -734,6 +747,28 @@ class FakeLibdpx:
     def DPxWriteRegCache(self) -> None:  # noqa: N802 - vendor's name
         self._call("DPxWriteRegCache")
 
+    def TPxPpSizeCalibrationClear(self) -> None:  # noqa: N802 - vendor's name
+        self._call("TPxPpSizeCalibrationClear")
+        self.pupil_size_clears += 1
+        self.pupil_size_calibrated = False
+
+    def TPxIsPpSizeCalibrated(self) -> bool:  # noqa: N802 - vendor's name
+        return self.pupil_size_calibrated
+
+    def TPxClearSearchLimits(self) -> int:  # noqa: N802 - vendor's name
+        self._call("TPxClearSearchLimits")
+        self.search_limit_clears += 1
+        self.search_limits = ([0, 0, 0, 0], [0, 0, 0, 0])
+        return 0
+
+    def TPxGetCRCoordinatesInPixels(self) -> list[float]:  # noqa: N802 - vendor's name
+        # pypixxlib documents it like the pupil centres: [leftX, leftY,
+        # rightX, rightY].
+        return [*self.reflections[2:4], *self.reflections[0:2]]
+
+    def TPxGetPixelDensity(self) -> float:  # noqa: N802 - vendor's name
+        return self.pixel_density
+
     def TPxGetPupilSize(self) -> list[float]:  # noqa: N802 - vendor's name
         # pypixxlib documents this call, and the pupil centres below, LEFT eye
         # first: (leftMajor, leftMinor, rightMajor, rightMinor). ``pupils`` and
@@ -882,6 +917,7 @@ class FakeLibdpx:
         self.tracker_close_steps: list[str] = []
 
     def _call(self, name: str) -> None:
+        self.call_log.append(name)
         if name in self.raise_on:
             raise self.raise_on[name]
         if name in self.fault_on:

@@ -125,6 +125,10 @@ devices:
     # 2.3 the default was 3 deg; write `drift_max_deg: 3.0` to keep that.
     # led_intensity: 5     # 1-8 (1-15 with species: nhp, for subject_kind: monkey); omit to keep whatever VPixx's own tools set
     # pupil_threshold: 0   # 1-255 fixed pupil grey level, 0 = automatic; omit to leave it
+    # iris_size_px: 160    # expected iris size, camera px: the circle sits on the OUTER edge of the iris, not the pupil
+    # calibration_max_fit_error_deg: 1.0     # fail a calibration whose worst fitted target, for an eye the session reads, is over this
+    # calibration_requires_reflection: true  # refuse a target while a read eye has no corneal reflection (unverified on hardware)
+    # clear_search_limits: true              # clear the camera's search limits at each calibration; left out, they are kept
     #
     # NOTE: `host_ip` and `edf_host_filename` are EyeLink-only and are a
     # load-time error on this backend. There is no EDF: a run directory gets

@@ -602,6 +602,9 @@ VIEWPIXX_ONLY_FIELDS = (
     "max_sample_age_ms",
     "recording_path",
     "camera_left_is",
+    "calibration_max_fit_error_deg",
+    "calibration_requires_reflection",
+    "clear_search_limits",
 )
 
 # The TRACKPixx3's expected iris size, in camera px: from 1 up to the height of
@@ -1196,6 +1199,24 @@ class EyeTrackerConfig(Model):
     # device holds; the live monitor's camera panel can change it during a
     # session, and every change is recorded as a TRACKER_SETTING event.
     iris_size_px: int | None = None
+    # TRACKPixx3: the largest fitted (in-sample) error, in degrees, a target
+    # may have for an eye the session reads. A calibration with a target
+    # over it is failed, with the target named. VPixx's guideline for this
+    # error: under 1 good, under 0.5 great, under 0.2 excellent; their own
+    # routine fails a calibration with any target over its threshold. None
+    # (the default) holds a calibration to no such limit; the errors are
+    # recorded either way.
+    calibration_max_fit_error_deg: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    # TRACKPixx3: refuse a calibration target while the device reports no
+    # corneal reflection for an eye the session reads, the way a missing
+    # pupil is refused. Off by default: what the reflection read returns for
+    # a lost reflection is not yet verified on hardware.
+    calibration_requires_reflection: bool = False
+    # TRACKPixx3: clear the camera's search limits at the start of each
+    # calibration walk. Off by default: search limits are an operator's
+    # deliberate camera set-up (VPixx recommends them against extra
+    # reflections) and are kept, logged and recorded.
+    clear_search_limits: bool = False
     # TRACKPixx3 fixed pupil threshold (LabMaestro's pupil black level
     # threshold), 1-255, or 0 for automatic. Raise it when the pupil is lost
     # because it looks too light; lower it when dark lashes or shadows are

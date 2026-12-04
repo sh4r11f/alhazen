@@ -46,6 +46,7 @@
    * camera image, which is grey in both, and an alert's text sits on the
    * critical colour, which is the same red in both. */
   --eye-marker:  #3ee06c;
+  --reflection-marker: #ffd23f;
   --on-critical: #ffffff;
 
   --radius: 4px;
@@ -314,6 +315,31 @@ svg.camera-eyes {
   vector-effect: non-scaling-stroke;
 }
 .camera-eye-label { fill: var(--eye-marker); font-weight: 600; }
+/* A pupil the tracker reports no corneal reflection for: the circle dashed. */
+.camera-eye-no-reflection { stroke-dasharray: 5 4; }
+/* The corneal reflection the tracker took: a small diamond, unlike the circle. */
+.camera-reflection {
+  fill: none;
+  stroke: var(--reflection-marker);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+.legend i.glint {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border: 2px solid var(--reflection-marker);
+  transform: rotate(45deg);
+}
+/* Under the iris size control: the suggestion, the guidance, a quiet note. */
+.iris-suggestion { margin: 4px 0 8px; color: var(--muted); font-size: 12.5px; }
+.iris-suggestion-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.iris-suggestion-apply { height: 26px; padding: 0 9px; cursor: pointer; }
+.iris-suggestion-apply:disabled { opacity: 0.42; cursor: not-allowed; }
+.iris-guidance { margin-top: 3px; color: var(--ink-2); }
+.iris-note, .camera-setup-note { margin-top: 3px; color: var(--muted); font-size: 12.5px; }
+.tracker-control .tracker-control-coarse { width: auto; padding: 0 7px; }
 /* The panel's alert (no eye in the image): a red bar under the image and
  * its controls, so that it neither covers the picture nor moves them. */
 .camera-alert {

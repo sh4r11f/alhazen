@@ -174,8 +174,13 @@ each backend from `devices/eyetracker/guide.py`:
   button is off there, with the reason.
 - **eyes: …** — the live line, reread ten times a second on the TRACKPixx3:
   *both tracked*, *left only*, *right only*, or *NO EYE IN THE CAMERA
-  IMAGE — check position, focus and LED (accept is refused)*. The EyeLink's
-  camera is on its Host PC's own screen, so its guide has no live line.
+  IMAGE — check position, focus and LED (accept is refused)*. An eye is
+  *tracked* when the device has its pupil and its corneal reflection. When
+  an eye has a pupil and no reflection the line names each eye: *eyes: left
+  pupil but no corneal reflection, right tracked*
+  ([What a TRACKPixx3 calibration measured](#what-a-trackpixx3-calibration-measured)).
+  The EyeLink's camera is on its Host PC's own screen, so its guide has no
+  live line.
 
 During the TRACKPixx3 walk SPACE is refused while no eye is in the image — a
 target accepted blind is the one mistake a calibration cannot recover from —
@@ -658,8 +663,15 @@ demo and the TrackPixxToolbox take:
   third target on: the raw vector has no documented scale, so the walk takes
   one from the targets it has sampled. `calibration_fixation_check: false`
   samples the instant the key is pressed, as before.
+- **The pupil-size calibration is cleared with it**
+  (`TPxPpSizeCalibrationClear`, in the same register write), as VPixx's
+  example does before a new calibration.
 - **The eye the session reads must be in the camera image** for a target to
   be accepted, whether or not the other eye is calibrated too.
+- **A target the device did not measure is sampled again.** The per-target
+  call (`TPxGetEyePositionDuringCalib_returnsRaw`) returns the raw eye
+  vectors it measured; an eye it did not measure comes back as an exact
+  (0, 0) or a value that is not finite.
 - **Live gaze reads refresh the register cache** (`DPxUpdateRegCache`)
   before each `TPxBestPolyGetEyePosition`.
 
@@ -691,6 +703,160 @@ and the trial ends as that outcome, never as a response. `rt_ms_status`
 tells the two apart in either mode (`sample_missing` is a response that was
 a frame with no sample). These gap times are frame read times on the session
 clock, not tracker sample times.
+
+## What a TRACKPixx3 calibration measured
+
+The TRACKPixx3 computes gaze from the vector between the pupil and the
+corneal reflection of its infrared illuminator. The device finds both in
+every camera frame. An eye is **tracked** when it has both.
+
+### The three states of an eye
+
+The calibration screen's eye line, the live monitor's *eyes* tile and the
+Camera panel say one of three things for each eye, in the subject's names
+when `camera_left_is` is set and as *camera's left* and *camera's right*
+when it is not:
+
+| State | The device has | Eye line | Camera panel |
+|---|---|---|---|
+| tracked | a pupil and a corneal reflection | `eyes: both tracked`, `eye: left tracked (monocular)` | solid iris circle, a small diamond on the reflection |
+| pupil but no corneal reflection | a pupil only | `eyes: left pupil but no corneal reflection, right tracked` | dashed iris circle, no diamond |
+| no eye | neither | `eyes: right only`, `NO EYE IN THE CAMERA IMAGE …` | no circle |
+
+With a pypixxlib that has no `TPxGetCRCoordinatesInPixels` the reflection is
+not read: the log says so once, and every line and panel is
+about the pupil alone.
+
+### The eyes a walk requires
+
+A walk **requires** the eye the session reads: the rig's `eye`, both eyes
+for `eye: average`, and on a monocular rig that eye alone. The other eye of
+a binocular rig is calibrated by the device and never decides the result;
+its unmeasured targets are in the result's targets and on the plot.
+
+### What makes a target a calibration point
+
+A target is a calibration point when the per-target call returned a raw eye
+vector for every required eye. When it did not, the target is not taken:
+
+- The walk stays on the target. The log and the live monitor's status line
+  say `not measured: the tracker had a pupil but returned no measurement for
+  the left eye (most often the corneal reflection)`.
+- With manual advance, press SPACE again once the reflection is back,
+  BACKSPACE to step back, or P or ESC to stop.
+- With automatic advance the walk samples again once the eye has held the
+  target for the fixation time. After 3 samples of one target without a
+  measurement the walk ends as failed, and the device holds no calibration.
+
+With `calibration_requires_reflection: true` a required eye that has a pupil
+and no corneal reflection also refuses the accept, before the device is
+asked, the way a missing pupil does. The field is off by default (see
+[What is not yet measured on hardware](#what-is-not-yet-measured-on-hardware)).
+
+### What makes a calibration pass or fail
+
+| The device after the walk | Required eyes, every target's last sample | `calibration_max_fit_error_deg` | `ok` | What the session does |
+|---|---|---|---|---|
+| holds a calibration | all measured | unset, or no required eye's worst fitted error over it | `true` | validates (when the rig asks) and carries on |
+| holds a calibration | all measured | set, and a required eye's worst fitted error is over it or not a number | `false` | failed: the note names the eye, the target and the error |
+| holds a calibration | a target not measured | either | `false` | failed: the note names the eye and the targets |
+| holds a calibration | could not be checked (this pypixxlib returns no raw vectors) | not applied | `true` | as a calibrated walk; the note says the targets were NOT verified |
+| holds no calibration | either | either | `false` | failed: the device reports no calibration |
+| the walk was stopped (P, ESC) | | | `null` | aborted |
+
+A failed calibration is handled in one way whatever failed it. The log has
+an ERROR with the note. The live monitor's procedure guide and its
+*calibration* tile say it failed and why. At the request before trial 1 the
+session returns to the decision screen with the note; mid-session the pause
+menu is headed by it. It is not validated, the drift corrections are
+dropped, and the calibration ledger records it with `ok: false`, so it is
+never offered for reuse. The device's calibration is not cleared to enforce
+this: after a walk that failed on an unmeasured target or on the fit-error
+limit the device still holds the fit and still reports gaze from it.
+**Calibrate again**; check the corneal reflection in the Camera panel first.
+
+The fitted error of a target is the distance between the target and where
+the fitted polynomial puts the raw vector measured there. VPixx's guideline
+for it: under 1° good, under 0.5° great, under 0.2° excellent.
+
+### What the record holds
+
+The `CALIBRATION` event and the ledger entry of a TRACKPixx3 walk carry:
+
+| Field | Meaning |
+|---|---|
+| `required_eyes` | one entry per required eye, under the shown name (`eye_naming` says whose): `eye`, `n_measured`, `unmeasured_targets` (target numbers from 1), `worst_error_deg` with `worst_target`, `mean_error_deg`, and `reflection_at_accept` (per target: whether the device reported a corneal reflection for this eye when the target was accepted; `null` when not read) |
+| `targets_verified` | `true` when the per-target call returned raw vectors, `false` when it could not (the result then follows the device), `null` when no target was sampled |
+| `max_fit_error_deg` | the rig's `calibration_max_fit_error_deg`, or `null` |
+| `device_state` | what the walk started from: `calibration` and `pupil_size_calibration` (`cleared`, or `call missing` for a pypixxlib without the call), `search_limits` (the rectangles per eye, or `null` when they cannot be read) and `search_limits_cleared` |
+
+### The device state a walk starts from
+
+When the first target goes up the walk clears the device's calibration and
+its pupil-size calibration, in one register write. The pupil-size
+calibration is a correction the device applies to the raw vector as a
+function of pupil size; one left on the device by an earlier subject would
+be applied to this one. A pypixxlib without `TPxPpSizeCalibrationClear` logs
+a WARNING and the record says `call missing`.
+
+At `configure()` the log has a WARNING when the device holds a pupil-size
+calibration from before the session, and
+[`reported_settings()`](#tracker-settings-on-record) has it as
+`pupil_size_calibrated`.
+
+**Search limits are kept.** They are the operator's camera set-up.
+`configure()` and the start of each walk log them when any is set, the
+Camera panel says *search limits set* with the rectangles (the log and the
+panel list the eyes that have one set), and every `CALIBRATION` record has
+them. The set-up reads at `configure()` (the search limits, the pupil-size
+calibration, the lens, distance and pixel density) and the corneal
+reflection read are a record, never a failure: one that fails is logged
+once and read as not reported. `clear_search_limits: true` clears them
+(`TPxClearSearchLimits`) at the start of each walk.
+
+### Setting the camera up
+
+Do this with the live monitor's Camera panel, paused, before the first
+calibration of a subject:
+
+1. **Centre both eyes in the image.** Move the camera or the chin rest
+   until both eyes sit near the middle, level with each other.
+2. **Illuminator level.** Raise *IR intensity* until each eye has one small,
+   sharp corneal reflection, and no further: the diamond in the Camera panel
+   should sit on it.
+3. **Aperture and focus.** Open the lens aperture for a bright image and
+   focus on the eyelashes and the reflection.
+4. **The iris circle.** Fit the circle to the outer edge of the iris, not
+   the pupil. The panel shows a suggested size from the lens and distance
+   the device reports, for a 12 mm human iris, with a button that applies
+   it; the control steps by 2 and by 10 px and takes a typed value. With
+   `species: nhp` there is no suggestion.
+5. **Search limits against extra reflections.** Glasses, tears or a second
+   light can give the device more than one bright spot. VPixx recommends
+   search limits for this; set them with VPixx's tools, and alhazen keeps
+   and reports them.
+
+### What is not yet measured on hardware
+
+Two things about the corneal reflection read rest on assumptions:
+
+- **The order.** `TPxGetCRCoordinatesInPixels` is read as left camera eye
+  first, the order of `TPxGetPupilCoordinatesInPixels`.
+- **The value of a lost reflection.** An eye with no reflection is taken to
+  read as an exact (0, 0) or a value that is not finite.
+
+`calibration_requires_reflection` is off by default for this reason; the
+check on the per-target return does not depend on either. The bench script
+checks both on a rig, writes nothing to the device and prints whether each
+held:
+
+```
+uv run python scripts/trackpixx_reflection_check.py --guided
+```
+
+Also assumed: a second sample of the same target replaces the device's
+point for it rather than adding one (the step back and redo path rests on
+the same), and cleared search limits read as all zeros.
 
 ## Saccade latency from the recorded samples
 
@@ -1510,6 +1676,22 @@ tracker, and again after an SDK update:
       stopped answering. If the uncalibrated gaze read sets such an error,
       check-rig fails with `fired while the tracker was recording normally:
       … did not answer a register read`. Report it if so.
+- [ ] **The corneal reflection read** (TRACKPixx3).
+      `scripts/trackpixx_reflection_check.py --guided` prints whether the
+      order and the lost-reflection value are as assumed. Until both read
+      HELD, keep `calibration_requires_reflection` off.
+- [ ] **What the per-target calibration call returns for a covered eye**
+      (TRACKPixx3): calibrate with the non-required eye covered, and with
+      the required eye covered at one target. The first is accepted; the
+      second is refused with `not measured`.
+- [ ] **A re-sample replaces the device's point** (TRACKPixx3): refuse one
+      target once, sample it again, and compare the fitted errors with a
+      walk that had no refusal.
+- [ ] **Clearing the pupil-size calibration** (TRACKPixx3):
+      `TPxIsPpSizeCalibrated()` reads false after a walk on a device that
+      held one.
+- [ ] **The suggested iris size against the camera image** (TRACKPixx3):
+      apply it and see the circle on the outer edge of the iris.
 - [ ] **`TPxDisableFreeRun` exists in the rig's pypixxlib.** check-rig says
       `this pypixxlib has no TPxDisableFreeRun()` if not.
 - [ ] **A real cable pull and a real Host PC stop are caught** (the manual
@@ -1580,7 +1762,7 @@ What is read:
 | Parser | `recording_parse_type`, `select_parser_configuration`, `saccade_*_threshold`, `saccade_pursuit_fixup`, `fixation_update_interval` | not reported (libdpx only sets the fixation and saccade detection) |
 | Species | not a setting of the device | not reported; `applied.species` is what this session sent |
 | IR level | `elcl_tt_power` (illuminator power) | `led_intensity` |
-| Camera | `elcl_select_configuration`, `binocular_enabled`, `active_eye` | `iris_size_px`, `distance_cm`, `lens`, `search_limits` |
+| Camera | `elcl_select_configuration`, `binocular_enabled`, `active_eye` | `iris_size_px`, `distance_mm` (as `TPxGetDistance` answers) and `distance_cm` (that over 10), `lens`, `search_limits` |
 | Data | `file_event_filter`, `file_sample_data`, `link_event_filter`, `link_sample_data`, `calibration_type`, `enable_automatic_calibration`, `screen_pixel_coords` | |
 | Versions | `tracker_version` (the Host PC's), `pylink_version` | `firmware_revision` and `part_number` (of the DATAPixx3 that hosts the camera), `pypixxlib_version` |
 
@@ -1632,8 +1814,15 @@ devices:
     # drift_max_deg: 3.0           # largest offset a drift correction will apply;
                                    # left out, it is accuracy_max_deg (was 3.0 before review 2.3)
     camera_image: true             # TRACKPixx3 only: the live monitor's camera panel
-    species: human                 # TRACKPixx3 only: human or nhp (non-human primate)
-    iris_size_px: 120              # TRACKPixx3 only: expected iris size, camera px
+    species: human                 # TRACKPixx3 only: human or nhp (non-human primate); left out: the device
+                                   #   keeps the mode it holds, which cannot be read back, and the session says so
+    iris_size_px: 120              # TRACKPixx3 only: expected iris size, camera px; the circle fits the
+                                   #   outer edge of the iris, not the pupil
+    # calibration_max_fit_error_deg: 1.0   # TRACKPixx3 only: a required eye's worst fitted error over this
+                                   #   fails the calibration; left out: no limit
+    calibration_requires_reflection: false   # TRACKPixx3 only: true refuses a target whose required eye
+                                   #   has no corneal reflection
+    clear_search_limits: false     # TRACKPixx3 only: true clears the camera's search limits at each walk
     species_mismatch: warn         # TRACKPixx3 only: warn, or refuse a session whose subject_kind is the other species
     led_intensity: 5               # TRACKPixx3 only: IR illuminator, 1-8 (1-15 with species: nhp, applied only for subject_kind: monkey)
     # eyelink_read_variables: [sample_rate, heuristic_filter]   # EyeLink only: the Host PC variables read back
@@ -1673,6 +1862,12 @@ record means:
   set**) and alhazen sends nothing: the device stays in whatever mode
   LabMaestro or an earlier session left it in, and the record says the
   species is not stated. Name the species on every rig that tracks one.
+  A session on such a rig says so and refuses nothing: a WARNING before
+  trial 1, a line in `alhazen check-rig` (`eyetracker species`), a note on
+  the live monitor's Camera panel and a notice beside the rig's eye tracker
+  in the dashboard. When the task declares a `subject_kind` the text names
+  the value to set: `human`, or `nhp` for a monkey. Nothing is applied for
+  you.
 - **The mode values are not documented.** alhazen sends 0 for `human` and 1
   for `nhp`; pypixxlib wraps the call without saying what the values are,
   and they have not been verified on hardware. An older VPixx library

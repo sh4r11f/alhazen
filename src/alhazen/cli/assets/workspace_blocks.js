@@ -26,8 +26,10 @@
     <div class="row">${key('Rig settings', 'rig-settings')}${key('Measure rig', 'measure')}</div></div>`;
   /* A TRACKPixx3 rig whose file does not say which eye is on the left of the camera image (eyetracker.camera_left_is). Never blocks a session. */
   B.eyesUnknown = (et) => (et && et.backend === 'viewpixx' && !et.camera_left_is ? 'Left and right on this rig are the sides of the camera image. Which is the subject’s left eye is not tested: run the cover test and set “Left of the camera image” in Rig settings.' : '');
+  /* A TRACKPixx3 rig with no species, in the rig file or chosen for this run: the device keeps its mode, which cannot be read back. Never blocks a session. `kind` is the task's subject_kind when the page knows it. */
+  B.speciesUnset = (et, chosen, kind) => (et && et.backend === 'viewpixx' && !et.species && !chosen ? 'Species is not set: the TRACKPixx3 keeps whatever species mode it holds, and that cannot be read back. ' + ({human: 'This task’s subject is a human: set TRACKPixx3 species to human.', monkey: 'This task’s subject is a monkey: set TRACKPixx3 species to nhp.'}[kind] || 'Set TRACKPixx3 species to human, or nhp for a monkey.') : '');
   B.eyeLine = (et) => `${et.backend === 'viewpixx' ? 'TRACKPixx3 (viewpixx)' : et.backend} · ${et.calibration_type}${et.eye ? ' · ' + (B.eyesUnknown(et) && et.eye !== 'average' ? 'camera’s ' : '') + et.eye + ' eye' : ''}`;
-  B.fEye = () => `<div class="stack tight"><div class="label">Eye tracker</div><p data-eye-line></p><p class="small muted" data-eye-naming role="status" hidden></p>
+  B.fEye = () => `<div class="stack tight"><div class="label">Eye tracker</div><p data-eye-line></p><p class="small muted" data-eye-naming role="status" hidden></p><p class="small muted" data-eye-species-note role="status" hidden></p>
     <div data-eye-species>${f('TRACKPixx3 species', `<select data-bind="species" name="species">${K.opts([['', 'Not set'], 'human', 'nhp'], S().species)}</select>`, 'Human or non-human primate optimization. Not set keeps the device setting.')}</div></div>`;
   B.fSeed = () => f('Seed', `<input class="num" data-bind="seed" name="seed" inputmode="numeric" autocomplete="off" placeholder="New seed each run…" value="${esc(S().seed)}">`);
   B.fTrials = () => `<div class="stack tight">${f('Trials per condition', `<input class="num" type="number" min="1" data-bind="trials" name="trials" value="${esc(S().trials)}">`, 'The task file says 100; rehearsal modes reduce it.')}
@@ -93,6 +95,7 @@
       document.querySelectorAll('[data-eye-line]').forEach((n) => { n.textContent = et ? B.eyeLine(et) : `None in “${S().rig}”. Simulate brings a simulated tracker; Test session can use the mouse as gaze.`; });
       document.querySelectorAll('[data-eye-naming]').forEach((n) => { const t = B.eyesUnknown(et); n.textContent = t; n.hidden = !t; });
       document.querySelectorAll('[data-eye-species]').forEach((n) => { n.hidden = !(et && et.backend === 'viewpixx'); });
+      document.querySelectorAll('[data-eye-species-note]').forEach((n) => { const t = B.speciesUnset(et, S().species, (K.tempParams || {}).subject_kind); n.textContent = t; n.hidden = !t; });
     },
     function presetPreview() {
       const p = K.presets[S().preset];

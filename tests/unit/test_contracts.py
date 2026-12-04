@@ -53,7 +53,7 @@ from alhazen.core.trial import (
 from alhazen.data import manifest
 from alhazen.data.paths import SessionPaths
 from alhazen.devices import recording
-from alhazen.devices.eyetracker.protocol import GazeSample
+from alhazen.devices.eyetracker.protocol import CalibrationEye, CalibrationResult, GazeSample
 from alhazen.devices.reward import SimulatedReward
 from alhazen.live_monitor.runtime import SAVED_PAGE, SAVED_STATE
 from alhazen.scenes import model
@@ -387,3 +387,71 @@ class TestSchemaVersions:
         assert set(SCHEMA_VERSIONS) == set(BASELINE["schema_versions"]), (
             "a schema version was added or removed without updating tests/fixtures/contracts.json"
         )
+
+
+class TestCalibrationRecord:
+    """What a TRACKPixx3 calibration walk says it measured, as the
+    CALIBRATION event and the calibration ledger keep it. A reader of a year
+    of sessions asks these fields which calibrations to trust."""
+
+    def record(self) -> dict:
+        # The device state as the backend writes it: tests/unit/
+        # test_trackpixx_honest_calibration.py reads it off a real walk.
+        state = dict.fromkeys(BASELINE["calibration_device_state_fields"])
+        return CalibrationResult(
+            ok=False,
+            layout="HV5",
+            n_targets=5,
+            eye="left",
+            advance="manual",
+            t=1.0,
+            required_eyes=(CalibrationEye("left", 4, (2,)),),
+            targets_verified=True,
+            device_state=state,
+        ).measurement_record()
+
+    def test_no_recorded_field_was_dropped(self):
+        record = self.record()
+        assert set(BASELINE["calibration_record_fields"]) <= set(record)
+        (eye,) = record["required_eyes"]
+        assert set(BASELINE["calibration_required_eye_fields"]) <= set(eye)
+
+    def test_every_field_is_recorded(self):
+        # A field nothing pins is a contract by accident.
+        record = self.record()
+        assert set(record) == set(BASELINE["calibration_record_fields"])
+        assert set(record["required_eyes"][0]) == set(BASELINE["calibration_required_eye_fields"])
+
+    def test_the_ledger_entry_keeps_every_field(self):
+        from alhazen.config.models import EyeTrackerConfig, MonitorConfig
+        from alhazen.session.startup_calibration import ledger_entry
+
+        result = CalibrationResult(
+            ok=False,
+            layout="HV5",
+            n_targets=5,
+            eye="left",
+            advance="manual",
+            t=1.0,
+            required_eyes=(CalibrationEye("left", 4, (2,)),),
+            targets_verified=True,
+            device_state={},
+        )
+        monitor = MonitorConfig(
+            width_px=1920, height_px=1080, width_cm=52.0, distance_cm=57.0, refresh_rate_hz=60.0
+        )
+        entry = ledger_entry(
+            result,
+            EyeTrackerConfig(backend="viewpixx"),
+            monitor,
+            subject=None,
+            session=None,
+            run_dir=None,
+        )
+        assert set(BASELINE["calibration_record_fields"]) <= set(entry)
+
+    def test_a_tracker_that_measures_none_of_it_writes_none_of_it(self):
+        plain = CalibrationResult(
+            ok=True, layout="HV5", n_targets=5, eye="left", advance="manual", t=1.0
+        )
+        assert plain.measurement_record() == {}

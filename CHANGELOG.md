@@ -30,6 +30,59 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Added
 
+- A TRACKPixx3 calibration says what the tracker measured. On a tabletop TRACKPixx3 rig, calibrations the device kept
+  and alhazen reported as calibrated had targets for which the device
+  returned no raw vector for the eye the session reads, and failed their
+  validation. "What a TRACKPixx3 calibration measured" in
+  docs/eye-tracker.md.
+  - `CalibrationResult` has `required_eyes` (a `CalibrationEye` per eye the
+    walk required, under the shown name: `n_measured`, `unmeasured_targets`,
+    `worst_error_deg`, `worst_target`, `mean_error_deg`,
+    `reflection_at_accept`), `targets_verified`, `max_fit_error_deg`,
+    `device_state` and `measurement_record()`. The `CALIBRATION` event and
+    the calibration ledger entry carry the same four fields for a
+    TRACKPixx3 walk; `tests/fixtures/contracts.json` pins them.
+  - `devices.eyetracker.calibration_max_fit_error_deg` (TRACKPixx3 only,
+    unset by default): a required eye whose worst fitted error is over it
+    fails the calibration, with the target named. VPixx's guideline: under
+    1° good, under 0.5° great, under 0.2° excellent.
+  - The corneal reflection is read beside the pupil
+    (`TPxGetCRCoordinatesInPixels`). The eye line and the live monitor tell
+    tracked (pupil and reflection) from pupil but no corneal reflection from
+    no eye; the Camera panel marks each reflection, and `CameraEye` has
+    `reflection_x` and `reflection_y`, `CameraFrame` `reflections_read`.
+    `devices.eyetracker.calibration_requires_reflection` (TRACKPixx3 only,
+    default false) refuses a target whose required eye has none. The array
+    order and the value of a lost reflection are assumed, not measured:
+    `scripts/trackpixx_reflection_check.py --guided` checks both on a rig.
+  - A walk clears the device's pupil-size calibration with its calibration
+    (`TPxPpSizeCalibrationClear`). `configure()` warns when the device holds
+    one from before the session, and `reported_settings()` has
+    `pupil_size_calibrated`.
+  - Search limits are kept, logged at `configure()` and at the start of each
+    walk, shown on the Camera panel and recorded with each calibration.
+    `devices.eyetracker.clear_search_limits` (TRACKPixx3 only, default
+    false) clears them at the start of a walk.
+  - A TRACKPixx3 rig with no `species` says so: a WARNING before trial 1,
+    `eyetracker species` in `alhazen check-rig`, a note on the Camera panel,
+    a notice in the dashboard. The Run page's species choice goes into the
+    session's rig file.
+  - The Camera panel suggests an expected iris size from the lens and
+    distance the device reports (pypixxlib's formulas, a 12 mm iris), with a
+    button that applies it, a number field, and steps of 2 and 10 px. The
+    circle fits the outer edge of the iris, not the pupil.
+  - Migration: a walk that used to finish as calibrated can now finish as
+    failed. A target at which the device returns no measurement for the eye
+    the session reads is refused: with manual advance press SPACE again once
+    the corneal reflection is back in the Camera panel; with automatic
+    advance the walk ends as failed after 3 samples of one target. When a
+    calibration fails, check the reflection (illuminator level, position,
+    focus, glasses, the iris circle on the outer edge of the iris) and
+    calibrate again. A failed calibration is not offered for reuse, so the
+    request before trial 1 asks for a new one. A rig file with none of the
+    new fields otherwise calibrates and reads as before; each walk now also
+    clears the device's pupil-size calibration, so a rig that relied on one
+    made in VPixx's tools has to make it again after calibrating.
 - On a TRACKPixx3 rig, left and right mean the subject's own eyes, through
   one mapping that the rig file states and every run records (scientific
   review B2-01). VPixx's left and right are the sides of the camera image;
@@ -259,6 +312,12 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Changed
 
+- A TRACKPixx3's `reported_settings()` (the run's tracker settings record)
+  has `distance_mm`, the value `TPxGetDistance` answers, and `distance_cm` is
+  that over 10. `distance_cm` held the device's value unconverted.
+  - Migration: in a tracker settings record written before this,
+    `reported.distance_cm` of a TRACKPixx3 is in mm; read it as
+    `distance_mm`.
 - A run ended by an interrupt (the dashboard's Stop run, Ctrl+C) is
   `status: stopped` in `session.json`, the database and `session.log`, with
   `status_reason` saying who stopped it and where; it was `failed`. A crash,

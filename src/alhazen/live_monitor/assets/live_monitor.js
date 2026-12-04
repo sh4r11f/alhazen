@@ -2009,6 +2009,7 @@ function drawImage(legendHost, host, data) {
   context.putImageData(image, 0, 0);
   /* The eyes the tracker found in this picture came with it in the state. */
   drawCameraEyes(canvas, data.eyes);
+  drawCameraSetup(host, data);
   drawCameraAlert(host, data);
 }
 
@@ -2047,7 +2048,13 @@ function cameraBox(legendHost, host, data) {
     const legend = htmlEl('div', 'legend', null, legendHost);
     const item = htmlEl('span', null, null, legend);
     htmlEl('i', 'ring', null, item).style.borderColor = 'var(--eye-marker)';
-    htmlEl('span', null, 'Expected iris size, on each pupil the tracker found', item);
+    htmlEl('span', null, 'The iris the tracker is looking for, drawn on each pupil it found', item);
+    /* What the small mark is, on a tracker that reads the corneal reflection. */
+    if (data.marks_reflections) {
+      const glint = htmlEl('span', null, null, legend);
+      htmlEl('i', 'glint', null, glint);
+      htmlEl('span', null, 'Corneal reflection the tracker took; a dashed circle has none', glint);
+    }
     /* Whose L and R: said only when they are the camera's sides, not the
      * subject's eyes (a TRACKPixx3 whose rig file does not say which is which). */
     if (data.eye_names_note) htmlEl('span', 'camera-eye-names', data.eye_names_note, legend);
@@ -2077,7 +2084,20 @@ function drawCameraEyes(canvas, eyes) {
   const letter = Math.max(6, canvas.height / 12);
   (eyes || []).forEach((eye) => {
     const radius = eye.iris_px / 2;
-    svgEl('circle', { class: 'camera-eye', cx: eye.x, cy: eye.y, r: radius }, svg);
+    /* Three states: no eye has no circle; a pupil whose corneal reflection
+     * the tracker reports has a solid one and a mark on the reflection; a
+     * pupil without one has a dashed circle. `reflection` is absent from a
+     * tracker that does not read it, and the circle is then solid as before. */
+    const noReflection = eye.reflection === null;
+    svgEl('circle', { class: 'camera-eye' + (noReflection ? ' camera-eye-no-reflection' : ''), cx: eye.x, cy: eye.y, r: radius }, svg);
+    if (Array.isArray(eye.reflection)) {
+      const [gx, gy] = eye.reflection;
+      const half = arm * 0.7;
+      svgEl('rect', {
+        class: 'camera-reflection', x: gx - half, y: gy - half, width: 2 * half, height: 2 * half,
+        transform: 'rotate(45 ' + gx + ' ' + gy + ')',
+      }, svg);
+    }
     svgEl('line', { class: 'camera-eye', x1: eye.x - arm, y1: eye.y, x2: eye.x + arm, y2: eye.y }, svg);
     svgEl('line', { class: 'camera-eye', x1: eye.x, y1: eye.y - arm, x2: eye.x, y2: eye.y + arm }, svg);
     /* Above the circle, or below it when the circle reaches the top edge
@@ -2121,9 +2141,34 @@ function drawCameraStream(legendHost, host, data) {
   const canvas = cameraBox(legendHost, host, data);
   canvas.dataset.stream = '1';
   drawTrackerControls(host, data);
+  drawCameraSetup(host, data);
   drawCameraAlert(host, data);
   htmlEl('div', 'camera-live', null, host);
   paintCamera();
+}
+
+/** The camera set-up's quiet lines, under the controls: the search limits
+ *  the camera holds and a rig that names no species. */
+function drawCameraSetup(host, data) {
+  if (data.search_limits_note) htmlEl('div', 'camera-setup-note', data.search_limits_note, host);
+  if (data.species_note) htmlEl('div', 'camera-setup-note', data.species_note, host);
+}
+
+/** What goes with the iris size control: the suggested size with a button
+ *  that applies it, the one line of guidance, and a quiet note when the held
+ *  value is far from the suggestion. Nothing is sent without the button. */
+function drawIrisSuggestion(host, control, suggestion, live) {
+  const box = htmlEl('div', 'iris-suggestion', null, host);
+  const line = htmlEl('div', 'iris-suggestion-line', null, box);
+  htmlEl('span', null, suggestion.text, line);
+  if (Number.isInteger(suggestion.px)) {
+    const apply = htmlEl('button', 'iris-suggestion-apply', 'Apply ' + suggestion.px + ' px', line);
+    apply.type = 'button';
+    apply.disabled = !live;
+    apply.onclick = () => { if (live) sendTrackerSetting(control, suggestion.px); };
+  }
+  if (suggestion.guidance) htmlEl('div', 'iris-guidance', suggestion.guidance, box);
+  if (suggestion.note) htmlEl('div', 'iris-note', suggestion.note, box);
 }
 
 /**
@@ -2140,9 +2185,14 @@ function drawTrackerControls(host, data) {
   (data.controls || []).forEach((control) => {
     const row = htmlEl('div', 'tracker-control', null, host);
     htmlEl('span', 'tracker-control-label', control.label, row);
+    /* A setting with a coarse step (the iris size: 10 beside 2) gets a
+     * second pair of buttons outside the fine ones. */
+    const coarse = control.coarse_step;
+    const farDown = coarse ? htmlEl('button', 'tracker-control-coarse', '−' + coarse, row) : null;
     const down = htmlEl('button', null, '−', row);
     const input = htmlEl('input', null, null, row);
     const up = htmlEl('button', null, '+', row);
+    const farUp = coarse ? htmlEl('button', 'tracker-control-coarse', '+' + coarse, row) : null;
     htmlEl('span', null, control.unit, row);
     let auto = null;
     if (control.zero_label) {
@@ -2160,7 +2210,9 @@ function drawTrackerControls(host, data) {
     input.type = 'number';
     input.min = control.min;
     input.max = control.max;
-    input.step = control.step;
+    /* Any whole number can be typed: with the buttons' step here, a browser
+     * marks every value off min + n * step (90 for min 1, step 2) invalid. */
+    input.step = Number.isInteger(control.step) ? 1 : control.step;
     input.value = control.value === null || control.value === undefined ||
       (control.zero_label && control.value === 0) ? '' : control.value;
     input.dataset.setting = control.setting;
@@ -2189,8 +2241,17 @@ function drawTrackerControls(host, data) {
     };
     wire(down, -control.step);
     wire(up, control.step);
+    if (coarse) {
+      farDown.type = 'button';
+      farUp.type = 'button';
+      wire(farDown, -coarse);
+      wire(farUp, coarse);
+    }
     input.onchange = () => sendTrackerSetting(control, Number(input.value));
-    [down, input, up, auto].forEach((element) => { if (element) element.disabled = !live; });
+    [farDown, down, input, up, farUp, auto].forEach((element) => { if (element) element.disabled = !live; });
+    if (control.setting === 'iris_size_px' && data.iris_suggestion) {
+      drawIrisSuggestion(host, control, data.iris_suggestion, live);
+    }
   });
 }
 

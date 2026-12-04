@@ -2145,8 +2145,10 @@ class TestCameraEyes:
         fake_pypixxlib.libdpx.iris_size = 6
         # Left then right, whatever order the device answers in (right first).
         assert tracker.camera_frame().eyes == (
-            CameraEye(eye="left", x=8.0, y=10.0, iris_px=6.0),
-            CameraEye(eye="right", x=20.0, y=12.0, iris_px=6.0),
+            CameraEye(eye="left", x=8.0, y=10.0, iris_px=6.0, reflection_x=9.0, reflection_y=11.0),
+            CameraEye(
+                eye="right", x=20.0, y=12.0, iris_px=6.0, reflection_x=21.0, reflection_y=13.0
+            ),
         )
 
     def test_the_markers_shrink_with_the_image(self, fake_pypixxlib):
@@ -2161,8 +2163,12 @@ class TestCameraEyes:
         frame = tracker.camera_frame()
         assert frame.pixels.shape == (128, 320)
         assert frame.eyes == (
-            CameraEye(eye="left", x=100.0, y=65.0, iris_px=24.0),
-            CameraEye(eye="right", x=225.0, y=75.0, iris_px=24.0),
+            CameraEye(
+                eye="left", x=100.0, y=65.0, iris_px=24.0, reflection_x=2.25, reflection_y=2.75
+            ),
+            CameraEye(
+                eye="right", x=225.0, y=75.0, iris_px=24.0, reflection_x=5.25, reflection_y=3.25
+            ),
         )
 
     def test_an_eye_the_device_does_not_find_has_no_marker(self, fake_pypixxlib):

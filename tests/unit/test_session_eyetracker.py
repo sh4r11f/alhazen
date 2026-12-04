@@ -1267,6 +1267,7 @@ class TestIrisSizeFromTheLiveMonitor:
                 "min": 1,
                 "max": 512,
                 "step": 2,
+                "coarse_step": 10,
             }
         ]
         assert {"label": "iris size", "value": "90 px"} in data["stats"]

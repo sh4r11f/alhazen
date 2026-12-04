@@ -171,6 +171,12 @@
     if (S4.calibrates(m) && s.preset && K.presets[s.preset] && !K.tempTarget) d.calibration_preset = s.preset;
     if (rig.id) { d.rig_config = rig.id; const v = K.tempRig && K.tempRig.name === rig.name ? JSON.parse(JSON.stringify(K.tempRig.values)) : null;
       if (m !== 'measure' && (v || (K.tempTarget && S4.calibrates(m)))) { d.rig_values = v || JSON.parse(JSON.stringify(rig.values)); if (K.tempTarget && S4.calibrates(m) && d.rig_values.devices && d.rig_values.devices.eyetracker) d.rig_values.devices.eyetracker.calibration_target = K.tempTarget; } }
+    /* The Run page's species choice goes into the session's own copy of the rig. "Not set" leaves the rig config as it is saved. */
+    const tracker = ((d.rig_values || rig.values || {}).devices || {}).eyetracker;
+    if (rig.id && m !== 'measure' && s.species && tracker && tracker.backend === 'viewpixx' && tracker.species !== s.species) {
+      d.rig_values = d.rig_values || JSON.parse(JSON.stringify(rig.values));
+      d.rig_values.devices.eyetracker.species = s.species;
+    }
     if (usesParams(m) && K.tempParams && K.tempParamsOf === S().paramSet) d.parameters = K.tempParams;
     return d;
   };
@@ -231,6 +237,7 @@
     const rig = part('Session setup, rig', () => stage('rig', 'Rig', `<div class="pick three">${f('Rig config', `<select data-bind="rig" name="rig">${K.opts(K.rigs.length ? K.rigs.map((r) => [r.name, r.name + (r.default ? ' (default)' : '')]) : [['', 'No rig config on this machine']], s.rig)}</select>`)}${key('Settings', 'r4-rig', '', 'setkey')}${key('Measure rig', 'measure')}</div>
       <div class="display lamps" data-r4-lamps role="group" aria-label="What this rig config reports"></div>
       <p class="small muted" data-eye-naming role="status" hidden></p>
+      <p class="small muted" data-eye-species-note role="status" hidden></p>
       <div data-eye-species>${f('TRACKPixx3 species', `<select data-bind="species" name="species">${K.opts([['', 'Not set (keep the device setting)'], 'human', 'nhp'], s.species)}</select>`)}</div>
       ${Object.keys(presets).length
         ? `<div class="pick three" data-when="mode=run|test|simulate">${f('Calibration preset', `<select data-bind="preset" name="preset">${K.opts(Object.entries(presets).map(([k, v]) => [k, v.label]), s.preset)}</select>`)}${key('Settings', 'r4-cal', '', 'setkey')}<div class="calprev" data-preset-preview role="img" aria-label="Calibration target preview"></div></div>`
@@ -521,6 +528,7 @@
       /* The notice follows what a launch would run: "Use for this run" values stand in for the saved ones, as in S4.draft. */
       const r = K.rig(s.rig), run = K.tempRig && K.tempRig.name === r.name ? (K.tempRig.values.devices || {}).eyetracker : et;
       document.querySelectorAll('[data-eye-naming]').forEach((n) => { const t = B.eyesUnknown(run); n.textContent = t; n.hidden = !t; });
+      document.querySelectorAll('[data-eye-species-note]').forEach((n) => { const t = B.speciesUnset(run, s.species, (K.tempParams || {}).subject_kind); n.textContent = t; n.hidden = !t; });
     },
     /* An interpreter with no PsychoPy: said beside Mode, with the mode the launcher can still run there. */
     function modeCaution() { const c = S4.caution(), none = proj.id && 'psychopy_version' in proj && proj.psychopy_version === null;

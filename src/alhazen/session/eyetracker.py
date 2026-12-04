@@ -52,7 +52,7 @@ from alhazen.config.models import (
 from alhazen.core.clock import Clock
 from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets
 from alhazen.devices.eyetracker.data_quality import session_summary
-from alhazen.devices.eyetracker.eye_naming import CAMERA_NAMING
+from alhazen.devices.eyetracker.eye_naming import CAMERA_NAMING, eye_words
 from alhazen.devices.eyetracker.guide import TARGET_COUNTS
 from alhazen.devices.eyetracker.procedures import (
     Advance,
@@ -65,6 +65,12 @@ from alhazen.devices.eyetracker.procedures import (
 )
 from alhazen.devices.eyetracker.protocol import CalibrationResult, CameraFrame, EyeTracker
 from alhazen.devices.eyetracker.settings import configured_settings, end_record, settings_record
+from alhazen.devices.eyetracker.trackpixx_setup import (
+    NO_REFLECTION,
+    iris_held_note,
+    search_limits_in_use,
+    unset_species_notice,
+)
 from alhazen.display.backend import DisplayBackend
 from alhazen.display.screen import Screen
 from alhazen.errors import NoCameraImageYet, SessionError, TrackerError
@@ -138,6 +144,7 @@ CAMERA_OFF = "Eye camera is off. Turn it on with Eye camera in the live monitor'
 IRIS_SIZE_SETTING = "iris_size_px"
 # How far the camera panel's − and + move it, in camera px.
 IRIS_SIZE_STEP_PX = 2
+IRIS_SIZE_COARSE_STEP_PX = 10
 LED_INTENSITY_SETTING = "led_intensity"
 PUPIL_THRESHOLD_SETTING = "pupil_threshold"
 # The calibration routine the operator chooses on the live monitor: 0 is the
@@ -263,6 +270,10 @@ def eye_stat(status: str) -> dict[str, Any]:
     (``eye_alert``), which the page shows under the image and the control,
     where it moves neither.
     """
+    if NO_REFLECTION in status:
+        # A pupil the tracker has no corneal reflection for is not a tracked
+        # eye: two words in the strip, the line itself as the alert.
+        return {"label": "eyes", "value": "no reflection", "status": "critical"}
     if status.startswith("eyes: "):
         return {"label": "eyes", "value": status[len("eyes: ") :]}
     return {"label": "eyes", "value": "none", "status": "critical"}
@@ -271,13 +282,17 @@ def eye_stat(status: str) -> dict[str, Any]:
 def eye_alert(status: str) -> str | None:
     """The camera panel's alert for an eye line: the tracker's own sentence
     when it is not ``eyes: <which>`` (no eye in the image), otherwise None."""
+    if NO_REFLECTION in status:
+        return status
     return None if status.startswith("eyes: ") else status
 
 
 def eye_markers(frame: CameraFrame) -> list[dict[str, Any]] | None:
     """A frame's eyes as the page draws them: one ``{eye, x, y, iris_px}`` per
     eye the tracker found, in the frame's own px, or None when the tracker
-    cannot say where the eyes are (``CameraFrame.eyes``).
+    cannot say where the eyes are (``CameraFrame.eyes``). From a tracker
+    that reads the corneal reflections, each eye also carries ``reflection``:
+    ``[x, y]`` in the same px, or null for a pupil with none.
 
     Rounded to a hundredth of a px: these travel with every streamed frame,
     and nothing on the page is drawn finer than that.
@@ -290,6 +305,17 @@ def eye_markers(frame: CameraFrame) -> list[dict[str, Any]] | None:
             "x": round(float(eye.x), 2),
             "y": round(float(eye.y), 2),
             "iris_px": round(float(eye.iris_px), 2),
+            **(
+                {
+                    "reflection": (
+                        [round(float(eye.reflection_x), 2), round(float(eye.reflection_y), 2)]
+                        if eye.reflection_x is not None and eye.reflection_y is not None
+                        else None
+                    )
+                }
+                if frame.reflections_read
+                else {}
+            ),
         }
         for eye in frame.eyes
     ]
@@ -379,6 +405,10 @@ class EyeTrackerMonitor:
         # pupil threshold reads as None until a value is set: the device
         # cannot say whether it is automatic.
         self.setting_values: dict[str, int | None] = {}
+        # A TRACKPixx3's camera set-up as last read (the suggested iris size,
+        # the search limits), for the Camera panel; None until read.
+        self._iris_suggestion: dict[str, Any] | None = None
+        self._search_limits: dict[str, list[int]] | None = None
         # Called with every calibration the tracker reports as taken, from
         # whichever procedure ran it (the request before trial 1, the pause
         # menu, the live monitor): the builder records it in the rig's
@@ -452,7 +482,9 @@ class EyeTrackerMonitor:
         self.calibration = result
         self._end_guide(ended_calibration, result, result.summary())
         log.log(logging.INFO if result.ok else logging.WARNING, result.summary())
-        correction_reset = bool(result.ok or self._calibration_was_cleared(result))
+        correction_reset = bool(
+            result.ok or self._calibration_was_cleared(result) or self._failed_walk(result)
+        )
         if correction_reset:
             # The gaze model changed — a new fit, or none at all: a TRACKPixx3
             # walk stopped after it began has cleared the device. What was
@@ -461,7 +493,10 @@ class EyeTrackerMonitor:
             self.validation = None
             self.drift = None
         ledger: str | None = None
-        if result.ok is True and self.on_calibrated is not None:
+        # A failed walk is recorded too: the device may hold its fit, and the
+        # ledger's newest record must then be this one, which is never
+        # offered for reuse, and not the good calibration before it.
+        if (result.ok is True or self._failed_walk(result)) and self.on_calibrated is not None:
             try:
                 self.on_calibrated(result)
                 ledger = "recorded"
@@ -497,6 +532,11 @@ class EyeTrackerMonitor:
                 ),
                 "advance": result.advance,
                 "note": result.note,
+                # A TRACKPixx3's: what the walk measured for each eye it
+                # required, whether the targets could be checked, the fit
+                # error limit in force and the device state the walk started
+                # from. Absent for a tracker that has none of these.
+                **result.measurement_record(),
                 # The drift corrections were dropped with the old gaze model,
                 # at ``t_result``: what an offline reader resets on
                 # (analysis/io/drift.py). Absent when they were kept.
@@ -546,6 +586,13 @@ class EyeTrackerMonitor:
             return False
         state = getattr(self._tracker, "calibration_state", None)
         return state is not None and state() is False
+
+    @staticmethod
+    def _failed_walk(result: CalibrationResult) -> bool:
+        """Did a walk that began end as failed? The device then holds a new
+        fit (one with an unmeasured target) or none: either way not the model
+        the drift corrections were measured against."""
+        return result.ok is False and result.device_state is not None
 
     def _no_result(self) -> CalibrationResult:
         """The record for a tracker whose calibrate() reports nothing (the
@@ -985,6 +1032,8 @@ class EyeTrackerMonitor:
             ):
                 # The circles' L and R are the sides of the camera image.
                 data["eye_names_note"] = CAMERA_NAMES_NOTE
+            if markers is not None and frame.reflections_read:
+                data["marks_reflections"] = True
             if markers is not None:
                 # The page explains the circles only on a panel that can have
                 # them. A streamed frame brings its own markers with it
@@ -1029,11 +1078,14 @@ class EyeTrackerMonitor:
                 "max": high,
                 "step": setting.step,
             }
+            if setting.name == IRIS_SIZE_SETTING:
+                control["coarse_step"] = IRIS_SIZE_COARSE_STEP_PX
             if setting.zero_means is not None:
                 control["zero_label"] = setting.zero_means
             controls.append(control)
         if controls:
             data["controls"] = controls
+        self._camera_setup(data, live)
         # When the image is live, in the tracker's words if it has its own
         # (the EyeLink's comes only from its camera setup screen).
         own = getattr(self._tracker, "camera_live_when", None)
@@ -1053,6 +1105,43 @@ class EyeTrackerMonitor:
             note = "image left out of the saved copy"
         data["note"] = note
         return data
+
+    def _camera_setup(self, data: dict[str, Any], live: bool) -> None:
+        """What a TRACKPixx3's panel says about the camera set-up beside its
+        controls: the suggested iris size, the search limits and an unstated
+        species. Read between trials and kept, like the settings."""
+        if self._cfg.backend != "viewpixx":
+            return
+        if self._cfg.species is None:
+            data["species_note"] = unset_species_notice(self._subject_kind)
+        suggest = getattr(self._tracker, "iris_suggestion", None)
+        limits = getattr(self._tracker, "search_limits", None)
+        if live:
+            try:
+                if suggest is not None:
+                    self._iris_suggestion = suggest()
+                if limits is not None:
+                    self._search_limits = limits()
+            except TrackerError as e:
+                log.warning("the camera set-up could not be read: %s", e)
+        if self._iris_suggestion is not None:
+            suggestion = self._iris_suggestion
+            # The note is about the value held now, which this page may have
+            # changed since the read.
+            held = self.setting_values.get(IRIS_SIZE_SETTING, suggestion.get("held_px"))
+            data["iris_suggestion"] = {
+                "px": suggestion["px"],
+                "text": suggestion["text"],
+                "guidance": suggestion["guidance"],
+                "note": iris_held_note(suggestion["px"], held),
+            }
+        in_use = search_limits_in_use(self._search_limits)
+        if in_use:
+            words = ", ".join(
+                f"{eye_words(eye, self._cfg.camera_left_is)} eye {rect}"
+                for eye, rect in sorted(in_use.items())
+            )
+            data["search_limits_note"] = f"search limits set: {words}"
 
     def available_settings(self) -> list[TrackerSetting]:
         """The settings this tracker can both read and set, in panel order."""
@@ -1210,7 +1299,12 @@ class EyeTrackerMonitor:
             "value": result.verdict,
             "unit": "",
             "label": f"{result.layout} · {result.n_targets} targets · {result.advance}",
-            "secondary": f"eye: {result.eye} · at {result.t:.0f} s",
+            # ``result.eye`` ends with what was calibrated ("(both eyes
+            # calibrated)"); a failed one shows the eye alone.
+            "secondary": (
+                f"eye: {result.eye if result.ok else result.eye.split(' (', 1)[0]}"
+                f" · at {result.t:.0f} s"
+            ),
             "note": result.note,
         }
         if result.ok is False:
@@ -1248,6 +1342,14 @@ class EyeTrackerMonitor:
             if errors:
                 stats.append({"label": f"{eye} mean", "value": f"{sum(errors) / len(errors):.2f}°"})
                 stats.append({"label": f"{eye} worst", "value": f"{max(errors):.2f}°"})
+        for record in result.required_eyes:
+            stats.append(
+                {
+                    "label": f"{whose}{record.eye} measured",
+                    "value": f"{record.n_measured} of {result.n_targets}",
+                    **({"status": "critical"} if record.unmeasured_targets else {}),
+                }
+            )
         note = (
             f"{result.layout} · {result.advance} · at {result.t:.0f} s · fitted gaze at each "
             "target, which flatters the fit; the validation measures it on fresh fixations"

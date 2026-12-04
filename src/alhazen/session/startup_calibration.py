@@ -280,6 +280,9 @@ def ledger_entry(
         "host_validation": (
             result.host_validation.as_dict() if result.host_validation is not None else None
         ),
+        # A TRACKPixx3's: what the walk measured for each eye it required
+        # and the device state it started from (absent for other trackers).
+        **result.measurement_record(),
     }
 
 

@@ -197,6 +197,41 @@ class CalibrationTarget:
 
 
 @dataclass(frozen=True)
+class CalibrationEye:
+    """What a calibration walk measured for one eye it REQUIRED (the eye the
+    session reads; both for ``average``), under the name the eye is shown by
+    (the result's ``eye_naming``).
+
+    Target numbers count from 1, as the walk's own lines do ("target 3 of
+    9"). ``unmeasured_targets`` are the targets whose last sample returned no
+    raw vector for this eye; ``reflection_at_accept`` is, per target in
+    order, whether the tracker reported a corneal reflection for this eye
+    when the target was accepted (None: not read, or the target was never
+    accepted). The errors are the in-sample fitted ones, over the measured
+    targets, and None when no fit could be evaluated.
+    """
+
+    eye: str
+    n_measured: int
+    unmeasured_targets: tuple[int, ...] = ()
+    worst_error_deg: float | None = None
+    worst_target: int | None = None
+    mean_error_deg: float | None = None
+    reflection_at_accept: tuple[bool | None, ...] = ()
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "eye": self.eye,
+            "n_measured": self.n_measured,
+            "unmeasured_targets": list(self.unmeasured_targets),
+            "worst_error_deg": self.worst_error_deg,
+            "worst_target": self.worst_target,
+            "mean_error_deg": self.mean_error_deg,
+            "reflection_at_accept": list(self.reflection_at_accept),
+        }
+
+
+@dataclass(frozen=True)
 class TargetShown:
     """One calibration target as it was shown: where, which picture, when.
 
@@ -284,6 +319,32 @@ class CalibrationResult:
     # session reads. None for a tracker that has no such distinction.
     eye_naming: str | None = None
     camera_eye: str | None = None
+    # A TRACKPixx3's: what the walk measured for each eye it required, in
+    # shown names; empty for a tracker that does not check its targets.
+    required_eyes: tuple[CalibrationEye, ...] = ()
+    # Whether each target's sample could be checked for a measurement: True
+    # (checked), False (this vendor library returns no raw vectors, so ``ok``
+    # is the device's word alone), None (not such a tracker, or no walk).
+    targets_verified: bool | None = None
+    # The rig's limit on a required eye's worst fitted error, when it sets
+    # one (``calibration_max_fit_error_deg``).
+    max_fit_error_deg: float | None = None
+    # The device state the walk started from (a TRACKPixx3's): what was
+    # cleared and the camera's search limits. None: not such a tracker, or
+    # the walk never began.
+    device_state: dict[str, Any] | None = None
+
+    def measurement_record(self) -> dict[str, Any]:
+        """The fields above as a record keeps them (the CALIBRATION event,
+        the calibration ledger); empty for a tracker that has none."""
+        if self.targets_verified is None and not self.required_eyes and self.device_state is None:
+            return {}
+        return {
+            "targets_verified": self.targets_verified,
+            "required_eyes": [eye.as_dict() for eye in self.required_eyes],
+            "max_fit_error_deg": self.max_fit_error_deg,
+            "device_state": self.device_state,
+        }
 
     @property
     def verdict(self) -> str:
@@ -318,6 +379,11 @@ class CameraEye:
     x: float
     y: float
     iris_px: float
+    # Where the tracker reports this eye's corneal reflection, in the same
+    # px; None when it reports none, or the backend cannot read it
+    # (``CameraFrame.reflections_read`` says which).
+    reflection_x: float | None = None
+    reflection_y: float | None = None
 
 
 @dataclass(frozen=True)
@@ -334,6 +400,9 @@ class CameraFrame:
     pixels: Any  # numpy uint8 array of shape (height, width)
     t: float
     eyes: tuple[CameraEye, ...] | None = None
+    # Whether the backend read the corneal reflections with this frame. False
+    # leaves "an eye is tracked" meaning "a pupil was fitted", as before.
+    reflections_read: bool = False
 
 
 # What a backend calls, from inside a blocking procedure, to say how far it

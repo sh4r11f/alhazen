@@ -899,6 +899,20 @@ no stream) carries the same list as the panel's `eyes`. The circles are an
 SVG laid over the canvas, in the image's px, so they are redrawn with every
 frame and never sit on an older one.
 
+**The corneal reflection is marked too.** A tracker that reads where it
+found each eye's corneal reflection (the TRACKPixx3, with a pypixxlib that
+has the call) sets `CameraFrame.reflections_read` and gives each
+`CameraEye` its `reflection_x` and `reflection_y`, in the frame's px and
+scaled with the pupil's. Each eye in the list then has `reflection`: `[x,
+y]`, or `null` for a pupil with no reflection. The page draws a small
+diamond on the reflection, so the glint the tracker took can be seen, and
+draws the iris circle dashed for a pupil that has none. The *eyes* tile
+reads *both tracked*, *no reflection* (critical) or names what is missing,
+and the alert under the image carries the eye line. An eye without the
+`reflection` key comes from a tracker that does not read it, and is drawn
+as a solid circle alone
+([What a TRACKPixx3 calibration measured](eye-tracker.md#what-a-trackpixx3-calibration-measured)).
+
 ```mermaid
 flowchart LR
   L["pause loop pass /<br/>procedure progress report"] --> M["EyeTrackerMonitor.stream_camera()<br/>at most every 1/15 s"]
@@ -919,11 +933,32 @@ alert never covers the picture.
 flowchart TB
   S["stats strip: read at · eyes · iris size · IR intensity · black threshold<br/>one line, with or without an eye"]
   I["camera image, with the eye circles drawn over it<br/>height fixed by the image's shape"]
-  C["Iris size − value +<br/>IR intensity − value +<br/>Black threshold − value + auto"]
+  C["Iris size −10 − value + +10, the suggestion and Apply<br/>IR intensity − value +<br/>Black threshold − value + auto"]
   A["alert: NO EYE IN THE CAMERA IMAGE<br/>only while no eye is found"]
   L["live line, key to the circle, note"]
   S --> I --> C --> A --> L
 ```
+
+**The iris size has more than a − and a +** on a TRACKPixx3. The circle is
+the iris the tracker is looking for, and the panel says: *Fit the circle to
+the outer edge of the iris, not the pupil.*
+
+- The control steps by 2 px (− and +) and by 10 px (−10 and +10), and its
+  number field takes a typed value.
+- Under it: *Suggested: N px (12 mm iris, 50 mm lens at 60 cm, as the device
+  reports them)*, with an **Apply N px** button. The value comes from the
+  lens type and distance the device reports. When the device's pixel density
+  gives a size more than 10% away, the line shows both and says so. Nothing
+  is sent until the button is pressed.
+- A quiet note says when the value the device holds is under 70% or over
+  130% of the suggestion.
+- With `species: nhp` there is no suggestion and no button: the value is for
+  a 12 mm human iris, and the line says so.
+
+Two more lines sit under the controls when they apply: *search limits set:*
+with the rectangle of each eye that has one set, and the notice for a rig whose `species` is not
+set. The panel's data carries them as `iris_suggestion` (`px`, `text`,
+`guidance`, `note`), `search_limits_note` and `species_note`.
 
 **The − and + act on the press, not on the release.** The page rebuilds
 every panel on each state the session publishes: about once a second while
