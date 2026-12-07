@@ -664,8 +664,8 @@ def read_run(
             eye,
         )
         applied = False
-    drift_x = np.zeros(len(t_session))
-    drift_y = np.zeros(len(t_session))
+    drift_x: np.ndarray = np.zeros(len(t_session))
+    drift_y: np.ndarray = np.zeros(len(t_session))
     if applied:
         dx_px, dy_px = correction_at(timeline, t_session)
         if loaded.screen.model == "linear":

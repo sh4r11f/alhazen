@@ -178,7 +178,10 @@ def context() -> Iterator[None]:
     import matplotlib
 
     register_fonts()
-    with matplotlib.rc_context(rc()):  # type: ignore[arg-type]
+    # RcParams, not the plain dict: matplotlib 3.11 types rc_context's keys as
+    # the literal rcParams names and 3.10 as str, and RcParams is the one
+    # mapping whose key type is right under both.
+    with matplotlib.rc_context(matplotlib.RcParams(rc())):
         yield
 
 

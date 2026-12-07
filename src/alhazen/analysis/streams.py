@@ -809,6 +809,7 @@ def read_times(path: Path | str) -> np.ndarray:
     path = Path(path)
     if not path.exists():
         raise DataError(f"times file not found: {path}")
+    times: np.ndarray
     try:
         if path.suffix == ".npy":
             times = np.asarray(np.load(path), dtype=float).ravel()
