@@ -198,9 +198,11 @@ class CalibrationTarget:
 
 @dataclass(frozen=True)
 class CalibrationEye:
-    """What a calibration walk measured for one eye it REQUIRED (the eye the
-    session reads; both for ``average``), under the name the eye is shown by
-    (the result's ``eye_naming``).
+    """What a calibration walk measured for one eye the device calibrated,
+    under the name the eye is shown by (the result's ``eye_naming``).
+    ``required`` says whether it is an eye the walk REQUIRED (the eye the
+    session reads; both for ``average``) or the other eye of a binocular
+    rig, which the device fits too and nothing is refused for.
 
     Target numbers count from 1, as the walk's own lines do ("target 3 of
     9"). ``unmeasured_targets`` are the targets whose last sample returned no
@@ -209,6 +211,13 @@ class CalibrationEye:
     when the target was accepted (None: not read, or the target was never
     accepted). The errors are the in-sample fitted ones, over the measured
     targets, and None when no fit could be evaluated.
+
+    ``n_looks`` is how many times the walk looked at the eyes (once per
+    refresh of its eye line, from the first target to the last accept);
+    ``pupil_fraction`` the fraction of those in which this eye had a pupil,
+    ``reflection_fraction`` the fraction in which it had a pupil and a
+    corneal reflection (None when the reflection was never read). Both are
+    None when the walk made no look.
     """
 
     eye: str
@@ -218,6 +227,10 @@ class CalibrationEye:
     worst_target: int | None = None
     mean_error_deg: float | None = None
     reflection_at_accept: tuple[bool | None, ...] = ()
+    required: bool = True
+    n_looks: int = 0
+    pupil_fraction: float | None = None
+    reflection_fraction: float | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -228,6 +241,10 @@ class CalibrationEye:
             "worst_target": self.worst_target,
             "mean_error_deg": self.mean_error_deg,
             "reflection_at_accept": list(self.reflection_at_accept),
+            "required": self.required,
+            "n_looks": self.n_looks,
+            "pupil_fraction": self.pupil_fraction,
+            "reflection_fraction": self.reflection_fraction,
         }
 
 
@@ -246,6 +263,12 @@ class TargetShown:
     target_px: tuple[float, float]
     image: str | None
     t: float  # session clock, when it appeared
+    # The size it was drawn at when the tracker sampled it, as a multiple of
+    # its still size: 1 for a still target, the pulse's ``min_scale`` for a
+    # pulsating standard target, the size it had for a pulsating picture.
+    # None: not sampled (a target of a validation or a drift correction,
+    # which read gaze over time, or one never accepted).
+    sample_scale: float | None = None
 
 
 @dataclass(frozen=True)
@@ -333,17 +356,47 @@ class CalibrationResult:
     # cleared and the camera's search limits. None: not such a tracker, or
     # the walk never began.
     device_state: dict[str, Any] | None = None
+    # A TRACKPixx3's: the same record for each eye the device calibrated
+    # that the walk did not require (the eye a binocular session does not
+    # read). Empty on a monocular rig, where only the required eye is
+    # calibrated, and with ``eye: average``, which requires both.
+    other_eyes: tuple[CalibrationEye, ...] = ()
+
+    @property
+    def calibrated_eyes(self) -> tuple[CalibrationEye, ...]:
+        """Every calibrated eye's record, required or not, left before right."""
+        return tuple(sorted((*self.required_eyes, *self.other_eyes), key=lambda e: e.eye))
+
+    def better_other_eye(self) -> CalibrationEye | None:
+        """The calibrated eye the session does not read, when it fitted
+        better than the one it reads by a clear margin: a mean fitted error
+        under half the read eye's, with at least as many targets measured.
+        None otherwise, and whenever there is not exactly one eye of each
+        kind with a fitted error. Informational: ``ok`` never follows it."""
+        if len(self.required_eyes) != 1 or len(self.other_eyes) != 1:
+            return None
+        (read,), (other,) = self.required_eyes, self.other_eyes
+        if read.mean_error_deg is None or other.mean_error_deg is None:
+            return None
+        clear = other.mean_error_deg < read.mean_error_deg / 2.0
+        return other if clear and other.n_measured >= read.n_measured else None
 
     def measurement_record(self) -> dict[str, Any]:
         """The fields above as a record keeps them (the CALIBRATION event,
         the calibration ledger); empty for a tracker that has none."""
-        if self.targets_verified is None and not self.required_eyes and self.device_state is None:
+        if (
+            self.targets_verified is None
+            and not self.required_eyes
+            and not self.other_eyes
+            and self.device_state is None
+        ):
             return {}
         return {
             "targets_verified": self.targets_verified,
             "required_eyes": [eye.as_dict() for eye in self.required_eyes],
             "max_fit_error_deg": self.max_fit_error_deg,
             "device_state": self.device_state,
+            "other_eyes": [eye.as_dict() for eye in self.other_eyes],
         }
 
     @property
@@ -384,6 +437,30 @@ class CameraEye:
     # (``CameraFrame.reflections_read`` says which).
     reflection_x: float | None = None
     reflection_y: float | None = None
+    # The fitted pupil's semi-axes (major, minor) in the same px, from a
+    # backend that reads them; None otherwise.
+    pupil_semi_px: tuple[float, float] | None = None
+
+
+@dataclass(frozen=True)
+class EyeGrey:
+    """One found eye's grey levels in a camera frame, on the camera's own 0
+    to 255 scale: the median inside the pupil and the median in the ring
+    between the pupil and the iris circle. None where no pixel of the image
+    falls in that region. ``eye`` is named as ``CameraEye.eye`` is."""
+
+    eye: str
+    pupil: float | None
+    iris: float | None
+
+
+@dataclass(frozen=True)
+class CameraGrey:
+    """A camera frame's grey levels, 0 to 255: the mean of the whole image
+    and one ``EyeGrey`` per eye the tracker found in it."""
+
+    mean: float
+    eyes: tuple[EyeGrey, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -403,6 +480,9 @@ class CameraFrame:
     # Whether the backend read the corneal reflections with this frame. False
     # leaves "an eye is tracked" meaning "a pupil was fitted", as before.
     reflections_read: bool = False
+    # The image's grey levels, measured on the full-resolution frame it was
+    # read as; None from a backend that does not measure them.
+    grey: CameraGrey | None = None
 
 
 # What a backend calls, from inside a blocking procedure, to say how far it

@@ -36,6 +36,7 @@ from test_calibration_targets import (  # noqa: F401
     KEYS,
     PULSE,
     SCREEN,
+    SLOW_KEYS,
     FakeWindow,
     Recorder,
     fake_visual,
@@ -187,8 +188,11 @@ class TestNothingButTargetsOnTheSubjectsScreen:
         named_pictures,  # noqa: F811
         target,
     ):
+        # A pulsating standard target waits for its minimum size before it
+        # is sampled, so its presses are further apart.
+        keys = SLOW_KEYS if target == {"motion": "pulse"} else KEYS
         result, display = walk(
-            walk_sdk, keys=KEYS, rng=named_stream(3, "calibration_target"), **target
+            walk_sdk, keys=keys, rng=named_stream(3, "calibration_target"), **target
         )
         assert result.ok
         no_text(walk_sdk.recorder)
@@ -498,6 +502,17 @@ class TestValidationDrawsTheCalibrationTarget:
         assert monitor.calibration_targets is tracker.calibration_targets
         calibration = monitor.calibrate()
         assert [s.image for s in calibration.shown] == pictures + pictures[:2]
+        # A camera that is sampling: every register refresh brings a report
+        # whose eye vector moved. The fake device's report stands still
+        # otherwise, which a validation stops on as a stalled stream.
+        libdpx = walk_sdk.device.libdpx
+        refresh = libdpx.DPxUpdateRegCache
+
+        def sampling_refresh() -> None:
+            refresh()
+            libdpx.raw_positions[0] += 1e-6
+
+        libdpx.DPxUpdateRegCache = sampling_refresh
         validation = monitor.validate(advance="auto")
         assert [s.image for s in validation.shown][:3] == ["food_3", "food_1", "food_2"]
         assert [s.ordinal for s in validation.shown][0] == 6  # the record continues

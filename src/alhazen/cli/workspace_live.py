@@ -186,7 +186,9 @@ def _success(state: dict[str, Any]) -> dict[str, int] | None:
 
 def _histogram(state: dict[str, Any]) -> dict[str, Any] | None:
     panel = _panel(state, "histogram")
-    data = (panel or {}).get("data") or {}
+    if panel is None:
+        return None
+    data = panel.get("data") or {}
     if data.get("form") != "histogram" or data.get("median") is None:
         return None
     return {
@@ -205,8 +207,9 @@ def _grouped(state: dict[str, Any]) -> dict[str, Any] | None:
     """The experiment's first grouped-mean panel (its bias by condition, say):
     each group's mean, interval and n, as the monitor computed them."""
     panel = _panel(state, "grouped_mean")
-    data = (panel or {}).get("data") or {}
-    groups = data.get("groups")
+    if panel is None:
+        return None
+    groups = (panel.get("data") or {}).get("groups")
     if not isinstance(groups, list) or not groups:
         return None
     return {
@@ -231,7 +234,7 @@ def _last_trial(state: dict[str, Any]) -> dict[str, Any] | None:
     """The newest trial's events in order, each with its time from the
     trial's first event (ms), and its outcome once it has one."""
     events = [e for e in state.get("events") or [] if isinstance(e, dict)]
-    indices = [e.get("trial_index") for e in events if isinstance(e.get("trial_index"), int)]
+    indices: list[int] = [i for i in (e.get("trial_index") for e in events) if isinstance(i, int)]
     if not indices:
         return None
     index = max(indices)

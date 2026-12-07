@@ -406,6 +406,7 @@ class TestCalibrationRecord:
             advance="manual",
             t=1.0,
             required_eyes=(CalibrationEye("left", 4, (2,)),),
+            other_eyes=(CalibrationEye("right", 5, required=False),),
             targets_verified=True,
             device_state=state,
         ).measurement_record()
@@ -421,6 +422,32 @@ class TestCalibrationRecord:
         record = self.record()
         assert set(record) == set(BASELINE["calibration_record_fields"])
         assert set(record["required_eyes"][0]) == set(BASELINE["calibration_required_eye_fields"])
+
+    def test_an_eye_the_session_does_not_read_is_the_same_record(self):
+        # One record type for any calibrated eye: ``required`` says which.
+        record = self.record()
+        (read,), (other,) = record["required_eyes"], record["other_eyes"]
+        assert set(other) == set(read) == set(BASELINE["calibration_required_eye_fields"])
+        assert read["required"] is True and other["required"] is False
+
+    def test_a_reader_of_required_eyes_finds_what_it_always_did(self):
+        # The eyes the verdict rests on stay where they were, each with the
+        # fields it had: the other eye is beside them, never among them.
+        (eye,) = self.record()["required_eyes"]
+        assert eye["eye"] == "left" and eye["n_measured"] == 4
+        assert eye["unmeasured_targets"] == [2]
+
+    def test_a_sampled_target_keeps_every_field(self):
+        from alhazen.devices.eyetracker.procedures import target_record
+        from alhazen.devices.eyetracker.protocol import TargetShown
+
+        sampled = TargetShown(1, (0.0, 0.0), None, 1.5, sample_scale=1.0)
+        shown = TargetShown(2, (0.0, 324.0), None, 2.5)
+        first, second = target_record("standard target, still", [sampled, shown])["targets_shown"]
+        assert set(first) == set(BASELINE["calibration_target_shown_fields"])
+        # A target that was only shown (a validation's, one never accepted)
+        # is recorded as it always was.
+        assert set(second) == set(BASELINE["calibration_target_shown_fields"]) - {"sample_scale"}
 
     def test_the_ledger_entry_keeps_every_field(self):
         from alhazen.config.models import EyeTrackerConfig, MonitorConfig

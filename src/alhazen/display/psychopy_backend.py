@@ -279,6 +279,11 @@ BUNDLED_FONT_FILES = {
 # The green is the session's "information" colour (display.palette); the
 # pause menu keeps orange and a fault keeps red, so the border colour alone
 # says which of the three a panel is.
+# What the window is cleared to at every flip, in PsychoPy's rgb (-1 to 1):
+# mid-grey. It is set once, when the window opens, and nothing changes it, so
+# a calibration's and a validation's targets and a task's trials are drawn on
+# the same background (docs/eye-tracker.md, "The calibration background").
+WINDOW_BACKGROUND = (0, 0, 0)
 MESSAGE_FONT = MONO_FONT
 MESSAGE_COLOR = TERMINAL_TEXT
 MESSAGE_OUTLINE = TERMINAL_GREEN
@@ -489,7 +494,7 @@ class PsychoPyDisplay:
             screen=self._monitor.screen_index,
             monitor=mon,
             units="pix",
-            color=(0, 0, 0),
+            color=WINDOW_BACKGROUND,
             allowGUI=self._windowed,
             # No measurement here. PsychoPy's own check (getActualFrameRate,
             # behind "Attempting to measure frame rate of screen, please

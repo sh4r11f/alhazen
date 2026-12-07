@@ -80,7 +80,7 @@ def correction_timeline(events: pd.DataFrame | None) -> pd.DataFrame:
         source = (str(name), ordinal, float(t))
         t_result = payload.get("t_result")
         stated = t_result is not None
-        when = float(t_result) if stated else float(t)
+        when = float(t) if t_result is None else float(t_result)
         if name == "CALIBRATION":
             reset = payload.get("correction_reset")
             if reset is None:

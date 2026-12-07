@@ -310,8 +310,70 @@ it to the new version. `scripts/release_check.py` enforces all of that.
     versions were imported). New keys and a new file; no file or key is
     renamed.
 
+- The TRACKPixx3 Camera panel shows the grey levels of the camera image
+  beside the black threshold: per found eye the median inside the pupil and
+  in the ring between the pupil and the iris circle, and the image mean, on
+  the camera's 0 to 255 scale. "Grey levels of the camera image" in
+  docs/eye-tracker.md.
+  - `grey_levels()` in `devices/eyetracker/trackpixx_setup.py` computes them
+    from the full-resolution frame already read, with no device call.
+    `CameraFrame` has `grey` (a `CameraGrey`: `mean` and an `EyeGrey` per
+    eye with `eye`, `pupil`, `iris`), `CameraEye` has `pupil_semi_px`, and
+    `LiveMonitorController.publish_camera()` takes `grey=`; the camera
+    stream carries them in the header `X-Frame-Grey`.
+  - With the IR intensity under 8 on a rig whose species is not `nhp` the
+    panel says "VPixx: leave the illuminator at 8 and set the brightness
+    with the lens aperture ring." Nothing is changed for the operator.
+  - VPixx does not state the scale of the pupil threshold; the panel says
+    what the numbers are and that.
+- A TRACKPixx3 calibration has a record for each calibrated eye, read by the
+  session or not. "Both eyes after a calibration" in docs/eye-tracker.md.
+  - `CalibrationEye` has `required`, `n_looks`, `pupil_fraction` and
+    `reflection_fraction` (the share of the walk's eye looks in which the
+    eye had a pupil, and a pupil with a reflection; counted in the walk
+    loop, with no device read added). `CalibrationResult` has `other_eyes`
+    (the calibrated eyes the session does not read), `calibrated_eyes` and
+    `better_other_eye()`.
+  - The Calibration panel shows the eyes side by side. When the eye the
+    session does not read has a mean fitted error under half the read
+    eye's, with at least as many targets measured, one line says so and
+    names `eyetracker.eye` and `monocular: true`. It never changes `ok`.
+  - Migration: each entry of `required_eyes` in a `CALIBRATION` event and a
+    calibration ledger entry has four more keys (`required`, `n_looks`,
+    `pupil_fraction`, `reflection_fraction`), and the record has
+    `other_eyes`, a list of the same entries. No key is renamed or removed;
+    a record written before this has neither, and reads as no other eye.
+    `tests/fixtures/contracts.json` pins both.
+- The calibration background is documented and pinned: the calibration, the
+  validation and a task's trials are drawn on the one window, cleared to
+  `WINDOW_BACKGROUND` (`display/psychopy_backend.py`, mid-grey). "The
+  calibration background" in docs/eye-tracker.md.
+
 ### Changed
 
+- A pulsating TRACKPixx3 calibration target is sampled at its minimum size,
+  as VPixx's calibration does. Once a target is accepted and every check
+  has passed, the standard target is drawn to the next minimum of its pulse
+  (under one pulse period), held there, and the per-target device call is
+  made then; it stays at that size until the walk moves on or the sample is
+  refused. A still target and a picture are sampled as before, with no
+  wait.
+  - Migration: each entry of `targets_shown` in a `CALIBRATION` event that
+    the device sampled has one more key, `sample_scale`: the size the
+    target was drawn at for the sample, as a multiple of its still size. An
+    entry of a target that was not sampled, a validation's entries and
+    records written before this have no such key.
+- The TRACKPixx3 eye line on the calibration guide and during the walk is
+  read from a register cache it refreshes itself (`DPxUpdateRegCache`,
+  under the device lock, at most once per screen refresh), so it follows
+  the eyes with the camera stream off. `read_device_gaze()` takes
+  `refresh=` (default true); the walk's raw vector reads use the eye
+  look's refresh.
+- The advice on the TRACKPixx3 illuminator follows VPixx's: leave IR
+  intensity at 8 for people, set the brightness with the lens aperture ring
+  (about 50 to 60 percent open), then focus; search limits against extra
+  reflections. docs/eye-tracker.md and the commented `led_intensity`
+  example in `rig-vpixx.yaml`.
 - A TRACKPixx3's `reported_settings()` (the run's tracker settings record)
   has `distance_mm`, the value `TPxGetDistance` answers, and `distance_cm` is
   that over 10. `distance_cm` held the device's value unconverted.

@@ -109,7 +109,7 @@ from alhazen.live_monitor.spec import LiveMonitorSpec
 from alhazen.live_monitor.trial_state import TrialStateFeed
 from alhazen.paradigms.base import Condition, TrialSource
 from alhazen.session.database import ExperimentDatabase, FrameInputBuffer
-from alhazen.session.eyetracker import PROCEDURE_STATUS, EyeTrackerMonitor, eye_markers
+from alhazen.session.eyetracker import PROCEDURE_STATUS, EyeTrackerMonitor, eye_markers, grey_record
 from alhazen.session.identity import (
     STOPPED_BY_ENV,
     RunIdentity,
@@ -2212,7 +2212,12 @@ class SessionRunner:
         """The monitor's streamed camera frames, onto the live monitor's camera channel."""
         if self._live_monitor is not None:
             # The eye markers go with the frame they were read with.
-            self._live_monitor.publish_camera(frame.pixels, frame.t, eyes=eye_markers(frame))
+            # The grey levels too, from a tracker that measures them.
+            grey = grey_record(frame)
+            levels = {} if grey is None else {"grey": grey}
+            self._live_monitor.publish_camera(
+                frame.pixels, frame.t, eyes=eye_markers(frame), **levels
+            )
 
     def _frame_timing_panel(self) -> dict[str, Any]:
         """The frame-interval histogram, from the monitor's own record: the

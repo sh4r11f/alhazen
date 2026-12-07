@@ -113,6 +113,7 @@ from alhazen.devices.eyetracker.protocol import (
     CalibrationTarget,
     CameraEye,
     CameraFrame,
+    CameraGrey,
     CommandSource,
     GazeSample,
     HostShape,
@@ -130,6 +131,7 @@ from alhazen.devices.eyetracker.trackpixx_setup import (
     IRIS_GUIDANCE,
     LENS_MM,
     NO_REFLECTION,
+    grey_levels,
     iris_suggestion,
     reflection_found,
     search_limits_in_use,
@@ -751,7 +753,9 @@ def _device_time(returned: Any, refresh_t: float | None) -> float | None:
     return refresh_t if stamp is None else stamp
 
 
-def read_device_gaze(libdpx: Any, clock: Clock | None = None) -> DeviceGaze:
+def read_device_gaze(
+    libdpx: Any, clock: Clock | None = None, *, refresh: bool = True
+) -> DeviceGaze:
     """``TPxBestPolyGetEyePosition``, keeping both of its outputs.
 
     pypixxlib's ``TRACKPixx3.getEyePosition()`` makes this same call and
@@ -781,14 +785,21 @@ def read_device_gaze(libdpx: Any, clock: Clock | None = None) -> DeviceGaze:
     With ``clock`` the session clock is read on either side of the refresh,
     which is what makes the refresh's device time a pair for the running
     clock fit (DeviceGaze.refresh_before, refresh_after).
+
+    ``refresh=False`` reads through the cache as it stands, for a caller
+    that refreshed it itself in the same pass under the same lock hold or
+    just before (the calibration walk, whose eye look refreshes it): the
+    refresh's times are then None.
     """
     import ctypes
 
     packed = (ctypes.c_double * 4)(0.0, 0.0, 0.0, 0.0)
     raw = (ctypes.c_double * 4)(0.0, 0.0, 0.0, 0.0)
-    before = clock.now() if clock is not None else None
-    libdpx.DPxUpdateRegCache()
-    after = clock.now() if clock is not None else None
+    before = after = None
+    if refresh:
+        before = clock.now() if clock is not None else None
+        libdpx.DPxUpdateRegCache()
+        after = clock.now() if clock is not None else None
     get_time = getattr(libdpx, "DPxGetTime", None)
     refresh_t = float(get_time()) if get_time is not None else None
     returned = libdpx.TPxBestPolyGetEyePosition(packed, raw)
@@ -1088,7 +1099,10 @@ def camera_eyes(
     read_centres = getattr(libdpx, "TPxGetPupilCoordinatesInPixels", None)
     if read_centres is None:
         return None, {}
-    left, right = eyes_detected(libdpx)
+    # One read of the pupil sizes says which eyes have a pupil (the test
+    # eyes_detected makes) and gives each fitted pupil's semi-axes.
+    sizes = split_by_eye(libdpx.TPxGetPupilSize(), 2, "pupil size", PUPIL_EYE_ORDER)
+    left, right = sizes["left"][0] > 0.0, sizes["right"][0] > 0.0
     centres = split_by_eye(read_centres(), 2, "pupil centre", PUPIL_EYE_ORDER)
     iris_px = float(libdpx.TPxGetIrisExpectedSize())
     # Each eye's corneal reflection, for the mark the panel draws on it:
@@ -1125,6 +1139,7 @@ def camera_eyes(
                 iris_px=iris_px / step,
                 reflection_x=glint[0] / step if glint is not None and marked else None,
                 reflection_y=glint[1] / step if glint is not None and marked else None,
+                pupil_semi_px=(sizes[eye][0] / step, sizes[eye][1] / step),
             )
         )
     return tuple(eyes), outside
@@ -1216,6 +1231,38 @@ CLOCK_PRIME_READS = 8
 # How often the calibration walk rereads the eye status between keys (for
 # the live monitor and auto advance; nothing of it is drawn).
 STATUS_REFRESH_S = 0.1
+
+
+class WalkLooks:
+    """What a calibration walk's eye looks saw of each camera eye: how many
+    looks there were, in how many each eye had a pupil, and in how many a
+    pupil and a corneal reflection. Counted from the looks the walk makes
+    for its eye line; nothing is read for it."""
+
+    def __init__(self) -> None:
+        self.n = 0
+        self.reflection_read = False
+        self._pupil = dict.fromkeys(PUPIL_EYE_ORDER, 0)
+        self._both = dict.fromkeys(PUPIL_EYE_ORDER, 0)
+
+    def add(self, eyes: tuple[bool, bool], glints: dict[str, bool] | None) -> None:
+        """One look: ``eyes`` in PUPIL_EYE_ORDER, ``glints`` by camera eye
+        (None when the reflection was not read)."""
+        self.n += 1
+        self.reflection_read = self.reflection_read or glints is not None
+        for eye, found in zip(PUPIL_EYE_ORDER, eyes, strict=True):
+            if found:
+                self._pupil[eye] += 1
+                if glints is not None and glints[eye]:
+                    self._both[eye] += 1
+
+    def pupil_fraction(self, eye: str) -> float | None:
+        return self._pupil[eye] / self.n if self.n else None
+
+    def reflection_fraction(self, eye: str) -> float | None:
+        if not self.n or not self.reflection_read:
+            return None
+        return self._both[eye] / self.n
 
 
 def _no_release() -> None:
@@ -1894,6 +1941,9 @@ class ViewPixxTracker:
         # The device state the current calibration walk started from
         # (_clear_device_calibration); None before the first walk.
         self._walk_state: dict[str, Any] | None = None
+        # When the eye look last refreshed the register cache, on the
+        # session clock (_refresh_for_eye_look); None before the first.
+        self._eye_look_refreshed: float | None = None
         # Whether "no corneal reflection call in this pypixxlib" was logged.
         self._warned_no_reflection_call = False
         # The advisory device reads that have failed (by vendor call), each
@@ -2540,12 +2590,14 @@ class ViewPixxTracker:
     def _reflections_available(self) -> bool:
         return getattr(self._libdpx, REFLECTION_CALL, None) is not None
 
-    def _raw_eye_vectors(self) -> tuple[float, float, float, float] | None:
+    def _raw_eye_vectors(self, *, refresh: bool = True) -> tuple[float, float, float, float] | None:
         """The raw eye vectors right now, for the walk's fixation check; None
         when the read failed (the check then treats the eye as unmeasured,
-        and the fault is not left for the next device call to trip over)."""
+        and the fault is not left for the next device call to trip over).
+        ``refresh=False`` after an eye look in the same loop pass, which
+        refreshed the register cache this read goes through (_eye_look)."""
         with self._device_lock:
-            raw = read_device_gaze(self._libdpx).raw
+            raw = read_device_gaze(self._libdpx, refresh=refresh).raw
             fault = dpx_fault(self._libdpx)
         return None if fault is not None else raw
 
@@ -2631,16 +2683,53 @@ class ViewPixxTracker:
             return ()
         return tuple(eye for eye in self._required_eyes if not glints[eye])
 
+    def _calibrated_eyes(self) -> tuple[str, ...]:
+        """The camera eyes the device calibrates: the one the session reads
+        on a monocular rig, both otherwise (in PUPIL_EYE_ORDER)."""
+        return (self._camera_eye,) if self._cfg.monocular else PUPIL_EYE_ORDER
+
     def _required_eye_records(
         self,
         n: int,
         raw_by_target: dict[int, list[float] | None],
         reflection_by_target: dict[int, dict[str, bool | None]],
         fitted: Sequence[CalibrationTarget],
+        looks: WalkLooks | None = None,
     ) -> tuple[CalibrationEye, ...]:
         """What the walk measured for each required eye, in shown names."""
+        return self._eye_records(
+            self._required_eyes, True, n, raw_by_target, reflection_by_target, fitted, looks
+        )
+
+    def _other_eye_records(
+        self,
+        n: int,
+        raw_by_target: dict[int, list[float] | None],
+        reflection_by_target: dict[int, dict[str, bool | None]],
+        fitted: Sequence[CalibrationTarget],
+        looks: WalkLooks | None = None,
+    ) -> tuple[CalibrationEye, ...]:
+        """The same for each calibrated eye the walk did not require."""
+        others = tuple(e for e in self._calibrated_eyes() if e not in self._required_eyes)
+        return self._eye_records(
+            others, False, n, raw_by_target, reflection_by_target, fitted, looks
+        )
+
+    def _eye_records(
+        self,
+        camera_eyes: Sequence[str],
+        required: bool,
+        n: int,
+        raw_by_target: dict[int, list[float] | None],
+        reflection_by_target: dict[int, dict[str, bool | None]],
+        fitted: Sequence[CalibrationTarget],
+        looks: WalkLooks | None,
+    ) -> tuple[CalibrationEye, ...]:
+        """One record per camera eye given, under its shown name
+        (shown_eye_of): the targets measured, the fitted errors, the
+        reflection at each accept and the walk's looks."""
         records = []
-        for eye in self._required_eyes:
+        for eye in camera_eyes:
             shown = shown_eye_of(eye, self._camera_left_is)
             raws = {i: raw for i, raw in raw_by_target.items() if raw is not None}
             unmeasured = tuple(
@@ -2666,6 +2755,10 @@ class ViewPixxTracker:
                     reflection_at_accept=tuple(
                         reflection_by_target.get(i, {}).get(eye) for i in range(n)
                     ),
+                    required=required,
+                    n_looks=0 if looks is None else looks.n,
+                    pupil_fraction=None if looks is None else looks.pupil_fraction(eye),
+                    reflection_fraction=(None if looks is None else looks.reflection_fraction(eye)),
                 )
             )
         return tuple(records)
@@ -2718,11 +2811,42 @@ class ViewPixxTracker:
         eyes, _reflections, status = self._eye_look()
         return eyes, status
 
+    def _refresh_for_eye_look(self) -> None:
+        """Refresh the register cache the eye look reads through
+        (``DPxUpdateRegCache``), as VPixx's examples do before every read, so
+        the look is the device's state now and not that of whichever read
+        last refreshed (with the camera stream off, none does). At most once
+        per screen refresh: a second look within one frame of the last reads
+        the cache that look left. Called with the device lock held. A refresh
+        that fails is an advisory read that failed: the look then reads the
+        cache as it stands."""
+        now = self._clock.now()
+        last = self._eye_look_refreshed
+        if last is not None and 0.0 <= now - last < self._frame_s():
+            return
+        try:
+            self._libdpx.DPxUpdateRegCache()
+        except Exception as e:  # noqa: BLE001 - the eye line is an aid
+            self._advisory_read_failed("DPxUpdateRegCache", e)
+            return
+        self._eye_look_refreshed = now
+
+    def _frame_s(self) -> float:
+        """One screen refresh in seconds, as the window measured it; 0 when
+        there is no window or it does not say."""
+        window = getattr(self._display, "window", None)
+        period = getattr(window, "monitorFramePeriod", None)
+        if isinstance(period, int | float) and math.isfinite(period) and period > 0:
+            return float(period)
+        return 0.0
+
     def _eye_look(self) -> tuple[tuple[bool, bool], dict[str, bool] | None, str]:
         """(pupils, reflections, line): which camera eyes have a pupil, which
         have a corneal reflection (by camera eye; None when this pypixxlib
-        cannot say), and the line that says both in shown names."""
+        cannot say), and the line that says both in shown names. Read from a
+        register cache this look refreshed itself (_refresh_for_eye_look)."""
         with self._device_lock:
+            self._refresh_for_eye_look()
             eyes = eyes_detected(self._libdpx)
             centres = self._reflections()
         glints = (
@@ -2857,6 +2981,23 @@ class ViewPixxTracker:
             target.draw()
             window.flip()
 
+    def _settle_target(self, target: TargetPresenter, window: Any) -> None:
+        """Bring a pulsating target to its minimum size and hold it there,
+        drawn, for the sample that follows. Nothing for a still one or a
+        picture (``TargetPresenter.settles``)."""
+        if not target.settles:
+            return
+        deadline = self._clock.now() + target.to_minimum_s()
+        while self._clock.now() < deadline and not getattr(window, "_closed", False):
+            before = self._clock.now()
+            target.draw()
+            window.flip()
+            if self._clock.now() <= before:
+                break  # a flip that takes no time cannot pace the wait
+        target.hold_minimum()
+        target.draw()
+        window.flip()
+
     def _walk_targets(self, event: Any, visual: Any) -> CalibrationResult:
         """The guide and the target walk; calibrate() owns the recording around it."""
         assert self._display is not None  # calibrate() checked
@@ -2885,6 +3026,11 @@ class ViewPixxTracker:
         raw_by_target: dict[int, list[float] | None] = {}
         reflection_by_target: dict[int, dict[str, bool | None]] = {}
         self._walk_state = None
+        # The eyes the device calibrates (the required ones, and on a
+        # binocular rig the other too), and what the walk's eye looks saw of
+        # each: counted from looks the walk makes anyway.
+        fitted_eyes = self._calibrated_eyes()
+        looks = WalkLooks()
 
         def result(
             ok: bool | None,
@@ -2899,7 +3045,14 @@ class ViewPixxTracker:
             )
             return CalibrationResult(
                 required_eyes=(
-                    self._required_eye_records(n, raw_by_target, reflection_by_target, fitted)
+                    self._required_eye_records(
+                        n, raw_by_target, reflection_by_target, fitted, looks
+                    )
+                    if walked
+                    else ()
+                ),
+                other_eyes=(
+                    self._other_eye_records(n, raw_by_target, reflection_by_target, fitted, looks)
                     if walked
                     else ()
                 ),
@@ -2974,11 +3127,14 @@ class ViewPixxTracker:
             shown = False
             while pressed is None:
                 eyes, glints, status = self._eye_look()
+                looks.add(eyes, glints)
                 if gate is not None:
                     gate.add(
                         self._clock.now(),
                         eye_in_view(eyes, self._camera_eye),
-                        self._raw_eye_vectors(),
+                        # Through the cache this pass's eye look refreshed:
+                        # one refresh a pass.
+                        self._raw_eye_vectors(refresh=False),
                     )
                 if status != logged_status:
                     log.info("TRACKPixx3 calibration, target %d of %d: %s", index + 1, n, status)
@@ -3093,14 +3249,23 @@ class ViewPixxTracker:
             # Screen coordinates here are the device's own frame — centered
             # px, y up — which is the frame the targets were drawn in, so the
             # position passes through unconverted.
+            #
+            # A pulsating target is sampled small, as VPixx's calibration
+            # shrinks each target before its sample, so the eye is on the
+            # centre: it pulsates on to its minimum size (under one pulse
+            # period), is held and drawn there, and only then does the device
+            # sample. A still target and a still picture are sampled as they
+            # stand, with no wait and no further flip.
+            self._settle_target(target, window)
             raw = self._sample_calibration_target(x, y)
+            target.sampled()
             # A re-sample of this target is what a step back and redo is: the
             # target keeps its last sample, and the fixation gate learns it.
             # ASSUMED, not verified on hardware: the device replaces the
             # target's point on a second sample rather than adding one.
             raw_by_target[index] = raw
             reflection_by_target[index] = {
-                eye: (None if glints is None else glints[eye]) for eye in required
+                eye: (None if glints is None else glints[eye]) for eye in fitted_eyes
             }
             if gate is not None:
                 gate.learn((x, y), raw)
@@ -3131,6 +3296,8 @@ class ViewPixxTracker:
                     log.error("TRACKPixx3 calibration FAILED: %s", note)
                     self._report("calibration failed", note)
                     return result(False, note)
+                # Refused: the target pulsates again until its next accept.
+                target.release()
                 continue
             refusal = None
             if index not in rewarded and self._on_calibration_target is not None:
@@ -3269,7 +3436,8 @@ class ViewPixxTracker:
             # from the same register cache as the image, so the circles the
             # live monitor draws belong to this picture. Read before the
             # ring check below, which then covers these reads too.
-            eyes = self._camera_eyes(int(height), int(width), shrink_step(pixels))
+            step = shrink_step(pixels)
+            eyes = self._camera_eyes(int(height), int(width), step)
             # A register-level read on this device has re-pointed the sample
             # ring before (recording_armed); if this one did, the ring is put
             # back now rather than at the next drain, so fewer samples are
@@ -3295,7 +3463,37 @@ class ViewPixxTracker:
             t=self._clock.now(),
             eyes=eyes,
             reflections_read=eyes is not None and self._reflections_read,
+            # On the pixels just read, at full resolution, outside the device
+            # lock: no device call is made for it.
+            grey=self._grey_levels(pixels, eyes, step),
         )
+
+    def _grey_levels(
+        self, pixels: Any, eyes: tuple[CameraEye, ...] | None, step: int
+    ) -> CameraGrey | None:
+        """The frame's grey levels (``grey_levels``) from the full-resolution
+        image and the eyes found in it, whose places and sizes are brought
+        back from the shrunk frame's px to the camera's. An aid: a failure
+        leaves the frame without them."""
+        try:
+            return grey_levels(
+                pixels,
+                [
+                    (
+                        eye.eye,
+                        eye.x * step,
+                        eye.y * step,
+                        eye.pupil_semi_px[0] * step,
+                        eye.pupil_semi_px[1] * step,
+                        eye.iris_px * step,
+                    )
+                    for eye in eyes or ()
+                    if eye.pupil_semi_px is not None
+                ],
+            )
+        except Exception as e:  # noqa: BLE001 - the grey levels are an aid
+            self._marker_warning(f"grey: {e}", f"grey levels left off the camera image: {e}")
+            return None
 
     def _camera_eyes(self, height: int, width: int, step: int) -> tuple[CameraEye, ...] | None:
         """The eye markers for one camera frame (``camera_eyes``), or None.

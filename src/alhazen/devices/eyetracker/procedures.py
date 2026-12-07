@@ -428,7 +428,14 @@ def target_record(style: str, shown: Sequence[TargetShown]) -> dict[str, Any]:
     return {
         "target_style": style,
         "targets_shown": [
-            {"ordinal": s.ordinal, "target_px": list(s.target_px), "image": s.image, "t": s.t}
+            {
+                "ordinal": s.ordinal,
+                "target_px": list(s.target_px),
+                "image": s.image,
+                "t": s.t,
+                # Only a target the tracker sampled has it (a calibration's).
+                **({"sample_scale": s.sample_scale} if s.sample_scale is not None else {}),
+            }
             for s in shown
         ],
     }

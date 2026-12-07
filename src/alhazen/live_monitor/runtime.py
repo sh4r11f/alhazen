@@ -343,7 +343,11 @@ class LiveMonitorController:
             log.warning("live monitor update queue remained full; dropping revision")
 
     def publish_camera(
-        self, pixels: Any, t: float, eyes: Sequence[Mapping[str, Any]] | None = None
+        self,
+        pixels: Any,
+        t: float,
+        eyes: Sequence[Mapping[str, Any]] | None = None,
+        grey: Mapping[str, Any] | None = None,
     ) -> None:
         """Replace any unread camera frame with this one.
 
@@ -366,6 +370,11 @@ class LiveMonitorController:
         always drawn on the picture it was read with. Markers that cannot be
         written as JSON (a NaN position) are refused for the same reason a
         mis-shaped frame is.
+
+        ``grey`` is the frame's grey levels (session/eyetracker.py
+        ``grey_record``), or None from a tracker that measures none. They
+        travel with the frame as the markers do, and are refused on the same
+        terms.
         """
         if self._process is not None and not self._process.is_alive():
             if not self._camera_down_reported:
@@ -391,7 +400,13 @@ class LiveMonitorController:
                 markers = json.dumps(list(eyes), allow_nan=False, separators=(",", ":"))
             except (TypeError, ValueError) as e:
                 raise ValueError(f"a camera frame's eye markers must be finite JSON: {e}") from e
-        frame: _CameraFrame = (width, height, float(t), pixels.tobytes(), markers)
+        levels: str | None = None
+        if grey is not None:
+            try:
+                levels = json.dumps(dict(grey), allow_nan=False, separators=(",", ":"))
+            except (TypeError, ValueError) as e:
+                raise ValueError(f"a camera frame's grey levels must be finite JSON: {e}") from e
+        frame: _CameraFrame = (width, height, float(t), pixels.tobytes(), markers, levels)
         try:
             self._camera.put_nowait(frame)
             return
@@ -624,10 +639,11 @@ class _State:
 
 
 # A camera frame as it crosses to the server child: ``(width, height, t,
-# pixels, eyes)``. Its size, the session time it was read at, one grey byte
-# per pixel (row-major, top row first), and the eye markers as JSON text, or
-# None when the tracker cannot say where the eyes are.
-_CameraFrame = tuple[int, int, float, bytes, "str | None"]
+# pixels, eyes, grey)``. Its size, the session time it was read at, one grey
+# byte per pixel (row-major, top row first), the eye markers as JSON text, or
+# None when the tracker cannot say where the eyes are, and the frame's grey
+# levels as JSON text, or None when the tracker measures none.
+_CameraFrame = tuple[int, int, float, bytes, "str | None", "str | None"]
 
 
 class _AckState:
@@ -972,7 +988,7 @@ def _serve(
                     # or none has arrived yet. The page asks again.
                     self._send_bytes(HTTPStatus.NO_CONTENT, b"", "application/octet-stream")
                     return
-                seq, (width, height, t, pixels, eyes) = newest
+                seq, (width, height, t, pixels, eyes, grey) = newest
                 frame_headers = {
                     "X-Frame-Seq": str(seq),
                     "X-Frame-Width": str(width),
@@ -986,6 +1002,10 @@ def _serve(
                 # (an empty list).
                 if eyes is not None:
                     frame_headers["X-Frame-Eyes"] = eyes
+                # The frame's grey levels, beside the markers and on the
+                # same terms.
+                if grey is not None:
+                    frame_headers["X-Frame-Grey"] = grey
                 self._send_bytes(HTTPStatus.OK, pixels, "application/octet-stream", frame_headers)
                 return
             # Long-polled channels, each answered like the camera: 204 when

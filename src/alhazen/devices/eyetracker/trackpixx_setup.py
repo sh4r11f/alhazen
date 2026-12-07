@@ -9,9 +9,13 @@ device and the session, check-rig and the dashboard say the same sentences.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from typing import Any
 
+import numpy as np
+
 from alhazen.config.models import IRIS_SIZE_RANGE_PX
+from alhazen.devices.eyetracker.protocol import CameraGrey, EyeGrey
 
 # TPxGetLens / TPxSetLens lens types (pypixxlib's TPxSetLens docstring).
 LENS_MM = {0: 25, 1: 50, 2: 75}
@@ -38,6 +42,91 @@ IRIS_NOTE_ABOVE = 1.30
 IRIS_GUIDANCE = "Fit the circle to the outer edge of the iris, not the pupil."
 # lens type -> (slope, intercept) of the denominator, distance in mm.
 _IRIS_FORMULA = {0: (0.33475, 8.6350), 1: (0.16661, -2.5458), 2: (0.11177, -4.2935)}
+
+
+# The illuminator VPixx leaves a person's camera at; under it, on a rig whose
+# species is not nhp, the Camera panel says so (illuminator_note).
+HUMAN_ILLUMINATOR_DEFAULT = 8
+ILLUMINATOR_NOTE = (
+    "VPixx: leave the illuminator at 8 and set the brightness with the lens aperture ring."
+)
+# What stands beside the pupil threshold. The threshold alhazen sets is
+# libdpx's ``TPxSetFixedPupilThreshold(unsigned int)`` (LabMaestro's "pupil
+# black level threshold"), which pypixxlib 1.9 does not wrap, so there is no
+# pypixxlib docstring for it and nothing from VPixx that states its unit or
+# scale. The line therefore says only what the numbers beside it are.
+# ASSUMED, not asserted on the page: the threshold is a grey level of this
+# image on the same 0 to 255 scale, the pupil being the pixels darker than it.
+THRESHOLD_NOTE = (
+    "Grey levels of this camera image, 0 (black) to 255 (white): the median inside each "
+    "pupil, the median of its iris ring, and the image mean. VPixx does not state the "
+    "scale the pupil threshold is on."
+)
+
+
+def illuminator_note(led_intensity: float | None, species: str | None) -> str | None:
+    """VPixx's advice when the infrared illuminator is under its default for
+    a person on a rig whose species is not ``nhp``; None otherwise, and when
+    the intensity is not known. Nothing is changed for the operator."""
+    if led_intensity is None or species == "nhp":
+        return None
+    return ILLUMINATOR_NOTE if led_intensity < HUMAN_ILLUMINATOR_DEFAULT else None
+
+
+def grey_levels(
+    pixels: Any,
+    eyes: Sequence[tuple[str, float, float, float, float, float]],
+) -> CameraGrey:
+    """The grey levels of a camera frame, on its own 0 to 255 scale.
+
+    ``pixels`` is the full-resolution 8-bit image, ``pixels[row, column]``.
+    Each of ``eyes`` is a found eye as ``(name, x, y, semi_major, semi_minor,
+    iris_diameter)`` in that image's px: the pupil centre (x to the right, y
+    down), the fitted pupil's semi-axes and the expected iris size.
+
+    Returns the image mean and, per eye, the median inside the pupil and the
+    median in the ring between the pupil and the iris circle. The fitted
+    ellipse's orientation is not reported, so the pupil is the disc of the
+    minor semi-axis (inside the ellipse whichever way it lies) and the ring
+    starts at the major semi-axis (outside it whichever way it lies) and ends
+    at the iris circle. Only pixels of the image count: an eye at the edge is
+    measured on the part of it the image has, and a region with no pixel in
+    the image (a pupil not smaller than the iris circle, sizes that are not
+    numbers) is None. Pure: no device call, the frame is not changed.
+    """
+    image = np.asarray(pixels)
+    mean = float(image.mean()) if image.size else 0.0
+    measured: list[EyeGrey] = []
+    if image.ndim != 2:
+        return CameraGrey(mean=mean)
+    height, width = image.shape
+    for name, x, y, semi_major, semi_minor, iris_diameter in eyes:
+        values = (x, y, semi_major, semi_minor, iris_diameter)
+        if not all(math.isfinite(v) for v in values):
+            measured.append(EyeGrey(eye=name, pupil=None, iris=None))
+            continue
+        inner, outer = min(semi_major, semi_minor), max(semi_major, semi_minor)
+        reach = max(outer, iris_diameter / 2.0, 0.0)
+        # Only the eye's own bounding box is looked at, so a frame costs the
+        # eyes' area and not the image's.
+        top, bottom = max(int(math.floor(y - reach)), 0), min(int(math.ceil(y + reach)) + 1, height)
+        left, right = max(int(math.floor(x - reach)), 0), min(int(math.ceil(x + reach)) + 1, width)
+        if top >= bottom or left >= right:
+            measured.append(EyeGrey(eye=name, pupil=None, iris=None))
+            continue
+        rows, columns = np.ogrid[top:bottom, left:right]
+        distance2 = (rows - y) ** 2 + (columns - x) ** 2
+        patch = image[top:bottom, left:right]
+        in_pupil = patch[distance2 <= inner**2] if inner > 0 else patch[:0, :0]
+        in_ring = patch[(distance2 > outer**2) & (distance2 <= (iris_diameter / 2.0) ** 2)]
+        measured.append(
+            EyeGrey(
+                eye=name,
+                pupil=float(np.median(in_pupil)) if in_pupil.size else None,
+                iris=float(np.median(in_ring)) if in_ring.size else None,
+            )
+        )
+    return CameraGrey(mean=mean, eyes=tuple(measured))
 
 
 def suggested_iris_size(lens_type: int, distance_mm: float) -> int | None:

@@ -67,6 +67,8 @@ from alhazen.devices.eyetracker.protocol import CalibrationResult, CameraFrame, 
 from alhazen.devices.eyetracker.settings import configured_settings, end_record, settings_record
 from alhazen.devices.eyetracker.trackpixx_setup import (
     NO_REFLECTION,
+    THRESHOLD_NOTE,
+    illuminator_note,
     iris_held_note,
     search_limits_in_use,
     unset_species_notice,
@@ -285,6 +287,89 @@ def eye_alert(status: str) -> str | None:
     if NO_REFLECTION in status:
         return status
     return None if status.startswith("eyes: ") else status
+
+
+def better_eye_line(result: CalibrationResult) -> str | None:
+    """The one line a Calibration panel says when the eye the session does
+    not read fitted better by a clear margin (``CalibrationResult.
+    better_other_eye``), naming the rig fields that would read it; None
+    otherwise. Informational: nothing follows it."""
+    better = result.better_other_eye()
+    if better is None:
+        return None
+    (read,) = result.required_eyes
+    whose = "camera's " if result.eye_naming == CAMERA_NAMING else ""
+    return (
+        f"The {whose}{better.eye} eye, which this session does not read, fitted better: mean "
+        f"fitted error {better.mean_error_deg:.2f}° against {read.mean_error_deg:.2f}° for the "
+        f"{whose}{read.eye} eye, with {better.n_measured} of {result.n_targets} targets measured. "
+        f"To read it, set eyetracker.eye: {better.eye} in the rig file (and monocular: true to "
+        "calibrate that eye alone)."
+    )
+
+
+def calibration_eyes(result: CalibrationResult) -> dict[str, Any]:
+    """What a Calibration panel shows of each calibrated eye, side by side:
+    ``eye_results``, one column per eye (left before right) with its targets
+    measured, mean and worst fitted error and the share of the walk's eye
+    looks that had a pupil, and a pupil with a reflection; and ``eye_note``,
+    the better-eye line, when there is one. Empty for a result that carries
+    no eye records."""
+    eyes = result.calibrated_eyes
+    if not eyes:
+        return {}
+    whose = "camera's " if result.eye_naming == CAMERA_NAMING else ""
+
+    def degrees(value: float | None) -> str:
+        return "—" if value is None else f"{value:.2f}°"
+
+    def share(value: float | None) -> str:
+        return "—" if value is None else f"{round(100 * value)}%"
+
+    columns = []
+    for eye in eyes:
+        worst = degrees(eye.worst_error_deg)
+        if eye.worst_error_deg is not None and eye.worst_target is not None:
+            worst += f" at target {eye.worst_target}"
+        columns.append(
+            {
+                "eye": f"{whose}{eye.eye} eye",
+                "role": "read by the session" if eye.required else "not read",
+                "measured": f"{eye.n_measured} of {result.n_targets}",
+                "mean": degrees(eye.mean_error_deg),
+                "worst": worst,
+                "pupil": share(eye.pupil_fraction),
+                "reflection": share(eye.reflection_fraction),
+                **({"status": "critical"} if eye.required and eye.unmeasured_targets else {}),
+            }
+        )
+    data: dict[str, Any] = {"eye_results": columns}
+    line = better_eye_line(result)
+    if line is not None:
+        data["eye_note"] = line
+    return data
+
+
+def grey_record(frame: CameraFrame) -> dict[str, Any] | None:
+    """A frame's grey levels as the page shows them beside the pupil
+    threshold: ``{mean, eyes: [{eye, pupil, iris}]}`` on the camera's 0 to
+    255 scale, each eye under the name its marker has, or None from a tracker
+    that measures none (``CameraFrame.grey``). They travel with the frame,
+    as ``eye_markers`` do. A level is null where the region had no pixel."""
+    grey = frame.grey
+    if grey is None:
+        return None
+    return {
+        "mean": round(float(grey.mean), 1),
+        "eyes": [
+            {
+                "eye": eye.eye,
+                "pupil": None if eye.pupil is None else round(float(eye.pupil), 1),
+                "iris": None if eye.iris is None else round(float(eye.iris), 1),
+            }
+            for eye in grey.eyes
+        ],
+    }
 
 
 def eye_markers(frame: CameraFrame) -> list[dict[str, Any]] | None:
@@ -1042,6 +1127,14 @@ class EyeTrackerMonitor:
                 data["marks_eyes"] = True
                 if not streaming:
                     data["eyes"] = markers
+            grey = grey_record(frame) if image else None
+            if grey is not None:
+                # Like the markers: the page explains the numbers on a panel
+                # that can have them, and a streamed frame brings its own.
+                data["shows_grey"] = True
+                data["threshold_note"] = THRESHOLD_NOTE
+                if not streaming:
+                    data["grey"] = grey
             if image and not streaming:
                 data["pixels"] = encode_image(frame.pixels)
         if streaming:
@@ -1114,6 +1207,10 @@ class EyeTrackerMonitor:
             return
         if self._cfg.species is None:
             data["species_note"] = unset_species_notice(self._subject_kind)
+        # Advice only: the illuminator stays where the operator put it.
+        advice = illuminator_note(self.setting_values.get(LED_INTENSITY_SETTING), self._cfg.species)
+        if advice is not None:
+            data["illuminator_note"] = advice
         suggest = getattr(self._tracker, "iris_suggestion", None)
         limits = getattr(self._tracker, "search_limits", None)
         if live:
@@ -1309,6 +1406,7 @@ class EyeTrackerMonitor:
         }
         if result.ok is False:
             data["status"] = "critical"
+        data.update(calibration_eyes(result))
         return data
 
     def _calibration_plot(self, result: CalibrationResult) -> dict[str, Any]:
@@ -1357,6 +1455,7 @@ class EyeTrackerMonitor:
         if result.note:
             note += f" · {result.note}"
         return {
+            **calibration_eyes(result),
             "form": "scatter",
             "series": series,
             "targets": [[deg(t.target_px[0]), deg(t.target_px[1])] for t in result.targets],

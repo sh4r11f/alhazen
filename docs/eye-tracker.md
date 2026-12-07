@@ -518,9 +518,12 @@ The **Eye tracker** section of the panels holds:
   Two more settings sit under it, changed the same way and recorded the same
   way:
 
-  - **IR intensity** (1-8; 1-15 only for a `subject_kind: monkey` session on a rig with `species: nhp`), the infrared illuminator. Lower it when extra
-    reflections appear on the eye (glasses, hard contact lenses) or the
-    corneal reflection smears; the tracker needs little light. The session
+  - **IR intensity** (1-8; 1-15 only for a `subject_kind: monkey` session on a rig with `species: nhp`), the infrared illuminator. VPixx: leave it at
+    its default, 8 for people, and set the brightness of the image with the
+    lens aperture ring; against extra reflections on the eye (glasses, hard
+    contact lenses) use search limits. Under 8 on a rig whose species is not
+    `nhp`, the panel says *VPixx: leave the illuminator at 8 and set the
+    brightness with the lens aperture ring.* and changes nothing. The session
     reads the device back. `eyetracker.led_intensity` sets it at the start.
   - **Black threshold** (`pupil_threshold`), LabMaestro's *pupil black level threshold*: the
     grey level under which the camera image may be pupil. **auto** (0) lets
@@ -537,6 +540,15 @@ The **Eye tracker** section of the panels holds:
     `TPxDisableFixedPupilThreshold`) through the library pypixxlib loaded; a
     library without them says to update VPixx Software Tools.
 
+    Beside it the panel shows the **grey levels** of the camera image, per
+    found eye and for the whole image: *left pupil 12 · iris 70   right
+    pupil 14 · iris 66   image mean 92*. They are on the camera's own scale,
+    0 (black) to 255 (white): the median inside each pupil, the median of the
+    ring between the pupil and the iris circle, and the mean of the image.
+    A pupil is separable when its level is well under its iris's. VPixx does
+    not state the scale the pupil threshold is on, and the panel says so; see
+    [Grey levels of the camera image](#grey-levels-of-the-camera-image).
+
   Each setting changes what the tracker measures, so recalibrate after
   changing one.
 - **Calibration** — the verdict (calibrated / NOT calibrated / aborted, or
@@ -545,7 +557,13 @@ The **Eye tracker** section of the panels holds:
   target count, advance mode, eye, time, and the backend's note. After a
   TRACKPixx3 calibration that took, it is a **plot** like the validation's:
   each target, and where the fitted gaze model puts each eye's fixation on it,
-  with each eye's mean and worst error. The session keeps the raw eye vectors
+  with each eye's mean and worst error. Under it, **each calibrated eye side
+  by side**, the one the session reads and the one it does not: targets
+  measured, mean and worst fitted error with the worst target, and the share
+  of the walk's eye looks in which the eye had a pupil, and a pupil with a
+  reflection. When the eye the session does not read fitted better by a
+  clear margin, one line says so
+  ([Both eyes after a calibration](#both-eyes-after-a-calibration)). The session keeps the raw eye vectors
   the device measured at each target and evaluates the polynomial the device
   fitted on them, in VPixx's own form (pypixxlib's calibration example), so it
   is the plot LabMaestro shows. A calibration is a fit to those very
@@ -672,8 +690,23 @@ demo and the TrackPixxToolbox take:
   call (`TPxGetEyePositionDuringCalib_returnsRaw`) returns the raw eye
   vectors it measured; an eye it did not measure comes back as an exact
   (0, 0) or a value that is not finite.
+- **A pulsating target is sampled at its minimum size.** VPixx's
+  calibration shrinks each target before it takes the sample, so the eye is
+  on the centre. Once a target is accepted (SPACE or the automatic advance)
+  and every check has passed, a pulsating standard target is drawn through
+  to the next minimum of its pulse, held there, and only then is the
+  per-target call made. The wait is the time to that minimum, under one
+  pulse period. The target stays at its minimum size until the walk moves on
+  or the sample is refused; refused, it pulsates again. A still target and a
+  picture are sampled as they are, with no wait.
 - **Live gaze reads refresh the register cache** (`DPxUpdateRegCache`)
   before each `TPxBestPolyGetEyePosition`.
+- **The eye line refreshes the register cache itself.** The line on the
+  guide and during the walk (pupil and reflection per eye) is read from a
+  cache refreshed for it, under the device lock, at most once per screen
+  refresh, so it follows the eyes with the camera stream off. The walk's raw
+  vector reads in the same pass use that refresh and make none of their own.
+  The gaze reader is paused for the whole walk.
 
 The live gaze is one unfiltered sample of the device's 2 kHz stream. A lost
 corneal reflection or a half blink reads as no eye for a frame, and
@@ -785,10 +818,65 @@ The `CALIBRATION` event and the ledger entry of a TRACKPixx3 walk carry:
 
 | Field | Meaning |
 |---|---|
-| `required_eyes` | one entry per required eye, under the shown name (`eye_naming` says whose): `eye`, `n_measured`, `unmeasured_targets` (target numbers from 1), `worst_error_deg` with `worst_target`, `mean_error_deg`, and `reflection_at_accept` (per target: whether the device reported a corneal reflection for this eye when the target was accepted; `null` when not read) |
+| `required_eyes` | one entry per required eye, under the shown name (`eye_naming` says whose): `eye`, `required` (`true`), `n_measured`, `unmeasured_targets` (target numbers from 1), `worst_error_deg` with `worst_target`, `mean_error_deg`, `reflection_at_accept` (per target: whether the device reported a corneal reflection for this eye when the target was accepted; `null` when not read), `n_looks` (the walk's eye looks), and `pupil_fraction` and `reflection_fraction` (the share of those looks in which this eye had a pupil, and a pupil with a reflection; `null` with no look, and `reflection_fraction` `null` when the reflection is not read) |
+| `other_eyes` | the same entry, with `required: false`, for each calibrated eye the session does not read; empty on a monocular rig and when both eyes are required |
+| `targets_shown` | one entry per target as it went up: `ordinal`, `target_px`, `image`, `t`, and `sample_scale` on a target the device sampled: the size it was drawn at for the sample, as a multiple of its still size (1.0 for a still target, the pulse's minimum for a pulsating standard target) |
 | `targets_verified` | `true` when the per-target call returned raw vectors, `false` when it could not (the result then follows the device), `null` when no target was sampled |
 | `max_fit_error_deg` | the rig's `calibration_max_fit_error_deg`, or `null` |
 | `device_state` | what the walk started from: `calibration` and `pupil_size_calibration` (`cleared`, or `call missing` for a pypixxlib without the call), `search_limits` (the rectangles per eye, or `null` when they cannot be read) and `search_limits_cleared` |
+
+### Both eyes after a calibration
+
+On a binocular rig the device fits both eyes, whichever the session reads.
+`CalibrationResult.calibrated_eyes` is every calibrated eye, left before
+right, from `required_eyes` and `other_eyes`, each a `CalibrationEye` that says whether it was
+required. Only required eyes decide `ok`.
+
+The look counts are taken in the walk loop from the eye looks the walk
+already makes for the eye line; no device read is added for them.
+
+When there is one eye of each kind and the eye the session does not read
+has a mean fitted error under half the read eye's, with at least as many
+targets measured, the Calibration panel has one line: which
+eye fitted better, both errors, and that `eyetracker.eye` in the rig file
+reads it (with `monocular: true` to calibrate that eye alone). It is
+information: `ok`, the verdict and the session do not follow it.
+
+### The calibration background
+
+VPixx: calibrate on the background the experiment uses, because pupil size
+follows luminance and the gaze estimate follows pupil size.
+
+In alhazen they are the same colour by construction. The session has one
+window, opened by `PsychoPyDisplay.open()` with
+`color=WINDOW_BACKGROUND` (`display/psychopy_backend.py`): mid-grey, (0, 0,
+0) in PsychoPy's −1 to 1 `rgb`. Every flip clears to it and nothing changes
+it afterwards. The calibration walk, the validation and the drift check
+draw only their target on that window (the standard target's hole is filled
+with `window.color`), and a task's phases draw their stimuli on the same
+cleared window. There is no rig or task field for a background colour.
+`tests/unit/test_trackpixx_grey_levels.py` pins it.
+
+A task that covers the screen with a stimulus of another luminance (a full
+field, a movie) is not on that background while it is up; the calibration
+is then on mid-grey and the trials are not.
+
+### Grey levels of the camera image
+
+`grey_levels()` (`devices/eyetracker/trackpixx_setup.py`) takes the camera
+frame at full resolution and, for each eye the device found, the pupil
+centre, the pupil's semi-axes and the expected iris size, and returns the
+mean of the image and per eye the median grey level inside the pupil and in
+the ring between the pupil and the iris circle. The values are the camera's
+own, 0 to 255. It is computed on the pixels the Camera panel's frame already
+read, at that panel's frame rate, with no device call, and travels with the
+frame (`CameraFrame.grey`) as the eye markers do, under the same eye names.
+
+The device reports the pupil's two semi-axes and not the ellipse's
+orientation. The pupil region is the disc of the smaller semi-axis, which
+lies inside the ellipse at any orientation; the ring runs from the larger
+semi-axis to half the iris size. A region with no pixel in the image (an eye
+at the edge, a pupil as large as the iris circle) reads as –.
 
 ### The device state a walk starts from
 
@@ -821,11 +909,13 @@ calibration of a subject:
 
 1. **Centre both eyes in the image.** Move the camera or the chin rest
    until both eyes sit near the middle, level with each other.
-2. **Illuminator level.** Raise *IR intensity* until each eye has one small,
-   sharp corneal reflection, and no further: the diamond in the Camera panel
-   should sit on it.
-3. **Aperture and focus.** Open the lens aperture for a bright image and
-   focus on the eyelashes and the reflection.
+2. **Illuminator level.** Leave *IR intensity* at its default, 8 for
+   people. Each eye should have one small, sharp corneal reflection: the
+   diamond in the Camera panel should sit on it.
+3. **Aperture, then focus.** Set the brightness of the image with the lens
+   aperture ring, about 50 to 60 percent open, then focus with the other
+   ring on the eyelashes and the reflection. The panel's grey levels say
+   what the image holds: the pupil's level should be well under the iris's.
 4. **The iris circle.** Fit the circle to the outer edge of the iris, not
    the pupil. The panel shows a suggested size from the lens and distance
    the device reports, for a 12 mm human iris, with a button that applies
@@ -854,7 +944,11 @@ held:
 uv run python scripts/trackpixx_reflection_check.py --guided
 ```
 
-Also assumed: a second sample of the same target replaces the device's
+Also assumed: `TPxGetPupilSize` returns the pupil's semi-axes in camera
+pixels, the unit of the pupil centre (the grey levels' pupil region rests on
+it); the pupil threshold is on the camera image's 0 to 255 scale (VPixx's
+documentation of `TPxSetFixedPupilThreshold` gives no scale, and the panel
+does not claim one); a second sample of the same target replaces the device's
 point for it rather than adding one (the step back and redo path rests on
 the same), and cleared search limits read as all zeros.
 
@@ -1824,7 +1918,7 @@ devices:
                                    #   has no corneal reflection
     clear_search_limits: false     # TRACKPixx3 only: true clears the camera's search limits at each walk
     species_mismatch: warn         # TRACKPixx3 only: warn, or refuse a session whose subject_kind is the other species
-    led_intensity: 5               # TRACKPixx3 only: IR illuminator, 1-8 (1-15 with species: nhp, applied only for subject_kind: monkey)
+    led_intensity: 8               # TRACKPixx3 only: IR illuminator, 1-8 (1-15 with species: nhp, applied only for subject_kind: monkey); VPixx: leave it at 8 for people
     # eyelink_read_variables: [sample_rate, heuristic_filter]   # EyeLink only: the Host PC variables read back
                                    #   for session.json; left out: alhazen's own list
     pupil_threshold: 0             # TRACKPixx3 only: pupil grey level, 1-255; 0 = automatic

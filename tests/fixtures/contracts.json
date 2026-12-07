@@ -78,7 +78,8 @@
     "targets_verified",
     "required_eyes",
     "max_fit_error_deg",
-    "device_state"
+    "device_state",
+    "other_eyes"
   ],
   "calibration_required_eye_fields": [
     "eye",
@@ -87,7 +88,18 @@
     "worst_error_deg",
     "worst_target",
     "mean_error_deg",
-    "reflection_at_accept"
+    "reflection_at_accept",
+    "required",
+    "n_looks",
+    "pupil_fraction",
+    "reflection_fraction"
+  ],
+  "calibration_target_shown_fields": [
+    "ordinal",
+    "target_px",
+    "image",
+    "t",
+    "sample_scale"
   ],
   "calibration_device_state_fields": [
     "calibration",

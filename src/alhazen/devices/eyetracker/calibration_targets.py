@@ -43,6 +43,7 @@ import io
 import logging
 import math
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -310,6 +311,13 @@ class CalibrationTargets:
         self._shown.append(shown)
         return shown
 
+    def sampled(self, scale: float) -> None:
+        """The target now up was sampled while drawn at ``scale`` times its
+        still size: kept with its record (``TargetShown.sample_scale``). A
+        target sampled again keeps the last."""
+        if self._shown:
+            self._shown[-1] = replace(self._shown[-1], sample_scale=float(scale))
+
     def begin_procedure(self) -> None:
         """Mark where a calibration starts, so its result carries only its
         own targets (:meth:`shown_since_begin`)."""
@@ -341,6 +349,15 @@ class TargetPresenter:
     ``hide()`` takes it down. Showing the same position again while it is up
     keeps the target, picture and pulse as they are: one target, one picture.
 
+    A pulsating target is sampled small, as VPixx's own calibration shrinks
+    each target before it takes the sample, so the eye is on its centre:
+    ``to_minimum_s()`` is how long until the pulse is next at its minimum
+    size, ``hold_minimum()`` keeps it there (every ``draw()`` is then at
+    ``min_scale``) until the next target is shown or ``release()`` starts
+    the pulse again from that size, and ``sampled()`` records the size last
+    drawn. For a still target and a still picture the first is 0, the next
+    two do nothing, and the size recorded is 1.
+
     Every stimulus is made here, when the procedure starts — each picture's
     texture uploaded once — so a frame only moves and resizes what exists.
     """
@@ -360,6 +377,8 @@ class TargetPresenter:
         self._pos: tuple[float, float] | None = None
         self._image: str | None = None
         self._onset = 0.0
+        self._held = False
+        self._drawn_scale = 1.0
         self._outer: Any = None
         self._inner: Any = None
         self._stims: dict[str, Any] = {}
@@ -407,6 +426,13 @@ class TargetPresenter:
         return self._config.motion == "pulse" and self._pos is not None
 
     @property
+    def settles(self) -> bool:
+        """Whether the target is brought to its minimum size for the sample:
+        the standard target while it pulsates. A picture is sampled at the
+        size it has, pulsating or not."""
+        return self.animated and self._image is None
+
+    @property
     def image(self) -> str | None:
         return self._image
 
@@ -416,24 +442,54 @@ class TargetPresenter:
         self._pos = (float(pos[0]), float(pos[1]))
         self._image = self._targets.next_picture()
         self._onset = self._now()
+        self._held = False
         self._targets.record(self._pos, self._image, self._onset)
 
     def hide(self) -> None:
         self._pos = None
         self._image = None
+        self._held = False
 
     def scale(self) -> float:
         if self._config.motion != "pulse":
             return 1.0
+        if self._held:
+            return self._config.pulse.min_scale
         return pulse_scale(self._now() - self._onset, self._config.pulse)
+
+    def to_minimum_s(self) -> float:
+        """How long until the pulse is next at its minimum size: under one
+        pulse period, and 0 for a target that does not pulsate, one already
+        held, and one at its minimum now."""
+        if not self.settles or self._held:
+            return 0.0
+        period = 1.0 / self._config.pulse.rate_hz
+        phase = max(self._now() - self._onset, 0.0) % period
+        return 0.0 if phase < 1e-9 or period - phase < 1e-9 else period - phase
+
+    def hold_minimum(self) -> None:
+        """Keep a pulsating target at its minimum size from the next draw."""
+        if self.settles:
+            self._held = True
+
+    def release(self) -> None:
+        """Let a held target pulsate again, from its minimum size."""
+        if self._held:
+            self._held = False
+            self._onset = self._now()
+
+    def sampled(self) -> None:
+        """The device sampled the target as last drawn: record that size."""
+        self._targets.sampled(self._drawn_scale)
 
     def draw(self) -> None:
         if self._pos is None:
             return
+        scale = self._drawn_scale = self.scale()
         if self._image is None:
             self._outer.pos = self._inner.pos = self._pos
             if self._config.motion == "pulse":
-                radius = self._config.dot_size_px / 2.0 * self.scale()
+                radius = self._config.dot_size_px / 2.0 * scale
                 self._outer.radius = radius
                 self._inner.radius = radius * STANDARD_HOLE_FRACTION
             self._outer.draw()
@@ -441,7 +497,6 @@ class TargetPresenter:
             return
         stim = self._stims[self._image]
         width, height = self._sizes[self._image]
-        scale = self.scale()
         stim.pos = self._pos
         stim.size = (width * scale, height * scale)
         stim.draw()

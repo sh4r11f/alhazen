@@ -47,7 +47,13 @@ from alhazen.live_monitor.runtime import (
 )
 from alhazen.live_monitor.spec import LiveMonitorSpec
 from alhazen.modes.measure_jobs import MeasurementJob
-from alhazen.session.eyetracker import PROCEDURE_STATUS, SECTION, EyeTrackerMonitor, eye_markers
+from alhazen.session.eyetracker import (
+    PROCEDURE_STATUS,
+    SECTION,
+    EyeTrackerMonitor,
+    eye_markers,
+    grey_record,
+)
 
 log = logging.getLogger(__name__)
 
@@ -284,7 +290,10 @@ class MeasureLiveView:
     def _send_frame(self, frame: CameraFrame) -> None:
         """A streamed camera frame, onto the page's camera channel, with the
         eye markers that were read with it."""
-        self._controller.publish_camera(frame.pixels, frame.t, eyes=eye_markers(frame))
+        # The grey levels too, from a tracker that measures them.
+        grey = grey_record(frame)
+        levels = {} if grey is None else {"grey": grey}
+        self._controller.publish_camera(frame.pixels, frame.t, eyes=eye_markers(frame), **levels)
 
     def _publish(self, message: str) -> None:
         """Send the page one snapshot: the panels as they stand, and what is

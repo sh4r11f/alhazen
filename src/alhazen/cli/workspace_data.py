@@ -605,9 +605,10 @@ class DataView:
         """``POST /api/data/notes``: replace one run's notes, atomically.
         Saving empty notes removes the file."""
         fields = [body.get(k) for k in ("project", "root", "run", "text")]
-        if not all(isinstance(v, str) for v in fields):
+        named = [v for v in fields if isinstance(v, str)]
+        if len(named) != len(fields):
             raise ValueError("Notes need an experiment, a data folder, a run and the text")
-        project_id, root_id, run_id, text = fields
+        project_id, root_id, run_id, text = named
         if len(text) > MAX_NOTES_CHARS:
             raise ValueError(f"Notes are at most {MAX_NOTES_CHARS} characters")
         path = self._notes_file(project_id, root_id, run_id)

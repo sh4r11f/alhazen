@@ -86,8 +86,13 @@ class TestTheRecord:
                 "worst_target": 3,
                 "mean_error_deg": 0.2,
                 "reflection_at_accept": [True, None, True, True, False],
+                "required": True,
+                "n_looks": 0,
+                "pupil_fraction": None,
+                "reflection_fraction": None,
             }
         ]
+        assert payload["other_eyes"] == []
 
     def test_a_tracker_with_none_of_it_keeps_its_event(self, session) -> None:
         s = session(validate_after_calibration=False)

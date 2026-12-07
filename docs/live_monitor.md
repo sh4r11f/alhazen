@@ -864,6 +864,22 @@ strip, the latest drift correction as a `stat` tile, and — on a TRACKPixx3 —
 the camera image. Like the live-analysis panels they are computed in Python
 and delivered finished.
 
+**The Calibration panel shows each calibrated eye.** After a TRACKPixx3
+walk the panel's data has `eye_results`, one column per calibrated eye,
+left before right, whether the session reads it or not: `eye` (*left eye*,
+or *camera's left eye*), `role` (*read by the session* or *not read*),
+`measured` (*5 of 5*), `mean` and `worst` fitted error (the worst with its
+target), and `pupil` and `reflection`, the share of the walk's eye looks in
+which the eye had a pupil, and a pupil with a reflection. The page draws
+them as a table under the plot, the two eyes side by side. When the eye the
+session does not read fitted better by a clear margin (a mean fitted error
+under half the read eye's, with at least as many targets measured) the data
+has `eye_note` and the page shows it under the table: which eye, both
+errors, and the rig fields that read it (`eyetracker.eye`, and `monocular:
+true` to calibrate that eye alone). The note is information; the verdict
+does not follow it
+([Both eyes after a calibration](eye-tracker.md#both-eyes-after-a-calibration)).
+
 The camera is the one panel that is a picture, and it introduces the
 `image` wire form: width, height and one grayscale byte per pixel, drawn
 straight into a canvas with nearest-neighbour scaling (a blurred-up eye looks
@@ -898,6 +914,29 @@ letters are drawn the same way either way
 no stream) carries the same list as the panel's `eyes`. The circles are an
 SVG laid over the canvas, in the image's px, so they are redrawn with every
 frame and never sit on an older one.
+
+**Grey levels travel with their frame too.** A tracker that measures them
+fills `CameraFrame.grey` (the TRACKPixx3 does, from the full-resolution
+frame it already read: `grey_levels()`), and the Camera panel shows, beside
+the black threshold control, one line per frame: *left pupil 12 · iris 70
+right pupil 14 · iris 66   image mean 92*. The numbers are grey levels of
+the camera image, 0 (black) to 255 (white): the median inside each found
+pupil, the median of the ring between the pupil and the iris circle, and
+the mean of the whole image. A region with no pixel in the image shows –,
+and a frame with no eye says *no eye found* beside the mean. On the stream
+they ride in the header `X-Frame-Grey`: JSON, `{mean, eyes: [{eye, pupil,
+iris}]}`, the eyes named as the markers are (the line says *camera's left*
+when the rig file does not set `eyetracker.camera_left_is`). A frame sent
+in the state carries the same object as the panel's `grey`. The panel's
+data has `shows_grey` for a tracker that measures them and
+`threshold_note`, the line under the levels: what the numbers are, and that
+VPixx does not state the scale the pupil threshold is on.
+
+**The illuminator note.** With the IR intensity under 8 on a rig whose
+species is not `nhp`, the panel's data has `illuminator_note` and the page
+shows it under the IR intensity control: *VPixx: leave the illuminator at 8
+and set the brightness with the lens aperture ring.* It is advice: the
+setting stays where the operator put it.
 
 **The corneal reflection is marked too.** A tracker that reads where it
 found each eye's corneal reflection (the TRACKPixx3, with a pypixxlib that

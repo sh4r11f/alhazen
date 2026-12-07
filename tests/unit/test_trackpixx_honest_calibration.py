@@ -777,3 +777,227 @@ class TestAnAdvisoryReadNeverFails:
         assert "[0, 0, 0, 0]" not in caplog.text
         assert setup.search_limits_in_use(tracker.search_limits()) == {"left": [10, 20, 300, 200]}
         assert setup.search_limits_in_use(None) == {}
+
+
+# ---------------------------------------------------------------------------
+# The eye line reads a register cache it refreshed itself
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def latching(fake_pypixxlib, monkeypatch):
+    """The fake device with a register cache like the real one's: what the
+    eye reads answer is what the device held at the last DPxUpdateRegCache,
+    not what it holds now."""
+    libdpx = fake_pypixxlib.libdpx
+    latched = {"pupils": list(libdpx.pupils), "reflections": list(libdpx.reflections)}
+    refresh = FakeLibdpx.DPxUpdateRegCache
+    pupil_size = FakeLibdpx.TPxGetPupilSize
+    reflections = FakeLibdpx.TPxGetCRCoordinatesInPixels
+
+    def update(self) -> None:
+        refresh(self)
+        latched["pupils"], latched["reflections"] = list(self.pupils), list(self.reflections)
+
+    def answer_from_cache(read, name):
+        def cached(self):
+            held = getattr(self, name)
+            setattr(self, name, latched[name])
+            try:
+                return read(self)
+            finally:
+                setattr(self, name, held)
+
+        return cached
+
+    monkeypatch.setattr(FakeLibdpx, "DPxUpdateRegCache", update)
+    monkeypatch.setattr(FakeLibdpx, "TPxGetPupilSize", answer_from_cache(pupil_size, "pupils"))
+    monkeypatch.setattr(
+        FakeLibdpx,
+        "TPxGetCRCoordinatesInPixels",
+        answer_from_cache(reflections, "reflections"),
+    )
+    return libdpx
+
+
+class TestTheEyeLineIsFreshOnItsOwn:
+    def test_it_follows_the_pupil_with_the_camera_stream_off(self, latching):
+        # No camera frame is read here, and no gaze: the only refresh of the
+        # register cache is the eye look's own.
+        tracker = connected()
+        both = tracker.eye_status()
+        assert both == "eyes: both tracked"
+        latching.pupils = per_eye(right=(3.0, 2.0), left=(0.0, 0.0))
+        one = tracker.eye_status()
+        assert one != both and "camera's right" in one
+        latching.pupils = per_eye(right=(3.0, 2.0), left=(3.0, 2.0))
+        assert tracker.eye_status() == both
+
+    def test_it_follows_the_reflection_too(self, latching):
+        tracker = connected(camera_left_is="subject_right")
+        assert tracker.eye_status() == "eyes: both tracked"
+        latching.reflections = per_eye(right=(21.0, 13.0), left=(0.0, 0.0))
+        assert tracker.eye_status() == ("eyes: left tracked, right pupil but no corneal reflection")
+
+    def test_one_refresh_per_look(self, latching):
+        tracker = connected()
+        before = latching.cache_updates
+        tracker.eye_status()
+        assert latching.cache_updates == before + 1
+
+    def test_at_most_one_refresh_per_screen_refresh(self, latching, fake_psychopy):
+        tracker = calibrating(latching, fake_psychopy)
+        tracker._display.window.monitorFramePeriod = 1.0 / 60.0
+        before = latching.cache_updates
+        tracker._eye_look()
+        tracker._eye_look()
+        assert latching.cache_updates == before + 1
+        # A frame later the next look refreshes again.
+        tracker._clock.advance(1.0 / 60.0)
+        tracker._eye_look()
+        assert latching.cache_updates == before + 2
+
+    def test_a_walk_refreshes_once_per_pass_of_its_loop(self, latching, fake_psychopy):
+        # The fixation check's raw read comes after the eye look in the same
+        # pass and reads the cache that look refreshed.
+        tracker = calibrating(latching, fake_psychopy, calibration_fixation_check=True)
+        tracker._display.window.monitorFramePeriod = 1.0 / 60.0
+        looks = []
+        look = tracker._eye_look
+
+        def counted():
+            before = latching.cache_updates
+            answer = look()
+            looks.append(latching.cache_updates - before)
+            return answer
+
+        tracker._eye_look = counted
+        raw_reads = []
+        vectors = tracker._raw_eye_vectors
+
+        def raw(*, refresh=True):
+            before = latching.cache_updates
+            answer = vectors(refresh=refresh)
+            raw_reads.append(latching.cache_updates - before)
+            return answer
+
+        tracker._raw_eye_vectors = raw
+        fake_psychopy.keys.extend([START] + [None] * 6 + ["escape"])
+        tracker.calibrate()
+        assert looks and set(looks) <= {0, 1}
+        assert raw_reads and set(raw_reads) == {0}
+
+
+# ---------------------------------------------------------------------------
+# Both eyes' results after a calibration
+# ---------------------------------------------------------------------------
+
+
+class TestBothEyesAreRecorded:
+    def walk(self, fake_pypixxlib, fake_psychopy, **cfg):
+        """An HV5 walk in which the camera's left eye lands 100 px off the
+        third target once fitted, and has no reflection throughout."""
+        tracker = calibrating(fake_pypixxlib, fake_psychopy, calibration_type="HV5", **cfg)
+        third = viewpixx.calibration_targets("HV5", tracker._screen, 0.6)[2]
+        fake_pypixxlib.libdpx.raw_at_target = lambda x, y: (
+            raw(left=((x + 100.0) / 100.0 + 1.0, y / 100.0 + 1.0))(x, y)
+            if (x, y) == third
+            else raw()(x, y)
+        )
+        fake_pypixxlib.libdpx.reflections = per_eye(right=(21.0, 13.0), left=(0.0, 0.0))
+        fake_psychopy.keys.extend([START] + ["space"] * 5)
+        return tracker, tracker.calibrate()
+
+    def test_the_eye_the_session_does_not_read_has_a_record_too(
+        self, fake_pypixxlib, fake_psychopy
+    ):
+        tracker, result = self.walk(fake_pypixxlib, fake_psychopy, eye="right")
+        (read,), (other,) = result.required_eyes, result.other_eyes
+        assert (read.eye, read.required) == ("right", True)
+        assert (other.eye, other.required) == ("left", False)
+        assert type(other) is type(read)
+        assert other.n_measured == read.n_measured == 5
+        assert other.worst_target == 3
+        assert other.worst_error_deg == pytest.approx(tracker._screen.px2deg(100.0))
+        assert other.mean_error_deg == pytest.approx(tracker._screen.px2deg(100.0) / 5)
+        assert read.mean_error_deg == pytest.approx(0.0, abs=1e-9)
+        assert [eye.eye for eye in result.calibrated_eyes] == ["left", "right"]
+
+    def test_the_looks_are_the_walks_own(self, fake_pypixxlib, fake_psychopy):
+        _, result = self.walk(fake_pypixxlib, fake_psychopy, eye="right")
+        (read,), (other,) = result.required_eyes, result.other_eyes
+        assert read.n_looks == other.n_looks > 0
+        assert read.pupil_fraction == other.pupil_fraction == 1.0
+        # The camera's left eye never had a reflection.
+        assert (read.reflection_fraction, other.reflection_fraction) == (1.0, 0.0)
+
+    def test_a_missing_pupil_is_counted_from_the_looks_with_no_new_read(
+        self, fake_pypixxlib, fake_psychopy
+    ):
+        tracker = calibrating(fake_pypixxlib, fake_psychopy, calibration_type="HV5", eye="right")
+        libdpx = fake_pypixxlib.libdpx
+        looks = []
+        look = tracker._eye_look
+
+        def alternating():
+            # The camera's left pupil is there in every other look.
+            libdpx.pupils = per_eye(
+                right=(3.0, 2.0), left=(3.0, 2.0) if len(looks) % 2 else (0.0, 0.0)
+            )
+            looks.append(libdpx.cache_updates)
+            return look()
+
+        tracker._eye_look = alternating
+        fake_psychopy.keys.extend([START] + ["space"] * 5)
+        result = tracker.calibrate()
+        (other,) = result.other_eyes
+        # The walk's looks, not the guide's before it; no read beyond them.
+        assert 0 < other.n_looks <= len(looks)
+        assert 0.0 < other.pupil_fraction < 1.0
+        assert other.pupil_fraction * other.n_looks == pytest.approx(
+            round(other.pupil_fraction * other.n_looks)
+        )
+        assert result.required_eyes[0].pupil_fraction == 1.0
+
+    def test_under_subject_names_each_record_is_the_subjects_eye(
+        self, fake_pypixxlib, fake_psychopy
+    ):
+        # The camera's left eye is the subject's right: the session reads the
+        # subject's left, the camera's right, which fitted cleanly.
+        _, result = self.walk(
+            fake_pypixxlib, fake_psychopy, eye="left", camera_left_is="subject_right"
+        )
+        (read,), (other,) = result.required_eyes, result.other_eyes
+        assert (read.eye, other.eye) == ("left", "right")
+        assert other.worst_target == 3 and other.reflection_fraction == 0.0
+        assert read.reflection_fraction == 1.0
+        assert result.eye_naming == "subject"
+
+    def test_a_monocular_rig_has_the_one_eye(self, fake_pypixxlib, fake_psychopy):
+        _, result = self.walk(fake_pypixxlib, fake_psychopy, eye="right", monocular=True)
+        assert [eye.eye for eye in result.required_eyes] == ["right"]
+        assert result.other_eyes == ()
+        assert result.better_other_eye() is None
+
+    def test_a_rig_that_requires_both_has_no_other_eye(self, fake_pypixxlib, fake_psychopy):
+        _, result = self.walk(fake_pypixxlib, fake_psychopy, eye="average")
+        assert sorted(eye.eye for eye in result.required_eyes) == ["left", "right"]
+        assert all(eye.required for eye in result.required_eyes)
+        assert result.other_eyes == ()
+
+    def test_the_better_other_eye_never_changes_ok(self, fake_pypixxlib, fake_psychopy):
+        # The session reads the camera's left eye, the worse one.
+        _, result = self.walk(fake_pypixxlib, fake_psychopy, eye="left")
+        better = result.better_other_eye()
+        assert better is not None and better.eye == "right"
+        assert result.ok is True
+        _, same = self.walk(fake_pypixxlib, fake_psychopy, eye="right")
+        assert same.better_other_eye() is None and same.ok is True
+
+    def test_the_record_carries_both(self, fake_pypixxlib, fake_psychopy):
+        _, result = self.walk(fake_pypixxlib, fake_psychopy, eye="right")
+        record = result.measurement_record()
+        assert [eye["eye"] for eye in record["required_eyes"]] == ["right"]
+        assert [eye["eye"] for eye in record["other_eyes"]] == ["left"]
+        assert record["other_eyes"][0]["required"] is False
+        assert record["other_eyes"][0].keys() == record["required_eyes"][0].keys()

@@ -410,9 +410,23 @@ class TestACameraFacingTheSubject:
         tracker = connected(**self.CFG)
         fake_pypixxlib.libdpx.iris_size = 6
         assert set(tracker.camera_frame().eyes) == {
-            CameraEye(eye="right", x=8.0, y=10.0, iris_px=6.0, reflection_x=9.0, reflection_y=11.0),
             CameraEye(
-                eye="left", x=20.0, y=12.0, iris_px=6.0, reflection_x=21.0, reflection_y=13.0
+                eye="right",
+                x=8.0,
+                y=10.0,
+                iris_px=6.0,
+                reflection_x=9.0,
+                reflection_y=11.0,
+                pupil_semi_px=(3.0, 2.0),
+            ),
+            CameraEye(
+                eye="left",
+                x=20.0,
+                y=12.0,
+                iris_px=6.0,
+                reflection_x=21.0,
+                reflection_y=13.0,
+                pupil_semi_px=(3.0, 2.0),
             ),
         }
 
@@ -420,7 +434,15 @@ class TestACameraFacingTheSubject:
         tracker = connected(monocular=True, **self.CFG)
         fake_pypixxlib.libdpx.iris_size = 6
         assert tracker.camera_frame().eyes == (
-            CameraEye(eye="right", x=8.0, y=10.0, iris_px=6.0, reflection_x=9.0, reflection_y=11.0),
+            CameraEye(
+                eye="right",
+                x=8.0,
+                y=10.0,
+                iris_px=6.0,
+                reflection_x=9.0,
+                reflection_y=11.0,
+                pupil_semi_px=(3.0, 2.0),
+            ),
         )
 
     def test_an_eye_outside_the_image_is_named_as_the_subjects(self, fake_pypixxlib, caplog):
@@ -512,7 +534,13 @@ class TestAMirrorImage:
         assert tracker.eye_status() == "eye: right tracked (monocular)"
         assert tracker.camera_frame().eyes == (
             CameraEye(
-                eye="right", x=20.0, y=12.0, iris_px=6.0, reflection_x=21.0, reflection_y=13.0
+                eye="right",
+                x=20.0,
+                y=12.0,
+                iris_px=6.0,
+                reflection_x=21.0,
+                reflection_y=13.0,
+                pupil_semi_px=(3.0, 2.0),
             ),
         )
 
@@ -592,9 +620,23 @@ class TestARigThatDoesNotSay:
         tracker = connected()
         fake_pypixxlib.libdpx.iris_size = 6
         assert tracker.camera_frame().eyes == (
-            CameraEye(eye="left", x=8.0, y=10.0, iris_px=6.0, reflection_x=9.0, reflection_y=11.0),
             CameraEye(
-                eye="right", x=20.0, y=12.0, iris_px=6.0, reflection_x=21.0, reflection_y=13.0
+                eye="left",
+                x=8.0,
+                y=10.0,
+                iris_px=6.0,
+                reflection_x=9.0,
+                reflection_y=11.0,
+                pupil_semi_px=(3.0, 2.0),
+            ),
+            CameraEye(
+                eye="right",
+                x=20.0,
+                y=12.0,
+                iris_px=6.0,
+                reflection_x=21.0,
+                reflection_y=13.0,
+                pupil_semi_px=(3.0, 2.0),
             ),
         )
 

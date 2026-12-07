@@ -2148,8 +2148,15 @@ function drawCameraStream(legendHost, host, data) {
 }
 
 /** The camera set-up's quiet lines, under the controls: the search limits
- *  the camera holds and a rig that names no species. */
+ *  the camera holds and a rig that names no species; on a still image, the
+ *  grey levels and the illuminator note before them. */
 function drawCameraSetup(host, data) {
+  /* A still image has no controls to stand beside: the grey levels and the
+   * illuminator note are then the first of these lines. */
+  if (!data.stream) {
+    if (data.shows_grey) drawGreyLevels(host, data);
+    if (data.illuminator_note) htmlEl('div', 'camera-setup-note illuminator-note', data.illuminator_note, host);
+  }
   if (data.search_limits_note) htmlEl('div', 'camera-setup-note', data.search_limits_note, host);
   if (data.species_note) htmlEl('div', 'camera-setup-note', data.species_note, host);
 }
@@ -2252,7 +2259,42 @@ function drawTrackerControls(host, data) {
     if (control.setting === 'iris_size_px' && data.iris_suggestion) {
       drawIrisSuggestion(host, control, data.iris_suggestion, live);
     }
+    if (control.setting === 'led_intensity' && data.illuminator_note) {
+      htmlEl('div', 'camera-setup-note illuminator-note', data.illuminator_note, host);
+    }
+    if (control.setting === 'pupil_threshold' && data.shows_grey) drawGreyLevels(host, data);
   });
+}
+
+/* Whether the panel's eye names are the sides of the camera image (the rig
+ * does not say which subject eye is which): the grey levels then say so. */
+let greyNamesCamera = false;
+
+/** The words for a frame's grey levels: per eye "left pupil N · iris M" under
+ *  the name its marker has (the camera's side where the panel says so), then
+ *  the image mean. A level the frame has no pixel for is a dash. */
+function greyLevelsText(grey) {
+  if (!grey) return 'Grey levels: no frame yet';
+  const level = (value) => (typeof value === 'number' ? String(Math.round(value)) : '–');
+  const whose = greyNamesCamera ? "camera's " : '';
+  const parts = (grey.eyes || []).map((eye) =>
+    whose + eye.eye + ' pupil ' + level(eye.pupil) + ' · iris ' + level(eye.iris));
+  if (!parts.length) parts.push('no eye found');
+  parts.push('image mean ' + level(grey.mean));
+  return parts.join('   ');
+}
+
+/** The grey levels beside the pupil threshold, and the line that says what
+ *  they are. A streamed frame brings its own levels (paintCamera fills the
+ *  line in); a frame sent in the state carries them in `data.grey`. */
+function drawGreyLevels(host, data) {
+  greyNamesCamera = Boolean(data.eye_names_note);
+  const line = htmlEl('div', 'grey-levels', greyLevelsText(data.grey || null), host);
+  if (data.stream) {
+    line.dataset.stream = '1';
+    line.textContent = greyLevelsText(cameraFrame ? cameraFrame.grey : null);
+  }
+  if (data.threshold_note) htmlEl('div', 'camera-setup-note threshold-note', data.threshold_note, host);
 }
 
 /** Send one tracker setting. The session reads the device back and the
@@ -2301,6 +2343,8 @@ function paintCamera() {
   const line = canvas.parentElement.parentElement.querySelector('.camera-live');
   if (line) line.textContent = cameraRateText();
   if (cameraFrame) drawCameraFrame(canvas, cameraFrame);
+  const levels = document.querySelector('.grey-levels[data-stream]');
+  if (levels) levels.textContent = greyLevelsText(cameraFrame ? cameraFrame.grey : null);
 }
 
 /** Draw the image and the markers from the same frame in either camera view. */
@@ -2361,11 +2405,17 @@ async function cameraLoop(signal) {
         if (eyes !== null && !Array.isArray(eyes)) {
           throw new Error('eye markers that are not a list: ' + eyesHeader);
         }
+        /* The frame's grey levels, carried the same way and on the same terms. */
+        const greyHeader = response.headers.get('X-Frame-Grey');
+        const grey = greyHeader ? JSON.parse(greyHeader) : null;
+        if (grey !== null && (typeof grey !== 'object' || Array.isArray(grey))) {
+          throw new Error('grey levels that are not an object: ' + greyHeader);
+        }
         cameraSeq = seq;
         /* The session time the frame was read at; the Trial view says how
          * long before the running trial that was. */
         const t = Number(response.headers.get('X-Frame-Time'));
-        cameraFrame = { width: width, height: height, bytes: bytes, eyes: eyes, t: t };
+        cameraFrame = { width: width, height: height, bytes: bytes, eyes: eyes, grey: grey, t: t };
         cameraArrivals.push(performance.now());
         cameraProblem = '';
       } else if (response.status !== 204) {
@@ -2957,6 +3007,37 @@ const DRAW = {
  * chart fell back to a hard-coded width — too small inside a wide card, and
  * spilling out of a narrow one.
  */
+/** A calibration's eyes side by side: one column per calibrated eye, the
+ *  eye the session reads and the one it does not, with the same rows, and
+ *  under them the line that says the other eye fitted better, when it did. */
+function drawEyeResults(card, data) {
+  const eyes = data.eye_results;
+  if (!eyes || !eyes.length) return;
+  const table = htmlEl('table', 'eye-results', null, card);
+  const head = htmlEl('tr', null, null, htmlEl('thead', null, null, table));
+  htmlEl('th', null, '', head);
+  eyes.forEach((eye) => {
+    const cell = htmlEl('th', null, eye.eye, head);
+    htmlEl('span', 'eye-role', eye.role, cell);
+  });
+  const body = htmlEl('tbody', null, null, table);
+  [
+    ['measured', 'Targets measured'],
+    ['mean', 'Mean fitted error'],
+    ['worst', 'Worst fitted error'],
+    ['pupil', 'Eye looks with a pupil'],
+    ['reflection', 'With a pupil and a reflection'],
+  ].forEach(([key, label]) => {
+    const row = htmlEl('tr', null, null, body);
+    htmlEl('th', null, label, row);
+    eyes.forEach((eye) => {
+      const cell = htmlEl('td', null, eye[key], row);
+      if (key === 'measured' && eye.status) cell.dataset.status = eye.status;
+    });
+  });
+  if (data.eye_note) htmlEl('p', 'eye-note', data.eye_note, card);
+}
+
 function buildPanel(panel, index, openTables) {
   const card = htmlEl('section', 'panel');
   /* The title alone: panels are not lettered (a, b, c …), at the owner's
@@ -2976,6 +3057,7 @@ function buildPanel(panel, index, openTables) {
       if (stat.status) value.dataset.status = stat.status;
     });
   }
+  drawEyeResults(card, data);
 
   /* The legend gets its own slot between the plot and the note, so drawing
    * later cannot append it below the table view. */

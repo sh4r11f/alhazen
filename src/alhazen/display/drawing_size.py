@@ -201,9 +201,12 @@ def display_check(
         not isinstance(index, int)
         or isinstance(index, bool)
         or not 0 <= index < len(sizes)
-        or not all(
-            isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in (width, height)
-        )
+        or not isinstance(width, int)
+        or not isinstance(height, int)
+        or isinstance(width, bool)
+        or isinstance(height, bool)
+        or width <= 0
+        or height <= 0
     ):
         return None
     surface = sizes[index]

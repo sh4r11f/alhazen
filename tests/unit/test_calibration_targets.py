@@ -951,6 +951,10 @@ def walk(walk_sdk, *, hz=60.0, keys, rng=None, advance="manual", **target):
 # SPACE at the guide, then one SPACE per target, each a little after the
 # previous: the same presses, at the same session times, in every run.
 KEYS = [(0.05, "space")] + [(0.05 + 0.73 * (i + 1), "space") for i in range(5)]
+# The same presses two seconds apart: a pulsating standard target is brought
+# to its minimum size before it is sampled, which takes up to one pulse
+# period, so each press here still finds its own target on the screen.
+SLOW_KEYS = [(0.05, "space")] + [(0.05 + 2.0 * (i + 1), "space") for i in range(5)]
 
 
 class TestTheViewPixxWalk:
@@ -967,25 +971,85 @@ class TestTheViewPixxWalk:
 
     @pytest.mark.parametrize("hz", [60.0, 144.0])
     def test_pulsing_changes_what_is_drawn_and_nothing_the_device_is_told(self, walk_sdk, hz):
-        still, _ = walk(walk_sdk, keys=KEYS)
+        still, _ = walk(walk_sdk, hz=hz, keys=SLOW_KEYS)
         still_points = list(walk_sdk.device.calibration_points)
         still_times = [s.t for s in still.shown]
         walk_sdk.device.calibration_points.clear()
         walk_sdk.recorder.draws.clear()
-        pulsed, display = walk(walk_sdk, hz=hz, keys=KEYS, motion="pulse")
-        # The same targets, sampled in the same order, accepted at the same
-        # moments (each within one frame): only the drawing changed.
+        pulsed, display = walk(walk_sdk, hz=hz, keys=SLOW_KEYS, motion="pulse")
+        # The same targets, sampled in the same order: only the drawing
+        # changed, and the time each target takes to reach its minimum size
+        # before its sample, which is under one pulse period.
         assert walk_sdk.device.calibration_points == still_points
         assert pulsed.ok == still.ok and pulsed.n_targets == still.n_targets
+        period = 1.0 / PULSE.rate_hz
         for a, b in zip(still_times, (s.t for s in pulsed.shown), strict=True):
-            assert abs(a - b) <= 1.0 / hz + 1e-9
-        # Redrawn every frame between status reads, each at its moment's size.
+            assert -1.0 / hz - 1e-9 <= b - a <= period + 2.0 / hz + 1e-9
+        # Redrawn every frame between status reads, each at its moment's
+        # size, and at the minimum size while it is held for the sample.
         outer = [d for d in walk_sdk.recorder.draws if d[0] == "circle"][::2]
-        assert len(outer) >= int(3.6 * hz)  # 3.65 s of frames, one per flip
-        onsets = {s.target_px: s.t for s in pulsed.shown}
-        for _, pos, radius, _, t in outer:
-            assert radius == pytest.approx(12.0 * pulse_scale(t - onsets[pos], PULSE))
+        assert len(outer) >= int(3.6 * hz)  # one per flip
+        onsets = sorted(s.t for s in pulsed.shown)
+        for _, _pos, radius, _, t in outer:
+            onset = max(o for o in onsets if o <= t + 1e-9)
+            pulsing = 12.0 * pulse_scale(t - onset, PULSE)
+            assert radius == pytest.approx(pulsing) or radius == pytest.approx(
+                12.0 * PULSE.min_scale
+            )
         assert pulsed.target_style.endswith("pulsating 1-1.4x at 1 Hz")
+
+    @pytest.mark.parametrize("hz", [60.0, 144.0])
+    def test_a_pulsating_target_is_sampled_at_its_minimum_size(self, walk_sdk, hz):
+        # Each press arrives part-way through a pulse, the target well above
+        # its minimum size.
+        sizes_at_sample = []
+        add_point = walk_sdk.device.getEyePositionDuringCalib
+
+        def sampling(*args, **kwargs):
+            outer = [d for d in walk_sdk.recorder.draws if d[0] == "circle"][::2]
+            sizes_at_sample.append(outer[-1][2])
+            return add_point(*args, **kwargs)
+
+        walk_sdk.device.getEyePositionDuringCalib = sampling
+        pulsed, _ = walk(walk_sdk, hz=hz, keys=SLOW_KEYS, motion="pulse")
+        assert pulsed.ok
+        # The last size drawn before each device call is the minimum, and
+        # that is the size the record keeps with the target.
+        assert sizes_at_sample == [pytest.approx(12.0 * PULSE.min_scale)] * 5
+        assert [s.sample_scale for s in pulsed.shown] == [PULSE.min_scale] * 5
+        # It was not there when the press came: the wait is what brought it.
+        outer = [d for d in walk_sdk.recorder.draws if d[0] == "circle"][::2]
+        assert max(d[2] for d in outer) > 12.0 * (PULSE.min_scale + 0.3)
+
+    def test_the_wait_for_the_minimum_is_under_one_pulse_period(self, walk_sdk):
+        still, _ = walk(walk_sdk, keys=SLOW_KEYS)
+        end_still = walk_sdk.state.clock.now()
+        pulsed, _ = walk(walk_sdk, keys=SLOW_KEYS, motion="pulse")
+        waited = walk_sdk.state.clock.now() - end_still
+        assert 0.0 < waited <= 1.0 / PULSE.rate_hz + 2.0 / 60.0
+
+    def test_a_still_target_is_sampled_with_no_wait_at_its_own_size(self, walk_sdk):
+        fast, _ = walk(walk_sdk, keys=KEYS)
+        assert fast.ok
+        assert [s.sample_scale for s in fast.shown] == [1.0] * 5
+        # Each target appears within a status refresh of the press that
+        # accepted the one before: nothing is waited for.
+        for shown, (pressed, _) in zip(fast.shown[1:], KEYS[1:], strict=False):
+            assert 0.0 <= shown.t - pressed <= STATUS_REFRESH_S + 1e-9
+
+    def test_a_pulsating_picture_is_sampled_at_the_size_it_has(self, walk_sdk, named_pictures):
+        result, _ = walk(
+            walk_sdk,
+            keys=KEYS,
+            rng=named_stream(3, "calibration_target"),
+            appearance="images",
+            images=["food_1", "monkey_7"],
+            motion="pulse",
+        )
+        assert result.ok
+        scales = [s.sample_scale for s in result.shown]
+        assert all(PULSE.min_scale <= scale <= PULSE.max_scale for scale in scales)
+        assert any(scale > PULSE.min_scale + 0.05 for scale in scales)
 
     @pytest.mark.parametrize("hz", [60.0, 144.0])
     def test_auto_advance_accepts_after_the_same_count_of_refreshes(self, walk_sdk, hz):
@@ -1004,7 +1068,10 @@ class TestTheViewPixxWalk:
         assert walk_sdk.device.calibration_points == still_points
         refreshes = math.ceil((AUTO_SETTLE_S + AUTO_FIXATION_S) / STATUS_REFRESH_S) + 2
         for index, (a, b) in enumerate(zip(still.shown, pulsed.shown, strict=True)):
-            assert abs(a.t - b.t) <= (index + 1) * refreshes / hz + 1e-9
+            # And a pulsating target waits for its minimum size before each
+            # sample: under one pulse period for every target before this one.
+            waits = index * (1.0 / PULSE.rate_hz + 1.0 / hz)
+            assert abs(a.t - b.t) <= (index + 1) * refreshes / hz + waits + 1e-9
 
     def test_pictures_one_per_target_and_kept_when_a_target_is_retried(
         self, walk_sdk, named_pictures

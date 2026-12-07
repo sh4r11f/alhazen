@@ -123,7 +123,7 @@ devices:
     # while paused) has no `drift_max_deg` here, so its limit is that same
     # accuracy limit: past it the refusal says to recalibrate. Before review
     # 2.3 the default was 3 deg; write `drift_max_deg: 3.0` to keep that.
-    # led_intensity: 5     # 1-8 (1-15 with species: nhp, for subject_kind: monkey); omit to keep whatever VPixx's own tools set
+    # led_intensity: 8     # 1-8 (1-15 with species: nhp, for subject_kind: monkey); omit to keep whatever VPixx's own tools set. VPixx: leave it at 8 for people and set the brightness with the lens aperture ring
     # pupil_threshold: 0   # 1-255 fixed pupil grey level, 0 = automatic; omit to leave it
     # iris_size_px: 160    # expected iris size, camera px: the circle sits on the OUTER edge of the iris, not the pupil
     # calibration_max_fit_error_deg: 1.0     # fail a calibration whose worst fitted target, for an eye the session reads, is over this
