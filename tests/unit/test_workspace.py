@@ -1605,6 +1605,30 @@ class TestHTTP:
         assert response.split(b"\r\n")[0].endswith(b" 400 Bad Request"), response
         assert b"ended early" in response
 
+    def test_the_body_is_read_before_its_content_type_is_refused(self, http):
+        """Refusing with the body still unread in the socket makes Windows
+        reset the connection, and the client sees WinError 10053 in place of
+        the 400. A body cut short shows which came first: the read."""
+        _, server = http
+
+        def answer(body: bytes) -> bytes:
+            with socket.create_connection(("127.0.0.1", server.server_port), timeout=10) as sock:
+                sock.sendall(
+                    f"POST /api/parameters HTTP/1.1\r\nHost: 127.0.0.1:{server.server_port}\r\n"
+                    f"X-Alhazen-Token: {server.token}\r\nContent-Type: text/plain\r\n"
+                    "Content-Length: 20\r\n\r\n".encode()
+                    + body
+                )
+                sock.shutdown(socket.SHUT_WR)
+                return b"".join(iter(lambda: sock.recv(65536), b""))
+
+        cut_short = answer(b'{"text": ')
+        assert cut_short.split(b"\r\n")[0].endswith(b" 400 Bad Request"), cut_short
+        assert b"ended early" in cut_short
+        whole = answer(b'{"text": "speed: 2"}')
+        assert whole.split(b"\r\n")[0].endswith(b" 400 Bad Request"), whole
+        assert b"Content-Type must be application/json" in whole
+
     def test_a_stalled_client_cannot_hold_a_handler_forever(self, http, monkeypatch):
         """A body shorter than its Content-Length used to block rfile.read for
         as long as the client stayed connected, so one stalled tab could pin

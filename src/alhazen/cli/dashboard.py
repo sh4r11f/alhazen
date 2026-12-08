@@ -622,11 +622,13 @@ class Handler(BaseHTTPRequestHandler):
         length = int(lengths[0])
         if length < 0 or length > 1024 * 1024:
             raise RequestTooLarge("Request must be at most 1 MiB")
-        if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
-            raise ValueError("Content-Type must be application/json")
+        # Read before the Content-Type is judged, for the reason do_POST gives:
+        # a refusal with the body unread makes Windows reset the connection.
         raw = self.rfile.read(length)
         if len(raw) != length:
             raise ValueError("The request body ended early")
+        if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            raise ValueError("Content-Type must be application/json")
         body = json.loads(raw)
         if not isinstance(body, dict):
             raise ValueError("Expected a JSON object")

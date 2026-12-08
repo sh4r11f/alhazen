@@ -67,6 +67,19 @@ def _x11_compositor(screen_index: int) -> dict[str, str]:
     )
 
 
+def _dwm_compositor() -> dict[str, str]:
+    """Ask the Windows Desktop Window Manager whether it is compositing."""
+    # ctypes.windll exists only on Windows. The check is on sys.platform itself
+    # so the type checker reads the call on Windows and skips it elsewhere.
+    if sys.platform != "win32":
+        return _state(UNKNOWN, "DwmIsCompositionEnabled is only on Windows")
+    enabled = ctypes.c_int(0)
+    result = ctypes.windll.dwmapi.DwmIsCompositionEnabled(ctypes.byref(enabled))
+    if result != 0:
+        return _state(UNKNOWN, f"DwmIsCompositionEnabled failed (HRESULT {result:#x})")
+    return _state(ON if enabled.value else OFF, "DwmIsCompositionEnabled")
+
+
 def compositor(screen_index: int = 0, *, platform: str | None = None) -> dict[str, str]:
     """Whether a desktop compositor stands between the window and the panel.
 
@@ -80,13 +93,7 @@ def compositor(screen_index: int = 0, *, platform: str | None = None) -> dict[st
         if platform == "darwin":
             return _state(ON, "macOS always composites (Quartz Compositor)")
         if platform.startswith("win"):
-            enabled = ctypes.c_int(0)
-            result = ctypes.windll.dwmapi.DwmIsCompositionEnabled(  # type: ignore[attr-defined]
-                ctypes.byref(enabled)
-            )
-            if result != 0:
-                return _state(UNKNOWN, f"DwmIsCompositionEnabled failed (HRESULT {result:#x})")
-            return _state(ON if enabled.value else OFF, "DwmIsCompositionEnabled")
+            return _dwm_compositor()
         if os.environ.get("WAYLAND_DISPLAY") or os.environ.get("XDG_SESSION_TYPE") == "wayland":
             return _state(ON, "a Wayland session: the compositor is the display server")
         if os.environ.get("DISPLAY"):

@@ -6,16 +6,19 @@ from __future__ import annotations
 
 import contextlib
 import csv
+import dataclasses
 import hashlib
 import json
 import os
 import stat
+import sys
 import threading
 from pathlib import Path
 
 import pytest
 import yaml
 
+from alhazen.analysis import export as export_module
 from alhazen.analysis.export import (
     PATH_REMOVED,
     ExportNotPublished,
@@ -27,6 +30,32 @@ from alhazen.analysis.io.session import load_run
 from alhazen.cli.main import main
 from alhazen.data import find_runs, verify_manifest, write_manifest
 from alhazen.errors import DataError
+
+# Whether file modes say who can read a file here: the export's own check.
+# Where they do not (Windows) the export refuses unless told the folders are
+# private, and a mode cannot be asserted.
+MODES_ARE_PRIVATE = export_module._modes_are_private()
+
+
+@pytest.fixture(autouse=True)
+def accept_unverified_permissions(monkeypatch):
+    """Where file modes cannot be checked, every export in this file says
+    the folders are private, as a person exporting there has to. The tests
+    of the refusal itself (TestWherePermissionsCannotBeChecked) do not."""
+    if MODES_ARE_PRIVATE:
+        return
+    real = export_module.export_deidentified
+
+    def accepting(data_root, out, *, options=None, **kwargs):
+        options = dataclasses.replace(
+            options or ExportOptions(), accept_unverified_permissions=True
+        )
+        return real(data_root, out, options=options, **kwargs)
+
+    # The name the tests call, and the one the command imports when it runs.
+    monkeypatch.setattr(sys.modules[__name__], "export_deidentified", accepting)
+    monkeypatch.setattr(export_module, "export_deidentified", accepting)
+
 
 EXPERIMENTER = "Sam Example"
 EXPERIMENTER_ID = "e_0123456789ab"
@@ -370,15 +399,30 @@ class TestTheExport:
         assert (used / "something").exists()
 
 
-posix = pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+posix = pytest.mark.skipif(
+    not MODES_ARE_PRIVATE,
+    reason="no POSIX file modes on this system: owner-only cannot be set or verified",
+)
 
 
 def tree_of(folder: Path) -> dict[str, bytes | None]:
     """Every path under ``folder`` and each file's bytes."""
     return {
-        path.relative_to(folder).as_posix(): path.read_bytes() if path.is_file() else None
+        path.relative_to(folder).as_posix(): _bytes_of(path) if path.is_file() else None
         for path in sorted(folder.rglob("*"))
     }
+
+
+def _bytes_of(path: Path) -> bytes:
+    try:
+        return path.read_bytes()
+    except PermissionError:
+        if MODES_ARE_PRIVATE:
+            raise
+        # Windows does not let a file be read while a test holds a lock on it
+        # (the key's lock file, which is always empty).
+        assert path.name.endswith(".lock")
+        return b""
 
 
 def mode(path: Path) -> int:
@@ -484,6 +528,10 @@ class TestWherePermissionsCannotBeChecked:
     refuses, unless the caller says the folders are private."""
 
     @pytest.fixture(autouse=True)
+    def accept_unverified_permissions(self):
+        """Not here: these tests are about saying so, or not."""
+
+    @pytest.fixture(autouse=True)
     def no_modes(self, monkeypatch):
         import alhazen.analysis.export as export
 
@@ -520,6 +568,36 @@ class TestWherePermissionsCannotBeChecked:
             export_deidentified(root, tmp_path / "export", options=options, shuffle=in_order)
         assert "owner-only" not in str(refused.value)
         assert "permissions were not checked" in str(refused.value)
+
+
+@pytest.mark.skipif(MODES_ARE_PRIVATE, reason="this system has file modes to check")
+class TestThisSystemHasNoFileModes:
+    """The same refusal with nothing patched: on Windows the export's own
+    check finds no file modes."""
+
+    @pytest.fixture(autouse=True)
+    def accept_unverified_permissions(self):
+        """Not here: the export is asked without it."""
+
+    def test_it_refuses_and_writes_nothing(self, data_root, tmp_path):
+        before = tree_of(tmp_path)
+        with pytest.raises(DataError, match="accept_unverified_permissions"):
+            export_deidentified(data_root, tmp_path / "export", shuffle=in_order)
+        assert tree_of(tmp_path) == before
+
+    def test_the_command_refuses_too(self, data_root, tmp_path, capsys):
+        out = tmp_path / "export"
+        assert main(["export", "--data-root", str(data_root), "--out", str(out)]) == 1
+        assert "--accept-unverified-permissions" in capsys.readouterr().err
+        assert not out.exists()
+
+    def test_said_to_be_private_it_exports_and_does_not_claim_owner_only(self, data_root, tmp_path):
+        options = ExportOptions(accept_unverified_permissions=True)
+        report = export_deidentified(
+            data_root, tmp_path / "export", options=options, shuffle=in_order
+        )
+        assert report.permissions_verified is False
+        assert len(find_runs(tmp_path / "export")) == 3
 
 
 class TestNamesMadeFromTheData:
@@ -912,7 +990,8 @@ class TestTheKeyFile:
         for name, new in (("one", "new1"), ("two", "new2")):
             folders = sorted(p.name for p in (tmp_path / f"out-{name}" / "v0.5.0").iterdir())
             assert folders == sorted(["sub-P001", f"sub-{mapping[new]}"])
-        assert access(key) == 0o600 or os.name != "posix"
+        if MODES_ARE_PRIVATE:  # elsewhere the mode says nothing and is not checked
+            assert access(key) == 0o600
         assert stagings(tmp_path) == []
 
     def test_an_export_waits_for_the_key_and_gives_up_without_writing(
