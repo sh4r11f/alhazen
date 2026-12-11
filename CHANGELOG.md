@@ -26,6 +26,24 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## 3.19.1 - 2026-12-10
+
+- An EyeLink trial starts with PyLink 2.2.596. On an EyeLink CL (Host
+  software 4.594) with PyLink 2.2.596.0 from the EyeLink Developer's Kit,
+  `alhazen check-rig` connected, opened the EDF and stopped in
+  `start_trial()` with `AttributeError: module 'pylink' has no attribute
+  'RIGHT_EYE'`: that PyLink has no `LEFT_EYE`, `RIGHT_EYE` or `BINOCULAR`.
+  The eye `eyeAvailable()` reports is now compared with pylink's names where
+  it has them and with the values of SR Research's `eyelink.h` (0, 1, 2)
+  where it does not, as that PyLink's own `eyeAvailable()` docstring gives
+  them; a monocular right-eye recording on that tracker returned 1. -1 (no
+  eye data) is refused as before. The eye named in a calibration result
+  goes through the same lookup.
+- The calibration screen's named keys (F1 to F10, Page Up and Down, the
+  arrows, Enter) fall back to the codes of SR Research's `core_expt.h` for
+  a pylink that does not name one, instead of raising `AttributeError`. Not
+  seen on hardware.
+
 ## 3.19.0 - 2026-12-06
 
 ### Added

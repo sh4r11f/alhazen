@@ -1215,6 +1215,11 @@ Off (the default), nothing about either tracker changes. `eye` on an EyeLink
 rig is accepted only with `monocular: true` (without it the Host PC chooses
 the eye). The stand-ins (`mouse_sim`, `scripted`) refuse both fields.
 
+PyLink 2.2.596 (EyeLink Developer's Kit) has no `LEFT_EYE`, `RIGHT_EYE` or
+`BINOCULAR` names. alhazen reads `eyeAvailable()` against the values of SR
+Research's `eyelink.h` (0, 1, 2; -1 is no eye data) wherever pylink does not
+name them.
+
 **Not yet tested on hardware**: with the other eye covered, a
 TRACKPixx3 calibration should complete and validate; an EyeLink's Host PC
 should show monocular on its setup screen and record the configured eye. The

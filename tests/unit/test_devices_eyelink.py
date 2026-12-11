@@ -16,12 +16,14 @@ import types
 import pytest
 
 from alhazen.config.models import EYELINK_CALIBRATION_TYPES, EyeTrackerConfig
+from alhazen.devices.eyetracker import eyelink
 from alhazen.devices.eyetracker.eyelink import (
     ABORT_RESULT,
     GUIDE_KEYS,
     NO_REPLY,
     OK_RESULT,
     EyeLinkTracker,
+    _eye_code,
 )
 from alhazen.devices.eyetracker.guide import GUIDE_TITLE, TARGET_COUNTS, target_count
 from alhazen.errors import TrackerError
@@ -1068,3 +1070,106 @@ class TestHostCalibrationAndValidationAreSeparate:
         result = tracker.calibrate()
         assert result.ok is None
         assert result.host_validation.ok is False
+
+
+# ---------------------------------------------------------------------------
+# A pylink without LEFT_EYE, RIGHT_EYE and BINOCULAR, as PyLink 2.2.596 is:
+# eyeAvailable() still answers 0, 1, 2 or -1
+# ---------------------------------------------------------------------------
+
+EYE_NAMES = ("LEFT_EYE", "RIGHT_EYE", "BINOCULAR")
+
+
+@pytest.fixture
+def unnamed_eyes_pylink(host_pylink):
+    """The simulated Host PC, behind a pylink that has none of the eye names."""
+    for name in EYE_NAMES:
+        delattr(host_pylink.module, name)
+    return host_pylink
+
+
+class TestAPylinkWithoutEyeNames:
+    def _start(self, pylink, host_eye: int, **cfg_kwargs):
+        cfg = EyeTrackerConfig(backend="eyelink", **cfg_kwargs)
+        tracker = EyeLinkTracker(cfg, None, SCREEN, pylink.clock)
+        tracker.connect()
+        (host,) = pylink.hosts
+        host.eye = host_eye
+        tracker.start_trial(1, "attempt 1")
+        return tracker, host
+
+    def test_the_stand_in_has_none_of_the_names(self, unnamed_eyes_pylink):
+        for name in EYE_NAMES:
+            assert not hasattr(unnamed_eyes_pylink.module, name)
+
+    def test_a_binocular_recording_reads_the_left_eye(self, unnamed_eyes_pylink):
+        tracker, host = self._start(unnamed_eyes_pylink, 2)
+        assert tracker._eye_index == 0
+        assert host.messages[-1] == "EYE_USED 0 LEFT"
+
+    @pytest.mark.parametrize(
+        ("host_eye", "index", "message"),
+        [(0, 0, "EYE_USED 0 LEFT"), (1, 1, "EYE_USED 1 RIGHT")],
+    )
+    def test_a_recording_that_is_not_monocular_reads_the_eye_reported(
+        self, unnamed_eyes_pylink, host_eye, index, message
+    ):
+        tracker, host = self._start(unnamed_eyes_pylink, host_eye)
+        assert tracker._eye_index == index
+        assert host.messages[-1] == message
+
+    def test_a_monocular_left_rig_reads_the_left_eye(self, unnamed_eyes_pylink):
+        tracker, host = self._start(unnamed_eyes_pylink, 0, monocular=True, eye="left")
+        assert tracker._eye_index == 0
+        assert host.messages[-1] == "EYE_USED 0 LEFT"
+
+    def test_a_monocular_right_rig_reads_the_right_eye(self, unnamed_eyes_pylink):
+        tracker, host = self._start(unnamed_eyes_pylink, 1, monocular=True, eye="right")
+        assert tracker._eye_index == 1
+        assert host.messages[-1] == "EYE_USED 1 RIGHT"
+
+    @pytest.mark.parametrize(
+        ("eye", "host_eye", "reported"),
+        [
+            ("right", 0, "the left eye"),
+            ("right", 2, "both eyes"),
+            ("left", 1, "the right eye"),
+            ("left", -1, r"no usable eye \(-1\)"),
+        ],
+    )
+    def test_a_monocular_rig_refuses_any_other_eye_by_name(
+        self, unnamed_eyes_pylink, eye, host_eye, reported
+    ):
+        with pytest.raises(TrackerError, match=f"recording {reported} .* monocular on the {eye}"):
+            self._start(unnamed_eyes_pylink, host_eye, monocular=True, eye=eye)
+
+    def test_no_eye_data_is_refused_as_before(self, unnamed_eyes_pylink):
+        with pytest.raises(TrackerError, match=r"reported no usable eye \(-1\) at trial 1"):
+            self._start(unnamed_eyes_pylink, -1)
+
+    def test_no_eye_data_is_refused_the_same_with_the_names(self, host_pylink):
+        with pytest.raises(TrackerError, match=r"reported no usable eye \(-1\) at trial 1"):
+            self._start(host_pylink, -1)
+
+    def test_a_calibration_result_names_the_eye(self, fake_pylink, fake_psychopy):
+        for name in EYE_NAMES:
+            delattr(fake_pylink.module, name)
+        for eye, words in [
+            (1, "right (reported by the tracker)"),
+            (0, "left (reported by the tracker)"),
+            (2, "both (reported by the tracker; the session reads the left)"),
+            (-1, "set on the Host PC (the tracker reports it when recording starts)"),
+        ]:
+            tracker, connection, _ = configured(fake_pylink)
+            fake_pylink.connections.clear()
+            connection.eye = eye
+            fake_psychopy.keys.append("space")
+            assert tracker.calibrate().eye == words
+
+    def test_names_pylink_does_have_are_its_own(self, host_pylink):
+        assert [_eye_code(host_pylink.module, name) for name in EYE_NAMES] == [0, 1, 2]
+        host_pylink.module.RIGHT_EYE = 7
+        assert _eye_code(host_pylink.module, "RIGHT_EYE") == 7
+
+    def test_the_fallbacks_are_eyelink_h(self):
+        assert (eyelink.LEFT_EYE, eyelink.RIGHT_EYE, eyelink.BINOCULAR) == (0, 1, 2)

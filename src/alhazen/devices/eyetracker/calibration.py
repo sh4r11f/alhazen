@@ -85,6 +85,28 @@ _NAMED_KEYS: dict[str, str] = {
     "num_enter": "ENTER_KEY",
 }
 
+# The codes of those names in SR Research's core_expt.h, for a pylink that
+# does not expose one of them.
+_KEY_CODES: dict[str, int] = {
+    "F1_KEY": 0x3B00,
+    "F2_KEY": 0x3C00,
+    "F3_KEY": 0x3D00,
+    "F4_KEY": 0x3E00,
+    "F5_KEY": 0x3F00,
+    "F6_KEY": 0x4000,
+    "F7_KEY": 0x4100,
+    "F8_KEY": 0x4200,
+    "F9_KEY": 0x4300,
+    "F10_KEY": 0x4400,
+    "PAGE_UP": 0x4900,
+    "PAGE_DOWN": 0x5100,
+    "CURS_UP": 0x4800,
+    "CURS_DOWN": 0x5000,
+    "CURS_LEFT": 0x4B00,
+    "CURS_RIGHT": 0x4D00,
+    "ENTER_KEY": 0x000D,
+}
+
 # Keys that are one character to the tracker but have a multi-character name.
 _CHARACTER_KEYS: dict[str, str] = {
     "space": " ",
@@ -115,7 +137,8 @@ def resolve_key(key_name: str, modifiers: dict[str, bool], pylink_module: Any) -
     calibration.
     """
     if key_name in _NAMED_KEYS:
-        code = int(getattr(pylink_module, _NAMED_KEYS[key_name]))
+        name = _NAMED_KEYS[key_name]
+        code = int(getattr(pylink_module, name, _KEY_CODES[name]))
     elif key_name in _CHARACTER_KEYS:
         code = ord(_CHARACTER_KEYS[key_name])
     elif len(key_name) == 1:

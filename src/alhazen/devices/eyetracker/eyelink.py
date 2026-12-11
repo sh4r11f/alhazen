@@ -60,6 +60,23 @@ NO_REPLY = 1000
 EL_CALIBRATE_MODE = 11
 EL_VALIDATE_MODE = 12
 
+# What eyeAvailable() answers (the C API's eyelink_eye_available(); -1 is no
+# eye data). Read from pylink at runtime through _eye_code(); these are the
+# fallbacks for SDK builds that do not expose the names: PyLink 2.2.596 has
+# none of the three, and its eyeAvailable() docstring gives the values of SR
+# Research's eyelink.h, LEFT_EYE (0), RIGHT_EYE (1), BINOCULAR (2).
+LEFT_EYE = 0
+RIGHT_EYE = 1
+BINOCULAR = 2
+_EYE_CODES = {"LEFT_EYE": LEFT_EYE, "RIGHT_EYE": RIGHT_EYE, "BINOCULAR": BINOCULAR}
+
+
+def _eye_code(pylink: Any, name: str) -> int:
+    """pylink's own code for an eye, or eyelink.h's where pylink has no such name."""
+    code = getattr(pylink, name, None)
+    return _EYE_CODES[name] if code is None else code
+
+
 # What pylink's isRecording() answers (the C API's check_recording(), which
 # SR Research's own examples call to notice a tracker that stopped): TRIAL_OK
 # while the Host PC records, otherwise the code its recording ended with.
@@ -1140,11 +1157,11 @@ class EyeLinkTracker:
             eye = self._tracker.eyeAvailable()
         except RuntimeError as e:
             return f"set on the Host PC (not reported: {e})"
-        if eye == pylink.RIGHT_EYE:
+        if eye == _eye_code(pylink, "RIGHT_EYE"):
             return "right (reported by the tracker)"
-        if eye == pylink.LEFT_EYE:
+        if eye == _eye_code(pylink, "LEFT_EYE"):
             return "left (reported by the tracker)"
-        if eye == pylink.BINOCULAR:
+        if eye == _eye_code(pylink, "BINOCULAR"):
             if self._cfg.monocular:
                 return (
                     f"both, reported by the tracker, but the rig is monocular "
@@ -1208,15 +1225,16 @@ class EyeLinkTracker:
             # rather than assumed — reading a stale eye returns no data at
             # all, which looks exactly like a subject who never fixates.
             eye_used = tracker.eyeAvailable()
+            left_eye = _eye_code(self._pylink, "LEFT_EYE")
+            right_eye = _eye_code(self._pylink, "RIGHT_EYE")
+            binocular = _eye_code(self._pylink, "BINOCULAR")
             if self._cfg.monocular:
-                expected = (
-                    self._pylink.LEFT_EYE if self._cfg.eye == "left" else self._pylink.RIGHT_EYE
-                )
+                expected = left_eye if self._cfg.eye == "left" else right_eye
                 if eye_used != expected:
                     reported = {
-                        self._pylink.LEFT_EYE: "the left eye",
-                        self._pylink.RIGHT_EYE: "the right eye",
-                        self._pylink.BINOCULAR: "both eyes",
+                        left_eye: "the left eye",
+                        right_eye: "the right eye",
+                        binocular: "both eyes",
                     }.get(eye_used, f"no usable eye ({eye_used})")
                     # Recording on the wrong eye would read gaze from an eye
                     # the rig says is not tracked; the trial is refused, not
@@ -1228,9 +1246,9 @@ class EyeLinkTracker:
                         f"the eye switched on its setup screen?). Calibrate again (C while "
                         f"paused), which sends them again."
                     )
-            if eye_used == self._pylink.RIGHT_EYE:
+            if eye_used == right_eye:
                 self._eye_index = 1
-            elif eye_used in (self._pylink.LEFT_EYE, self._pylink.BINOCULAR):
+            elif eye_used in (left_eye, binocular):
                 # GazeSample carries one (gx, gy), so binocular has to pick
                 # one eye; left is the arbitrary-but-fixed choice.
                 self._eye_index = 0

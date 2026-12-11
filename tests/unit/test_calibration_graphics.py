@@ -50,6 +50,13 @@ class TestKeyTranslation:
         assert resolve_key("pagedown", NO_MODIFIERS, PYLINK) == (PYLINK.PAGE_DOWN, 0)
         assert resolve_key("return", NO_MODIFIERS, PYLINK) == (PYLINK.ENTER_KEY, 0)
 
+    def test_a_pylink_without_a_key_name_gets_the_code_of_core_expt_h(self):
+        bare = SimpleNamespace()
+        assert resolve_key("f1", NO_MODIFIERS, bare) == (0x3B00, 0)
+        assert resolve_key("up", NO_MODIFIERS, bare) == (PYLINK.CURS_UP, 0)
+        assert resolve_key("pagedown", NO_MODIFIERS, bare) == (PYLINK.PAGE_DOWN, 0)
+        assert resolve_key("return", NO_MODIFIERS, bare) == (PYLINK.ENTER_KEY, 0)
+
     def test_single_characters_pass_through_as_themselves(self):
         assert resolve_key("c", NO_MODIFIERS, PYLINK) == (ord("c"), 0)
         assert resolve_key("v", NO_MODIFIERS, PYLINK) == (ord("v"), 0)
