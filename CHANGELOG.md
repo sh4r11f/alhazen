@@ -26,7 +26,19 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
-## Unreleased
+## 3.21.0 - 2026-12-15
+
+### Changed
+
+- The dashboard opens on **Overview**, a page with every registered
+  experiment as a tile, instead of on a pre-selected experiment. While a
+  session is running it opens on that experiment. Opening an experiment
+  (a tile, the sidebar, Back or Forward) now happens in place: the
+  sidebar, bars and logo stay, only the experiment's content loads, and a
+  ring turns around the Alhazen mark until it is ready. The hash route
+  carries the experiment, so reload, Back and Forward return to it, and
+  the mark goes back to Overview. A quick A, B, C lands on C. Overview
+  reads `GET /api/manage/overview`. (#340)
 
 ### Fixed
 
@@ -42,7 +54,23 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   its fault is read and cleared at the read and named. Every other read's
   fault fails the gate and the sync lines as before, and the DOUT 15 refusals
   apply as before whenever the pulse is on. The gate and the sync lines now
-  also need `DPxDetectDevice` in pypixxlib.
+  also need `DPxDetectDevice` in pypixxlib. (#338)
+- **`check-rig` tested a monocular EyeLink rig against whatever eye the Host
+  PC was last set to** and failed with "EyeLink is recording the right eye",
+  because it never ran the session's `configure()`. It now sends
+  `binocular_enabled = NO` and `active_eye` through
+  `EyeLinkTracker.apply_eye_mode()` before the dropout test and reports the
+  commands it sent and what `eyeAvailable()` then said; a refused command or
+  the wrong eye is a FAIL. Binocular rigs send nothing; TRACKPixx3 is
+  unchanged. (#339)
+- **Switching the eye tracker in the dashboard's rig form kept the other
+  backend's fields**, so a TRACKPixx3 config switched to EyeLink kept
+  `species`, `led_intensity`, `camera_image` and the rest, and the save was
+  refused. The form now removes the fields the new backend ignores (the
+  schema's `x-backend-ignores`), falls back from a calibration grid the new
+  tracker does not offer, keeps an existing `host_ip`, and says what it
+  removed. On EyeLink the Eye field shows only with *Track one eye only*;
+  turning that off removes `eye`, turning it on sets Left. (#337)
 
 
 ## 3.20.0 - 2026-12-15
