@@ -48,8 +48,36 @@
 
   /* ---- Rig config: every key of RigConfig, in sections ---- */
   const et = 'devices.eyetracker.', rw = 'devices.reward.', sy = 'devices.sync.', rc = 'devices.recording.', sp = 'devices.spikes.';
+  const trackerPath = 'devices.eyetracker', removedTrackerFields = new WeakMap();
+  const calibrationTypes = (backend) => fx.rig_schema?.['x-eyetracker-calibration-types']?.[backend];
+  const changeTracker = (values, form, previous) => {
+    const tracker = has(values, trackerPath);
+    if (!tracker?.backend || tracker.backend === previous) return;
+    const ignored = fx.rig_schema?.['x-backend-ignores']?.[trackerPath]?.[tracker.backend] || [];
+    const remove = new Set(ignored), types = calibrationTypes(tracker.backend);
+    if (tracker.backend === 'eyelink') {
+      if (tracker.monocular !== true) remove.add('eye');
+      const host = O.node(fx.rig_schema, et + 'host_ip')?.default;
+      if (!Object.hasOwn(tracker, 'host_ip') && host != null) tracker.host_ip = host;
+    }
+    if (types && !types.includes(tracker.calibration_type)) remove.add('calibration_type');
+    const removed = [...remove].filter((name) => Object.hasOwn(tracker, name));
+    for (const name of removed) delete tracker[name];
+    removedTrackerFields.set(tracker, removed);
+  };
+  const trackerChangeNote = (values) => {
+    const removed = removedTrackerFields.get(has(values, trackerPath));
+    return removed?.length ? `Removed for this eye tracker: ${removed.join(', ')}.` : '';
+  };
   const backend = (p) => (v) => has(v, p + 'backend');
   const etIs = (...b) => (v) => b.includes(has(v, et + 'backend'));
+  const eyeLinkMonocular = (v) => etIs('eyelink')(v) && has(v, et + 'monocular') === true;
+  const syncEyeLinkEye = (v) => {
+    const tracker = has(v, trackerPath);
+    if (tracker?.backend !== 'eyelink') return;
+    if (eyeLinkMonocular(v)) tracker.eye ??= O.node(fx.rig_schema, et + 'eye')?.default ?? 'left';
+    else delete tracker.eye;
+  };
   const f = (path, label, type, src, more = {}) => Object.assign({path, label, type, key: path, src: M + src}, more);
   /* What a calibration target looks like: shared by the rig's eye tracker and the calibration presets. */
   O.targetFields = (p, whenBase) => { const w = (fn) => (v) => (!whenBase || whenBase(v)) && (!fn || fn(v)); const g = (k) => (v) => has(v, p + k);
@@ -93,14 +121,14 @@
       f('display.photodiode.events', 'Events that flash it', 'multi', 257, {def: [], options: O.events.options, optSrc: O.events.src, none: 'No event', when: (v) => !!has(v, 'display.photodiode')}),
     ]},
     {title: 'Eye tracker', fields: [
-      f(et + 'backend', 'Eye tracker', 'enum', 670, {def: null, nullable: true, none: 'None', noneDesc: 'No eye tracker in this rig config.', wide: true, device: 'devices.eyetracker', options: [['eyelink', 'EyeLink', 'An SR Research EyeLink over the tracker subnet, with its Host PC.'], ['viewpixx', 'TRACKPixx3 (viewpixx)', 'A VPixx TRACKPixx3 inside the display chassis.'], ['mouse_sim', 'Mouse as gaze', 'Fakes gaze with the mouse cursor on a machine with no tracker.'], ['scripted', 'Scripted', 'A replay double for tests; a session refuses it.']]}),
+      f(et + 'backend', 'Eye tracker', 'enum', 670, {def: null, nullable: true, none: 'None', noneDesc: 'No eye tracker in this rig config.', wide: true, device: trackerPath, onChange: changeTracker, status: trackerChangeNote, options: [['eyelink', 'EyeLink', 'An SR Research EyeLink over the tracker subnet, with its Host PC.'], ['viewpixx', 'TRACKPixx3 (viewpixx)', 'A VPixx TRACKPixx3 inside the display chassis.'], ['mouse_sim', 'Mouse as gaze', 'Fakes gaze with the mouse cursor on a machine with no tracker.'], ['scripted', 'Scripted', 'A replay double for tests; a session refuses it.']]}),
       f(et + 'species', 'TRACKPixx3 species', 'enum', 754, {def: null, nullable: true, none: 'Not set', noneDesc: 'Keeps the setting on the device.', when: etIs('viewpixx'), options: [['human', 'Human', 'Human optimization.'], ['nhp', 'Non-human primate', 'nhp optimization.']]}),
       f(et + 'host_ip', 'Host PC address', 'text', 671, {def: '100.1.1.1', mono: true, when: etIs('eyelink')}),
       f(et + 'edf_host_filename', 'EDF file on the Host PC', 'text', 728, {def: 'alhazen.EDF', mono: true, when: etIs('eyelink'), pattern: '^[A-Za-z0-9_]{1,8}\\.[A-Za-z0-9]{1,3}$', rule: 'The EDF name must be in 8.3 form for the Host PC, such as alhazen.EDF.', src: M + '728, rule 956'}),
-      f(et + 'eye', 'Eye', 'enum', 734, {def: 'left', seg: true, when: etIs('eyelink', 'viewpixx'), hint: 'TRACKPixx3: the subject’s eye once “Left of the camera image” is set; while it is not tested, the side of the camera image.', src: M + '1135, TRACKPixx3 meaning 1145', options: [['left', 'Left'], ['right', 'Right'], ['average', 'Average']]}),
+      f(et + 'eye', 'Eye', 'enum', 734, {def: 'left', seg: true, when: (v) => etIs('viewpixx')(v) || eyeLinkMonocular(v), onChange: syncEyeLinkEye, hint: 'TRACKPixx3: the subject’s eye once “Left of the camera image” is set; while it is not tested, the side of the camera image.', src: M + '1135, TRACKPixx3 meaning 1145', options: [['left', 'Left'], ['right', 'Right'], ['average', 'Average']]}),
       f(et + 'camera_left_is', 'Left of the camera image', 'enum', 1145, {def: null, nullable: true, none: 'Not tested', noneDesc: 'Left and Right then name the sides of the camera image, and each session says so.', when: etIs('viewpixx'), hint: 'The cover test: <span class="mono">uv run python scripts/trackpixx_eye_order.py --guided</span> prints the value to choose.', options: [['subject_right', 'The subject’s right eye', 'The camera faces the subject: typical for tabletop and MEG setups.'], ['subject_left', 'The subject’s left eye', 'The camera sees a mirror image.']]}),
-      f(et + 'monocular', 'Track one eye only', 'bool', 752, {def: false, when: etIs('eyelink', 'viewpixx'), check: (x, v) => (x && has(v, et + 'eye') === 'average' ? 'One eye only needs Eye set to Left or Right, not Average.' : ''), src: M + '752, rule 935'}),
-      f(et + 'calibration_type', 'Calibration grid', 'enum', 672, {def: 'HV5', when: backend(et), options: CAL, src: M + '672, lists 379 and 383', check: (x, v) => (['H3', 'HV3'].includes(x) && has(v, et + 'backend') !== 'eyelink' ? `${x} is an EyeLink grid; this eye tracker offers HV5, HV9 and HV13.` : '')}),
+      f(et + 'monocular', 'Track one eye only', 'bool', 752, {def: false, when: etIs('eyelink', 'viewpixx'), onChange: syncEyeLinkEye, check: (x, v) => (x && has(v, et + 'eye') === 'average' ? 'One eye only needs Eye set to Left or Right, not Average.' : ''), src: M + '752, rule 935'}),
+      f(et + 'calibration_type', 'Calibration grid', 'enum', 672, {def: 'HV5', when: backend(et), options: CAL, src: M + '672, lists 379 and 383', check: (x, v) => { const types = calibrationTypes(has(v, et + 'backend')); return types && !types.includes(x) ? `This eye tracker offers ${types.join(', ')}.` : ''; }}),
       f(et + 'calibration_area', 'Grid covers', 'number', 673, {def: 0.6, xmin: 0, max: 1, unit: 'of screen', when: backend(et), rule: 'The calibration area is a fraction of the screen, more than 0 and at most 1.', src: M + '673, rule 816'}),
       f(et + 'calibration_advance', 'Targets advance', 'enum', 683, {def: 'manual', seg: true, when: backend(et), options: [['manual', 'By hand'], ['auto', 'Automatically']]}),
       f(et + 'validate_after_calibration', 'Validate after calibration', 'bool', 713, {def: true, when: backend(et)}),

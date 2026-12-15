@@ -1,0 +1,41 @@
+{
+  "viewpixx": {
+    "backend": "viewpixx",
+    "camera_left_is": "subject_right",
+    "species": "human",
+    "eye": "right",
+    "calibration_type": "HV13",
+    "calibration_area": 0.6,
+    "accuracy_max_deg": 0.5,
+    "drift_max_deg": 3.0,
+    "calibration_advance": "manual",
+    "clear_search_limits": false,
+    "calibration_requires_reflection": false,
+    "camera_image": true,
+    "led_intensity": 8
+  },
+  "eyelink": {
+    "backend": "eyelink",
+    "host_ip": "100.1.1.1",
+    "calibration_type": "HV13",
+    "calibration_area": 0.6,
+    "accuracy_max_deg": 0.5,
+    "drift_max_deg": 3.0,
+    "calibration_advance": "manual"
+  },
+  "eyelink_only_grid": {
+    "backend": "eyelink",
+    "calibration_type": "H3",
+    "host_ip": "100.1.1.2",
+    "edf_host_filename": "TRACK.EDF",
+    "monocular": true,
+    "eye": "right",
+    "accuracy_max_deg": 0.5
+  },
+  "viewpixx_default_grid": {
+    "backend": "viewpixx",
+    "monocular": true,
+    "eye": "right",
+    "accuracy_max_deg": 0.5
+  }
+}

@@ -19,11 +19,45 @@ import yaml
 from test_workspace import finish, http  # noqa: F401  (http is a fixture)
 
 from alhazen.cli import workspace as workspace_module
+from alhazen.cli.machine_rig import validate
 from alhazen.cli.workspace import REGISTER_AGAIN, Launch, Workspace
+from alhazen.config.models import EyeTrackerConfig
 from alhazen.config.rigs import SHARED_RIG_DIR, rig_mapping
 from alhazen.errors import ConfigError
 
 RIG = Path(__file__).parents[2] / "examples/minimal_fixation/rig-sim.yaml"
+
+
+def test_eyetracker_switch_payloads_pass_rig_validation(tmp_path):
+    fixture = Path(__file__).parents[1] / "js/fixtures/eyetracker_switch.json"
+    configs = json.loads(fixture.read_text(encoding="utf-8"))
+    rig = yaml.safe_load(RIG.read_text(encoding="utf-8"))
+    with_mono = {"monocular": True, "eye": "right"}
+    for tracker in (
+        configs["viewpixx"],
+        {**configs["viewpixx"], **with_mono},
+        configs["eyelink"],
+        {**configs["eyelink"], **with_mono},
+        {**configs["eyelink"], "host_ip": configs["eyelink_only_grid"]["host_ip"]},
+        {**configs["eyelink"], "monocular": False},
+        {**configs["eyelink"], "monocular": True, "eye": "left"},
+        configs["eyelink_only_grid"],
+        configs["viewpixx_default_grid"],
+    ):
+        rig.setdefault("devices", {})["eyetracker"] = tracker
+        validate(rig, tmp_path / "rig-trackpixx-human.yaml")
+
+    for settings, error in (
+        ({"monocular": False, "eye": "right"}, "takes eye only with monocular: true"),
+        ({"monocular": True}, "needs eye: left or eye: right"),
+        ({"monocular": True, "eye": "average"}, "eye must be left or right, not average"),
+    ):
+        rig["devices"]["eyetracker"] = {**configs["eyelink"], **settings}
+        with pytest.raises(ConfigError, match=error):
+            validate(rig, tmp_path / "rig-trackpixx-human.yaml")
+
+    trackpixx = EyeTrackerConfig.model_validate(configs["viewpixx_default_grid"])
+    assert trackpixx.calibration_type == "HV5"
 
 
 @pytest.fixture

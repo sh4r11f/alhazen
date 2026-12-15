@@ -71,6 +71,9 @@ from alhazen.config.calibration_presets import (
 from alhazen.config.experiment import experiment_stimuli, experiment_title
 from alhazen.config.loader import validate_rig
 from alhazen.config.models import (
+    EYELINK_CALIBRATION_TYPES,
+    MOUSE_SIM_CALIBRATION_TYPES,
+    SELF_DRIVEN_CALIBRATION_TYPES,
     CalibrationTargetConfig,
     RigConfig,
     backend_ignored_fields,
@@ -3699,6 +3702,11 @@ class Workspace:
         return {
             **RigConfig.model_json_schema(),
             "x-backend-ignores": backend_ignored_fields(),
+            "x-eyetracker-calibration-types": {
+                "eyelink": EYELINK_CALIBRATION_TYPES,
+                "viewpixx": SELF_DRIVEN_CALIBRATION_TYPES,
+                "mouse_sim": MOUSE_SIM_CALIBRATION_TYPES,
+            },
             # One calibration preset (configs/calibration.yaml), for its editor.
             "x-calibration-preset": CalibrationPreset.model_json_schema(),
         }

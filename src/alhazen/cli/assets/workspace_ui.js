@@ -459,6 +459,7 @@
     const chg = `<span class="fchg" data-fchg hidden>Changed</span><button type="button" class="link5" data-act="u5-reset" data-fpath="${esc(d.path)}" hidden>Reset</button>`, onLabel = hasRef && d.type !== 'bool';
     return `<div class="fld5${d.wide ? ' wide' : ''}" data-fld="${esc(d.path)}"${visible(d, vals) ? '' : ' hidden'}>${label ? `<div class="lab5">${label}${onLabel ? `<span class="chg5">${chg}</span>` : ''}</div>` : ''}${control(d, v, id)}${d.type === 'bool' ? key : ''}
       ${chips ? `<div class="chips5" role="group" aria-label="${esc(d.label)} presets">${chips}</div>` : ''}${d.hint ? `<p class="fhint">${d.hint}</p>` : ''}
+      ${d.status ? '<p class="fhint" data-fnote role="status" hidden></p>' : ''}
       ${hasRef ? `<p class="fmeta"><span data-fref></span>${onLabel ? '' : chg}</p>` : ''}<p class="ferr" data-ferr role="alert" hidden></p></div>`;
   };
   /* A form: sections of fields over one values object. Returns html; U.bind wires it. */
@@ -504,6 +505,7 @@
       /* An empty required field says so only after it was left, or after the primary key was pressed. */
       const empty = v == null || v === '' || (Array.isArray(v) && !v.length), quiet = !!err && empty && !!(d.required || d.soft) && !form.tried && !(form.touched && form.touched.has(d.path));
       if (err) errors++; if (err && !quiet) shown++;
+      if (d.status) { const note = box.querySelector('[data-fnote]'), message = d.status(form.values); note.hidden = !message; if (note.textContent !== message) note.textContent = message; }
       const e = box.querySelector('[data-ferr]'); if (!e) continue; e.hidden = !err || quiet; e.textContent = quiet ? '' : err; box.classList.toggle('bad', !!err && !quiet);
       const input = box.querySelector('input, textarea'); if (input) { if (err && !quiet) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid'); }
       const r = box.querySelector('[data-fref]');
@@ -529,9 +531,10 @@
     if (e.target.dataset.part === 'v' && e.target.dataset.missing) delete e.target.dataset.missing;
     const live = hit.live, v = readControl(hit.d, hit.box, live.form); if (v === undefined) return;
     if (hit.d.type === 'duration' && e.target.dataset.part === 'u') hit.box.querySelector('[data-part=n]').step = v.frames != null ? 1 : 'any';
+    const previous = getPath(live.form.values, hit.d.path);
     setPath(live.form.values, hit.d.path, v);
     if (hit.d.device && v == null) setPath(live.form.values, hit.d.device, undefined);
-    if (hit.d.onChange || hit.d.type === 'present' || hit.d.device) { if (hit.d.onChange) hit.d.onChange(live.form.values, live.form); showAll(live, hit.d); }
+    if (hit.d.onChange || hit.d.type === 'present' || hit.d.device) { if (hit.d.onChange) hit.d.onChange(live.form.values, live.form, previous); showAll(live, hit.d); }
     U.sync(live.root, live.form);
   };
   document.addEventListener('input', onEdit); document.addEventListener('change', onEdit);
