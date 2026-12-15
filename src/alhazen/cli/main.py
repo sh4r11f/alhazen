@@ -331,6 +331,10 @@ def main(argv: list[str] | None = None) -> int:
         "with the session fit",
     )
 
+    from alhazen.cli.verify_recording import register_verify_recording
+
+    register_verify_recording(sub)
+
     check = sub.add_parser("check-rig", help="smoke-test a rig's devices before a session")
     check.add_argument("--rig", required=True, help=RIG_HELP)
     check.add_argument(
@@ -2490,6 +2494,12 @@ def _platform(args: argparse.Namespace) -> int:
     return run(args)
 
 
+def _verify_recording(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    from alhazen.cli.verify_recording import run_verify_recording
+
+    return run_verify_recording(args, parser)
+
+
 _COMMANDS: dict[str, Handler] = {
     "dashboard": _dashboard,
     "platform": lambda args, parser: _platform(args),
@@ -2504,6 +2514,7 @@ _COMMANDS: dict[str, Handler] = {
     "calibrate": _calibrate,
     "monitor": _monitor,
     "report": _report,
+    "verify-recording": _verify_recording,
     "figures": _figures,
     "recover": _recover,
     "export": _export,

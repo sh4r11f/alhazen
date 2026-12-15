@@ -194,6 +194,24 @@ class StreamMap:
         """The reference stream's seconds → this stream's seconds."""
         return _piecewise(np.asarray(times_s, dtype=float), self.to_s, self.from_s)
 
+    def reference_samples_to_stream_samples(
+        self,
+        reference_samples: Any,
+        *,
+        reference_rate_hz: float,
+        stream_rate_hz: float,
+    ) -> np.ndarray:
+        """Reference (NI) sample indices → this stream's sample indices,
+        through the observed sync-wave edge map (never a nominal rate ratio)."""
+        if reference_rate_hz <= 0 or stream_rate_hz <= 0:
+            raise DataError(
+                f"sample rates must be positive (got reference={reference_rate_hz!r}, "
+                f"stream={stream_rate_hz!r})"
+            )
+        ref_times_s = np.asarray(reference_samples, dtype=float) / float(reference_rate_hz)
+        stream_times_s = self.from_reference(ref_times_s)
+        return np.rint(stream_times_s * float(stream_rate_hz)).astype(np.int64)
+
     def session_to_stream(self, fit: AlignmentFit, session_times_s: Any) -> np.ndarray:
         """Session-clock seconds → this stream's seconds, through the
         session's fit to the reference stream. Refused unless this map's

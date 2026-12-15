@@ -612,6 +612,123 @@ def memmap_bin(bin_path: Path | str, meta: dict[str, str]) -> np.memmap:
     )
 
 
+@dataclass(frozen=True)
+class BitEdges:
+    """Rising and falling edges of one bit of a 16-bit digital word.
+
+    ``rises`` and ``falls`` are int64 sample indices relative to file start.
+    ``widths`` has one entry per rise: the pulse width in samples, or ``-1``
+    when the bit stayed high through the end of the file (an unterminated
+    level). ``falls`` holds the paired falling sample for every terminated
+    rise (so ``len(falls) == int(np.sum(widths >= 0))``).
+    """
+
+    bit: int
+    rises: np.ndarray
+    falls: np.ndarray
+    widths: np.ndarray
+    rate_hz: float
+
+    @property
+    def rise_times_s(self) -> np.ndarray:
+        return self.rises.astype(float) / self.rate_hz
+
+    @property
+    def fall_times_s(self) -> np.ndarray:
+        return self.falls.astype(float) / self.rate_hz
+
+    @property
+    def has_unterminated(self) -> bool:
+        return bool(np.any(self.widths < 0))
+
+
+def scan_digital_word(
+    bin_path: Path | str,
+    meta_path: Path | str,
+    *,
+    word: int = 0,
+    word_channel: int | None = None,
+    min_width_samples: int = 2,
+    chunk_samples: int = DEFAULT_CHUNK_SAMPLES,
+) -> dict[int, BitEdges]:
+    """Scan every bit of one 16-bit digital word for rising/falling edges.
+
+    Pulses narrower than ``min_width_samples`` samples are dropped as chatter;
+    an unterminated level still high at the end of the file is kept with
+    ``width == -1``. Only bits with at least one surviving rise appear in the
+    returned dict, keyed by bit index ``0..15``.
+    """
+    if min_width_samples < 1:
+        raise DataError(f"min_width_samples must be at least 1, got {min_width_samples}")
+    if chunk_samples < 1:
+        raise DataError(f"chunk_samples must be at least 1, got {chunk_samples}")
+
+    meta = parse_meta(meta_path)
+    rate = sample_rate_hz(meta)
+    if word_channel is None:
+        word_channel = digital_word_column(meta, meta_path, word=word)
+    data = memmap_bin(bin_path, meta)
+    if not 0 <= word_channel < data.shape[1]:
+        raise DataError(
+            f"word_channel {word_channel} is outside this recording's {data.shape[1]} channels"
+        )
+
+    n_frames = data.shape[0]
+    rise_parts: list[list[np.ndarray]] = [[] for _ in range(16)]
+    fall_parts: list[list[np.ndarray]] = [[] for _ in range(16)]
+    prev = np.zeros(16, dtype=np.int8)
+
+    for start in range(0, n_frames, chunk_samples):
+        stop = min(start + chunk_samples, n_frames)
+        raw_word = np.asarray(data[start:stop, word_channel]).astype(np.uint16)
+        if raw_word.size == 0:
+            continue
+        for bit in range(16):
+            state = ((raw_word >> bit) & 1).astype(np.int8)
+            delta = np.diff(np.concatenate(([prev[bit]], state)))
+            r = np.flatnonzero(delta > 0)
+            f = np.flatnonzero(delta < 0)
+            if r.size:
+                rise_parts[bit].append(r + start)
+            if f.size:
+                fall_parts[bit].append(f + start)
+            prev[bit] = state[-1]
+
+    out: dict[int, BitEdges] = {}
+    for bit in range(16):
+        rises = (
+            np.concatenate(rise_parts[bit]).astype(np.int64, copy=False)
+            if rise_parts[bit]
+            else np.empty(0, dtype=np.int64)
+        )
+        falls = (
+            np.concatenate(fall_parts[bit]).astype(np.int64, copy=False)
+            if fall_parts[bit]
+            else np.empty(0, dtype=np.int64)
+        )
+        if rises.size == 0:
+            continue
+        idx = np.searchsorted(falls, rises, side="right")
+        valid = idx < falls.size
+        widths = np.full(rises.size, -1, dtype=np.int64)
+        widths[valid] = falls[idx[valid]] - rises[valid]
+        keep = (widths >= min_width_samples) | (widths < 0)
+        kept_rises = rises[keep]
+        if kept_rises.size == 0:
+            continue
+        kept_widths = widths[keep]
+        terminated = kept_widths >= 0
+        kept_falls = kept_rises[terminated] + kept_widths[terminated]
+        out[bit] = BitEdges(
+            bit=bit,
+            rises=kept_rises,
+            falls=kept_falls,
+            widths=kept_widths,
+            rate_hz=rate,
+        )
+    return out
+
+
 def digital_word_edges(
     bin_path: Path | str,
     meta_path: Path | str,
@@ -620,14 +737,19 @@ def digital_word_edges(
     edge: str = "rising",
     word_channel: int | None = None,
     chunk_samples: int = DEFAULT_CHUNK_SAMPLES,
+    min_width_samples: int = 1,
 ) -> np.ndarray:
     """Times, in seconds from the recording's start, of transitions on one bit.
 
     ``bit_index`` is a physical DAQ line, derived from the run's own config
-    (analysis/sync.py) rather than hardcoded anywhere.
+    (analysis/sync.py) rather than hardcoded anywhere. With
+    ``min_width_samples > 1``, pulses narrower than that many samples are
+    dropped as chatter.
     """
     if edge not in ("rising", "falling", "both"):
         raise DataError(f"edge must be 'rising', 'falling' or 'both', got {edge!r}")
+    if min_width_samples < 1:
+        raise DataError(f"min_width_samples must be at least 1, got {min_width_samples}")
 
     meta = parse_meta(meta_path)
     rate = sample_rate_hz(meta)
@@ -641,6 +763,23 @@ def digital_word_edges(
         bit_index %= 16
     elif bit_index > 15:
         raise DataError(f"bit_index must be 0..15 for a 16-bit word, got {bit_index}")
+
+    if min_width_samples > 1:
+        scanned = scan_digital_word(
+            bin_path,
+            meta_path,
+            word_channel=word_channel,
+            min_width_samples=min_width_samples,
+            chunk_samples=chunk_samples,
+        )
+        found_bit = scanned.get(bit_index)
+        if found_bit is None:
+            return np.empty(0, dtype=float)
+        if edge == "rising":
+            return found_bit.rise_times_s
+        if edge == "falling":
+            return found_bit.fall_times_s
+        return np.sort(np.concatenate([found_bit.rise_times_s, found_bit.fall_times_s]))
 
     data = memmap_bin(bin_path, meta)
     mask = np.uint16(1 << bit_index)
