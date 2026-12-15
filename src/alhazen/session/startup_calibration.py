@@ -605,6 +605,15 @@ class StartupCalibration:
             if self.operator is not None:
                 self.operator.withdraw("the calibration request had been answered; not acted on")
 
+    def _waits_for_validate(self) -> bool:
+        """Whether the calibration just run waits for the operator's V before
+        it is validated (validation_on_command), with none run since."""
+        return (
+            self.cfg.validate_after_calibration
+            and getattr(self.cfg, "validation_on_command", False)
+            and getattr(self.monitor, "validation", None) is None
+        )
+
     def _unvalidated(self) -> str | None:
         """Why the calibration just run may not start trials by itself, or
         None when its validation passed (or the rig asks for none).
@@ -648,16 +657,41 @@ class StartupCalibration:
         # after a calibration or a reuse was tried at this request, so the
         # key is never named where it is not taken.
         validate: str | None = None
+        # A calibration that took and waits for the operator's V
+        # (validation_on_command): a validation that then passes starts the
+        # trials, as the automatic one did.
+        start_on_pass = False
+        validation_attempted = False
         while True:
-            accept = pending[0] if pending is not None else None
-            self.show(TITLE, self._body(previous, message, accept, validate))
-            self._offer(previous, accept, message, validate)
+            waiting = start_on_pass and not validation_attempted
+            accept = pending[0] if pending is not None and not waiting else None
+            if waiting:
+                self.show(TITLE, message + "\n\nV   Validate\nC   Recalibrate\nESC   Cancel")
+                if self.operator is not None:
+                    self.operator.offer(
+                        Offer(
+                            "waiting",
+                            {
+                                "validate": "validate the calibration",
+                                "calibrate": "recalibrate",
+                                "quit": "cancel",
+                            },
+                            {"validate": "v", "calibrate": "return", "quit": "escape"},
+                            "the calibration request",
+                        )
+                    )
+                    if self.publish is not None:
+                        self.publish("waiting", message)
+            else:
+                self.show(TITLE, self._body(previous, message, accept, validate))
+                self._offer(previous, accept, message, validate)
             key = self._key()
             if key in CALIBRATE_KEYS:
                 result = self.monitor.calibrate()
                 self.poll_keys()
                 pending = None
                 validate = None
+                start_on_pass = False
                 if result.aborted:
                     message = (
                         f"The calibration was aborted ({result.note}). Trials do not start "
@@ -675,6 +709,12 @@ class StartupCalibration:
                         f"took ({result.note}). Calibrate again, or A to accept it as unknown."
                     )
                     pending = (ACCEPTED_UNKNOWN, result)
+                elif self._waits_for_validate():
+                    message = "Calibration complete. Press V to validate. Trials start on a pass."
+                    pending = (ACCEPTED_UNVALIDATED, result)
+                    validate = "validate the calibration"
+                    start_on_pass = True
+                    validation_attempted = False
                 else:
                     unvalidated = self._unvalidated()
                     if unvalidated is None:
@@ -692,11 +732,17 @@ class StartupCalibration:
                     self.tracker, self.cfg, self.screen_monitor, self.ledger, self.subject
                 )
             elif key == VALIDATE_KEY and validate is not None:
+                validation_attempted = True
                 message, pending = self._validate_again(pending)
                 self.poll_keys()
-            elif key == ACCEPT_UNKNOWN_KEY and pending is not None:
+                if start_on_pass and pending is not None and pending[0] == "calibrated":
+                    return self._chosen("calibrated", previous, pending[1])
+                if start_on_pass:
+                    validate = "validate the calibration again (the trials start when it passes)"
+            elif key == ACCEPT_UNKNOWN_KEY and pending is not None and not waiting:
                 return self._chosen(pending[0], previous, pending[1])
-            elif key == REUSE_KEY and previous.reusable:
+            elif key == REUSE_KEY and previous.reusable and not waiting:
+                start_on_pass = False
                 if not self.cfg.validate_reused_calibration:
                     return self._chosen(REUSED, previous, None)
                 # A model fitted in another run: measured on this subject,

@@ -1478,10 +1478,12 @@ html { scrollbar-gutter: stable; }
 :root {
   --guide-h: 168px;
   --routine-h: 50px;
-  --stage-h: clamp(240px, calc(100vh - 620px), 900px);
+  /* The trial picture (calibration targets included) takes the room; the
+   * operator buttons under it are also in the sidebar. */
+  --stage-h: clamp(320px, calc(100vh - 400px), 1100px);
   --under-h: 104px;
   --record-h: 84px;
-  --camera-w: clamp(400px, 27vw, 520px);
+  --camera-w: clamp(260px, 17vw, 340px);
   --camera-record-h: 132px;
 }
 
@@ -1821,13 +1823,13 @@ button.control { font-size: 15px; min-height: 38px; }
 html:not([data-framed]):not([data-saved]) .grid > .panel:not(:has(.camera-setup)) { min-height: 680px; }
 /* Expanded (the operator's choice): the image over the controls. */
 .camera-setup[data-expanded="true"] { grid-template-columns: minmax(0, 1fr); }
-.camera-setup[data-expanded="true"] .camera-frame { max-width: 960px; }
+.camera-setup[data-expanded="true"] .camera-frame { max-width: 720px; }
 .camera-setup[data-expanded="true"] .camera-setup-panel { height: 440px; min-height: 0; }
 /* A narrow window (the monitor beside the stimulus window on one screen):
  * a smaller image with the record beside it, and the controls under both in
  * a room of their own height. */
 @media (max-width: 1280px) {
-  :root { --camera-w: clamp(240px, 34vw, 400px); }
+  :root { --camera-w: clamp(220px, 26vw, 300px); }
   .camera-setup:not([data-expanded="true"]) { grid-template-columns: minmax(0, 1fr); }
   .camera-setup:not([data-expanded="true"]) .camera-setup-picture {
     display: grid;
@@ -2108,3 +2110,123 @@ button.control:focus-visible, .sections button:focus-visible, .trial-trail selec
 /* The framed page never scrolls, so it keeps no scrollbar gutter: the empty
  * gutter showed the frame's own white through a dark page. */
 html[data-framed] { scrollbar-gutter: auto; }
+
+/* Wide windows: the trial picture gets the width, the camera beside it a
+ * narrow column. */
+@media (min-width: 1001px) {
+  html:not([data-framed]) .trial-body { grid-template-columns: minmax(0, 1fr) clamp(200px, 15vw, 280px); }
+}
+/* A camera frame that is not live is said to be one: dimmed, with a badge
+ * naming its age, never a still picture that looks like a live one. */
+.camera-frame canvas.camera[data-live="0"],
+.trial-camera[data-stale="true"] .trial-camera-box canvas { opacity: 0.4; filter: grayscale(1); }
+.trial-camera-box { position: relative; }
+.camera-stale-badge {
+  position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 2;
+  padding: 6px 10px; border-radius: 6px;
+  background: rgba(20, 20, 22, 0.82); color: #fff;
+  font-size: 14px; line-height: 1.3; text-align: center;
+}
+.camera-stale-badge[hidden] { display: none; }
+
+/* Show camera: filled in the page's accent so it is found at a glance. */
+.camera-action.camera-action-primary {
+  background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600;
+}
+.camera-action.camera-action-primary:hover:not(:disabled) { filter: brightness(1.1); }
+.camera-action.camera-action-primary:disabled {
+  background: var(--accent-soft); border-color: var(--accent-soft); color: var(--ink-2); font-weight: 500;
+}
+
+/* EyeLink: the picture, the available actions and one current status. */
+html .grid > .panel.el-panel, html[data-framed] main > .grid > .panel.el-panel {grid-column:1/-1; min-height:0; container-type:inline-size}
+.panel.el-panel > :is(.stats,.note,.legend-slot) {display:none}
+.el-panel .el-console.camera-setup {display:grid; grid-template-columns:minmax(0,var(--camera-w)) minmax(0,1fr); align-items:start; gap:clamp(16px,3vw,44px); min-width:0}
+.el-panel .el-console.camera-setup .camera-setup-picture {display:flex;flex-direction:column;min-width:0;align-items:stretch}
+.el-console .camera-frame {order:-1;width:100%;margin:0 0 8px}
+.el-console .camera-view-label {display:none}
+.el-console .camera-view-bar {grid-template-columns:repeat(3,minmax(0,1fr)) minmax(78px,1.5fr);height:auto; grid-template-rows:auto auto; gap:5px; margin:0}
+.el-console .camera-view-bar .camera-view-button {white-space:normal;overflow:visible;min-height:32px;height:auto;font-size:14px}
+.el-console .camera-setup-picture .camera-live {line-height:1.45;height:auto;overflow:visible;white-space:normal;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.el-console .camera-live[data-live=true] {color:var(--ink);font-weight:600}
+.el-console .camera-stale-badge {pointer-events:none}
+.el-console .el-pad {max-width:640px;min-width:0; font:500 15px/1.4 var(--font); color:var(--ink); overflow-wrap:anywhere}
+.el-console .el-keys {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.el-console .el-key {border:1px solid var(--rule);border-radius:6px;min-height:40px;min-width:46px;max-width:100%;padding:8px 15px;font:600 15px/1.3 var(--font);color:var(--ink);background:color-mix(in srgb,var(--ink) 6%,transparent);white-space:normal;cursor:pointer;overflow-wrap:anywhere}
+.el-console .el-key:hover:not(:disabled) {border-color:var(--ink);background:color-mix(in srgb,var(--ink) 12%,transparent)}
+.el-console .el-key.el-show:not(:disabled){color:#fff;background:#14634e;border-color:#14634e}
+.el-console .el-key.el-show:hover:not(:disabled){background:#0b503e}
+.el-console .el-key:disabled {color:var(--ink-2);cursor:default}
+.el-console .el-key:active:not(:disabled){transform:translateY(1px)}
+.el-console .el-eye {text-transform:capitalize;color:var(--ink-2)}
+.el-console .el-group {margin-top:16px;padding-top:16px;border-top:1px solid var(--rule);display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px}
+.el-console .el-name {flex:0 1 150px}
+.el-console .el-value {font-variant-numeric:tabular-nums;min-width:4ch;font-size:18px}
+.el-console .el-warn,.el-console .el-error:not(:empty) {margin-top:12px;color:var(--ink);font-weight:600}
+.el-panel .el-console[data-expanded=true] {grid-template-columns:minmax(0,1fr)}
+.el-panel .el-console[data-expanded=true] .camera-setup-picture {max-width:720px}
+@container (max-width:548px) {
+  .el-panel .el-console.camera-setup:not([data-expanded=true]) {grid-template-columns:minmax(0,1fr)}
+  .el-panel .el-console:not([data-expanded=true]) .camera-setup-picture {max-width:320px}
+  .el-console .el-name {flex-basis:auto}
+}
+html[data-eye-console=true] .guide-band[data-reserved=true] {grid-template-rows:auto auto;gap:8px;margin-bottom:12px}
+html[data-eye-console=true] .guide-band[data-reserved=true] > :is(.procedure,.routine,.guide-idle) {height:auto;min-height:0;max-height:none;overflow:visible;white-space:normal;overflow-wrap:anywhere;flex-wrap:wrap;padding:10px 16px}
+html[data-eye-console=true] .guide-band[data-reserved=true] > :is(.guide-idle,.routine[hidden]) {display:none}
+html[data-eye-console=true] .guide-band[data-reserved=true] .routine-note {white-space:normal;overflow:visible}
+html[data-eye-console=true] .guide-band[data-reserved=true] .procedure-instruction {font-size:16px}
+html[data-eye-console=true] .grid > .panel:not(.el-panel):not(:has(.camera-setup)) {min-height:0}
+html[data-eye-console=true] :is(.note,.stat-value,.stat-label,.eye-note,.control-label,.control-feedback,#notice,.procedure-status,.procedure-check,.identity) {white-space:normal;overflow-wrap:anywhere;overflow:visible;height:auto;max-height:none}
+html[data-eye-console=true] button.control {min-height:36px;height:auto;white-space:normal}
+
+@container (min-width:549px) and (max-width:760px){
+  .el-console .el-name {flex-basis:auto}
+  .el-console .el-group {gap:6px 10px}
+  .el-console .el-key {padding-inline:10px}
+  .el-console .el-group .el-keys {flex-basis:100%}
+  .el-panel .el-console.camera-setup:not([data-expanded=true]) {grid-template-columns:244px minmax(0,1fr);gap:20px}
+}
+
+.el-results:not([hidden]) {display:flex;align-items:stretch;gap:8px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid var(--rule)}
+.el-result-key {display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px;text-align:left;max-width:100%;overflow-wrap:anywhere;min-height:40px;padding:9px 12px;color:var(--ink);background:transparent;border:1px solid var(--rule);border-radius:6px;font:600 14px/1.4 var(--font);cursor:pointer}
+.el-result-key:hover,.el-result-key[aria-expanded=true] {border-color:var(--ink);background:color-mix(in srgb,var(--ink) 5%,transparent)}
+.el-result-value {font-weight:400;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.el-chevron {margin-left:auto}
+html[data-eye-console=true] .grid > .panel[hidden]{display:none!important}
+
+/* Standalone tracker rig: reserve the lower commands, including Back, in
+ * addition to the header, guide and readout. Use the same reservation
+ * between targets and while waiting so the buttons do not move. */
+@media (min-width: 861px) {
+  html:not([data-framed]) #guide-band[data-reserved="true"] + .trial-view {
+    --stage-h: clamp(160px, calc(100vh - 750px), 900px);
+  }
+}
+@media (min-width: 861px) and (max-width: 1000px) {
+  html:not([data-framed]) #guide-band[data-reserved="true"] + .trial-view:not([data-keyboard="true"]) .trial-body {
+    grid-template-columns: minmax(0, 1fr) 150px;
+  }
+  html:not([data-framed]) #guide-band[data-reserved="true"] + .trial-view .trial-camera {
+    display: block; height: auto; overflow: visible;
+  }
+  html:not([data-framed]) #guide-band[data-reserved="true"] + .trial-view .trial-camera figcaption {
+    height: var(--under-h);
+  }
+}
+@media (min-width: 861px) and (max-height: 1069px) {
+  html:not([data-framed]) #guide-band[data-reserved="true"] {
+    --guide-h: 126px; margin-bottom: 8px; gap: 5px;
+  }
+  html:not([data-framed]) #guide-band[data-reserved="true"] + .trial-view {
+    --stage-h: clamp(160px, calc(100vh - 610px), 320px);
+    --under-h: 60px; padding-top: 10px;
+  }
+  html:not([data-framed]) #guide-band[data-reserved="true"] + .trial-view .trial-controls {
+    margin-top: 8px; padding-top: 8px;
+  }
+  html:not([data-framed]) #guide-band[data-reserved="true"] + .trial-view .trial-body {margin-top: 6px;}
+  html:not([data-framed]) #guide-band[data-reserved="true"] + .trial-view #trial-banner {
+    height: 28px; line-height: 28px; margin-bottom: 4px;
+  }
+  html:not([data-framed]) #guide-band[data-reserved="true"] + .trial-view .trial-camera-box {margin-top: 32px;}
+}

@@ -1047,6 +1047,25 @@ class EyeTrackerConfig(Model):
     # measured against them, and the errors reported on the live monitor. Off
     # only for a rig that validates some other way.
     validate_after_calibration: bool = True
+    # The validation after a calibration waits for the operator's Validate
+    # (V, or Validate on the live monitor) instead of starting by itself; its
+    # targets then advance as the routine in force says (Automatically or By
+    # hand). Trials still wait for it when validate_after_calibration is on:
+    # at the request before trial 1 they start once it passes. Off restores
+    # the validation that runs straight after the calibration.
+    validation_on_command: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _eyelink_validation_default(cls, values: Any) -> Any:
+        if isinstance(values, dict) and values.get("backend") == "eyelink":
+            return {"validation_on_command": True, **values}
+        return values
+
+    # An EyeLink calibration opens on the camera image (as Show camera does),
+    # so the eye can be checked before the first target; Resume starts the
+    # targets. Off starts the targets at once, as before.
+    calibration_opens_camera: bool = True
     # Run a validation when the operator reuses the previous calibration at
     # the request before trial 1, and hold trials until it passes or the
     # operator accepts it as it is (recorded). A reused model was fitted in

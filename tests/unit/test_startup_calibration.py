@@ -107,7 +107,7 @@ class Monitor:
 
 
 def cfg_validates(cfg):
-    return cfg.validate_after_calibration
+    return cfg.validate_after_calibration and not cfg.validation_on_command
 
 
 class Keys:
@@ -399,7 +399,7 @@ class TestAGoodCalibrationStillHasToValidate:
             ["return", "a"],
             results=[result(ok=None, note="no reply")],
             tracker=HostTracker(),
-            cfg=EYELINK,
+            cfg=EYELINK.model_copy(update={"validation_on_command": False}),
             validations=[self.FAILED],
         )
         assert request.request() is True
@@ -735,3 +735,46 @@ class TestValidateAgainAtTheRequest:
         assert request.request() is False
         assert monitor.validated == 0 and monitor.validation is None
         assert "validate" not in shown[-1][1].lower()
+
+
+class TestTheValidationWaitsForTheCommand:
+    """The validation after an EyeLink calibration waits for
+    Validate (validation_on_command), then runs; one that
+    passes starts the trials, as the automatic one did."""
+
+    ON = VIEWPIXX.model_copy(update={"validation_on_command": True})
+
+    def test_nothing_is_validated_before_v(self, tmp_path):
+        request, monitor, shown, events, _ = make(
+            tmp_path, ["return", "escape"], results=[result()], cfg=self.ON
+        )
+        assert request.request() is False
+        assert monitor.validated == 0
+        assert "Press V to validate" in shown[1][1]
+        assert "V   Validate" in shown[1][1]
+        assert [e[1]["choice"] for e in events] == ["cancelled"]
+
+    def test_v_validates_and_a_pass_starts_the_trials(self, tmp_path):
+        request, monitor, _, events, _ = make(
+            tmp_path,
+            ["return", "a", "r", "v"],
+            results=[result()],
+            cfg=self.ON,
+            validations=[validation(0.3)],
+        )
+        assert request.request() is True
+        assert monitor.calls == 1 and monitor.validated == 1
+        assert [e[1]["choice"] for e in events] == ["calibrated"]
+
+    def test_a_failed_validation_keeps_the_request_and_v_again_can_pass(self, tmp_path):
+        request, monitor, shown, events, _ = make(
+            tmp_path,
+            ["return", "v", "v"],
+            results=[result()],
+            cfg=self.ON,
+            validations=[validation(20.0), validation(0.3)],
+        )
+        assert request.request() is True
+        assert monitor.validated == 2
+        assert "did not pass" in shown[2][1]
+        assert [e[1]["choice"] for e in events] == ["calibrated"]

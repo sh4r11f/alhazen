@@ -358,3 +358,23 @@ describe('colour frames beside grey ones', () => {
     assert.match(live_monitor.get('cameraProblem'), /Camera stream failed/);
   });
 });
+
+
+describe('EyeLink operator keys', () => {
+  it('omits locked keys and the duplicate acknowledgement log, and sends one image request', async () => {
+    const sent = [];
+    const setup = setupOf({ device: 'eyelink', slots: [{slot:'eye', entries:[
+      entry('image_request','eye','action',{label:'Show camera'}),
+      entry('sample_rate_cycle','eye','action',{label:'Sample rate', disabled_reason:'Not verified on this rig'}),
+    ]}], outcomes: Array(3).fill({line:'Show camera: sent, not verified',status:'unverified'}) });
+    const view = await page(camera(setup), {sent});
+    const root = card(view);
+    assert.equal(root.querySelectorAll('.camera-outcome').length, 0);
+    assert.equal(buttonIn(root,'Sample rate'), undefined);
+    const button = buttonIn(root,'Show camera');
+    assert.ok(button);
+    button.onclick(); button.onclick(); await settle();
+    assert.equal(button.disabled, true);
+    assert.deepEqual(sent.map(r => r.action), ['image_request']);
+  });
+});

@@ -109,6 +109,8 @@ def configured_settings(cfg: EyeTrackerConfig, px_per_deg: float | None = None) 
         "validation_min_unique_samples": cfg.validation_min_unique_samples,
         "validation_min_valid_fraction": cfg.validation_min_valid_fraction,
         "validate_after_calibration": cfg.validate_after_calibration,
+        "validation_on_command": cfg.validation_on_command,
+        "calibration_opens_camera": cfg.calibration_opens_camera,
         "validate_reused_calibration": cfg.validate_reused_calibration,
         "calibration_reuse_max_age_h": cfg.calibration_reuse_max_age_h,
         "calibration_advance": cfg.calibration_advance,

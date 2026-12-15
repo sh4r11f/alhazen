@@ -251,7 +251,9 @@ class TestTheGraphics:
 def eyelink(monkeypatch, clock: FakeClock) -> tuple[EyeLinkTracker, Any, SubjectDisplay]:
     state = install_sdk(monkeypatch)
     display = SubjectDisplay(clock)
-    tracker = EyeLinkTracker(EyeTrackerConfig(backend="eyelink"), display, SCREEN, clock)
+    tracker = EyeLinkTracker(
+        EyeTrackerConfig(backend="eyelink", calibration_opens_camera=False), display, SCREEN, clock
+    )
     tracker.connect()
     tracker.configure(SCREEN, clock)
     state.connections[0].clock = clock
@@ -375,7 +377,7 @@ class TestTheSession:
             display,
             SCREEN,
             clock,
-            EyeTrackerConfig(backend="eyelink"),
+            EyeTrackerConfig(backend="eyelink", calibration_opens_camera=False),
             poll_keys=lambda: [],
         )
         with caplog.at_level(logging.INFO):

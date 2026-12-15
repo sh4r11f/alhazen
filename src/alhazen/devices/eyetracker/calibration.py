@@ -191,17 +191,16 @@ class CameraImageBuilder:
         last row, else None."""
         if self._palette is None:
             raise RuntimeError("camera image line arrived before its palette")
-        indices = np.asarray(buffer[:width], dtype=np.intp)
-        # Clip rather than let an out-of-range index raise: the Host can send
-        # an index past a short palette on the first frame after a mode change,
-        # and a raise there would abort calibration over one bad pixel row.
-        np.clip(indices, 0, len(self._palette) - 1, out=indices)
-        self._rows.append(self._palette[indices])
+        # Copy before PyLink reuses the row buffer. Map the palette once per
+        # image, not once per scanline. Keep signed indices for short palettes.
+        if line == 1 and self._rows:
+            self._rows.clear()
+        self._rows.append(np.asarray(buffer[:width], dtype=np.intp).copy())
         if line < total_lines:
             return None
-        image = np.array(self._rows, dtype=np.uint8)
-        self._rows = []
-        return image
+        rows, self._rows = self._rows, []
+        indices = np.asarray(rows, dtype=np.intp)
+        return np.take(self._palette, indices, axis=0, mode="clip")
 
 
 def grey_camera_image(image: np.ndarray, marked: np.ndarray) -> np.ndarray:

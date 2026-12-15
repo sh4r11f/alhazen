@@ -2128,6 +2128,8 @@ function drawCameraEyes(canvas, eyes) {
 let cameraFrame = null;
 /* That frame's number: the server answers with the first frame after it. */
 let cameraSeq = 0;
+/* The camera panel's note: when this tracker's image is live (state). */
+let cameraNote = '';
 /* When recent frames arrived, for the rate printed under the image. */
 const cameraArrivals = [];
 /* Why frames are not arriving, when they are not; empty while all is well. */
@@ -2369,8 +2371,147 @@ function cameraFrameAgeText() {
  * The procedures themselves stay on the page's own Calibrate, Validate and
  * Drift check buttons; this shows what each last said.
  */
+/* EyeLink actions come only from the current capability snapshot. Never send
+ * an unknown key or reinterpret a missing readback as success. */
+let eyeOpenUntil = 0;
+let eyeDetails = '';
+function eyeResultButtons(eye, entries) {
+  const data = entries.filter(e => e !== eye && ['Calibration','Validation','Drift correction'].includes(e.title));
+  const row = htmlEl('div', 'el-results', null, eye.card);
+  for (const item of data) {
+    const content = item.data;
+    if (content.form === 'error' || content.alert) continue;
+    if (content.form === 'empty') {
+      item.card.hidden = true;
+      continue;
+    }
+    const b = htmlEl('button', 'el-result-key', null, row);
+    b.type = 'button';
+    const open = eyeDetails === item.title;
+    b.setAttribute('aria-expanded', String(open));
+    htmlEl('span', '', item.title, b);
+    let short = content.form === 'stat' ? String(content.value ?? '') : '';
+    const stats = (content.stats || []).filter(v => /^(mean error|worst|verdict|missed|error|status)$/i.test(v.label));
+    if (stats.length) short = stats.map(v => /verdict|status/i.test(v.label) ? v.value : v.label + ' ' + v.value).join(' · ');
+    if (short) htmlEl('span','el-result-value',short,b);
+    htmlEl('span','el-chevron',open ? '▴' : '▾',b);
+    item.card.hidden = !open;
+    b.onclick = () => { eyeDetails = open ? '' : item.title; render(); };
+  }
+  if (!row.children.length) row.hidden = true;
+}
+
+let eyeFrameFloor = -1;
+let eyeStatusError = '';
+function eyeButtons(layout, data) {
+  const setup = data.setup;
+  const panel = htmlEl('div', 'el-pad', null, layout);
+  const items = (setup.slots || []).flatMap(slot => slot.entries || []);
+  const known = items.find(a => a.name === 'inspected_view');
+  const title = String(known && known.value || '');
+  const active = trackerControlsLive();
+  const usable = items.filter(a => active && a.kind === 'action' && !a.disabled_reason);
+  const actions = new Set((state && state.controls && state.controls.available) || []);
+  const row = htmlEl('div', 'el-keys', null, panel);
+  const btn = (host, label, press, name) => {
+    const b = htmlEl('button', 'el-key', label, host);
+    b.type = 'button'; b.onclick = press; b.dataset.action = name;
+    // Keep a state poll from replacing the button between pointerdown and click.
+    b.onpointerdown = event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      eyePress = true;
+      const release = () => {
+        window.removeEventListener('pointerup', release, true);
+        window.removeEventListener('pointercancel', release, true);
+        window.removeEventListener('blur', release);
+        clearTimeout(timer);
+        setTimeout(() => {
+          eyePress = false;
+          if (eyeRepaint) { eyeRepaint = false; render(); }
+        }, 0);
+      };
+      const timer = setTimeout(release, 1200);
+      window.addEventListener('pointerup', release, true);
+      window.addEventListener('pointercancel', release, true);
+      window.addEventListener('blur', release);
+    };
+    return b;
+  };
+  const open = usable.find(a => a.name === 'image_request');
+  if (open) {
+    const b = btn(row, 'Show camera', () => {
+      if (eyeOpenUntil > performance.now()) return;
+      eyeOpenUntil = performance.now() + 2000;
+      eyeFrameFloor = cameraSeq;
+      eyeStatusError = '';
+      b.disabled = true; b.textContent = 'Opening…';
+      sendCameraAction(open, null);
+    }, 'image_request');
+    b.classList.add('el-show');
+    if (setup.phase === 'calibration') b.title = 'Leave targets and restart calibration from target 1';
+  }
+  if (actions.has('calibrate') && !open) btn(row, 'Calibrate', () => pressControl('calibrate'), 'calibrate').classList.add('el-show');
+  if (actions.has('validate')) btn(row, 'Validate', () => pressControl('validate'), 'validate').classList.add('el-show');
+  if (setup.phase === 'setup' && open && actions.has('resume')) btn(row, 'Start targets', () => pressControl('resume'), 'resume');
+  if (setup.phase === 'calibration' && actions.has('resume')) btn(row, 'Take target', () => pressControl('resume'), 'resume');
+  const next = usable.find(a => a.name === 'view_next');
+  if (next) btn(row, 'Next view', () => sendCameraAction(next, null), next.name);
+  const eye = /\b(RIGHT|LEFT)\b/i.exec(title);
+  if (eye && active && setup.phase === 'setup') htmlEl('span', 'el-eye', eye[1].toLowerCase() + ' eye', row);
+  for (const slot of setup.slots || []) {
+    const entries = (slot.entries || []).filter(a => usable.includes(a) && !['image_request','view_next'].includes(a.name));
+    if (!entries.length) continue;
+    const group = htmlEl('div', 'el-group', null, panel);
+    const pupil = slot.slot === 'pupil_threshold';
+    const cr = slot.slot === 'cr_threshold';
+    const label = pupil ? 'Pupil' : cr ? 'Corneal reflection' : slot.label;
+    htmlEl('span', 'el-name', label, group);
+    const v = pupil ? /\bP\s*=\s*(\d+)/i.exec(title) : cr ? /\bCR\s*=\s*(\d+)/i.exec(title) : null;
+    if (pupil || cr) htmlEl('span', 'el-value', v ? v[1] : '·', group);
+    const controls = htmlEl('div', 'el-keys', null, group);
+    entries.sort((a,b) => Number(a.name.endsWith('_auto')) - Number(b.name.endsWith('_auto')));
+    for (const a of entries) {
+      const b = btn(controls, a.label, () => {
+        if (a.pointer) { armedPointer = a; const c = document.querySelector('canvas.camera[data-setup]'); if (c) c.classList.add('armed'); }
+        else sendCameraAction(a, null);
+      }, a.name);
+      b.setAttribute('aria-label', label + ' ' + a.label);
+    }
+  }
+  if (setup.stale_fit) htmlEl('div', 'el-warn', 'Tracking changed. Recalibrate.', panel);
+  const last = (setup.outcomes || []).slice(-1)[0];
+  if (last && ['rejected','timed out'].includes(last.status)) htmlEl('div', 'el-warn', last.detail || last.line, panel);
+  drawCameraAlert(panel, data);
+  const err = htmlEl('div','el-error',eyeStatusError,panel);
+  err.setAttribute('role','status');
+}
+function eyeRefresh(canvas, line) {
+  const frame = canvas.parentElement.parentElement;
+  const layout = frame.parentElement.parentElement;
+  const setup = cameraSetup;
+  const active = trackerControlsLive() && setup.phase === 'setup';
+  const live = active && cameraIsLive() && cameraSeq > eyeFrameFloor;
+  if (live) eyeOpenUntil = 0;
+  const opening = trackerControlsLive() && !live && performance.now() < eyeOpenUntil;
+  const show = layout.querySelector('.el-show[data-action="image_request"]');
+  if (show) {
+    show.disabled = live || opening;
+    show.textContent = live ? 'Camera on' : opening ? 'Opening…' : 'Show camera';
+  }
+  const age = cameraFrame && Number.isFinite(cameraFrame.at) ? Math.max(0, Math.round(cameraFrameAge())) : null;
+  const stale = cameraFrame && !live;
+  canvas.dataset.live = live ? '1' : '0';
+  staleBadge(canvas.parentElement, stale ? 'Last frame' + (age === null ? '' : ' · ' + age + ' s ago') : '');
+  if (line) {
+    line.dataset.live = String(live);
+    line.textContent = cameraProblem || (live ? cameraRateText() : opening ? 'Opening…' :
+      setup.phase === 'calibration' ? 'Targets active' : !streams.camera ? 'Camera off' : active && show ? 'Waiting for video' : 'Camera idle');
+  }
+}
+
 function drawCameraSetupLayout(legendHost, host, data) {
   const setup = data.setup;
+  cameraNote = typeof data.note === 'string' ? data.note : '';
   cameraSetup = setup;
   const layout = htmlEl('div', 'camera-setup', null, host);
   layout.dataset.expanded = String(cameraView.expanded);
@@ -2384,8 +2525,13 @@ function drawCameraSetupLayout(legendHost, host, data) {
   canvas.dataset.setup = '1';
   canvas.onclick = (event) => cameraImageClicked(canvas, event);
   htmlEl('div', 'camera-live', null, picture);
-  drawCameraRecord(picture, data);
-  drawCameraPanel(layout, data, true);
+  if (setup.device === 'eyelink') {
+    layout.classList.add('el-console');
+    eyeButtons(layout, data);
+  } else {
+    drawCameraRecord(picture, data);
+    drawCameraPanel(layout, data, true);
+  }
   paintCamera();
 }
 
@@ -2395,6 +2541,11 @@ function drawCameraSetupOnly(host, data) {
   cameraSetup = data.setup;
   const layout = htmlEl('div', 'camera-setup', null, host);
   layout.dataset.expanded = 'true';
+  if (data.setup.device === 'eyelink') {
+    layout.classList.add('el-console');
+    eyeButtons(layout, data);
+    return;
+  }
   drawCameraPanel(layout, data, false);
   drawCameraRecord(layout, data);
 }
@@ -2690,6 +2841,8 @@ function drawCameraButton(row, entry, usable) {
   const button = htmlEl('button', 'camera-action', entry.label, row);
   button.type = 'button';
   button.disabled = !usable;
+  /* Show camera is the one control the operator looks for first: filled. */
+  if (entry.name === 'image_request') button.classList.add('camera-action-primary');
   if (entry.value !== null && entry.value !== undefined) {
     htmlEl('span', 'camera-readout', cameraValueText(entry), row);
     if (EVIDENCE_WORDS[entry.evidence]) htmlEl('span', 'camera-evidence', EVIDENCE_WORDS[entry.evidence], row);
@@ -2790,10 +2943,24 @@ async function sendCameraAction(entry, value, geometry) {
       headers: { 'Content-Type': 'application/json', 'X-Alhazen-Token': token },
       body: JSON.stringify(body),
     });
+    if (setup.device === 'eyelink') {
+      eyeStatusError = response.ok ? '' : entry.label + ': ' + await response.text();
+      const status = document.querySelector('.el-error');
+      if (status) status.textContent = eyeStatusError;
+      if (!response.ok) { eyeOpenUntil = 0; queueCameraPaint(); }
+      return;
+    }
     byId('notice').textContent = response.ok
       ? entry.label + ': queued for the tracker…'
       : entry.label + ' not sent: ' + await response.text();
   } catch (error) {
+    if (setup.device === 'eyelink') {
+      eyeOpenUntil = 0;
+      eyeStatusError = entry.label + ' not sent: ' + error;
+      const status = document.querySelector('.el-error');
+      if (status) status.textContent = eyeStatusError;
+      queueCameraPaint();
+    }
     console.error('camera action failed', error);
     byId('notice').textContent = entry.label + ' not sent: ' + error;
   }
@@ -2832,7 +2999,7 @@ function cameraRateText() {
   if (!streams.camera) return 'Eye camera is off.';
   if (cameraProblem) return cameraProblem;
   if (!cameraFrame) return 'Waiting for the camera…';
-  if (!cameraArrivals.length) return 'No new frame: the image is live only while paused or calibrating';
+  if (!cameraArrivals.length) return cameraStaleText(true);
   return 'Live · ' + Math.round(cameraArrivals.length / 2) + ' frames/s';
 }
 
@@ -2845,11 +3012,13 @@ function paintCamera() {
   const beside = canvas.dataset.setup ? canvas.parentElement.parentElement.parentElement
     : canvas.parentElement.parentElement;
   const line = beside.querySelector('.camera-live');
-  if (line) line.textContent = cameraRateText() + (canvas.dataset.setup ? cameraFrameAgeText() : '');
+  if (line) line.textContent = cameraRateText() + (canvas.dataset.setup && cameraIsLive() ? cameraFrameAgeText() : '');
   if (cameraFrame) drawCameraFrame(canvas, cameraFrame);
   if (canvas.dataset.setup) {
     fitCameraBox(canvas, cameraFrame);
     canvas.dataset.live = cameraIsLive() ? '1' : '0';
+    if (cameraSetup && cameraSetup.device === 'eyelink') eyeRefresh(canvas, line);
+    else staleBadge(canvas.parentElement, cameraFrame && !cameraIsLive() ? cameraStaleText(false) : '');
     drawSearchBoxes(canvas);
     applyCameraView(canvas);
   }
@@ -2859,10 +3028,14 @@ function paintCamera() {
 
 /** Draw the image and the markers from the same frame in either camera view. */
 function drawCameraFrame(canvas, { width, height, bytes, eyes, format }) {
+  if (canvas.width === width && canvas.height === height && canvas._shownBytes === bytes && canvas._shownEyes === eyes) return;
   if (canvas.width !== width) canvas.width = width;
   if (canvas.height !== height) canvas.height = height;
   const context = canvas.getContext('2d');
-  const image = context.createImageData(width, height);
+  let image = canvas._cameraBuffer;
+  if (!image || image.height !== height || image.width !== width) {
+    image = canvas._cameraBuffer = context.createImageData(width, height);
+  }
   const rgba = image.data;
   if (format === 'rgb8') {
     /* The tracker's own colours (an EyeLink's palette and overlay), three
@@ -2883,6 +3056,8 @@ function drawCameraFrame(canvas, { width, height, bytes, eyes, format }) {
     }
   }
   context.putImageData(image, 0, 0);
+  canvas._shownBytes = bytes;
+  canvas._shownEyes = eyes;
   /* The eyes found in this frame, which came with it: the circles are
    * redrawn with every picture, so they never sit on an older one. */
   drawCameraEyes(canvas, eyes);
@@ -2960,7 +3135,7 @@ async function cameraLoop(signal) {
       retryMs = 1000;
     }
     queueCameraPaint();
-    paintTrialCamera();
+    if (trialViewShown()) paintTrialCamera();
     if (retryMs) await new Promise((resolve) => setTimeout(resolve, retryMs));
   }
 }
@@ -3608,6 +3783,7 @@ function buildPanel(panel, index, openTables) {
 
 /** Draw (or redraw) one built panel, now that it has a real width. */
 function paintPanel(entry) {
+  if (entry.card.hidden) return;
   entry.host.replaceChildren();
   entry.legendHost.replaceChildren();
   const data = entry.data;
@@ -3698,8 +3874,12 @@ function renderDevices(lost) {
   byId('devices-title').hidden = host.hidden;
 }
 
+
+let eyePress = false;
+let eyeRepaint = false;
 function render() {
   if (!state) return;
+  if (eyePress) { eyeRepaint = true; return; }
   const identity = state.identity || {};
   byId('identity').textContent = [
     identity.task_name,
@@ -3720,7 +3900,13 @@ function render() {
    * says it, large, and the line under the buttons stays empty rather than
    * repeat it small. The buttons follow the session's own list of what it
    * accepts (renderControls, below). */
-  const guided = renderProcedure(state.procedure);
+  const eyePanel = (state.panels || []).find(p => p.data && p.data.setup && p.data.setup.device === 'eyelink');
+  const focusedEye = !!eyePanel && section === eyePanel.section;
+  document.documentElement.dataset.eyeConsole = String(focusedEye);
+  const cameraGuide = eyePanel && eyePanel.data.setup.phase === 'setup' && state.procedure &&
+    state.procedure.kind === 'calibration' && !state.procedure.failure && !state.procedure.status_alert &&
+    state.status === 'calibrating' && (state.procedure.outcome || 'running') === 'running';
+  const guided = renderProcedure(cameraGuide ? { ...state.procedure, instruction: 'Check the eye. Resume starts the targets.', status_line: '' } : state.procedure);
   const routed = renderRoutine(state.calibration_routine, state.status);
   reserveGuideBand(guided, routed, state);
   byId('notice').textContent = guided ? '' : state.message || '';
@@ -3765,6 +3951,14 @@ function render() {
   panels = (state.panels || []).map((panel, index) => buildPanel(panel, index, openTables));
   renderSections(panels);
   const shown = panels.filter((entry) => section === 'all' || entry.section === section);
+  const eye = shown.find(p => p.data.setup && p.data.setup.device === 'eyelink');
+  if (eye) {
+    eye.card.classList.add('el-panel');
+    if (section !== 'all') {
+      shown.unshift(shown.splice(shown.indexOf(eye), 1)[0]);
+      eyeResultButtons(eye, shown);
+    }
+  }
   byId('grid').replaceChildren(...shown.map((entry) => entry.card));
   /* The Trial view is not rebuilt here; it is only shown or hidden, and only
    * on the live page (the saved copy has no trial running). */
@@ -3949,7 +4143,7 @@ function renderRoutine(routine, status) {
       if (routine.advance !== advance) sendCalibrationRoutine(routine, advance);
     };
   });
-  byId('routine-note').textContent = routineNote(routine);
+  byId('routine-note').textContent = document.documentElement.dataset.eyeConsole === 'true' ? '' : routineNote(routine);
   return true;
 }
 
@@ -4744,6 +4938,8 @@ function paintTrialCamera() {
     return;
   }
   holds('frame');
+  const live = cameraArrivedLately();
+  if (figure) figure.dataset.stale = live ? 'false' : 'true';
   let canvas = host.querySelector('canvas');
   if (!canvas) {
     host.replaceChildren();
@@ -4755,14 +4951,51 @@ function paintTrialCamera() {
   }
   drawCameraFrame(canvas, cameraFrame);
   note.textContent = cameraAgeText(camera, cameraFrame, view, paused);
+  staleBadge(host, live ? '' : cameraStaleText(false));
+}
+
+/** A frame came within the last two seconds (the list pruned as it is read). */
+function cameraArrivedLately() {
+  const now = performance.now();
+  while (cameraArrivals.length && now - cameraArrivals[0] > 2000) cameraArrivals.shift();
+  return cameraArrivals.length > 0;
+}
+
+/** Seconds since the newest frame arrived on this page. */
+function cameraFrameAge() {
+  return cameraFrame ? (performance.now() - cameraFrame.at) / 1000 : null;
+}
+
+/** What a frame that is not live says: how old it is and, in the tracker's
+ *  own words, when the image comes back (the EyeLink sends it only while its
+ *  camera image is open in Camera setup, never while targets are up). */
+function cameraStaleText(long) {
+  const age = cameraFrameAge();
+  const ago = age === null ? '' : (age < 90 ? Math.round(age) + ' s' : Math.round(age / 60) + ' min');
+  const head = 'Not live: last frame ' + ago + ' ago.';
+  if (!long) return head;
+  const said = /^last frame; live again (.+)$/.exec(cameraNote || '');
+  return head + (said ? ' The image comes back ' + said[1].replace(/\.$/, '') + '.' : '');
+}
+
+/** The badge over a camera picture that is not live, or none. */
+function staleBadge(host, text) {
+  if (!host) return;
+  let badge = host.querySelector('.camera-stale-badge');
+  if (!text) { if (badge) badge.hidden = true; return; }
+  if (!badge) badge = htmlEl('div', 'camera-stale-badge', null, host);
+  badge.hidden = false;
+  badge.textContent = text;
 }
 
 /** What the camera box's frame is: live (paused), or how long before this
  *  trial it was taken — both times on the session clock. */
 function cameraAgeText(camera, frame, view, paused) {
-  if (paused && cameraArrivals.length) {
+  const calibrating = !!state && state.status === 'calibrating';
+  if ((paused || calibrating) && cameraArrivedLately()) {
     return state && state.status === 'calibrating' ? 'Live during the procedure.' : 'Live while paused.';
   }
+  if (paused || calibrating) return cameraStaleText(true);
   if (!Number.isFinite(frame.t) || !Number.isFinite(view.t)) {
     return 'Last frame from a pause or calibration. ' + camera.reason;
   }

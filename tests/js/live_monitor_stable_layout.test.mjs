@@ -94,7 +94,7 @@ describe('the camera image', () => {
     assert.match(rule('.camera-frame > .camera-box'), /position:\s*absolute/);
     assert.match(rule('.camera-setup'), /grid-template-columns:\s*var\(--camera-w\) minmax\(0, 1fr\)/);
     const width = /--camera-w:\s*clamp\((\d+)px, [^,]+, (\d+)px\)/.exec(CSS);
-    assert.ok(Number(width[1]) >= 400 && Number(width[2]) <= 520, 'between 400 and 520 px on a desktop');
+    assert.ok(Number(width[1]) >= 220 && Number(width[2]) <= 360, 'a compact image, 220 to 360 px on a desktop');
   });
 
   it('maps a click onto the frame through the fit and the zoom together', async () => {

@@ -348,7 +348,10 @@ def fake_psychopy(monkeypatch):
 def configured(fake_pylink, **cfg_kwargs) -> tuple[EyeLinkTracker, FakeEyeLink, FakeDisplay]:
     """A connected and configured tracker with a display, ready to calibrate;
     the tracker behind it runs on the same clock."""
-    cfg = EyeTrackerConfig(backend="eyelink", **{"calibration_type": "HV9", **cfg_kwargs})
+    cfg = EyeTrackerConfig(
+        backend="eyelink",
+        **{"calibration_type": "HV9", "calibration_opens_camera": False, **cfg_kwargs},
+    )
     display = FakeDisplay()
     clock = FakeClock()
     tracker = EyeLinkTracker(cfg, display, SCREEN, clock)

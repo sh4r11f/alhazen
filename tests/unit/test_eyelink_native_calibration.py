@@ -88,7 +88,13 @@ class Rig:
     def __init__(self, fake_pylink, clicks: list[str] = (), when: Any = None, **cfg: Any) -> None:
         self.cfg = EyeTrackerConfig(
             backend="eyelink",
-            **{"calibration_type": "HV3", "validate_after_calibration": True, **cfg},
+            **{
+                "calibration_opens_camera": False,
+                "validation_on_command": False,
+                "calibration_type": "HV3",
+                "validate_after_calibration": True,
+                **cfg,
+            },
         )
         self.clock = FakeClock()
         self.display = FakeDisplay()

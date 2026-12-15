@@ -196,8 +196,12 @@ closed. alhazen runs the procedure; the EyeLink collects the fixations and
 fits the model. Nothing is typed at the tracker's own computer and no key is
 needed in the subject's window.
 
-1. **Calibrate.** alhazen puts the tracker into its calibration. The
-   subject's screen goes to the background and the first target appears.
+1. **Calibrate.** alhazen opens the tracker's camera image first
+   (`calibration_opens_camera`, on by default): the live monitor shows the
+   eye while the subject's screen stays at the background, so the eye and
+   thresholds can be checked before any target. **Resume** (or SPACE)
+   starts the targets. With `calibration_opens_camera: false` the first
+   target appears at once, as before.
 2. **Targets.** The tracker chooses the order; alhazen draws each target and
    the live monitor shows *Target i of n* and the positions as they come.
    With `calibration_advance: auto` the tracker takes each fixation by
@@ -216,12 +220,16 @@ needed in the subject's window.
    subject is looking at it.
 3. **The fit.** When the last target is taken alhazen accepts the fit and
    leaves the tracker's calibration itself.
-4. **Validation.** alhazen's own validation follows at once
-   (`validate_after_calibration`), exactly as after a TRACKPixx3
-   calibration, and is the quality gate: `accuracy_max_deg`, the worst
-   target and no missed target. If it passes, the trials start (or A, where
-   the request asks). If it fails, calibrate again or validate again. The
-   tracker's own validation is not used.
+4. **Validation.** alhazen's own validation waits for **Validate** (V, or
+   the button on the live monitor; `validation_on_command`, on by default),
+   then runs with the routine in force: with **Automatically** its targets
+   advance by themselves. It is the quality gate, exactly as after a
+   TRACKPixx3 calibration: `accuracy_max_deg`, the worst target and no
+   missed target. At the request before trial 1 the trials start once it
+   passes (`validate_after_calibration`); if it fails, calibrate again or
+   validate again. With `validation_on_command: false` it starts by itself
+   right after the fit, as before. The tracker's own validation is not
+   used.
 
 **Abandoning.** **Pause** on the page, P or ESC stops the calibration at any
 point before the fit is accepted. No fit is made, nothing is validated, and

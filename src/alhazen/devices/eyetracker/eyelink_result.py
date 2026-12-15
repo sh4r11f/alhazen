@@ -133,6 +133,10 @@ class ResultReader:
             # The first code for this calibration is its result: a later one
             # (the "aborted" of a failed fit being discarded) is not.
             self._new = reply
+        self.poll_mode()
+
+    def poll_mode(self) -> None:
+        """The camera needs mode only, not two calibration-result reads per poll."""
         try:
             self.mode = int(self._tracker.getTrackerMode())
             self.calibrating = self.mode == self._calibrate_mode

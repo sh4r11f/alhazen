@@ -48,6 +48,8 @@ class Rig:
         self.cfg = EyeTrackerConfig(
             backend="eyelink",
             **{
+                "calibration_opens_camera": False,
+                "validation_on_command": False,
                 "validate_after_calibration": False,
                 "calibration_type": "HV3",
                 "camera_bench_actions": bench,

@@ -601,6 +601,7 @@ class EyeTrackerMonitor:
         self.correction = GazeCorrection()
         self.calibration: CalibrationResult | None = None
         self.validation: ValidationResult | None = None
+        self.awaiting_validation = False
         # Every validation this session ran, as its event payload, in order:
         # what the per-session data-quality summary is written from.
         self.validations: list[dict[str, Any]] = []
@@ -760,6 +761,10 @@ class EyeTrackerMonitor:
                 set_source(None)
         result = reported if reported is not None else self._no_result()
         self.calibration = result
+        if result.ok is True and not result.aborted:
+            self.awaiting_validation = (
+                self._cfg.validate_after_calibration and self._cfg.validation_on_command
+            )
         self._fit_made(result)
         self._end_guide(ended_calibration, result, result.summary())
         log.log(logging.INFO if result.ok else logging.WARNING, result.summary())
@@ -855,7 +860,12 @@ class EyeTrackerMonitor:
         # No validation of a calibration that did not happen (aborted) or
         # that the tracker itself already calls bad — the experimenter's next
         # move is to calibrate again, not to measure how bad.
-        if self._cfg.validate_after_calibration and not result.aborted and result.ok is not False:
+        if (
+            self._cfg.validate_after_calibration
+            and not self._cfg.validation_on_command
+            and not result.aborted
+            and result.ok is not False
+        ):
             self.validate()
         return result
 
@@ -981,6 +991,7 @@ class EyeTrackerMonitor:
             task_points_deg=self.task_validation_points_deg,
         )
         self.validation = result
+        self.awaiting_validation = False
         payload = result.payload()
         self.validations.append(payload)
         self._end_guide(ended_validation, result, result.summary())
@@ -1371,6 +1382,8 @@ class EyeTrackerMonitor:
             finally:
                 self._read_device_now = True
             data["setup"]["results"] = self._last_results()
+            if self._cfg.backend == "eyelink":
+                data["setup"]["device"] = "eyelink"
         return data
 
     def _last_results(self) -> list[dict[str, Any]]:
@@ -1804,9 +1817,13 @@ class EyeTrackerMonitor:
         if self.camera_sink is None or not self.has_camera or self.camera_switched_off:
             return
         now = self._clock.now()
-        if now - self._last_stream < CAMERA_STREAM_S:
+        # EyeLink already delivered this frame. Do not spend the next frame's
+        # budget polling the same image, or skip every second 15 Hz frame.
+        pushed = self._cfg.backend == "eyelink"
+        if not pushed and now - self._last_stream < CAMERA_STREAM_S:
             return
-        self._last_stream = now
+        if not pushed:
+            self._last_stream = now
         self._read_camera()
         # Only a frame not sent before. A tracker that reads its device on
         # every call (the TRACKPixx3) hands back a new frame each time; one
@@ -1816,6 +1833,9 @@ class EyeTrackerMonitor:
         # picture as a live stream.
         frame = self._frame
         if self._camera_fault is None and frame is not None and frame is not self._sent_frame:
+            if pushed and now - self._last_stream < 1.0 / 60.0:
+                return
+            self._last_stream = now
             self._sent_frame = frame
             self.camera_sink(frame)
 

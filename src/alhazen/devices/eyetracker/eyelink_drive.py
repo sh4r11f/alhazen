@@ -117,6 +117,7 @@ class TrackerSays:
 
     calibrating: bool
     code: int | None = None
+    mode: int | None = None
 
 
 class CalibrationDrive:
@@ -132,8 +133,16 @@ class CalibrationDrive:
         abort_code: int = 27,
         follow_s: float = FOLLOW_S,
         result_wait_s: float = RESULT_WAIT_S,
+        camera_first: bool = False,
     ) -> None:
         self._n = n_targets
+        # Open on the camera image (eyetracker.calibration_opens_camera):
+        # the first key is ENTER from the setup menu, not C, so the eye can be
+        # checked before any target is drawn; Resume then starts the walk.
+        self._camera_first = camera_first
+        self._camera_due = 0.0
+        self._camera_tries = 0
+        self._camera_ready = False
         self._advance = advance
         self._clock = clock
         self._ok = ok_code
@@ -286,6 +295,10 @@ class CalibrationDrive:
     def _follow(self, says: TrackerSays, now: float) -> list[str]:
         state = self.state
         if state == OPEN:
+            if self._camera_first:
+                self._camera_first = False
+                self._camera_wanted = False
+                return self._open_camera(says, now)
             return self._send("c", ENTERING, now)
         if state == ENTERING:
             if says.calibrating:
@@ -344,13 +357,14 @@ class CalibrationDrive:
                 after = self._after_discard
                 if after is None:
                     self._clear_targets()
-                    self.state = CAMERA
-                    return ["return"]
+                    return self._open_camera(says, now)
                 return self._leave(after, now)
             return self._again(now, "did not leave its calibration when it was abandoned", REFUSED)
         if state == CAMERA:
             if says.calibrating:
                 self._begin_walk()  # started at the tracker itself
+            elif not self._camera_ready:
+                return self._camera_key(says, now)
             return []
         if state == LEAVING:
             if now < self._deadline:
@@ -362,6 +376,30 @@ class CalibrationDrive:
         return []
 
     # ------------------------------------------------------------------
+
+    def _open_camera(self, says: TrackerSays, now: float) -> list[str]:
+        self.state = CAMERA
+        self._camera_tries = 0
+        self._camera_ready = False
+        self._camera_due = now
+        return self._camera_key(says, now)
+
+    def image_arrived(self) -> None:
+        """An actual image is conclusive even if the mode read lags it."""
+        if self.state == CAMERA:
+            self._camera_ready = True
+
+    def _camera_key(self, says: TrackerSays, now: float) -> list[str]:
+        # ENTER toggles the image. Never send a blind second one: wait for
+        # EL_SETUP_MENU_MODE (3), and stop as soon as EL_IMAGE_MODE (2) arrives.
+        if says.mode == 2:
+            self._camera_ready = True
+            return []
+        if says.mode != 3 or now < self._camera_due or self._camera_tries >= 3:
+            return []
+        self._camera_tries += 1
+        self._camera_due = now + 0.45
+        return ["return"]
 
     def _begin_walk(self) -> None:
         # The targets are not cleared here: the tracker shows its first one

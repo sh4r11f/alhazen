@@ -454,6 +454,8 @@ class PauseController:
     def _stale_fit(self) -> str | None:
         """Why the eye tracker's fit may not be resumed on: a camera tracking
         change made after it (EyeTrackerMonitor.fit_stale). None otherwise."""
+        if getattr(self._eyetracker, "awaiting_validation", False) is True:
+            return "Press Validate (V) before resuming."
         stale = getattr(self._eyetracker, "fit_stale", None)
         return stale if isinstance(stale, str) else None
 

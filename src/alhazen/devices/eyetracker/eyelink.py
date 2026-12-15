@@ -323,6 +323,8 @@ class EyeLinkTracker:
         self._step_error: RuntimeError | None = None
         self._drive_reported_at = float("-inf")
         self._camera_reported_at = float("-inf")
+        self._preview_start = 0.0
+        self._preview_frames = 0
         # The live monitor's commands for a calibration (set_command_source).
         self._command_source: CommandSource | None = None
         self._untaken_warned = False
@@ -882,6 +884,20 @@ class EyeLinkTracker:
         (session/eyetracker.py ``_on_progress`` -> ``stream_camera``), which
         throttles both the stream and the status line itself."""
         self._camera_reported_at = self._clock.now()
+        if self._drive is not None:
+            self._drive.image_arrived()
+        self._preview_frames += 1
+        if self._preview_frames == 1:
+            log.info(
+                "EyeLink camera first frame in %.0f ms",
+                1000 * (self._camera_reported_at - self._preview_start),
+            )
+            self._preview_start = self._camera_reported_at
+        elif self._preview_frames % 60 == 1:
+            elapsed = self._camera_reported_at - self._preview_start
+            if elapsed > 0:
+                log.info("EyeLink camera input: %.1f fps", 60 / elapsed)
+            self._preview_start = self._camera_reported_at
         rgb = None
         if self._camera_setup is not None:
             self._camera_setup.note_title(caption)
@@ -1011,6 +1027,7 @@ class EyeLinkTracker:
             self._clock,
             ok_code=reader.ok_code,
             abort_code=reader.abort_code,
+            camera_first=bool(getattr(self._cfg, "calibration_opens_camera", False)),
         )
         log.info(
             "EyeLink calibration: %s, %d targets over %.0f%% of the screen, %s advance, %s",
@@ -1059,8 +1076,11 @@ class EyeLinkTracker:
         if not self._in_setup or drive is None or reader is None:
             return pressed
         try:
-            reader.poll()
-            says = TrackerSays(reader.calibrating, reader.code)
+            if drive.state == CAMERA:
+                reader.poll_mode()
+            else:
+                reader.poll()
+            says = TrackerSays(reader.calibrating, reader.code, reader.mode)
             commands = [_KEY_COMMANDS[key] for key in pressed if key in _KEY_COMMANDS]
             commands += self._camera_polled(drive, reader.mode)
             if self._command_source is not None:
@@ -1073,6 +1093,9 @@ class EyeLinkTracker:
                 commands += [c for c in self._command_source(offered) if c in offered]
             before = (drive.state, drive.current)
             keys = drive.step(says, commands)
+            if drive.state == CAMERA and before[0] != CAMERA:
+                self._preview_start = self._clock.now()
+                self._preview_frames = 0
             if self._camera_setup is not None and (keys or drive.state != CAMERA):
                 # The drive sent a key or left its camera section at this
                 # turn: no camera key goes with it or after it.

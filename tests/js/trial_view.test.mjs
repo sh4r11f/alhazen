@@ -665,9 +665,20 @@ describe('a procedure in the Trial view', () => {
   it('says live during the procedure for the camera', () => {
     const live_monitor = loadLiveMonitor();
     live_monitor.get("state = { status: 'calibrating' }");
-    live_monitor.get('cameraArrivals').push(1);
+    live_monitor.get('cameraArrivals').push(live_monitor.get('performance.now()'));
     assert.equal(live_monitor.get('cameraAgeText')({ reason: '' }, { t: 1 }, { t: 2 }, true),
       'Live during the procedure.');
+  });
+
+  it('says a frame is not live once frames stop during the procedure, and when it comes back', () => {
+    const live_monitor = loadLiveMonitor();
+    live_monitor.get("state = { status: 'calibrating' }");
+    live_monitor.get("cameraNote = 'last frame; live again while a calibration has the camera image open (Camera setup: Show camera)'");
+    live_monitor.get("cameraFrame = { at: performance.now() - 12000 }");
+    live_monitor.get('cameraArrivals').push(live_monitor.get('performance.now()') - 12000);
+    assert.equal(live_monitor.get('cameraAgeText')({ reason: '' }, { t: 1 }, { t: 2 }, true),
+      'Not live: last frame 12 s ago. The image comes back while a calibration has the camera image open (Camera setup: Show camera).');
+    assert.equal(live_monitor.get('cameraArrivals').length, 0, 'the old arrival is dropped');
   });
 });
 
