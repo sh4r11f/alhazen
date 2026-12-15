@@ -41,6 +41,7 @@ first block's, and ``uniform`` says whether every block agrees with it.
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -57,6 +58,11 @@ log = logging.getLogger(__name__)
 
 # EyeLink writes MISSING_DATA coordinates for a blink; the ASC form writes
 # a dot. Either way it is "no eye", not a position at the origin.
+# A sample line's time: whole or fractional milliseconds (``-ftime``),
+# digits only. Not an exponent form (``1.2345e+02``): those are the numbers
+# of a calibration's coefficient lines.
+SAMPLE_TIME = re.compile(r"\d+(\.\d+)?")
+
 MISSING_MARKERS = {".", "-32768", "-32768.0"}
 
 SACCADE_COLUMNS = (
@@ -363,6 +369,14 @@ def read_asc(asc_path: Path | str) -> EyeLinkRecording:
     ``time x y pupil`` for one eye and ``time xl yl pl xr yr pr`` for two,
     with whatever flags the converter was asked for after them.
 
+    Sample lines are read only inside a recording block, between its
+    ``START`` and its ``END``, in a file that has ``START`` lines. Between
+    blocks the tracker writes other lines that start with a number: the
+    coefficients that follow a calibration's ``!CAL`` messages. Those are
+    not samples, and neither is any line whose first field is not a plain
+    decimal time. A file with no ``START`` line at all (a hand-cut one) is
+    read as before, every numeric line a sample.
+
     Blocks may differ (the module docstring): each sample line is read by
     its own block's ``SAMPLES`` line. An ASC with no ``SAMPLES`` line (a
     hand-cut file) is read as one eye of unknown name, as this reader always
@@ -387,7 +401,12 @@ def read_asc(asc_path: Path | str) -> EyeLinkRecording:
     opened = False  # whether `layout` has a row in `blocks` yet
     nan = float("nan")
 
-    for line in asc_path.read_text(errors="replace", encoding="utf-8").splitlines():
+    lines = asc_path.read_text(errors="replace", encoding="utf-8").splitlines()
+    # Whether a recording block is open. A file with no START line has no
+    # blocks to tell apart, and is all one.
+    recording = not any(line.startswith("START") for line in lines)
+
+    for line in lines:
         if line.startswith("MSG"):
             parts = line.split(maxsplit=2)
             if len(parts) >= 3:
@@ -413,6 +432,9 @@ def read_asc(asc_path: Path | str) -> EyeLinkRecording:
                 # A block's own lines follow; a block with no SAMPLES line
                 # of its own keeps the layout of the one before.
                 opened = False
+                recording = True
+            elif keyword == "END":
+                recording = False
             elif keyword == "PUPIL" and len(fields) > 1:
                 pupil_units = fields[1].lower()
             elif keyword == "ESACC":
@@ -424,10 +446,9 @@ def read_asc(asc_path: Path | str) -> EyeLinkRecording:
                 if event is not None:
                     blinks.append(event)
             continue
-        try:
-            time_ms = float(keyword)
-        except ValueError:
+        if not recording or SAMPLE_TIME.fullmatch(keyword) is None:
             continue
+        time_ms = float(keyword)
         n_eyes = len(layout["eyes"])
         if len(fields) < 1 + 3 * n_eyes:
             continue

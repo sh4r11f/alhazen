@@ -46,6 +46,7 @@ from typing import Any, Literal, Protocol
 from alhazen.core.clock import Clock
 from alhazen.core.commands import DEFAULT_KEYMAP, Command
 from alhazen.live_monitor.controls import (
+    CAMERA_COMMANDS,
     CONTEXT_COMMANDS,
     KNOWN_COMMANDS,
     LABELS,
@@ -70,6 +71,7 @@ ORDER = (
     "pause",
     "resume",
     "back",
+    *CAMERA_COMMANDS,
     "calibrate",
     "reuse_calibration",
     "accept_calibration",
@@ -492,6 +494,29 @@ class OperatorCommands:
                     "by the time it arrived",
                 )
         return taken
+
+    def drop_waiting(self, name: str, keep: int, note: str) -> int:
+        """Of the ``name`` commands waiting for the screen up now, keep the
+        oldest ``keep`` and discard the rest, each acknowledged with
+        ``note``; returns how many were discarded. For clicks made before
+        what they would act on was there (a walk's next target)."""
+        offer = self._offer
+        if offer is None:
+            return 0
+        self._refill()
+        kept: deque[LiveMonitorCommand] = deque()
+        seen = dropped = 0
+        while self._pending:
+            command = self._pending.popleft()
+            if command.name == name and command.status == offer.status:
+                seen += 1
+                if seen > keep:
+                    self.acknowledge(command, "discarded", note)
+                    dropped += 1
+                    continue
+            kept.append(command)
+        self._pending = kept
+        return dropped
 
     def discard_pending(self, note: str) -> list[LiveMonitorCommand]:
         """Discard everything waiting, each acknowledged with ``note``, and

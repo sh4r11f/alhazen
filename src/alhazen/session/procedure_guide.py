@@ -25,12 +25,12 @@ The reports it reads, as the trackers make them:
 stage                  detail
 =====================  =====================================================
 ``calibration guide``  ``[<eye line> · ]press SPACE to start, …`` (TRACKPixx3,
-                       mouse/sim) or ``press SPACE to open the Host PC setup,
-                       ESC to skip`` (EyeLink)
-``calibrating``        ``target i of n · <eye line>`` (TRACKPixx3, mouse/sim)
-                       or ``on the Host PC's setup screen`` (EyeLink)
-``camera image``       ``<Host PC caption> · shown on the live monitor``
-                       (EyeLink, while its camera image is open)
+                       mouse/sim; the EyeLink's calibration has no guide)
+``calibrating``        ``target i of n[ · <eye line or note>]`` or ``starting``
+``accepting the fit``  (EyeLink: every target taken; no detail)
+``camera image``       ``<caption> · shown on the live monitor`` or what
+                       Resume and Pause do there (EyeLink, while its camera
+                       image is open)
 ``validating``         ``target i of n``
 ``drift correcting``   ``target 1 of 1``
 ``calibration failed`` ``the tracker reports no calibration`` (TRACKPixx3)
@@ -91,8 +91,8 @@ DRIFT_ABORTED_NOTE = "aborted"
 _TARGET = re.compile(r"^target (\d+) of (\d+)$")
 # A note's "what to check" clause: "… — check …" or "…; check …".
 _CHECK = re.compile(r"\s*(?:—|;)\s*(?=check\b)", re.IGNORECASE)
-# The stages whose detail completes a sentence ("calibrating on the Host
-# PC's setup screen"); any other stage's detail stands on its own.
+# The stages whose detail completes a sentence ("validating with the
+# reused calibration"); any other stage's detail stands on its own.
 _VERB_STAGES = frozenset({"calibrating", "validating", "drift correcting"})
 
 
@@ -192,8 +192,8 @@ def progressed(
     elif step is not None:
         instruction = TARGET_INSTRUCTIONS.get(advance, TARGET_INSTRUCTIONS["manual"])
     elif stage == "camera image" and rest:
-        # The EyeLink's camera image, open on the Host PC's setup screen and
-        # mirrored to the live monitor: its caption is what is happening.
+        # The EyeLink's camera image, open in the calibration's Camera
+        # section and shown on the live monitor: its caption is what is happening.
         instruction, rest = f"Camera image: {rest[0]}", rest[1:]
     elif detail.strip() == "starting":
         instruction, rest = "Starting", []

@@ -40,9 +40,10 @@ flowchart LR
 ```
 
 - **The backend owns the calibration**, because the two real trackers
-  calibrate differently: the EyeLink's Host PC drives its own procedure and
-  alhazen mirrors it into the subject window; the TRACKPixx3 has no Host PC,
-  so alhazen walks the targets itself (`viewpixx.py`). Both return a
+  calibrate differently: the EyeLink collects and fits while alhazen draws
+  its targets and steps it through (`eyelink.py`, `eyelink_drive.py`); the
+  TRACKPixx3 is walked target by target (`viewpixx.py`). The experimenter
+  sees one procedure with the same controls. Both return a
   `CalibrationResult` — `ok`, layout, target count, which eye, advance mode,
   a note in the device's own words.
 - **Validation and drift correction are generic** (`procedures.py`). They use
@@ -61,37 +62,33 @@ During a calibration the subject display shows **nothing but the targets**:
 no guide panel, no status line, no heading, no key hints, no result message
 (user decision, 2026-10-15). The same holds for validation and drift
 correction, and on every tracker path: the TRACKPixx3 walk, the EyeLink's
-Host PC procedure as alhazen mirrors it, and the mouse stand-in's walk.
+calibration, and the mouse stand-in's walk.
 When C is pressed the screen is cleared to the background, and the first
 thing the subject sees is the first target.
 
 **The EyeLink camera image is never on the subject's screen** either (user
-decision, 2026-10-15, round 5), including when the experimenter opens it on
-the Host PC's setup screen (ENTER). alhazen's calibration graphics assemble
-the image the Host PC sends (`draw_image_line`), draw the Host PC's
-overlays into it, and hand it to the live monitor instead of the subject's
-window, which stays empty (the image opening and closing each clear it to
-the background). The experimenter sees it on the live monitor:
+decision, 2026-10-15, round 5). When the experimenter opens it (the
+calibration's **Camera** section on the live monitor, *Eye image*),
+alhazen's calibration graphics assemble the image the tracker sends
+(`draw_image_line`), draw the tracker's overlays into it, and hand it to the
+live monitor instead of the subject's window, which stays empty. The
+experimenter sees it on the live monitor:
 
-- the **Eye tracker → Camera** panel streams it while the setup screen
-  shows it (8-bit grey, the channel the TRACKPixx3's image uses; the Host
-  PC's crosshairs, pupil box and search limits are drawn white, since the
-  channel carries grey only), with the note *live while the Host PC's camera
-  setup screen shows it (ENTER there)*; before the first image of the
-  session the panel says how to get one;
+- the **Eye tracker → Camera** panel streams it while it is open (8-bit
+  grey, the channel the TRACKPixx3's image uses; the tracker's crosshairs,
+  pupil box and search limits are drawn white, since the channel carries
+  grey only); before the first image of the session the panel says how to
+  get one;
 - the **Trial view**'s camera box keeps the last image with its age, as it
   does for the TRACKPixx3's last frame;
-- the procedure line says `camera image: <the Host PC's caption> · shown on
+- the procedure line says `camera image: <the tracker's caption> · shown on
   the live monitor` while it arrives.
-
-The Host PC's own display is unchanged and still shows the image. The mouse
-over the subject's window can no longer drag the Host PC's search limits
-(the image is not there); the Host PC's own mouse and keys still can.
 
 What the experimenter needs goes where the experimenter looks instead:
 
 - **The session log** (and the console the session runs in) gets the guide
-  once per calibration, headed `CALIBRATION`:
+  once per calibration, headed `CALIBRATION` (TRACKPixx3 and the mouse
+  stand-in; an EyeLink calibration starts at once and logs one line):
 
 ```
 CALIBRATION
@@ -155,10 +152,9 @@ each backend from `devices/eyetracker/guide.py`:
   in the rig config only; the page shows them. On the TRACKPixx3, "stayed on
   the target" means the camera kept the eye in view, since there is no gaze
   estimate before a calibration; in a validation or drift correction it
-  means gaze held still for that long. The EyeLink's Host PC paces its own
-  automatic calibration, so the two times do not apply to it, and a choice
-  made while its calibration screen is open may only take effect at the next
-  calibration. The fixation time may be 100 to 5000 ms and the settle time
+  means gaze held still for that long. The EyeLink takes each fixation
+  itself in the automated routine, and is given the sum of the two times per
+  target. The fixation time may be 100 to 5000 ms and the settle time
   0 to 2000 ms. Every key
   works as in the manual walk: SPACE takes the target now, BACKSPACE goes
   back one target, and P or ESC stops. Each choice is recorded as a
@@ -169,9 +165,7 @@ each backend from `devices/eyetracker/guide.py`:
   accepted nor stepped back, and the reward is recorded as a `REWARD` event
   with `manual: true` (`REWARD_FAILED` if the pump fails). The walk waits
   for the pump, so the target holds still for the length of the pulse train;
-  in the automated routine that time counts toward the fixation. The
-  EyeLink's Host PC calibration does not read the live monitor, so the
-  button is off there, with the reason.
+  in the automated routine that time counts toward the fixation.
 - **eyes: …** — the live line, reread ten times a second on the TRACKPixx3:
   *both tracked*, *left only*, *right only*, or *NO EYE IN THE CAMERA
   IMAGE — check position, focus and LED (accept is refused)*. An eye is
@@ -179,8 +173,7 @@ each backend from `devices/eyetracker/guide.py`:
   an eye has a pupil and no reflection the line names each eye: *eyes: left
   pupil but no corneal reflection, right tracked*
   ([What a TRACKPixx3 calibration measured](#what-a-trackpixx3-calibration-measured)).
-  The EyeLink's camera is on its Host PC's own screen, so its guide has no
-  live line.
+  The EyeLink has no live line.
 
 During the TRACKPixx3 walk SPACE is refused while no eye is in the image — a
 target accepted blind is the one mistake a calibration cannot recover from —
@@ -193,6 +186,132 @@ appears, so a press meant for the previous target never accepts the next.
 P, the session's pause key, stops the walk just as ESC does: the previous
 calibration is kept and the pause menu comes back, where C starts again from
 the first target.
+
+## Calibrating an EyeLink
+
+An EyeLink is calibrated the way every tracker is: **Calibrate** (C in the
+pause menu, ENTER or C at the request before trial 1, or the button on the
+live monitor) starts it, and nothing else has to be started, accepted or
+closed. alhazen runs the procedure; the EyeLink collects the fixations and
+fits the model. Nothing is typed at the tracker's own computer and no key is
+needed in the subject's window.
+
+1. **Calibrate.** alhazen puts the tracker into its calibration. The
+   subject's screen goes to the background and the first target appears.
+2. **Targets.** The tracker chooses the order; alhazen draws each target and
+   the live monitor shows *Target i of n* and the positions as they come.
+   With `calibration_advance: auto` the tracker takes each fixation by
+   itself, giving each target `calibration_auto_settle_ms` +
+   `calibration_auto_fixation_ms` (sent as `automatic_calibration_pacing`).
+   With `manual`, **Resume** on the page or SPACE takes the target, and
+   **Back** or BACKSPACE goes back one. Either works in both routines.
+   The tracker takes a target only while it sees a steady eye and gives no
+   reply when it does not, so Resume is acknowledged as *SPACE sent*, never
+   as a target taken: the target number is what moves. A target still up
+   1.5 s after Resume is shown as *not taken*; check the eye in **Camera**,
+   then Resume again. A Resume clicked before the target now up was there
+   never takes it: the first target takes one such click, a later target
+   none, and the others are answered on the page as *dropped: clicked
+   before this target was up*. Click Resume once per target, when the
+   subject is looking at it.
+3. **The fit.** When the last target is taken alhazen accepts the fit and
+   leaves the tracker's calibration itself.
+4. **Validation.** alhazen's own validation follows at once
+   (`validate_after_calibration`), exactly as after a TRACKPixx3
+   calibration, and is the quality gate: `accuracy_max_deg`, the worst
+   target and no missed target. If it passes, the trials start (or A, where
+   the request asks). If it fails, calibrate again or validate again. The
+   tracker's own validation is not used.
+
+**Abandoning.** **Pause** on the page, P or ESC stops the calibration at any
+point before the fit is accepted. No fit is made, nothing is validated, and
+the pause menu or the request comes back.
+
+**What counts as calibrated.** alhazen drove the procedure, so it knows what
+happened: every target was taken, it accepted the fit, and the tracker left
+its calibration. That is a calibration, and the validation then measures it.
+The tracker's result code and its text are recorded beside it as evidence
+(`host_calibration` in the `CALIBRATION` event and the ledger: `code`,
+`message`, `no_reply`), read apart so one that cannot be read does not lose
+the other:
+
+| The tracker says | Result |
+|---|---|
+| code 0 | calibrated; "the tracker confirms it" |
+| no code (`NO_REPLY`, 1000), any text or none | calibrated; the code's absence and the text are in the note |
+| a code other than 0 after the last target | NOT calibrated: "the tracker reports the calibration failed (result code n)"; the fit is discarded |
+| no code, and a new text `calibration_result: <n>` with n not 0 | NOT calibrated, the same way, quoting the text |
+
+A text is never read as a success or as a code. An EyeLink 1000 CL 4.594
+with PyLink 2.2.596 gives no code at all (its EDF says "NO Reply is disabled
+for function eyelink_cal_result") and `calibration_result: 0` as text after
+a good fit; alhazen waits one second for a code after the last target, once,
+and goes on. SR's reference does not document that text, which is why only a
+non-zero value in it is acted on, in the direction that cannot pass a bad
+fit.
+
+**What is not a calibration**, each said in these words on the page and in
+the log, none of them followed by a validation:
+
+- *abandoned at target i of n* / *abandoned after i of n targets*: stopped
+  by the experimenter.
+- *the tracker did not enter its calibration*: asked three times over 9 s.
+  Check the tracker is on and idle, then calibrate again.
+- *the tracker left its calibration after i of n targets*: something at the
+  tracker ended it.
+- *the tracker did not leave its calibration when the fit was accepted*.
+- *the link to the tracker was lost after i of n targets*: check the tracker
+  and its cable.
+
+**Camera** (optional). The calibration's controls have a folded **Camera**
+section: *Eye image* shows the tracker's camera image on the live monitor
+(never on the subject's screen), *Next image* switches it, *Auto threshold*
+and the pupil and CR threshold buttons adjust it. Opening it puts the
+calibration aside; **Resume** then calibrates from the first target and
+**Pause** leaves without calibrating. A calibration needs none of it. The
+eye and the tracking mode come from the rig file (`eye`, `monocular`), not
+from the page.
+
+**Drift correct** (D, or the button) is alhazen's own single-target check
+and correction, the same on every tracker
+([Validation and drift correction](#validation-and-drift-correction)).
+
+How it is driven: `doTrackerSetup()` is pylink's loop, and at every
+`get_input_key()` alhazen's `CalibrationDrive`
+(`devices/eyetracker/eyelink_drive.py`) decides the one key the tracker is
+sent next (start, take, back, accept the fit, leave) from the tracker's mode
+and the targets it has drawn. Keys pressed at the keyboard and the page's
+buttons are read as accept / back / abandon and never reach the tracker as
+themselves. No operating-system key is injected and no second connection or
+thread is used.
+
+### EyeLink hardware checks
+
+None of this has been run against an EyeLink by its author: the tests hold
+it against a simulated tracker. On a rig, from the live monitor only:
+
+1. Start a session and click **Calibrate** once. The first target appears
+   with no other key or click.
+2. `calibration_advance: auto`: the targets advance by themselves. `manual`:
+   **Resume** takes each one; **Back** returns to the previous one.
+3. After the last target the page goes to *Validation* by itself, and the
+   log has `EyeLink calibration: n of n targets taken, fit accepted; …` with
+   the tracker's code and text.
+4. The validation's result decides: pass and the trials start (or A).
+5. Calibrate again and press **Pause** at the third target: the request or
+   pause menu returns, nothing is validated.
+6. Calibrate, open **Camera**, click *Eye image*, *Auto threshold* and each
+   threshold button, then **Resume**: the image shows on the page, each
+   button does what it says, and the calibration starts from target 1.
+7. Run one trial: the tracker's own screen shows the trial's overlay and the
+   events have `TRIAL_START`.
+
+What a rig has to confirm, because only SR's key reference says so: that the
+tracker starts its calibration on C from its setup menu, accepts the fit on
+ENTER, leaves on ESC, goes back a target on BACKSPACE, and that it erases
+the last target when it has taken it (which is how alhazen knows the walk is
+over). If one of these does not hold, the result says which step the tracker
+did not follow.
 
 ## Validation and drift correction
 
@@ -269,13 +388,9 @@ offered. R then runs a validation (`validate_reused_calibration`); if it
 does not pass, trials wait for a new calibration or for A, which records
 `reused previous without a passed validation` with the numbers.
 
-**EyeLink Host results.** The Host PC keeps one result, its last
-procedure's. alhazen reads it as each procedure ends, so the CALIBRATION
-event and the ledger carry `host_calibration` and `host_validation` apart,
-and `ok` is the calibration's: a poor Host validation is not a failed fit.
-A setup screen where only a validation was run reports the calibration as
-unknown. Where pylink does not report the Host PC's mode, a last result
-whose message names a validation is likewise not taken as the fit's.
+**EyeLink results.** A calibration's `ok` is what alhazen saw it do; the
+tracker's own result code and text are kept beside it as `host_calibration`
+([Calibrating an EyeLink](#calibrating-an-eyelink)).
 
 **Only new samples are measurements.** The walk reads the tracker's newest
 sample once per display frame, and a read is not proof that a sample
@@ -1642,7 +1757,15 @@ backend's, for a person to read; select on `fault`, never on this.
   `draw_cross`) or set the advance mode before a calibration: a refusal is
   logged as a WARNING, kept (`EyeLinkTracker.command_failures`), and the
   session carries on. A Host PC that does not answer within 500 ms has
-  refused nothing and is logged the same way. The file sample data asks for
+  refused nothing and is logged the same way. The trial's cross and boxes
+  are drawn before its recording starts, while the Host PC is offline, and
+  each command ends with a color (`draw_cross x y 15`,
+  `draw_box x1 y1 x2 y2 15`): the Host PC takes neither a drawing command
+  while it records nor one without its color ("Unexpected EOL", which
+  pylink raises as `RuntimeError`). Such a refusal of a drawing command,
+  with the link still connected, is also logged and kept, and the trial
+  runs; with the link down it is the link's failure, and the trial's start
+  ends the session. The file sample data asks for
   `PUPIL` (raw pupil coordinates), the documented token; `RAW`, sent before
   2.3, is not one.
   (With no run behind it — `check-rig` — a dead link loses nothing and is
@@ -2080,8 +2203,7 @@ shown: `targets_shown` (ordinal, position, picture, time) beside
 `target_style`.
 
 **What it applies to.** Every calibration of the EyeLink, the TRACKPixx3
-and the mouse stand-in, recalibrations included; on an EyeLink, also the Host PC's own validation and drift check on
-its setup screen, which draw through the same graphics; and alhazen's own
+and the mouse stand-in, recalibrations included; and alhazen's own
 validation and drift correction (V and D) on every tracker, which draw it
 through the same presenter (see [Validation and drift
 correction](#validation-and-drift-correction)). Where targets go, how a target is accepted (keys, `calibration_advance`),

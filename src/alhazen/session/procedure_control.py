@@ -14,7 +14,7 @@ part, for as long as one procedure runs:
   through ``set_command_source`` (devices/eyetracker/protocol.py), the shared
   validation and drift-correction walks through the keys merged into their key
   source (``walk_keys``) — and each is acknowledged as it is taken. A
-  calibration a tracker runs elsewhere (the EyeLink's, on its setup screen)
+  calibration of a tracker with no ``set_command_source``
   reads none of them, and the page says so instead of offering buttons that
   would do nothing.
 - **the Trial view's picture.** The procedure's targets in dva, the one on the
@@ -35,6 +35,7 @@ publishes, only on one at its start, one per new target and one at its end.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Collection
 from typing import Any
 
@@ -55,6 +56,8 @@ from alhazen.session.operator_commands import Offer, OperatorCommands, Result
 from alhazen.session.procedure_guide import Kind
 
 # The status a procedure publishes under (session/eyetracker.py PROCEDURE_STATUS).
+log = logging.getLogger(__name__)
+
 STATUS = "calibrating"
 
 TITLES: dict[str, str] = {
@@ -177,6 +180,13 @@ class ProcedureControl:
         self._gaze = False
         self._reads_page = False
         self._last: tuple[Any, ...] | None = None
+        # A calibration whose tracker orders its own targets: where it says
+        # which it has shown (``calibration_targets_shown``).
+        self._shown: Callable[[], list[tuple[float, float]]] | None = None
+        # How many targets the tracker had put up at the walk's last read of
+        # the page (its calibration_target_serial), where it tells.
+        self._serial: Callable[[], int] | None = None
+        self._serial_read = 0
 
     # ------------------------------------------------------------------
     # The procedure's start and end
@@ -188,11 +198,21 @@ class ProcedureControl:
         self._kind = kind
         self._id = self._clock.now()
         self._last = None
+        self._serial, self._serial_read = None, 0
+        # A validation that follows a calibration at once has its own targets.
+        self._shown = None
         if kind == "calibration":
-            # Only a walk alhazen draws reads the page, and only its targets
-            # are known here: the EyeLink lays its own out on its Host PC.
+            # A tracker whose calibration alhazen runs reads the page. Its
+            # targets are the layout's, or, on a tracker that orders its own
+            # (the EyeLink), the ones it has shown so far.
             self._reads_page = hasattr(tracker, "set_command_source")
-            self._positions = _calibration_positions(cfg, self._screen) if self._reads_page else []
+            self._shown = getattr(tracker, "calibration_targets_shown", None)
+            self._serial = getattr(tracker, "calibration_target_serial", None)
+            self._positions = (
+                _calibration_positions(cfg, self._screen)
+                if self._reads_page and self._shown is None
+                else []
+            )
             self._gaze = False
         elif kind == "validation":
             self._reads_page = True
@@ -210,6 +230,18 @@ class ProcedureControl:
                 notes[REWARD_COMMAND] = "one reward; the walk carries on"
             if kind == "calibration":
                 keys["pause"] = "p"
+                # The tracker's camera section (eye image, thresholds), when
+                # it has one: optional, and listed apart on the page.
+                notes.update(getattr(tracker, "camera_commands", {}))
+                if self._shown is not None:
+                    # A calibration the tracker fits (the EyeLink's).
+                    notes["pause"] = "the calibration is abandoned: no fit is made"
+                    # Sent, not taken: the tracker takes a target only while
+                    # it sees the eye, and the target count says if it did.
+                    notes["resume"] = (
+                        "SPACE sent to the tracker, which takes the target only while it "
+                        "sees a steady eye; the target number shows whether it did"
+                    )
             self._operator.offer(Offer(STATUS, notes, keys, f"the {title}"))
         else:
             self._operator.offer(
@@ -219,8 +251,8 @@ class ProcedureControl:
                     {},
                     f"the {title}",
                     none_because=(
-                        "this tracker runs its calibration on its own setup screen, which does "
-                        "not read the live monitor; use the keys at the rig"
+                        "this tracker's calibration does not read the live monitor; use the "
+                        "keys at the rig"
                     ),
                 )
             )
@@ -235,6 +267,7 @@ class ProcedureControl:
         self._operator.withdraw(f"the {TITLES[self._kind].lower()} had ended; not acted on")
         self._publish(None, None, verdict or "ended", ended=True)
         self._kind = None
+        self._shown = None
 
     def progress(self, step: int | None, n: int | None, line: str) -> None:
         """A report from the running procedure: its picture is republished
@@ -242,6 +275,28 @@ class ProcedureControl:
         if self._kind is None:
             return
         self._publish(step, n, line)
+
+    def _waiting_resumes(self, *, first: bool, step: int) -> None:
+        """The tracker has put another target up since the walk last read
+        the page (a read is one display frame or less): a Resume waiting
+        now was clicked before the target was there. The walk's first target
+        takes one of them (the click that meant "go"); a later target takes
+        none, since each was a click at the target before it, and a
+        fixation is never taken before the subject has looked."""
+        keep = 1 if first else 0
+        dropped = self._operator.drop_waiting(
+            "resume",
+            keep,
+            "dropped: clicked before this target was up"
+            + ("; one Resume was kept for it" if keep else ""),
+        )
+        if dropped and self._kind is not None:
+            log.info(
+                "%s: %d Resume click(s) made before the target now up (the %d. shown) were dropped",
+                TITLES[self._kind],
+                dropped,
+                step,
+            )
 
     def deliver_rewards(self) -> None:
         """The page's Reward button, taken between the walk's reports: the
@@ -268,6 +323,10 @@ class ProcedureControl:
         oldest first, each acknowledged as it is taken."""
         if self._kind is None or not self._reads_page:
             return []
+        serial = self._serial() if self._serial is not None else 0
+        if serial != self._serial_read:
+            first, self._serial_read = self._serial_read == 0, serial
+            self._waiting_resumes(first=first, step=serial)
         return self._operator.take_offered(accepted)
 
     def walk_keys(self) -> list[str]:
@@ -296,7 +355,9 @@ class ProcedureControl:
     def _publish(self, step: int | None, n: int | None, line: str, *, ended: bool = False) -> None:
         if self._publish_view is None or self._kind is None:
             return
-        key = (self._kind, step, line, ended)
+        if self._shown is not None and self._kind == "calibration":
+            self._positions = list(self._shown())
+        key = (self._kind, step, line, ended, len(self._positions))
         if key == self._last:
             return
         self._last = key
@@ -337,10 +398,15 @@ class ProcedureControl:
                 "kind": self._kind,
                 "title": TITLES[self._kind],
                 "step": step if not ended else None,
-                "n": n if n is not None else (len(self._positions) or None),
+                "n": n
+                if n is not None
+                else (len(self._positions) or None if self._shown is None else None),
                 "line": line,
                 "ended": ended,
                 "targets_known": bool(self._positions),
+                # The targets are added as the tracker shows them (one that
+                # orders its own: the EyeLink).
+                "targets_as_shown": self._shown is not None,
                 "reads_page": self._reads_page,
             },
             "gaze": self._gaze,

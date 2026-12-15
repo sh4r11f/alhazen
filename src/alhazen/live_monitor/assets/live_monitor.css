@@ -709,9 +709,13 @@ button.control:focus-visible { outline: 2px solid var(--series-1); outline-offse
 }
 .trial-view[hidden] { display: none; }
 
+.control-camera { margin-top: 8px; }
+.control-camera > summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
+.control-camera > .control-grid { margin-top: 6px; }
 .trial-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
 .trial-head h2 { margin: 0; font-size: 16px; font-weight: 650; }
 #trial-meta { color: var(--ink-2); font-size: 13px; }
+#trial-title[data-failed="true"] { color: var(--critical); }
 .trial-trail { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 13px; }
 .trial-trail select {
   height: 28px;

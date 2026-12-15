@@ -1483,7 +1483,7 @@ class TestACalibration:
         s.monitor.calibrate()
         first = w["controls"][0]
         assert first["available"] == []
-        assert "own setup screen" in first["refused"]["resume"]
+        assert "does not read the live monitor" in first["refused"]["resume"]
         assert w["views"][0]["shapes"] == [] and not w["views"][0]["procedure"]["targets_known"]
 
 

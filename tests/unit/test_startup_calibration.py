@@ -701,3 +701,37 @@ class TestThePageAnswersTheRequest:
         request.confirm_quit = lambda: True
         assert request.request() is False
         assert events[0][1]["choice"] == "cancelled"
+
+
+class TestValidateAgainAtTheRequest:
+    """V is named and taken only after a validation there did not pass; it
+    never starts the trials by itself."""
+
+    def test_v_is_not_named_or_taken_before_a_calibration(self, tmp_path):
+        request, monitor, shown, events, _ = make(tmp_path, ["v", "escape"])
+        request.confirm_quit = lambda: True
+        assert request.request() is False
+        assert monitor.validated == 0
+        assert not [body for _, body in shown if "\nV  " in body]
+
+    def test_v_after_a_failed_validation_runs_one_more_and_a_starts(self, tmp_path):
+        request, monitor, shown, events, _ = make(
+            tmp_path,
+            ["return", "v", "a"],
+            results=[result(True)],
+            validations=[validation(3.0), validation(0.2)],
+        )
+        assert request.request() is True
+        assert monitor.calls == 1 and monitor.validated == 1
+        assert any("V to validate it again" in body for _, body in shown)
+        assert "now passes. A starts the trials" in shown[-1][1]
+        assert events[0][1]["choice"] == "calibrated"
+
+    def test_an_aborted_calibration_names_no_v_and_validates_nothing(self, tmp_path):
+        request, monitor, shown, events, _ = make(
+            tmp_path, ["return", "v", "escape"], results=[result(None, aborted=True)]
+        )
+        request.confirm_quit = lambda: True
+        assert request.request() is False
+        assert monitor.validated == 0 and monitor.validation is None
+        assert "validate" not in shown[-1][1].lower()

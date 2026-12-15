@@ -1,5 +1,5 @@
 {
-  "_about": "The controls blocks a session with a tracker and a reward line publishes (session/operator_commands.py). tests/unit/test_operator_commands.py checks the session still publishes exactly these; tests/js/live_monitor_controls.test.mjs draws the buttons from them, so the page and the session are tested on the same table.",
+  "_about": "The controls blocks a session with a tracker and a reward line publishes (session/operator_commands.py). tests/unit/test_operator_commands.py checks the session still publishes exactly these; tests/js/live_monitor_controls.test.mjs draws the buttons from them, so the page and the session are tested on the same table. eyelink_calibration is what an EyeLink session publishes during its calibration (tests/unit/test_eyelink_native_calibration.py checks it).",
   "running": {
     "shown": [
       "pause",
@@ -80,6 +80,75 @@
     "labels": {
       "pause": "Pause",
       "resume": "Resume",
+      "calibrate": "Calibrate",
+      "validate": "Validate",
+      "drift_correct": "Drift correct",
+      "manual_reward": "Reward",
+      "skip_trial": "Skip trial",
+      "quit": "Quit"
+    }
+  },
+  "eyelink_calibration": {
+    "shown": [
+      "pause",
+      "resume",
+      "back",
+      "camera_image",
+      "camera_next_image",
+      "camera_auto_threshold",
+      "camera_pupil_threshold_up",
+      "camera_pupil_threshold_down",
+      "camera_cr_threshold_up",
+      "camera_cr_threshold_down",
+      "calibrate",
+      "validate",
+      "drift_correct",
+      "manual_reward",
+      "skip_trial",
+      "quit"
+    ],
+    "available": [
+      "pause",
+      "resume",
+      "back",
+      "camera_image",
+      "camera_next_image",
+      "camera_auto_threshold",
+      "camera_pupil_threshold_up",
+      "camera_pupil_threshold_down",
+      "camera_cr_threshold_up",
+      "camera_cr_threshold_down"
+    ],
+    "refused": {
+      "calibrate": "Calibrate is not available while an eye-tracker procedure runs; Resume accepts the target, Back steps back, Pause stops it, Reward delivers one reward",
+      "validate": "Validate is not available while an eye-tracker procedure runs; Resume accepts the target, Back steps back, Pause stops it, Reward delivers one reward",
+      "drift_correct": "Drift correct is not available while an eye-tracker procedure runs; Resume accepts the target, Back steps back, Pause stops it, Reward delivers one reward",
+      "manual_reward": "this session has no reward line",
+      "skip_trial": "Skip trial is not available while an eye-tracker procedure runs; Resume accepts the target, Back steps back, Pause stops it, Reward delivers one reward",
+      "quit": "Quit is not available while an eye-tracker procedure runs; Resume accepts the target, Back steps back, Pause stops it, Reward delivers one reward"
+    },
+    "keys": {
+      "pause": "P",
+      "resume": "SPACE",
+      "back": "BACKSPACE",
+      "calibrate": "C",
+      "validate": "V",
+      "drift_correct": "D",
+      "manual_reward": "R",
+      "skip_trial": "ESC",
+      "quit": "Q"
+    },
+    "labels": {
+      "pause": "Pause",
+      "resume": "Resume",
+      "back": "Back",
+      "camera_image": "Eye image",
+      "camera_next_image": "Next image",
+      "camera_auto_threshold": "Auto threshold",
+      "camera_pupil_threshold_up": "Pupil threshold +",
+      "camera_pupil_threshold_down": "Pupil threshold -",
+      "camera_cr_threshold_up": "CR threshold +",
+      "camera_cr_threshold_down": "CR threshold -",
       "calibrate": "Calibrate",
       "validate": "Validate",
       "drift_correct": "Drift correct",

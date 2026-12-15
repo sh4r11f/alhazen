@@ -80,8 +80,8 @@ describe('the calibration routine choice', () => {
     assert.equal(page.fetches.filter((f) => f.url === '/api/tracker').length, 0);
   });
 
-  it('says the Host PC paces the automated routine on an EyeLink', async () => {
+  it('says the tracker paces the automated routine on an EyeLink', async () => {
     const page = await livePage('paused', { ...ROUTINE, tracker_paced: true });
-    assert.match(page.byId('routine-note').textContent, /Host PC/);
+    assert.match(page.byId('routine-note').textContent, /the tracker accepts each target itself/);
   });
 });

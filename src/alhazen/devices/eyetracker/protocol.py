@@ -80,8 +80,9 @@ today, and must go on doing so without growing methods it has no use for.
   now, by name, oldest first — ``"resume"`` (what SPACE does: start at the
   guide, accept the target), ``"back"`` (BACKSPACE) and ``"pause"`` (the stop
   key) — and only those of ``accepted``; the others wait for a later read.
-  Offered by a backend whose walk alhazen draws (the TRACKPixx3, the mouse
-  stand-in); the EyeLink's calibration runs on its setup screen and has none.
+  Offered by every backend whose calibration alhazen runs: the TRACKPixx3,
+  the mouse stand-in, and the EyeLink (which adds its camera section's
+  commands, ``camera_commands``).
 - ``set_calibration_rng(rng: numpy.random.Generator)``: the generator a
   random calibration picture order is dealt from — the session seed's
   ``calibration_target`` stream, handed over by the session builder before
@@ -273,32 +274,86 @@ class TargetShown:
 
 @dataclass(frozen=True)
 class HostOutcome:
-    """What a tracker's own host said about ONE procedure it ran: its
-    calibration (the fit) or its validation (the fit measured again). Kept
-    apart, because they answer different questions: a poor validation is
-    not a fit that failed."""
+    """What a tracker says of a calibration it fitted, as evidence beside
+    what alhazen saw it do (an EyeLink's result code and text).
+
+    ``code`` is its numeric result and ``message`` its text, read apart and
+    kept apart. ``ok`` follows the code alone: None when it gave none.
+    """
 
     ok: bool | None  # None: aborted, or the host did not say
     code: int | None  # the host's result code, None when it gave none
     message: str = ""  # the host's own text, verbatim
     aborted: bool = False
+    # The code is the host's "no reply yet" (an EyeLink's NO_REPLY): it sent
+    # no result for this procedure.
+    no_reply: bool = False
+    # Why the code or the text could not be read, when one could not.
+    code_error: str = ""
+    message_error: str = ""
+    # The tracker answered with text and never with a code: its numeric
+    # result is not available on this link.
+    text_only: bool = False
+    # Why ``ok`` is None when the host did answer something (a result held
+    # from before this procedure, say), in words.
+    detail: str = ""
 
     def describe(self) -> str:
-        said = self.message or (f"result code {self.code}" if self.code is not None else "")
+        """The verdict, then the code and the text, each named as what it is."""
+        said: list[str] = []
+        if self.code_error:
+            said.append(f"result code not read: {self.code_error}")
+        elif self.no_reply:
+            said.append(f"no result code (NO_REPLY, {self.code})")
+        elif self.code is not None:
+            said.append(f"result code {self.code}")
+        if self.message_error:
+            said.append(f"text not read: {self.message_error}")
+        elif self.message:
+            said.append(f"text {self.message!r}")
+        if self.detail:
+            said.append(self.detail)
         verdict = (
             "aborted"
             if self.aborted
             else {True: "good", False: "NOT good", None: "result unknown"}[self.ok]
         )
-        return f"{verdict} ({said})" if said else verdict
+        return f"{verdict} ({'; '.join(said)})" if said else verdict
+
+    def describe_evidence(self) -> str:
+        """What the tracker said, with no verdict drawn from it: for a
+        calibration that stands on what alhazen saw."""
+        if self.ok is True:
+            return f"the tracker confirms it (result code {self.code})"
+        if self.code_error:
+            said = f"the tracker's result code could not be read ({self.code_error})"
+        elif self.no_reply:
+            said = f"the tracker gives no result code (NO_REPLY, {self.code})"
+        elif self.code is not None:
+            said = f"the tracker's result code is {self.code}"
+        else:
+            said = "the tracker gave no result code"
+        if self.detail:
+            said += f", {self.detail}"
+        if self.message:
+            said += f", its text is {self.message!r}"
+        return said
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        record: dict[str, Any] = {
             "ok": self.ok,
             "code": self.code,
             "message": self.message,
             "aborted": self.aborted,
         }
+        if self.no_reply:
+            record["no_reply"] = True
+        if self.text_only:
+            record["text_only"] = True
+        for name in ("code_error", "message_error", "detail"):
+            if getattr(self, name):
+                record[name] = getattr(self, name)
+        return record
 
 
 @dataclass(frozen=True)
@@ -331,9 +386,9 @@ class CalibrationResult:
     # that draws none (the stand-ins).
     target_style: str = ""
     shown: tuple[TargetShown, ...] = ()
-    # For a tracker whose host runs the procedures (the EyeLink's Host PC):
-    # what it said of its calibration and of its validation, each on its
-    # own. ``ok`` is the calibration's. None: not run, or not such a tracker.
+    # What the tracker itself said of the fit, where it fits it (the
+    # EyeLink): its result code and text, as evidence. ``host_validation``
+    # is in older records only; no calibration sets it now.
     host_calibration: HostOutcome | None = None
     host_validation: HostOutcome | None = None
     # A TRACKPixx3's: whose left and right ``eye`` and ``targets`` name,
@@ -558,7 +613,11 @@ class EyeTracker(Protocol):
 
     def send_message(self, text: str) -> None: ...
 
-    def draw_host_overlay(self, shapes: list[HostShape]) -> None: ...
+    def draw_host_overlay(self, shapes: list[HostShape]) -> None:
+        """Draw the coming trial's shapes on the tracker's operator display.
+        Called before that trial's ``start_trial()``, never during a
+        recording: an EyeLink's Host PC draws only while offline."""
+        ...
 
     def shutdown(self, recording_destination: Path | None, /) -> None:
         """Release the device and leave its native eye recording at this path.

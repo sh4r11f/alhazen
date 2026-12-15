@@ -646,6 +646,22 @@ describe('a procedure in the Trial view', () => {
     assert.equal(tv.samples.length, 1, 'the next target keeps the trail');
   });
 
+  it('calls a trail left before the first trial the procedure’s, not a trial’s', () => {
+    const ended = { ...PROCEDURE_VIEW, procedure: { ...PROCEDURE_VIEW.procedure, ended: true } };
+    const live_monitor = drawnProcedure(ended, 'waiting');
+    live_monitor.get('trialView').gazeTrial = ended.trial_index;
+    live_monitor.get('trialView').samples = [[1.0, 0, 0], [1.1, 1, 1]];
+    live_monitor.get('paintGaze')();
+    assert.equal(live_monitor.byId('trial-status').textContent, 'The trail is the validation’s.');
+  });
+
+  it('names a validation, not a calibration, over targets the tracker showed', () => {
+    const shown = { ...PROCEDURE_VIEW,
+      procedure: { ...PROCEDURE_VIEW.procedure, targets_as_shown: true } };
+    const note = drawnProcedure(shown).get('trialNote')(shown);
+    assert.match(note, /^The validation’s targets appear here/);
+  });
+
   it('says live during the procedure for the camera', () => {
     const live_monitor = loadLiveMonitor();
     live_monitor.get("state = { status: 'calibrating' }");
@@ -676,5 +692,38 @@ describe('the Trial view banner', () => {
     live_monitor.get("state = { status: 'running' }");
     live_monitor.get('paintTrialBanner')();
     assert.equal(banner.hasAttribute('hidden'), true);
+  });
+});
+
+describe('a trial the session failed in', () => {
+  const failedTrialMeta = loadLiveMonitor().get('failedTrialMeta');
+
+  it('says it was not completed, how many were, and why', () => {
+    const meta = failedTrialMeta({ completed: 0, reason: 'RuntimeError: Unexpected EOL' });
+    assert.match(meta, /failed in this trial: it was not completed/);
+    assert.match(meta, /· 0 trials completed · RuntimeError: Unexpected EOL$/);
+  });
+
+  it('counts one trial as one, and leaves out a reason it was not given', () => {
+    assert.match(failedTrialMeta({ completed: 1, reason: null }), /· 1 trial completed$/);
+  });
+});
+
+describe('a calibration whose tracker orders its own targets', () => {
+  const live_monitor = loadLiveMonitor();
+  const trialNote = live_monitor.get('trialNote');
+  const view = (extra) => ({
+    source: 'procedure',
+    gaze: false,
+    procedure: { kind: 'calibration', title: 'Calibration', line: 'starting', ended: false,
+      step: null, n: null, targets_known: false, targets_as_shown: true, reads_page: true, ...extra },
+  });
+
+  it('says the targets appear as they are shown, before the first and after', () => {
+    for (const known of [false, true]) {
+      const note = trialNote(view({ targets_known: known }));
+      assert.match(note, /^The calibration’s targets appear here as the tracker shows them/);
+      assert.doesNotMatch(note, /host|rig/i);
+    }
   });
 });

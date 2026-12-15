@@ -191,6 +191,62 @@ class TestEyeLinkAsc:
         assert not np.isnan(recording.gaze_x[0])
         assert np.isnan(recording.gaze_x[1])
 
+    def test_calibration_coefficients_between_blocks_are_not_samples(self, tmp_path):
+        # After a calibration's !CAL messages the tracker writes its
+        # coefficients as bare lines of numbers, between recording blocks.
+        # They were read as samples: bogus rows, and a block that "ended" at
+        # a coefficient. Synthetic values, in the shape such a file has.
+        coefficients = [
+            "MSG\t{t} !CAL Cal coeff:(X=a+bx+cy+dxx+eyy,Y=f+gx+goaly+ixx+jyy)",
+            "  5.882e-005  125.04  1.7164  -0.19062  -0.36466 ",
+            "  0.00012146  0.16806  149.98  -0.094655  -0.22273",
+            "  4.4636e+002  3.1e-003  7.5  1.25  2.5",
+        ]
+        lines = [
+            "** CONVERTED FROM a synthetic fixture **",
+            *[line.format(t=900) for line in coefficients],
+            "START\t1000\tRIGHT\tSAMPLES\tEVENTS",
+            "SAMPLES\tGAZE\tRIGHT\tRATE\t2000.00\tTRACKING\tCR\tFILTER\t2",
+            "1000.0\t960.0\t540.0\t1000.0\t...",
+            "1000.5\t961.0\t541.0\t1000.0\t...",
+            "END\t1001\tSAMPLES\tEVENTS\tRES\t40.0\t40.0",
+            "MSG\t1500 !CAL VALIDATION HV9 R RIGHT FAIR ERROR 0.90 avg. 1.84 max",
+            *[line.format(t=1600) for line in coefficients],
+            "START\t2000\tRIGHT\tSAMPLES\tEVENTS",
+            "SAMPLES\tGAZE\tRIGHT\tRATE\t2000.00\tTRACKING\tCR\tFILTER\t2",
+            "2000.0\t970.0\t550.0\t1000.0\t...",
+            "2000.5\t   .\t   .\t    0.0\t...",
+            "2001.0\t971.0\t551.0\t1000.0\t...",
+            "END\t2002\tSAMPLES\tEVENTS\tRES\t40.0\t40.0",
+            *[line.format(t=2100) for line in coefficients],
+        ]
+        path = tmp_path / "run.asc"
+        path.write_text("\n".join(lines) + "\n")
+        recording = read_asc(path)
+
+        # Five samples, with their fractional times; no coefficient row.
+        assert recording.times_ms.tolist() == [1000.0, 1000.5, 2000.0, 2000.5, 2001.0]
+        assert recording.gaze_x[[0, 1, 2, 4]].tolist() == [960.0, 961.0, 970.0, 971.0]
+        assert np.isnan(recording.gaze_x[3])
+        blocks = recording.blocks
+        assert blocks["n_samples"].tolist() == [2, 3]
+        assert blocks["start_ms"].tolist() == [1000.0, 2000.0]
+        assert blocks["end_ms"].tolist() == [1000.5, 2001.0]
+        assert blocks["float_time"].tolist() == [True, True]
+        # The calibration's messages are still messages.
+        assert len(recording.messages_starting("!CAL")) == 4
+
+    def test_an_exponent_number_is_never_a_sample_time(self, tmp_path):
+        # In a file with no START line every numeric line is a sample, as it
+        # always was; a line that opens with an exponent form still is not.
+        path = tmp_path / "cut.asc"
+        path.write_text(
+            "1000\t960.0\t540.0\t1000.0\t...\n"
+            "5.882e-005  125.04  1.7164  -0.19062  -0.36466\n"
+            "1001\t961.0\t541.0\t1000.0\t...\n"
+        )
+        assert read_asc(path).times_ms.tolist() == [1000.0, 1001.0]
+
     def test_an_existing_asc_is_used_rather_than_reconverted(self, tmp_path):
         # Re-converting wastes minutes per session and can silently differ if
         # the other conversion used different flags.

@@ -2035,8 +2035,8 @@ class SessionRunner:
         return self._pauses.handle({}, fault="TRACKER NOT CALIBRATED — press C to calibrate")
 
     def _start_tracker_trial(self, ctx: TrialContext, attempt: int) -> None:
-        """Open the tracker's recording segment and refresh its operator
-        overlay, before the trial's first frame.
+        """Refresh the tracker's operator overlay and open its recording
+        segment, in that order, before the trial's first frame.
 
         A trial starting is the session running again, however it got here
         (a resume, the calibration request before trial 1 answered): a failed
@@ -2049,8 +2049,10 @@ class SessionRunner:
                 self._publish_live_monitor("running")
         if self._tracker is None:
             return
-        self._tracker.start_trial(ctx.trial_index, f"attempt {attempt}")
+        # The overlay first: an EyeLink's Host PC draws only while offline,
+        # so its screen is drawn and the recording then starts on it.
         self._tracker.draw_host_overlay(host_overlay_shapes(self._screen, ctx.regions))
+        self._tracker.start_trial(ctx.trial_index, f"attempt {attempt}")
 
     def _publish_live_monitor(
         self, status: str, message: str | None = None, full: bool = False
@@ -2387,8 +2389,15 @@ class SessionRunner:
         final_state: dict[str, Any] = {}
         if self._live_monitor is not None:
             terminal = self._terminal_status(teardown_failed=bool(failed_steps))
+            unfinished = self._unfinished_trial(terminal, sys.exc_info()[1])
 
             def publish_final() -> None:
+                # The Trial view still holds the picture of a trial that was
+                # starting or running when the session failed: sent again
+                # marked as not completed, so it is not read as running.
+                publish_trial = getattr(self._live_monitor, "publish_trial", None)
+                if unfinished is not None and publish_trial is not None:
+                    publish_trial(unfinished)
                 # Complete state, not the capped one: what lands in figures/
                 # is the record of the session, and it is written once.
                 final_state.update(
@@ -2557,6 +2566,21 @@ class SessionRunner:
             section_figures(state, self._paths.figures_dir)
         except Exception:
             log.warning("could not draw the run's figures", exc_info=True)
+
+    def _unfinished_trial(self, terminal: str, exc: BaseException | None) -> dict[str, Any] | None:
+        """The Trial view's picture of a trial the session failed in, marked
+        ``failed``: how many trials were completed and, when an exception
+        ended the session, what it said. None unless the run failed with a
+        trial's picture up that has no recorded row."""
+        view = self._trial_view
+        if terminal != "failed" or view is None:
+            return None
+        trials = self._recorder.trials
+        index = view.get("trial_index")
+        if any(row.get("trial_index") == index for row in trials):
+            return None
+        reason = f"{type(exc).__name__}: {exc}" if exc is not None else None
+        return {**view, "failed": {"completed": len(trials), "reason": reason}}
 
     def _terminal_status(self, *, teardown_failed: bool) -> str:
         """How this session ended, in one word, for the mirror, the saved

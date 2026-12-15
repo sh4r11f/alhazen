@@ -40,6 +40,13 @@ SKIP_TRIAL = 2
 ABORT_EXPT = 3
 
 
+# How many arguments each of the Host PC's drawing commands takes, its
+# color (the last) included. For draw_cross SR's guide lists the color among
+# the arguments and leaves it out of the synopsis: held here as required,
+# which is what a rig's "Unexpected EOL" supports.
+DRAWING_ARITY = {"clear_screen": 1, "draw_cross": 3, "draw_box": 5}
+
+
 class FakeLinkSample:
     """One link sample: the eye's gaze and the tracker's own timestamp in ms,
     which — like the real one — stays the same for as long as no newer
@@ -155,6 +162,12 @@ class FakeEyeLinkHost:
         # command still goes over the link (sendCommand() answers 0), and
         # commandResult() answers ``refused_code`` for it, as a Host PC does.
         self.refused_commands: set[str] = set()
+        # Every call that changed what the Host PC is doing or drew on its
+        # screen, in order: "offline", "record", "stop", and each command.
+        self.calls: list[str] = []
+        # Commands (by first word) the Host PC cannot parse: pylink raises
+        # RuntimeError for them, with the link still up.
+        self.unparsed_commands: set[str] = set()
         self.refused_code = 1
         self.last_result = 0
         # What openDataFile() answers: 0, or the Host PC's code for a file
@@ -244,7 +257,24 @@ class FakeEyeLinkHost:
     def sendCommand(self, text: str) -> int:  # noqa: N802
         self._talk()
         self.commands.append(text)
+        self.calls.append(text)
         word = text.split()[0] if text.split() else ""
+        # The Host PC's drawing commands as SR documents them: taken while
+        # offline, never while recording, and each ending with a color 0-15.
+        # One short of its arguments is "Unexpected EOL", raised by pylink.
+        arity = DRAWING_ARITY.get(word)
+        if arity is not None:
+            if self.recording:
+                raise RuntimeError(f"{word}: the Host PC is recording, it draws only offline")
+            args = text.split()[1:]
+            if len(args) < arity:
+                raise RuntimeError("Unexpected EOL")
+            if len(args) > arity or not all(a.lstrip("-").isdigit() for a in args):
+                raise RuntimeError(f"{word}: bad arguments {args}")
+            if not 0 <= int(args[-1]) <= 15:
+                raise RuntimeError(f"{word}: color {args[-1]} is not 0 to 15")
+        if word in self.unparsed_commands:
+            raise RuntimeError(f"{word}: Unknown command")
         self.last_result = self.refused_code if word in self.refused_commands else 0
         return 0
 
@@ -278,6 +308,7 @@ class FakeEyeLinkHost:
     def setOfflineMode(self) -> None:  # noqa: N802
         # Offline is "not recording" on the Host PC.
         self._talk()
+        self.calls.append("offline")
         self.recording = False
         self.delivering = False
 
@@ -287,12 +318,14 @@ class FakeEyeLinkHost:
             return self.start_error
         self.recording = True
         self.delivering = True
+        self.calls.append("record")
         self.recordings_started += 1
         return 0
 
     def stopRecording(self) -> None:  # noqa: N802
         self._talk()
         self.stop_calls += 1
+        self.calls.append("stop")
         self.recording = False
         self.delivering = False
 

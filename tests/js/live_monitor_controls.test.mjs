@@ -311,3 +311,83 @@ describe('a screen waiting before the first trial', () => {
     assert.equal(JSON.parse(posts(live_monitor)[0].init.body).name, 'resume');
   });
 });
+
+describe('an EyeLink calibration on the page', () => {
+  const NATIVE = ['pause', 'resume', 'back', 'calibrate', 'validate', 'drift_correct',
+    'manual_reward', 'skip_trial', 'quit'];
+  const CAMERA = ['camera_image', 'camera_next_image', 'camera_auto_threshold',
+    'camera_pupil_threshold_up', 'camera_pupil_threshold_down',
+    'camera_cr_threshold_up', 'camera_cr_threshold_down'];
+  const calibrating = () => livePage({
+    state: {
+      ...SAVED_STATE, revision: 1, status: 'calibrating',
+      controls: CONTROLS.eyelink_calibration, commands: [],
+    },
+    command: () => response({ status: 202 }),
+  });
+  const mainGrid = (sidebar) => sidebar.querySelectorAll('.control-grid')[0];
+
+  it('shows the walk’s own buttons and no other calibration control', async () => {
+    const live_monitor = await calibrating();
+    const sidebar = live_monitor.byId('controls');
+    assert.deepEqual(buttons(mainGrid(sidebar)).map((b) => b.dataset.command), NATIVE);
+    for (const name of ['resume', 'back', 'pause']) {
+      assert.equal(button(sidebar, name).getAttribute('aria-disabled'), 'false', name);
+    }
+    assert.equal(button(sidebar, 'resume').querySelector('kbd').textContent, 'Space');
+    assert.equal(button(sidebar, 'back').querySelector('kbd').textContent, 'Backspace');
+  });
+
+  it('names no Host command and uses no Host wording', async () => {
+    const live_monitor = await calibrating();
+    const sidebar = live_monitor.byId('controls');
+    buttons(sidebar).forEach((b) => {
+      assert.doesNotMatch(b.dataset.command, /host/i);
+      assert.doesNotMatch(b.textContent, /host/i);
+      assert.doesNotMatch(b.title || '', /host/i);
+    });
+    assert.doesNotMatch(JSON.stringify(CONTROLS.eyelink_calibration), /host/i);
+  });
+
+  it('keeps the camera’s buttons in one section, folded until asked for', async () => {
+    const live_monitor = await calibrating();
+    const sidebar = live_monitor.byId('controls');
+    const camera = sidebar.querySelector('.control-camera');
+    assert.equal(camera.tagName.toLowerCase(), 'details');
+    assert.equal(camera.open, false);
+    assert.equal(camera.querySelector('summary').textContent, 'Camera');
+    assert.deepEqual(buttons(camera).map((b) => b.dataset.command), CAMERA);
+    assert.equal(button(camera, 'camera_auto_threshold').textContent.includes('Auto threshold'), true);
+  });
+
+  it('has no camera section on a session that offers none', async () => {
+    const live_monitor = await livePage({
+      state: running({ status: 'paused', controls: PAUSED_CONTROLS }),
+      command: () => response({ status: 202 }),
+    });
+    assert.equal(live_monitor.byId('controls').querySelector('.control-camera'), null);
+  });
+
+  it('sends Resume and a camera command as any other, once', async () => {
+    const live_monitor = await calibrating();
+    button(live_monitor.byId('controls'), 'resume').onclick();
+    await settle();
+    button(live_monitor.byId('controls'), 'camera_image').onclick();
+    await settle();
+    const sent = posts(live_monitor).map((post) => JSON.parse(post.init.body).name);
+    assert.deepEqual(sent, ['resume', 'camera_image']);
+  });
+});
+
+describe('a command the session has not answered', () => {
+  const live_monitor = loadLiveMonitor();
+  const pendingNote = live_monitor.get('pendingNote');
+
+  it('is first said to be sent, then for how long, and that clicking again sends nothing', () => {
+    live_monitor.get('pendingSince').set('request-9', 1000);
+    assert.equal(pendingNote('request-9', 2000), 'sent, waiting for the task');
+    const slow = pendingNote('request-9', 13000);
+    assert.match(slow, /^sent 12 s ago, not answered yet\. /);
+    assert.match(slow, /answered or discarded, and is not sent again by clicking/);
+  });
+});

@@ -293,6 +293,8 @@ def make_calibration_graphics(
     now: Callable[[], float] = time.monotonic,
     camera_sink: Callable[[np.ndarray, str | None], None] | None = None,
     on_poll: Callable[[], None] | None = None,
+    on_target: Callable[[tuple[float, float] | None], None] | None = None,
+    drive_keys: Callable[[list[str]], list[str]] | None = None,
 ) -> Any:
     """Build the object pylink calibrates through, for this window.
 
@@ -323,6 +325,18 @@ def make_calibration_graphics(
     only moments this side runs while ``doTrackerSetup()`` blocks. The
     EyeLink backend watches the Host PC's mode there, to tell its
     calibration from its validation. It must not raise.
+
+    ``on_target`` is told every target as the tracker has it drawn (its
+    position in centered px) and every time one is taken down (None): by an
+    erase, a cleared display, the setup or the camera image closing.
+
+    ``drive_keys`` decides what the tracker is sent at every
+    ``get_input_key()``: it is given the keys pressed at this computer (by
+    PsychoPy's names) and returns the keys to send, which are returned to
+    pylink as ``KeyInput``. With it no key pressed here reaches the tracker
+    as itself: the EyeLink backend's calibration reads them as its own
+    accept / back / abandon and sends the tracker's key for each step
+    (eyelink_drive.py). Without it every key pressed is passed on.
     """
     import pylink
     from psychopy import event, visual
@@ -332,6 +346,10 @@ def make_calibration_graphics(
     def poll() -> None:
         if on_poll is not None:
             on_poll()
+
+    def target(position: tuple[float, float] | None) -> None:
+        if on_target is not None:
+            on_target(position)
 
     class AlhazenCalibrationGraphics(pylink.EyeLinkCustomDisplay):
         """Adapter: pylink's callbacks in, this window's drawing out."""
@@ -366,16 +384,19 @@ def make_calibration_graphics(
         # image, the next target, the session).
         def setup_cal_display(self) -> None:
             poll()
+            target(None)
             self._target.hide()
             self._window.flip()
 
         def clear_cal_display(self) -> None:
             poll()
+            target(None)
             self._target.hide()
             self._window.flip()
 
         def exit_cal_display(self) -> None:
             poll()
+            target(None)
             self._target.hide()
             self._window.flip()
 
@@ -383,6 +404,7 @@ def make_calibration_graphics(
             return  # nothing of ours stays on screen between trials
 
         def erase_cal_target(self) -> None:
+            target(None)
             self._target.hide()
             self._window.flip()
 
@@ -391,7 +413,9 @@ def make_calibration_graphics(
             # A new position is a new target (the next picture, a fresh pulse);
             # the same one again while it is up stays the same target.
             poll()
-            self._target.show(self._screen.screen_to_centered(x, y))
+            centered = self._screen.screen_to_centered(x, y)
+            target((float(centered[0]), float(centered[1])))
+            self._target.show(centered)
             self._target.draw()
             self._window.flip()
 
@@ -406,6 +430,7 @@ def make_calibration_graphics(
             # The camera image replaces any target, and the subject's screen
             # is left empty while the experimenter looks at the image on the
             # live monitor.
+            target(None)
             self._target.hide()
             self._window.flip()
             self._image_size = (width, height)
@@ -461,7 +486,10 @@ def make_calibration_graphics(
                 self._target.draw()
                 self._window.flip()
             keys = []
-            for key_name, modifiers in event.getKeys(modifiers=True):
+            pressed = event.getKeys(modifiers=True)
+            if drive_keys is not None:
+                pressed = [(name, {}) for name in drive_keys([name for name, _ in pressed])]
+            for key_name, modifiers in pressed:
                 code, modifier = resolve_key(key_name, modifiers, pylink)
                 keys.append(pylink.KeyInput(code, modifier))
             return keys or None

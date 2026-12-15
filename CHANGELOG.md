@@ -26,6 +26,90 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## Unreleased
+
+### Fixed
+
+- **Calibrate on an EyeLink runs alhazen's calibration, in one click, with
+  the EyeLink as its backend.** Not run against an EyeLink: held against a
+  simulated tracker, with the checks left for a rig in
+  [docs/eye-tracker.md](docs/eye-tracker.md#eyelink-hardware-checks).
+    - A Resume the tracker did not act on (no steady eye in its image) was
+      acknowledged as accepting the target, and one clicked before a target
+      was up was acknowledged and dropped. Resume now says SPACE was sent,
+      a target still up 1.5 s later is shown as not taken, a Resume with no
+      target up waits for the target, and every step is logged with what
+      was asked, what was sent and where the tracker was. Resumes clicked
+      before a target came up no longer each take a target in turn: the
+      first target takes one of them, a later target none, and the rest are
+      answered as dropped, with the reason on the page.
+    - Calibrate left the subject's screen blank until SPACE was pressed in
+      the subject's window, then waited for keys at the tracker's own
+      computer. Now alhazen enters the tracker's calibration itself, draws
+      each target, and after the last one accepts the fit and leaves; its
+      own validation follows once, as on a TRACKPixx3, and decides whether
+      trials start. Nothing is typed at the tracker's computer.
+    - The controls are the ones every tracker has: Resume (SPACE) takes a
+      target, Back (BACKSPACE) goes back one, Pause (P or ESC) abandons, on
+      the live monitor and at the keyboard. `calibration_advance: auto`
+      uses the tracker's automatic acceptance, paced by
+      `calibration_auto_settle_ms` + `calibration_auto_fixation_ms`.
+    - The steps are sequenced through pylink's custom display
+      (`get_input_key()` returning `KeyInput`); no operating-system key is
+      injected, and keys pressed during the calibration no longer reach the
+      tracker as themselves.
+    - A calibration is what alhazen saw: every target taken, the fit
+      accepted, the calibration left. The tracker's result code and text
+      are recorded beside it (`host_calibration`), read apart. A tracker
+      that gives no code (`NO_REPLY`; "NO Reply is disabled for function
+      eyelink_cal_result") is calibrated and then validated, not left
+      "unknown". A failure code, or a new text `calibration_result: <n>`
+      with n not 0, is a failed calibration; a text is never read as
+      success.
+    - Abandoned, refused by the tracker, left early and link lost are each
+      reported in those words and are never followed by a validation.
+    - The eye image and the pupil and CR thresholds are an optional, folded
+      **Camera** section of the calibration's controls.
+    - The request before trial 1 named V where Validate was off. After a
+      validation there fails, V and the Validate button now run it again
+      (on every tracker); a validation that then passes makes A a plain
+      start.
+    - A recording aborted at the tracker no longer holds the session in the
+      tracker's "Trial Aborted" menu: the mode is read first and
+      `isRecording()` is not called in a menu. The validation ends as a
+      fault, queued commands are discarded, and the menu is answered at the
+      tracker. A command unanswered for four seconds says so on the page.
+- **An EyeLink session no longer fails on its first trial drawing the Host
+  PC's overlay.** The trial's cross and gaze-window boxes were sent to the
+  Host PC after its recording had started, as `draw_cross x y` and
+  `draw_box x1 y1 x2 y2` with no color. The Host PC's commands end with a
+  color (0 to 15) and are taken while it is offline: it answered
+  "Unexpected EOL", pylink raised `RuntimeError`, and the session ended
+  FAILED at trial 1 with no row. The overlay is now drawn first, offline,
+  with its color (`HOST_OVERLAY_COLOR`, 15), and the recording starts on
+  it. A drawing command the Host PC cannot parse, with the link still up,
+  is logged and kept (`command_failures`) and the trial runs; a link that
+  fails, or a recording that does not start, still ends the session. No
+  gaze coordinate changed. Not run against an EyeLink: the tests hold this
+  against a simulated Host PC only. SR Research's Programmer's Guide gives
+  `draw_box <x1> <y1> <x2> <y2> <color>` and says the tracker "must first
+  be placed in Offline mode before drawing"; for `draw_cross` its synopsis
+  reads `draw_cross <x> <y>` while its argument list names `<color>: 0 to
+  15`, so the color sent after a cross is the reading the rig's
+  "Unexpected EOL" supports, not one the guide states outright. A Host PC
+  that refuses it draws no cross and the trial runs.
+- **`read_asc` no longer reads a calibration's coefficient lines as
+  samples.** After its `!CAL` messages an EyeLink writes the calibration's
+  coefficients as bare lines of numbers between recording blocks. Each was
+  read as a sample, adding rows and giving a block an end time that was a
+  coefficient. Sample lines are now read only between a block's `START`
+  and `END` (in a file that has `START` lines), and a line that opens with
+  an exponent form is never a sample time. Fractional (`-ftime`) sample
+  times are read as before.
+- **The live monitor marks the trial a session failed in.** Its Trial view
+  kept showing "Trial 1" as if it were running. It now reads "Trial 1
+  failed", with how many trials were completed and the session's error.
+
 ## 3.19.1 - 2026-12-10
 
 - An EyeLink trial starts with PyLink 2.2.596. On an EyeLink CL (Host

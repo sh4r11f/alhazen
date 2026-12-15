@@ -718,6 +718,22 @@ it is defined inside `make_calibration_graphics()` because subclassing needs
 pylink at class-definition time. Beeps are generated tones — alhazen ships no
 sound assets, and a machine with no working audio still calibrates.
 
+`doTrackerSetup()` is pylink's loop, and alhazen runs its calibration
+inside it, on the one link and the one thread. At every `get_input_key()`
+`EyeLinkTracker` reads the tracker's mode, result code and text
+(`devices/eyetracker/eyelink_result.py`, `ResultReader`, code and text kept
+apart), takes the keyboard's SPACE / BACKSPACE / ESC and the live monitor's
+Resume / Back / Pause as the walk's commands (`set_command_source`, the
+same path the TRACKPixx3 walk reads), and asks `CalibrationDrive`
+(`devices/eyetracker/eyelink_drive.py`) for the one key to return as
+`pylink.KeyInput`: start the calibration, take or step back a target,
+accept the fit after the last one, leave. The target callbacks tell the
+drive what the tracker drew and erased. The result is what the drive saw
+(a fit, abandoned, refused, left early, link lost), with the tracker's code
+and text as evidence; `session/eyetracker.py` then validates a fit like any
+tracker's. Operator detail:
+[docs/eye-tracker.md](eye-tracker.md#calibrating-an-eyelink).
+
 ### 4.2 How a device reaches the engine
 
 The engine has no device imports. `build_session` turns each device into a
@@ -764,8 +780,8 @@ sequenceDiagram
     participant T as EyeTracker
     participant E as TrialEngine
     participant B as EventBus
-    R->>T: start_trial(i, "attempt n")
     R->>T: draw_host_overlay(cross + region boxes)
+    R->>T: start_trial(i, "attempt n")
     R->>E: run_trial(ctx, phases)
     loop every frame
         E->>T: is_recording() · recording_fault()  (health check)
@@ -776,6 +792,14 @@ sequenceDiagram
     E-->>R: TrialResult
     R->>T: stop_trial()   (finally — however the trial ended)
 ```
+
+The overlay comes before the recording because an EyeLink's Host PC draws
+only while offline (`EyeLinkTracker.draw_host_overlay`, which also ends each
+command with its color). A session that fails with a trial's picture on the
+live monitor and no row for it sends that picture once more, marked
+`failed` with the number of completed trials and the error
+(`SessionRunner._unfinished_trial`), so the Trial view does not show it as
+running.
 
 A tracker that stops recording mid-trial fails the health check: the engine
 aborts the trial (`ABORTED`, `tracker_stopped`, and the tracker's words as
@@ -2545,7 +2569,9 @@ cannot pass for this run's.
 binary, digital-word bit extraction, analog channels), `kilosort` (spike
 times, clusters, curation labels), `eyelink`/`asc` (EDF→ASC conversion with
 an error that names the Developer's Kit, and a parser where a blink is NaN
-rather than a position at the origin), `viewpixx` (a TRACKPixx3 run's
+rather than a position at the origin, and sample lines are read only
+between a block's `START` and `END`, so the bare coefficient lines after a
+calibration's `!CAL` messages are not samples), `viewpixx` (a TRACKPixx3 run's
 `*_gaze.csv` and `*_gaze-messages.csv`: an affine device→session clock
 **fit** from the two-clock message pairs that refuses a residual worse than a
 sample period, a sample table in degrees where a lost eye or a blink flag is

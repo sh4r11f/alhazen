@@ -72,6 +72,7 @@ REAL_TRACKERS = frozenset({"eyelink", "viewpixx"})
 CALIBRATE_KEYS = frozenset({"return", "enter", "num_enter", "c"})
 REUSE_KEY = "r"
 ACCEPT_UNKNOWN_KEY = "a"
+VALIDATE_KEY = "v"
 CANCEL_KEYS = frozenset({"escape", "q"})
 # Keys arriving this soon after the request appears are dropped: the key that
 # launched the session, or a held one, must never answer it.
@@ -90,6 +91,7 @@ PAGE_KEYS = {
     "calibrate": "c",
     "reuse_calibration": REUSE_KEY,
     "accept_calibration": ACCEPT_UNKNOWN_KEY,
+    "validate": VALIDATE_KEY,
     "quit": PAGE_CANCEL,
 }
 TITLE_COLOR = (1.0, 0.81, 0.2)
@@ -305,7 +307,7 @@ class PreviousCalibration:
             False: "the tracker reports it holds NO calibration",
             None: (
                 "the tracker cannot say whether it holds a calibration "
-                "(an EyeLink's is on its Host PC)"
+                "(an EyeLink does not report it)"
             ),
         }[self.held]
         out = [f"Device: {held}."]
@@ -328,8 +330,8 @@ class PreviousCalibration:
             if r.get("run_dir"):
                 out.append(f"Recorded in run: {r['run_dir']}.")
             for label, key in (
-                ("Host calibration", "host_calibration"),
-                ("Host validation", "host_validation"),
+                ("The tracker's own result", "host_calibration"),
+                ("The tracker's own validation", "host_validation"),
             ):
                 said = r.get(key)
                 if isinstance(said, dict):
@@ -452,7 +454,7 @@ def previous_calibration(
             False,
             "Reuse is not offered: the last recorded calibration was for another subject.",
         )
-    caveat = "" if held else " The Host PC is assumed to still hold it; alhazen cannot check."
+    caveat = "" if held else " The tracker is assumed to still hold it; alhazen cannot check."
     then = (
         " A validation runs first."
         if cfg.validate_reused_calibration
@@ -509,7 +511,13 @@ class StartupCalibration:
                 return keys[0]
             self.wait(0.01)
 
-    def _offer(self, previous: PreviousCalibration, accept: str | None, message: str) -> None:
+    def _offer(
+        self,
+        previous: PreviousCalibration,
+        accept: str | None,
+        message: str,
+        validate: str | None = None,
+    ) -> None:
         """Tell the live monitor what the request answers to now, and publish
         it under ``waiting``. Re-offered every time the request is drawn:
         reuse and accept come and go with what the last calibration did."""
@@ -525,6 +533,8 @@ class StartupCalibration:
                 ACCEPTED_UNKNOWN: (
                     "the calibration just run is accepted with an unknown outcome; trials start"
                 ),
+                "calibrated": "the calibration just run, whose validation passed; trials start",
+                REUSED: "the reused calibration, whose validation passed; trials start",
                 REUSED_UNVALIDATED: (
                     "the reused calibration is accepted without a passed validation, "
                     "which is recorded; trials start"
@@ -535,6 +545,9 @@ class StartupCalibration:
                 "which is recorded; trials start",
             )
             keys["accept_calibration"] = ACCEPT_UNKNOWN_KEY
+        if validate is not None:
+            commands["validate"] = validate
+            keys["validate"] = VALIDATE_KEY
         commands["quit"] = "the session is cancelled; nothing more is recorded"
         self.operator.offer(Offer("waiting", commands, keys, "the calibration request"))
         if self.publish is not None:
@@ -543,10 +556,18 @@ class StartupCalibration:
                 line += ", Reuse calibration"
             if accept is not None:
                 line += ", Accept calibration"
+            if validate is not None:
+                line += ", Validate"
             line += " or Quit."
             self.publish("waiting", f"{message} {line}".strip() if message else line)
 
-    def _body(self, previous: PreviousCalibration, message: str, accept: str | None) -> str:
+    def _body(
+        self,
+        previous: PreviousCalibration,
+        message: str,
+        accept: str | None,
+        validate: str | None = None,
+    ) -> str:
         lines = ["Calibrate the eye tracker before the trials start.", ""]
         if message:
             lines += [message, ""]
@@ -554,6 +575,10 @@ class StartupCalibration:
         lines += ["", "ENTER / C   calibrate now"]
         if accept == ACCEPTED_UNKNOWN:
             lines.append("A           accept the calibration just run (outcome unknown)")
+        elif accept == "calibrated":
+            lines.append("A           start the trials on the calibration just run")
+        elif accept == REUSED:
+            lines.append("A           start the trials on the reused calibration")
         elif accept == REUSED_UNVALIDATED:
             lines.append(
                 "A           accept the reused calibration without a passed validation (recorded)"
@@ -562,6 +587,8 @@ class StartupCalibration:
             lines.append(
                 "A           accept the calibration without a passed validation (recorded)"
             )
+        if validate is not None:
+            lines.append(f"V           {validate}")
         if previous.reusable:
             lines.append("R           reuse the previous calibration")
         lines.append("ESC         cancel the session (nothing more is recorded)")
@@ -613,18 +640,24 @@ class StartupCalibration:
     def _ask(self, previous: PreviousCalibration) -> bool:
         message = ""
         # The calibration A would accept, and as what (ACCEPTED_*, or
-        # REUSED_UNVALIDATED with no result: the previous one); None when
-        # there is nothing to accept.
+        # REUSED_UNVALIDATED with no result: the previous one; "calibrated"
+        # or REUSED once a validation asked for with V has passed); None
+        # when there is nothing to accept.
         pending: tuple[str, CalibrationResult | None] | None = None
+        # What V does here, in words, or None when V does nothing: only
+        # after a calibration or a reuse was tried at this request, so the
+        # key is never named where it is not taken.
+        validate: str | None = None
         while True:
             accept = pending[0] if pending is not None else None
-            self.show(TITLE, self._body(previous, message, accept))
-            self._offer(previous, accept, message)
+            self.show(TITLE, self._body(previous, message, accept, validate))
+            self._offer(previous, accept, message, validate)
             key = self._key()
             if key in CALIBRATE_KEYS:
                 result = self.monitor.calibrate()
                 self.poll_keys()
                 pending = None
+                validate = None
                 if result.aborted:
                     message = (
                         f"The calibration was aborted ({result.note}). Trials do not start "
@@ -646,13 +679,17 @@ class StartupCalibration:
                     # question, and the answer was not "good". Trials wait
                     # for a decision, as they do after a failed calibration.
                     message = (
-                        f"{unvalidated} Calibrate again, or A to accept it as it is "
-                        "(recorded with the validation's numbers)."
+                        f"{unvalidated} Calibrate again, V to validate it again, or A to "
+                        "accept it as it is (recorded with the validation's numbers)."
                     )
                     pending = (ACCEPTED_UNVALIDATED, result)
+                    validate = "validate the calibration again (trials wait for A)"
                 previous = previous_calibration(
                     self.tracker, self.cfg, self.screen_monitor, self.ledger, self.subject
                 )
+            elif key == VALIDATE_KEY and validate is not None:
+                message, pending = self._validate_again(pending)
+                self.poll_keys()
             elif key == ACCEPT_UNKNOWN_KEY and pending is not None:
                 return self._chosen(pending[0], previous, pending[1])
             elif key == REUSE_KEY and previous.reusable:
@@ -665,15 +702,44 @@ class StartupCalibration:
                 if failed is None:
                     return self._chosen(REUSED, previous, None)
                 message = (
-                    f"{failed} Calibrate now, or A to go on with the reused calibration "
-                    "as it is (recorded with the validation's numbers)."
+                    f"{failed} Calibrate now, V to validate it again, or A to go on with "
+                    "the reused calibration as it is (recorded with the validation's numbers)."
                 )
                 pending = (REUSED_UNVALIDATED, None)
+                validate = "validate the reused calibration again (trials wait for A)"
             elif key in CANCEL_KEYS and self.confirm_quit is not None and not self.confirm_quit():
                 continue  # not confirmed: the request is drawn again
             elif key in CANCEL_KEYS or key == PAGE_CANCEL:
                 self._chosen("cancelled", previous, None)
                 return False
+
+    def _validate_again(
+        self, pending: tuple[str, CalibrationResult | None] | None
+    ) -> tuple[str, tuple[str, CalibrationResult | None] | None]:
+        """V at the request: one more validation, asked for, of the model
+        the tracker holds. Returns the request's message and what A accepts
+        afterwards. It never starts the trials: a validation that now passes
+        makes A a plain start."""
+        failed = self._validate_reuse()
+        if pending is None:
+            return ("", None)
+        kind, result = pending
+        reused = kind in (REUSED, REUSED_UNVALIDATED)
+        if failed is None:
+            what = "reused calibration" if reused else "calibration"
+            return (
+                f"The validation of the {what} now passes. A starts the trials on it; "
+                "or calibrate again.",
+                (REUSED if reused else "calibrated", result),
+            )
+        failed = (
+            failed.replace("the reused calibration", "the calibration") if not reused else failed
+        )
+        return (
+            f"{failed} Calibrate again, V to validate again, or A to accept it as it is "
+            "(recorded with the validation's numbers).",
+            (REUSED_UNVALIDATED if reused else ACCEPTED_UNVALIDATED, result),
+        )
 
     def _chosen(
         self, choice: str, previous: PreviousCalibration, result: CalibrationResult | None

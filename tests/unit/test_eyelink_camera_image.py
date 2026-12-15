@@ -24,6 +24,7 @@ from typing import Any
 import numpy as np
 import pytest
 from test_calibration_targets import FakeWindow, Recorder, fake_visual
+from test_devices_eyelink import ENTER, MENU, FakeEyeLink
 
 from alhazen.config.models import CalibrationTargetConfig, EyeTrackerConfig
 from alhazen.devices.eyetracker.calibration import (
@@ -63,45 +64,25 @@ def install_sdk(monkeypatch: pytest.MonkeyPatch) -> types.SimpleNamespace:
     recorder = Recorder()
     state = types.SimpleNamespace(recorder=recorder, graphics=None, connections=[], keys=[])
 
-    class Connection:
+    class Connection(FakeEyeLink):
+        """The tracker of test_devices_eyelink.py, which also sends its
+        camera image when the image is opened (ENTER in its setup menu)."""
+
         def __init__(self, host_ip: str) -> None:
-            self.commands: list[str] = []
-            # What the experimenter does on the Host PC's setup screen:
-            # set by each test, run inside doTrackerSetup().
-            self.on_setup = lambda graphics: None
+            super().__init__(host_ip)
             state.connections.append(self)
 
-        def openDataFile(self, name: str) -> None:  # noqa: N802 - pylink's names
-            pass
-
-        def sendCommand(self, text: str) -> None:  # noqa: N802
-            self.commands.append(text)
-
-        def sendMessage(self, text: str) -> None:  # noqa: N802
-            pass
-
-        def setOfflineMode(self) -> None:  # noqa: N802
-            pass
-
-        def getTrackerVersionString(self) -> str:  # noqa: N802
-            return "EYELINK CL 5.15"
-
-        def doTrackerSetup(self) -> None:  # noqa: N802
-            self.on_setup(state.graphics)
-
-        def getCalibrationResult(self) -> int:  # noqa: N802
-            return OK_RESULT
-
-        def getCalibrationMessage(self) -> str:  # noqa: N802
-            return "GOOD"
-
-        def eyeAvailable(self) -> int:  # noqa: N802
-            return 0
+        def _key(self, key: int) -> bool:
+            opens = self.mode == MENU and key == ENTER and not self.camera
+            closed = super()._key(key)
+            if opens:
+                send_camera_image(self.graphics, frames=3)
+            return closed
 
     pylink = types.ModuleType("pylink")
     pylink.EyeLink = Connection
     pylink.EyeLinkCustomDisplay = HostDisplay
-    pylink.KeyInput = lambda code, modifier: (code, modifier)
+    pylink.KeyInput = lambda code, modifier=0: types.SimpleNamespace(code=code, modifier=modifier)
     pylink.JUNK_KEY = 1
     pylink.OK_RESULT = OK_RESULT
     pylink.LEFT_EYE, pylink.RIGHT_EYE, pylink.BINOCULAR = 0, 1, 2
@@ -109,6 +90,8 @@ def install_sdk(monkeypatch: pytest.MonkeyPatch) -> types.SimpleNamespace:
 
     def open_graphics(graphics: Any) -> None:
         state.graphics = graphics
+        if state.connections:
+            state.connections[-1].graphics = graphics
 
     pylink.openGraphicsEx = open_graphics
     event = types.ModuleType("psychopy.event")
@@ -149,8 +132,8 @@ class SubjectDisplay:
 
 
 def send_camera_image(graphics: Any, frames: int = 1) -> None:
-    """What the Host PC does when the experimenter presses ENTER on its setup
-    screen: open the image, caption it, send its palette and its rows."""
+    """What the tracker does when its eye image is opened: open the image,
+    caption it, send its palette and its rows."""
     graphics.setup_image_display(6, 4)
     graphics.image_title(CAPTION)
     graphics.set_image_palette(*PALETTE)
@@ -160,13 +143,22 @@ def send_camera_image(graphics: Any, frames: int = 1) -> None:
     graphics.exit_image_display()
 
 
-def a_setup_with_the_camera_image(graphics: Any) -> None:
-    graphics.setup_cal_display()
-    graphics.draw_cal_target(960.0, 540.0)
-    graphics.erase_cal_target()
-    send_camera_image(graphics, frames=3)
-    graphics.draw_cal_target(960.0, 540.0)
-    graphics.exit_cal_display()
+def camera_then_leave(tracker: EyeLinkTracker):
+    """The live monitor's commands for a calibration in which only the
+    camera section is used: Eye image once a target is up, then Pause."""
+    sent: list[str] = []
+
+    def source(accepted: Any) -> list[str]:
+        state = tracker._drive.state
+        if state == "walk" and not sent:
+            sent.append("camera_image")
+            return ["camera_image"]
+        if state == "camera" and tracker._camera is not None and len(sent) == 1:
+            sent.append("pause")
+            return ["pause"]
+        return []
+
+    return source
 
 
 class TestTheGraphics:
@@ -258,14 +250,15 @@ def eyelink(monkeypatch, clock: FakeClock) -> tuple[EyeLinkTracker, Any, Subject
     tracker = EyeLinkTracker(EyeTrackerConfig(backend="eyelink"), display, SCREEN, clock)
     tracker.connect()
     tracker.configure(SCREEN, clock)
-    state.connections[0].on_setup = a_setup_with_the_camera_image
+    state.connections[0].clock = clock
+    tracker.set_command_source(camera_then_leave(tracker))
     return tracker, state, display
 
 
 class TestTheTracker:
     def test_before_any_camera_image_the_tracker_says_how_to_get_one(self, monkeypatch):
         tracker, _state, _display = eyelink(monkeypatch, FakeClock())
-        with pytest.raises(TrackerError, match="press ENTER there during a calibration"):
+        with pytest.raises(TrackerError, match="Calibrate, then Camera: Eye image"):
             tracker.camera_frame()
 
     def test_a_camera_setup_leaves_the_newest_image_stamped_when_it_came(self, monkeypatch):
@@ -280,20 +273,11 @@ class TestTheTracker:
                 arrived.append(clock.now())
 
         tracker.set_progress_hook(hook)
-        state.keys.append("space")
-        state.connections[0].on_setup = lambda graphics: (
-            graphics.setup_image_display(6, 4),
-            graphics.image_title(CAPTION),
-            graphics.set_image_palette(*PALETTE),
-            [graphics.draw_image_line(6, i, 4, row) for i, row in enumerate(ROWS, start=1)],
-            clock.advance(2.0),
-            [graphics.draw_image_line(6, i, 4, row) for i, row in enumerate(ROWS, start=1)],
-            graphics.exit_image_display(),
-        )
         result = tracker.calibrate()
-        assert result.ok is True
+        # Only the camera image was looked at: no fit, and not a failure.
+        assert result.ok is None and result.aborted
         frame = tracker.camera_frame()
-        assert frame.t == arrived[-1] and len(arrived) == 2
+        assert frame.t == arrived[-1] and arrived
         assert frame.pixels.shape == (4, 6) and frame.eyes is None
         assert ("camera image", f"{CAPTION} · shown on the live monitor") in stages
         assert display.texts == []
@@ -315,7 +299,6 @@ def calibrated_monitor(monkeypatch) -> tuple[EyeTrackerMonitor, Any, list[Any], 
     monitor.camera_sink = sent.append
     published: list[tuple[str, str]] = []
     monitor.publisher = lambda status, message: published.append((status, message))
-    state.keys.append("space")
     monitor.calibrate()
     return monitor, state, sent, display
 
@@ -347,7 +330,7 @@ class TestTheSession:
         camera = next(p for p in monitor.panels(camera=True) if p["title"] == "Camera")
         assert camera["data"]["form"] == "image"
         assert camera["data"]["width"] == 6 and camera["data"]["height"] == 4
-        assert camera["data"]["note"].startswith("live while the Host PC's camera setup screen")
+        assert camera["data"]["note"].startswith("live while the calibration's Camera section")
         trial = monitor.trial_camera()
         assert trial["has_frames"] is True and trial["live"] is False
         assert "only during camera setup" in trial["reason"]
@@ -367,7 +350,7 @@ class TestTheSession:
             camera = next(p for p in monitor.panels(camera=True) if p["title"] == "Camera")
             monitor.panels(camera=True)
         assert camera["data"]["form"] == "empty"
-        assert "press ENTER there during a calibration" in camera["data"]["message"]
+        assert "Calibrate, then Camera: Eye image" in camera["data"]["message"]
         # Not a fault: noted once, at info, never a warning.
         notes = [r for r in caplog.records if "camera image not read" in r.getMessage()]
         assert [r.levelno for r in notes] == [logging.INFO]

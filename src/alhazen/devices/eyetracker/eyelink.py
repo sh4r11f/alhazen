@@ -14,6 +14,7 @@ eagerly would break ``import alhazen`` on every machine that is not the rig.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import time
 from collections.abc import Callable
@@ -24,13 +25,34 @@ import numpy as np
 
 from alhazen.config.models import EyeTrackerConfig
 from alhazen.core.clock import Clock
+from alhazen.core.commands import DEFAULT_KEYMAP, Command
 from alhazen.devices.eyetracker import host_files
 from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets
-from alhazen.devices.eyetracker.guide import GUIDE_TITLE, calibration_guide, target_count
+from alhazen.devices.eyetracker.eyelink_drive import (
+    ABANDONED,
+    BACK,
+    CAMERA_CLOSED,
+    ENTERING,
+    EXIT,
+    FIT,
+    LEFT_EARLY,
+    PAUSE,
+    RESUME,
+    CalibrationDrive,
+    TrackerSays,
+)
+from alhazen.devices.eyetracker.eyelink_result import (
+    EL_CALIBRATE_MODE,
+    NO_REPLY,
+    OK_RESULT,
+    ResultReader,
+)
+from alhazen.devices.eyetracker.guide import target_count
 from alhazen.devices.eyetracker.protocol import (
     TIME_BASE_FIRST_READ,
     CalibrationResult,
     CameraFrame,
+    CommandSource,
     GazeSample,
     HostOutcome,
     HostShape,
@@ -48,17 +70,13 @@ log = logging.getLogger(__name__)
 # that do not expose the constant.
 MISSING_DATA = -32768
 
-# pylink's result codes for the last calibration, validation or drift
-# correction (EyeLink.getCalibrationResult). Read from pylink at runtime;
-# these are the fallbacks for SDK builds that do not expose the names.
-OK_RESULT = 0
-ABORT_RESULT = 27
-NO_REPLY = 1000
-# The Host PC's mode while it runs its calibration and its validation
-# (eyelink.h EL_CALIBRATE_MODE, EL_VALIDATE_MODE), for a pylink that does not
-# name them.
-EL_CALIBRATE_MODE = 11
-EL_VALIDATE_MODE = 12
+# How often, at most, the setup screen's poll reports where the Host PC is:
+# each report is also the session's moment to answer the live monitor, so a
+# command sent during the setup is refused then and not left in a queue.
+DRIVE_REPORT_S = 0.1
+# The poll does not report over a camera image that arrived this recently:
+# the image's own reports carry the line then.
+CAMERA_REPORT_QUIET_S = 0.5
 
 # What eyeAvailable() answers (the C API's eyelink_eye_available(); -1 is no
 # eye data). Read from pylink at runtime through _eye_code(); these are the
@@ -90,6 +108,30 @@ RECORDING_ENDED: dict[str, tuple[int, str]] = {
     "SKIP_TRIAL": (2, "its operator ended the recording (skip trial)"),
     "ABORT_EXPT": (3, "its operator aborted the experiment"),
 }
+
+# The color of the trial's cross and boxes on the Host PC's own screen: its
+# ``draw_cross`` and ``draw_box`` commands each END with a color, 0 to 15,
+# and a command without one is refused as incomplete ("Unexpected EOL").
+# 15 is the brightest of the Host PC's sixteen.
+HOST_OVERLAY_COLOR = 15
+# The Host PC's raw modes (eyelink.h, EyeLink.getTrackerMode) a stopped
+# recording may be found in, in words. EL_RECORD_MODE is the one it records in.
+EL_RECORD_MODE = 14
+HOST_MODES: dict[int, str] = {
+    1: "idle (offline)",
+    2: "its camera image",
+    3: "its setup menu",
+    5: "a menu on its own screen (the abort menu is one)",
+    6: "a menu on its own screen",
+    7: "a menu on its own screen",
+    8: "its options menu",
+    9: "its output menu",
+    10: "its demo menu",
+    EL_CALIBRATE_MODE: "its calibration",
+    12: "its validation",
+    13: "its drift correction",
+}
+HOST_MENU_MODES = frozenset({5, 6, 7})
 
 # How long the Host PC is given to answer a command (commandResult()) before
 # the wait is over: it answers within a few milliseconds.
@@ -150,15 +192,17 @@ class HostFileNotRecovered(EyeLinkDataFileError):
     code that names it."""
 
 
-# The keys the guide lists for the EyeLink. The procedure itself runs on the
-# Host PC's setup screen, which alhazen mirrors into the subject window
-# through calibration.py; these are the Host PC's own keys.
-GUIDE_KEYS = (
-    ("C", "calibrate"),
-    ("V", "validate (on the Host PC)"),
-    ("SPACE/ENTER", "accept a target"),
-    ("ESC", "back to the session"),
-)
+# The keyboard's keys during a calibration, as the walk's commands: the
+# same three every tracker's walk takes.
+# Step failures in a row after which the calibration is ended.
+_STEP_FAILURE_LIMIT = 5
+_KEY_COMMANDS = {
+    "space": RESUME,
+    "backspace": BACK,
+    "escape": PAUSE,
+    # The session's pause key stops a calibration as ESC does, on every tracker.
+    **{key: PAUSE for key, command in DEFAULT_KEYMAP.items() if command is Command.PAUSE},
+}
 
 
 def is_missing_gaze(gx: float, gy: float, missing_sentinel: float) -> bool:
@@ -216,12 +260,12 @@ class EyeLinkTracker:
     )
     # When the camera image is live, for the live monitor's camera panel
     # (session/eyetracker.py): only while the setup screen shows it.
-    camera_live_when = "while the Host PC's camera setup screen shows it (ENTER there)"
+    camera_live_when = "while the calibration's Camera section has the eye image open"
     # Why camera_frame() has nothing to give before the experimenter has
     # opened the camera image on the setup screen.
     NO_CAMERA_IMAGE_YET = (
-        "no EyeLink camera image yet: the Host PC sends it only on its camera setup "
-        "screen (press ENTER there during a calibration to see it here)"
+        "no EyeLink camera image yet: the tracker sends it only while the Camera "
+        "section of a calibration has the eye image open (Calibrate, then Camera: Eye image)"
     )
 
     def __init__(
@@ -243,10 +287,18 @@ class EyeLinkTracker:
         # ``calibration_rng`` is the session seed's calibration_target stream,
         # read only by a random picture order.
         self._targets = CalibrationTargets(cfg.calibration_target, calibration_rng)
-        # The Host PC's procedures seen during the setup screen, in order,
-        # each with its own result, and the one it is in now.
-        self._host_phases: list[tuple[str, HostOutcome]] = []
-        self._host_phase: str | None = None
+        # The calibration running now and what the tracker says of it
+        # (eyelink_drive.py, eyelink_result.py); made anew by every calibrate().
+        self._drive: CalibrationDrive | None = None
+        self._reader: ResultReader | None = None
+        self._in_setup = False
+        self._step_failures = 0
+        self._step_error: RuntimeError | None = None
+        self._drive_reported_at = float("-inf")
+        self._camera_reported_at = float("-inf")
+        # The live monitor's commands for a calibration (set_command_source).
+        self._command_source: CommandSource | None = None
+        self._untaken_warned = False
         # Where review 2.3 kept its marker for this rig's file name
         # (<data_root>/eyelink/<edf_host_filename>.on-host.json). Its
         # directory holds the records of the EDFs still on the Host PC
@@ -306,6 +358,9 @@ class EyeLinkTracker:
         # stop_trial() and send_message() log, rather than raise, a link
         # failure that the dropout already explains (see there).
         self._dropout: str | None = None
+        # True from a draw_host_overlay() to the start_trial() it was drawn
+        # for: that start leaves the Host PC's screen as it was drawn.
+        self._overlay_drawn = False
         # Where calibrate() reports its stages (the live monitor, via the
         # session's monitor); None until someone asks to be told.
         self._progress: ProgressHook | None = None
@@ -413,6 +468,7 @@ class EyeLinkTracker:
         required: bool = True,
         tracker: Any = None,
         link_failure_raises: bool = False,
+        drawing: bool = False,
     ) -> None:
         """Send one Host PC command and check what came back.
 
@@ -432,11 +488,24 @@ class EyeLinkTracker:
         pylink's RuntimeError for a command that is not required (and for
         connect()'s, ``link_failure_raises``), as it always did, for the
         caller that knows what the link's loss means.
+
+        ``drawing`` (a command that only draws on the Host PC's own screen
+        or labels it): pylink also raises RuntimeError, with the Host PC's
+        words, for a command the Host PC could not parse. With the link
+        still up (``isConnected()``) that is a refused drawing: logged and
+        kept like any other, and the trial runs. With the link down, or on a
+        pylink that cannot say, it is raised as before: a link failure is
+        never taken for a refused drawing.
         """
         tracker = self._tracker if tracker is None else tracker
         try:
             error = tracker.sendCommand(text)
         except RuntimeError as e:
+            if drawing and not required and self._link_is_up(tracker):
+                refusal = f"the Host PC refused it ({e})"
+                self.command_failures.append((text, refusal))
+                log.warning("EyeLink command %r: %s; carrying on", text, refusal)
+                return
             if not required or link_failure_raises:
                 raise
             raise EyeLinkCommandError(
@@ -463,6 +532,15 @@ class EyeLinkTracker:
             )
         self.command_failures.append((text, problem))
         log.warning("EyeLink command %r: %s; carrying on", text, problem)
+
+    @staticmethod
+    def _link_is_up(tracker: Any) -> bool:
+        """Whether the link to the Host PC answers as connected. False when
+        it cannot be asked: an error is then treated as the link's."""
+        try:
+            return bool(tracker.isConnected())
+        except Exception:  # noqa: BLE001 - no answer is not a link that is up
+            return False
 
     def _command_reply(self, tracker: Any) -> int | None:
         """The Host PC's result for the last command, None on a pylink (or a
@@ -643,6 +721,12 @@ class EyeLinkTracker:
         # gaze has settled (YES). The Host PC's own pacing applies in auto.
         auto = "YES" if self._advance == "auto" else "NO"
         self._command(f"enable_automatic_calibration = {auto}")
+        # ... and how long the tracker gives each target in auto: the rig's
+        # settle plus fixation, the same two the walks alhazen draws use.
+        pacing = round(
+            self._cfg.calibration_auto_settle_ms + self._cfg.calibration_auto_fixation_ms
+        )
+        self._command(f"automatic_calibration_pacing = {pacing}", required=False)
         # One eye or the Host PC's choice (eyetracker.monocular).
         self._apply_eye_mode()
 
@@ -665,7 +749,8 @@ class EyeLinkTracker:
             targets=self._targets,
             now=clock.now,
             camera_sink=self._camera_image_arrived,
-            on_poll=self.watch_host_setup,
+            on_target=self._drive_target,
+            drive_keys=self._drive_keys,
         )
         self._pylink.openGraphicsEx(graphics)
         if not self._cfg.calibration_target.is_default:
@@ -737,11 +822,11 @@ class EyeLinkTracker:
     # ------------------------------------------------------------------
 
     def camera_frame(self) -> CameraFrame:
-        """The newest camera image the Host PC sent on its setup screen.
+        """The newest camera image the tracker sent.
 
-        The EyeLink sends its eye image over the link only while the
-        experimenter has it open on the camera setup screen (ENTER), during a
-        calibration. That image is never drawn on the subject's screen; it
+        The EyeLink sends its eye image over the link only while it is open
+        in a calibration's Camera section (``camera_commands``). That image
+        is never drawn on the subject's screen; it
         reaches the experimenter here, on the live monitor's camera view
         (session/eyetracker.py streams it during the procedure, and the
         Trial view keeps the last one with its age). Between camera setups
@@ -762,6 +847,7 @@ class EyeLinkTracker:
         (session/eyetracker.py ``_on_progress`` -> ``stream_camera``), which
         throttles both the stream and the status line itself."""
         self._camera = CameraFrame(pixels=pixels, t=self._clock.now())
+        self._camera_reported_at = self._clock.now()
         where = "shown on the live monitor"
         self._report("camera image", f"{caption} · {where}" if caption else where)
 
@@ -770,9 +856,9 @@ class EyeLinkTracker:
             self._progress(stage, detail)
 
     def set_calibration_advance(self, advance: str) -> None:
-        """Choose who moves the Host PC's calibration on, "manual" or "auto",
-        for this session (the live monitor's routine choice). The Host PC
-        paces its own automatic calibration."""
+        """Choose who takes each target of a calibration, "manual" (Resume
+        or SPACE) or "auto" (the tracker's automatic acceptance), for this
+        session (the live monitor's routine choice)."""
         self._advance = advance
         if self._tracker is not None:
             auto = "YES" if advance == "auto" else "NO"
@@ -787,215 +873,241 @@ class EyeLinkTracker:
                     e,
                 )
 
-    def calibrate(self) -> CalibrationResult:
-        """Wait for SPACE, then run camera setup / calibration / validation on
-        the Host PC. Blocks until the experimenter finishes or aborts.
+    def set_command_source(self, source: CommandSource | None) -> None:
+        """Where the live monitor's commands for a calibration come from
+        (protocol.py): Resume, Back and Pause for the walk, and the camera
+        section's (``camera_commands``). None: the keyboard alone."""
+        self._command_source = source
 
-        The wait is alhazen's (its guide in the log, nothing on the subject's
-        screen); the procedure is the Host PC's, mirrored into
-        the subject window by calibration.py. Aborting with ESC makes pylink
-        raise RuntimeError from inside ``doTrackerSetup()``. That is a
-        deliberate experimenter action (the subject needs a break), not a
-        hardware fault, so it is logged and the tracker is returned to a
-        clean state instead of aborting the session.
+    # The camera section the live monitor offers during a calibration: each
+    # command and what it does, in the page's words (eyelink_drive.py).
+    camera_commands: dict[str, str] = {
+        "camera_image": (
+            "the eye image is shown here and the calibration is put aside; Resume "
+            "starts the calibration again from its first target"
+        ),
+        "camera_next_image": "the next camera image (the other eye, or the wider view)",
+        "camera_auto_threshold": "the tracker sets its thresholds itself",
+        "camera_pupil_threshold_up": "pupil threshold up one step",
+        "camera_pupil_threshold_down": "pupil threshold down one step",
+        "camera_cr_threshold_up": "corneal-reflection threshold up one step",
+        "camera_cr_threshold_down": "corneal-reflection threshold down one step",
+    }
+
+    def calibration_target_serial(self) -> int:
+        """How many times a target has come up in the calibration running
+        now (0 before the first): it changes when another target is put up,
+        so a click that was waiting at the change was made before that
+        target was there (session/procedure_control.py)."""
+        return self._drive.appearances if self._drive is not None else 0
+
+    def calibration_targets_shown(self) -> list[tuple[float, float]]:
+        """The targets of the calibration running now, in the order the
+        tracker first showed them (centered px), for the live monitor's
+        picture: the EyeLink orders its own targets, so only those it has
+        shown are known."""
+        return list(self._drive.positions) if self._drive is not None else []
+
+    def calibrate(self) -> CalibrationResult:
+        """Run alhazen's calibration with the EyeLink as its backend, and
+        return when it is done.
+
+        One call, no key to start it: the tracker is put into its
+        calibration, shows each target through this window
+        (calibration.py), takes each fixation (by itself in ``auto``, on
+        Resume / SPACE in ``manual``), and when the last target is taken the
+        fit is accepted and the tracker's setup left. The steps are
+        CalibrationDrive's (eyelink_drive.py); ``doTrackerSetup()`` is
+        pylink's loop that carries them. Nothing is typed at the tracker's
+        own computer, and nothing but targets is drawn on the subject's
+        screen.
+
+        The result is ``ok=True`` for a fit (every target taken, the fit
+        accepted, the calibration left; the tracker's result code 0 or not
+        given), ``aborted`` when it was abandoned, and ``ok=False`` with the
+        reason in words otherwise: the tracker did not enter or left its
+        calibration early, reported a failure, or the link was lost.
         """
         if self._display is None:
             raise TrackerError(
-                "EyeLinkTracker.calibrate() needs an open display for its guide; this "
+                "EyeLinkTracker.calibrate() needs an open display for its targets; this "
                 "instance was constructed without one (check-rig does that deliberately "
                 "and never calibrates)."
             )
-        # Local for the same reason as pylink: psychopy may not exist off the rig.
-        from psychopy import event
-
-        # The targets this calibration shows are the ones after this mark;
-        # the Host PC's validation and drift check on its setup screen are
-        # drawn through the same graphics, so theirs are recorded too.
         self._targets.begin_procedure()
-        self._host_phases = []
-        self._host_phase = None
-        if not self._show_guide(event):
-            note = "skipped at the guide; the tracker keeps its previous calibration"
-            log.warning("EyeLink calibration %s", note)
-            return self._result(None, note, aborted=True)
-        self._report("calibrating", "on the Host PC's setup screen")
+        n = target_count(self._cfg.calibration_type)
+        reader = self._reader = ResultReader(self._tracker, self._pylink)
+        drive = self._drive = CalibrationDrive(
+            n,
+            self._advance,
+            self._clock,
+            ok_code=reader.ok_code,
+            abort_code=reader.abort_code,
+        )
+        log.info(
+            "EyeLink calibration: %s, %d targets over %.0f%% of the screen, %s advance, %s",
+            self._cfg.calibration_type,
+            n,
+            self._cfg.calibration_area * 100,
+            self._advance,
+            f"{self._cfg.eye} eye only" if self._cfg.monocular else "the eye the tracker reports",
+        )
+        # Whatever was on the screen (the pause menu, the last trial) is
+        # taken down: the subject sees the empty background, then targets.
+        self._display.flip()
+        error: RuntimeError | None = None
+        self._step_failures, self._step_error = 0, None
+        self._untaken_warned = False
+        self._in_setup = True
         try:
-            # The setup screen opens on the rig's eye mode, whatever an earlier
-            # setup screen was switched to.
+            # The calibration opens on the rig's eye mode, whatever an
+            # earlier one was switched to.
             self._tracker.setOfflineMode()
             self._apply_eye_mode()
+            reader.begin()
+            self._report_drive(force=True)
             self._tracker.doTrackerSetup()
         except RuntimeError as e:
-            log.warning("EyeLink calibration aborted by the experimenter: %s", e)
+            error = e
+        finally:
+            self._in_setup = False
+        error = error or self._step_error
+        reader.poll()
+        drive.finished()
+        if error is not None and self._link_is_up(self._tracker):
             self._tracker.exitCalibration()
-            return self._result(None, f"aborted on the Host PC ({e})", aborted=True)
-        self._close_host_phase()
-        return self._host_result()
+        return self._calibration_result(drive, reader, error)
 
-    def watch_host_setup(self) -> None:
-        """Note which procedure the Host PC is running, and read each one's
-        result as it ends. Called from pylink's callbacks while the setup
-        screen is up (calibration.py ``on_poll``).
-
-        The Host PC keeps ONE result, its last procedure's. Read only after
-        the setup screen closes, a validation run after the fit has replaced
-        the fit's, and a poor validation read as a calibration that failed.
-        Never raises: this runs inside pylink's own loop, with a subject at
-        the screen.
-        """
+    def _drive_keys(self, pressed: list[str]) -> list[str]:
+        """What the tracker is sent at one ``get_input_key()`` (calibration.py
+        ``drive_keys``). During a calibration: the drive's keys, for the
+        keyboard's SPACE / BACKSPACE / ESC and the live monitor's commands,
+        and nothing else that was pressed. Outside one (a drift check draws
+        through the same graphics) every key pressed, as before. Never
+        raises: this runs inside pylink's loop."""
+        drive, reader = self._drive, self._reader
+        if not self._in_setup or drive is None or reader is None:
+            return pressed
         try:
-            mode = int(self._tracker.getTrackerMode())
-        except Exception:  # noqa: BLE001 - a status read must not stop a calibration
-            return
-        pylink = self._pylink
-        phase = {
-            getattr(pylink, "EL_CALIBRATE_MODE", EL_CALIBRATE_MODE): "calibration",
-            getattr(pylink, "EL_VALIDATE_MODE", EL_VALIDATE_MODE): "validation",
-        }.get(mode)
-        if phase == self._host_phase:
-            return
-        self._close_host_phase()
-        self._host_phase = phase
+            reader.poll()
+            says = TrackerSays(reader.calibrating, reader.code)
+            commands = [_KEY_COMMANDS[key] for key in pressed if key in _KEY_COMMANDS]
+            if self._command_source is not None:
+                # Only what the drive can act on now: a Resume clicked
+                # before a target is up waits for it, and is not
+                # acknowledged for a key that was never sent.
+                commands += self._command_source(drive.accepts(says))
+            before = (drive.state, drive.current)
+            keys = drive.step(says, commands)
+            self._step_failures = 0
+            if commands or keys or drive.state != before[0]:
+                # What was asked, what the tracker was sent and where it
+                # was: a key sent is not a target taken, and the log of a
+                # rig run has to show which it was.
+                log.info(
+                    "EyeLink calibration step: %s -> %s, asked %s, sent %s, tracker %s "
+                    "(result code %s), target %s up, %d taken",
+                    before[0],
+                    drive.state,
+                    commands or "nothing",
+                    keys or "nothing",
+                    "in its calibration" if reader.calibrating else "not in its calibration",
+                    reader.code,
+                    "none" if drive.current is None else drive.current + 1,
+                    drive.taken,
+                )
+            warn = drive.untaken and not self._untaken_warned
+            self._untaken_warned = drive.untaken
+            if warn:
+                log.warning(
+                    "EyeLink calibration: SPACE was sent for target %d and the tracker has not "
+                    "taken it; it takes a target only while it sees a steady eye",
+                    (drive.current or 0) + 1,
+                )
+            if drive.state == ENTERING and before[0] != ENTERING:
+                # A new walk (the first, or after the camera section): what
+                # the tracker holds now is not its result.
+                reader.begin()
+            self._report_drive(force=(drive.state, drive.current) != before or warn)
+            if EXIT in keys:
+                keys = [key for key in keys if key != EXIT]
+                self._tracker.exitCalibration()
+            return keys
+        except Exception as e:  # noqa: BLE001 - nothing is raised into pylink's loop
+            self._step_failures += 1
+            log.warning("EyeLink calibration step failed", exc_info=True)
+            if self._step_failures == _STEP_FAILURE_LIMIT:
+                # Not left to spin with the subject at a blank screen: the
+                # calibration is ended, as a failure, with the reason.
+                self._step_error = RuntimeError(f"alhazen's calibration step failed: {e}")
+                with contextlib.suppress(Exception):
+                    self._tracker.exitCalibration()
+            return []
 
-    def _close_host_phase(self) -> None:
-        """The procedure the Host PC was in has ended: keep what it says of it."""
-        phase, self._host_phase = self._host_phase, None
-        if phase is None:
+    def _drive_target(self, position: tuple[float, float] | None) -> None:
+        """A target drawn at ``position`` (centered px), or taken down
+        (None): from the calibration graphics."""
+        if not self._in_setup or self._drive is None:
             return
-        try:
-            outcome = self._host_outcome()
-        except Exception as e:  # noqa: BLE001 - see watch_host_setup
-            log.warning("EyeLink reported no result for its %s: %s", phase, e)
-            outcome = HostOutcome(None, None, "the tracker did not report a result")
-        log.info("EyeLink Host PC %s: %s", phase, outcome.describe())
-        self._host_phases.append((phase, outcome))
+        before = self._drive.current
+        self._drive.target(position)
+        if self._drive.current != before:
+            self._report_drive(force=True)
 
-    def _host_outcome(self) -> HostOutcome:
-        """The Host PC's result code and message now, as one procedure's."""
-        pylink = self._pylink
-        code = int(self._tracker.getCalibrationResult())
-        message = str(self._tracker.getCalibrationMessage()).strip()
-        if code == getattr(pylink, "NO_REPLY", NO_REPLY):
-            return HostOutcome(None, code, message)
-        if code == getattr(pylink, "ABORT_RESULT", ABORT_RESULT):
-            return HostOutcome(None, code, message, aborted=True)
-        return HostOutcome(code == getattr(pylink, "OK_RESULT", OK_RESULT), code, message)
+    def _report_drive(self, *, force: bool = False) -> None:
+        """Where the calibration is, to the session's progress hook."""
+        if self._drive is None:
+            return
+        now = self._clock.now()
+        if not force and (
+            now - self._drive_reported_at < DRIVE_REPORT_S
+            or now - self._camera_reported_at < CAMERA_REPORT_QUIET_S
+        ):
+            return
+        self._drive_reported_at = now
+        self._report(*self._drive.progress())
 
-    def _watched_result(self) -> CalibrationResult | None:
-        """The result from the procedures seen on the setup screen, or None
-        when none was seen (a pylink that does not report the Host PC's
-        mode): the caller then reads the one result the Host PC holds."""
-        if not self._host_phases:
-            return None
-        fit = validation = None
-        for phase, outcome in self._host_phases:
-            if phase == "calibration":
-                # A new fit: a validation before it measured another model.
-                fit, validation = outcome, None
-            else:
-                validation = outcome
-        checked = f"; Host validation: {validation.describe()}" if validation is not None else ""
-        if fit is None:
-            assert validation is not None
+    def _calibration_result(
+        self, drive: CalibrationDrive, reader: ResultReader, error: RuntimeError | None
+    ) -> CalibrationResult:
+        """The calibration's result: what alhazen saw it do (the drive's
+        outcome), with what the tracker said of it as evidence."""
+        outcome = drive.outcome
+        assert outcome is not None
+        said = reader.outcome()
+        n = target_count(self._cfg.calibration_type)
+        evidence = said.describe_evidence()
+        if not self._link_is_up(self._tracker):
             note = (
-                "no calibration was run in this setup, so the tracker keeps the one it "
-                f"had; Host validation of it: {validation.describe()}"
+                f"the link to the tracker was lost after {outcome.taken} of {n} targets"
+                + (f" ({error})" if error is not None else "")
+                + " — check the tracker and its cable, then calibrate again"
             )
+            log.error("EyeLink calibration: %s", note)
+            return self._result(False, note, host_calibration=said)
+        if outcome.kind in (ABANDONED, CAMERA_CLOSED):
+            note = f"{outcome.note}; no fit was made"
             log.warning("EyeLink calibration: %s", note)
-            return self._result(None, note, host_validation=validation)
-        if fit.aborted:
-            note = f"the calibration on the Host PC was aborted with ESC{checked}"
-            log.warning("EyeLink calibration: %s", note)
-            return self._result(
-                None, note, aborted=True, host_calibration=fit, host_validation=validation
-            )
-        note = f"Host calibration: {fit.describe()}{checked}"
-        if fit.ok is False:
-            log.error("EyeLink calibration did not succeed (%s)", note)
-            note += " — calibrate again"
-        elif validation is not None and validation.ok is False:
-            log.warning("EyeLink calibration took; its Host validation did not pass (%s)", note)
-        return self._result(fit.ok, note, host_calibration=fit, host_validation=validation)
-
-    def _show_guide(self, event: Any) -> bool:
-        """Wait before the Host PC's setup; True when SPACE starts it.
-
-        The subject's screen stays empty — nothing but targets is ever drawn
-        there during a calibration (user decision, 2026-10-15). The guide's
-        facts go to the session log, and the keys that answer the wait to the
-        live monitor. No live eye line: the EyeLink's camera image is on the
-        Host PC's own screen.
-        """
-        cfg = self._cfg
-        start_line = "press SPACE to open the Host PC setup, ESC to skip"
-        body = calibration_guide(
-            tracker="EyeLink (the Host PC drives the procedure)",
-            eye=(
-                f"{cfg.eye.upper()} eye only (monocular, sent to the Host PC); "
-                "the Host PC calibrates and records only this eye"
-                if cfg.monocular
-                else "set on the Host PC; the session reads the eye the tracker reports"
-            ),
-            layout=cfg.calibration_type,
-            n_targets=target_count(cfg.calibration_type),
-            area=cfg.calibration_area,
-            advance=self._advance,
-            keys=GUIDE_KEYS,
-            start_line=start_line,
-        )
-        log.info("%s\n%s", GUIDE_TITLE, body)
-        # Whatever was on the screen (the pause menu, the last trial) is
-        # taken down: the subject sees the empty background.
-        self._display.flip()  # type: ignore[union-attr]
-        self._report("calibration guide", start_line)
-        keys = event.waitKeys(keyList=["space", "escape"])
-        return bool(keys) and keys[0] == "space"
-
-    def _host_result(self) -> CalibrationResult:
-        """What the Host PC says about the last calibration it ran.
-
-        pylink keeps the result code and message of the last calibration,
-        validation or drift correction; after ``doTrackerSetup()`` returns
-        they describe whatever the experimenter did last on the setup screen.
-        The message is the Host PC's own text ("GOOD", "POOR", validation
-        error statistics), passed on verbatim rather than interpreted.
-        """
-        watched = self._watched_result()
-        if watched is not None:
-            return watched
-        pylink = self._pylink
-        try:
-            code = int(self._tracker.getCalibrationResult())
-            message = str(self._tracker.getCalibrationMessage()).strip()
-        except (AttributeError, RuntimeError) as e:
-            log.warning("EyeLink reported no calibration result: %s", e)
-            return self._result(None, "the tracker did not report a result; check the Host PC")
-        detail = f"Host PC: {message}" if message else f"Host PC result code {code}"
-        if "VALID" in message.upper():
-            # The one result the Host PC holds is its validation's: it says
-            # how the fit measured, not whether the fit took.
-            outcome = self._host_outcome()
-            note = (
-                f"the Host PC's last result is its validation's ({outcome.describe()}); "
-                "what its calibration reported is not known"
-            )
-            log.warning("EyeLink calibration: %s", note)
-            return self._result(None, note, host_validation=outcome)
-        if code == getattr(pylink, "NO_REPLY", NO_REPLY):
-            note = "the Host PC reports no calibration — was C pressed on its setup screen?"
-            log.warning("EyeLink calibration: %s", note)
-            return self._result(None, note)
-        if code == getattr(pylink, "ABORT_RESULT", ABORT_RESULT):
-            note = f"the last calibration on the Host PC was aborted with ESC ({detail})"
-            log.warning("EyeLink calibration: %s", note)
-            return self._result(None, note, aborted=True)
-        fit = self._host_outcome()
-        if code == getattr(pylink, "OK_RESULT", OK_RESULT):
-            return self._result(True, detail, host_calibration=fit)
-        log.error("EyeLink calibration did not succeed (%s, code %d)", detail, code)
-        return self._result(
-            False, f"{detail} (code {code}) — calibrate again", host_calibration=fit
-        )
+            return self._result(None, note, aborted=True, host_calibration=said)
+        if outcome.kind == FIT:
+            failure = reader.text_failure()
+            if said.ok is False or failure is not None:
+                why = f"result code {said.code}" if said.ok is False else f"its text is {failure!r}"
+                note = (
+                    f"{outcome.note}, but the tracker reports the calibration failed ({why}) "
+                    "— calibrate again"
+                )
+                log.error("EyeLink calibration: %s", note)
+                return self._result(False, note, host_calibration=said)
+            note = f"{outcome.note}; {evidence}"
+            log.info("EyeLink calibration: %s", note)
+            return self._result(True, note, host_calibration=said)
+        note = outcome.note
+        if error is not None and outcome.kind == LEFT_EARLY:
+            note += f" ({error})"
+        note += f"; {evidence} — calibrate again"
+        log.error("EyeLink calibration: %s", note)
+        return self._result(False, note, host_calibration=said)
 
     def calibration_context(self) -> dict[str, Any]:
         """What this tracker says of itself, for matching a recorded
@@ -1128,7 +1240,6 @@ class EyeLinkTracker:
         *,
         aborted: bool = False,
         host_calibration: HostOutcome | None = None,
-        host_validation: HostOutcome | None = None,
     ) -> CalibrationResult:
         return CalibrationResult(
             ok=ok,
@@ -1142,7 +1253,6 @@ class EyeLinkTracker:
             target_style=self._targets.style,
             shown=self._targets.shown_since_begin(),
             host_calibration=host_calibration,
-            host_validation=host_validation,
         )
 
     def _eye_reported(self) -> str:
@@ -1156,7 +1266,7 @@ class EyeLinkTracker:
         try:
             eye = self._tracker.eyeAvailable()
         except RuntimeError as e:
-            return f"set on the Host PC (not reported: {e})"
+            return f"not known yet (not reported: {e})"
         if eye == _eye_code(pylink, "RIGHT_EYE"):
             return "right (reported by the tracker)"
         if eye == _eye_code(pylink, "LEFT_EYE"):
@@ -1169,7 +1279,7 @@ class EyeLinkTracker:
                     f"to start"
                 )
             return "both (reported by the tracker; the session reads the left)"
-        return "set on the Host PC (the tracker reports it when recording starts)"
+        return "not known yet (the tracker reports it when recording starts)"
 
     # ------------------------------------------------------------------
     # Per trial
@@ -1193,11 +1303,19 @@ class EyeLinkTracker:
             tracker.setOfflineMode()
             # Both draw on the Host PC's own screen and record nothing: one it
             # refuses is logged and kept (command_failures), and the trial
-            # runs. A link that fails is the fault below.
-            self._command("clear_screen 0", required=False)
+            # runs. A link that fails is the fault below. A screen that
+            # draw_host_overlay() has just drawn for this trial is left as
+            # drawn; any other start (a validation's segment) clears it.
+            overlay_drawn, self._overlay_drawn = self._overlay_drawn, False
+            if not overlay_drawn:
+                self._command("clear_screen 0", required=False, drawing=True)
             # Operator-facing line on the Host PC's own screen. Distinct from
             # send_message(), which writes into the EDF that analysis reads.
-            self._command(f"record_status_message 'Trial {trial_index}: {status}'", required=False)
+            self._command(
+                f"record_status_message 'Trial {trial_index}: {status}'",
+                required=False,
+                drawing=True,
+            )
             error = tracker.startRecording(1, 1, 1, 1)
         except RuntimeError as e:
             # pylink raises RuntimeError when the link itself fails (a pulled
@@ -1243,7 +1361,7 @@ class EyeLinkTracker:
                         f"EyeLink is recording {reported} at trial {trial_index}, but the rig "
                         f"is monocular on the {self._cfg.eye} eye. The Host PC did not keep "
                         f"binocular_enabled = NO / active_eye = {self._cfg.eye.upper()} (was "
-                        f"the eye switched on its setup screen?). Calibrate again (C while "
+                        f"the eye switched at the tracker?). Calibrate again (C while "
                         f"paused), which sends them again."
                     )
             if eye_used == right_eye:
@@ -1255,7 +1373,7 @@ class EyeLinkTracker:
             else:
                 raise TrackerError(
                     f"EyeLink eyeAvailable() reported no usable eye ({eye_used}) at trial "
-                    f"{trial_index}. Check camera setup and calibration on the Host PC."
+                    f"{trial_index}. Check the eye image (Calibrate, then Camera), then calibrate."
                 )
             # The only durable record of which eye this trial's samples came from.
             eye_name = "RIGHT" if self._eye_index == 1 else "LEFT"
@@ -1378,15 +1496,43 @@ class EyeLinkTracker:
         """What the Host PC says about the recording, asked once the samples
         have gone stale; in words, for the fault's detail.
 
-        ``isRecording()`` is 0 (TRIAL_OK) while the Host PC records, and
-        otherwise the code recording ended with. Three answers, three places
-        to look: 0 means the Host PC still believes it is recording, so the
-        samples stopped on their way here (the cable, the network); a code
-        means it stopped, and which one says whether its operator did it; no
-        answer at all is a link that is down.
+        Its mode is asked first (``getTrackerMode()``, which only reads
+        what the link already delivered). A Host PC that is in one of its
+        menus is named by it, and ``isRecording()`` is NOT called: that call
+        is the C API's ``check_recording()``, which on a recording its
+        operator aborted finds the "Trial Aborted" menu up, hides the
+        display for it and runs it, any setup opened from it included,
+        before it returns. From inside a validation that held the session
+        for as long as the menu stood, with the live monitor's commands
+        unanswered, and drew the Host PC's setup through the calibration
+        graphics. The session never runs that menu and never chooses from
+        it: the experimenter does, at the Host PC, and the procedure that
+        was interrupted ends as a tracker fault, to be asked for again.
+
+        In any other mode ``isRecording()`` is asked, as before: 0
+        (TRIAL_OK) while the Host PC records, and otherwise the code
+        recording ended with. Three answers, three places to look: 0 means
+        the Host PC still believes it is recording, so the samples stopped
+        on their way here (the cable, the network); a code means it stopped,
+        and which one says whether its operator did it; no answer at all is
+        a link that is down.
         """
         pylink = self._pylink
         where = f"the Host PC at {self._cfg.host_ip}"
+        try:
+            mode: int | None = int(self._tracker.getTrackerMode())
+        except Exception:  # noqa: BLE001 - a pylink without it, or a link that is down
+            mode = None
+        if mode in HOST_MENU_MODES:
+            return (
+                f"{where} stopped recording and shows a menu of its own (tracker mode {mode}; "
+                "its Trial Aborted menu is one): choose there, at the Host PC — the session "
+                "selects nothing on it and did not ask isRecording(), which would wait in "
+                "that menu. Then run the interrupted procedure again"
+            )
+        if mode is not None and mode != getattr(pylink, "EL_RECORD_MODE", EL_RECORD_MODE):
+            where += f", now in {HOST_MODES.get(mode, 'a mode alhazen does not name')}"
+            where += f" (tracker mode {mode}),"
         try:
             code = int(self._tracker.isRecording())
         except RuntimeError as e:
@@ -1493,13 +1639,43 @@ class EyeLinkTracker:
             )
 
     def draw_host_overlay(self, shapes: list[HostShape]) -> None:
-        for shape in shapes:
-            if shape.kind == "cross":
-                self._command(f"draw_cross {shape.x1} {shape.y1}", required=False)
-            else:
-                self._command(
-                    f"draw_box {shape.x1} {shape.y1} {shape.x2} {shape.y2}", required=False
-                )
+        """Draw the coming trial's cross and boxes on the Host PC's own
+        screen. Called BEFORE the trial's ``start_trial()``: the Host PC
+        takes its drawing commands while offline, not while it records, so
+        the screen is cleared and drawn here and the recording starts on it.
+
+        Each command ends with its color (``draw_cross x y color``,
+        ``draw_box x1 y1 x2 y2 color``). The drawing is a courtesy to
+        whoever watches the Host PC: one it refuses is logged and kept
+        (``command_failures``) and the trial runs. A link that fails is
+        left for ``start_trial()``, called next, which meets the same link
+        and says so as the rig fault it is. Asked for while a recording is
+        open, nothing is sent.
+        """
+        if self._recording:
+            log.warning(
+                "EyeLink Host PC overlay not drawn: a recording is open, and the Host PC "
+                "draws only while offline (draw_host_overlay() comes before start_trial())"
+            )
+            return
+        color = HOST_OVERLAY_COLOR
+        try:
+            self._tracker.setOfflineMode()
+            self._command("clear_screen 0", required=False, drawing=True)
+            for shape in shapes:
+                if shape.kind == "cross":
+                    text = f"draw_cross {shape.x1} {shape.y1} {color}"
+                else:
+                    text = f"draw_box {shape.x1} {shape.y1} {shape.x2} {shape.y2} {color}"
+                self._command(text, required=False, drawing=True)
+        except RuntimeError as e:
+            log.warning(
+                "EyeLink Host PC overlay not drawn: the link failed (%s); the recording "
+                "that starts next will meet the same link",
+                e,
+            )
+            return
+        self._overlay_drawn = True
 
     # ------------------------------------------------------------------
     # Teardown

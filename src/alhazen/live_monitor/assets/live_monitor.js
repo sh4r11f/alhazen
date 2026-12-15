@@ -3347,7 +3347,7 @@ function renderProcedure(procedure) {
 
 /** What the automated routine does, in the rig config's numbers. */
 function routineNote(routine) {
-  if (routine.tracker_paced) return 'Automated: the Host PC accepts each target itself.';
+  if (routine.tracker_paced) return 'Automated: the tracker accepts each target itself.';
   const ms = (value) => Number(value).toLocaleString() + ' ms';
   return 'Automated: next target after ' + ms(routine.fixation_ms) + ' fixation' +
     (Number(routine.settle_ms) > 0 ? ', counted from ' + ms(routine.settle_ms) + ' after it appears' : '') +
@@ -3503,14 +3503,31 @@ function setShown(element, shown) {
   else element.setAttribute('hidden', '');
 }
 
+/** What the head says of a trial the session failed in: that it was not
+ *  completed, how many were, and the reason when the session gave one. */
+function failedTrialMeta(failed) {
+  const n = failed.completed || 0;
+  const parts = ['The session failed in this trial: it was not completed and has no row',
+    n + (n === 1 ? ' trial' : ' trials') + ' completed'];
+  if (failed.reason) parts.push(failed.reason);
+  return parts.join(' · ');
+}
+
 /** The trial's title and its condition, in the head — or, while an
  *  eye-tracker procedure runs, which procedure and where it is. */
 function drawTrialHead(view) {
   const procedure = view && view.procedure;
+  const failed = view && !procedure && view.failed;
   byId('trial-title').textContent = procedure ? procedure.title
-    : view ? 'Trial ' + view.trial_index : 'Trial';
+    : !view ? 'Trial'
+    : 'Trial ' + view.trial_index + (failed ? ' failed' : '');
+  byId('trial-title').dataset.failed = failed ? 'true' : 'false';
   if (!view) {
     byId('trial-meta').textContent = 'Waiting for the first trial…';
+    return;
+  }
+  if (failed) {
+    byId('trial-meta').textContent = failedTrialMeta(failed);
     return;
   }
   if (procedure) {
@@ -3944,7 +3961,11 @@ function trialNote(view) {
   const parts = [];
   if (view.source === 'procedure') {
     const p = view.procedure || {};
-    if (!p.targets_known) {
+    if (p.targets_as_shown) {
+      parts.push('The ' + String(p.title || 'calibration').toLowerCase() +
+        '’s targets appear here as the tracker shows them' +
+        (p.ended ? '.' : '; the filled one is on the subject’s screen.') + ' Markers are not to scale.');
+    } else if (!p.targets_known) {
       parts.push('This tracker lays out its calibration targets itself; their positions are not known here.');
     } else {
       parts.push('The ' + String(p.title || 'procedure').toLowerCase() + '’s target positions' +
@@ -4056,6 +4077,11 @@ function gazeStatus(view, own, current) {
     /* A pause keyed between trials takes effect on the next trial's first
      * frame, before anything is drawn: that trial's picture, and no trail. */
     return own.length ? 'Paused. The trail is this trial’s, up to the pause.' : 'Paused.';
+  }
+  if (procedure && status !== 'running') {
+    /* Before the first trial (a startup validation): no trial drew it. */
+    const whose = String(procedure.title || 'procedure').toLowerCase();
+    return own.length ? 'The trail is the ' + whose + '’s.' : '';
   }
   if (status !== 'running') return own.length ? 'The trail is the last one this trial drew.' : '';
   if (!own.length) return 'Waiting for gaze samples…';
@@ -4921,6 +4947,20 @@ if (pageParams.has('token')) {
 
 /** Commands sent and not yet acknowledged: request id -> command name. */
 const pendingCommands = new Map();
+/** When each was sent (ms), to say how long one has gone unanswered. */
+const pendingSince = new Map();
+/** A command unanswered this long is said to be waiting on the session. */
+const PENDING_SLOW_MS = 4000;
+
+/** The line beside a command that is sent and not yet answered. Past
+ *  PENDING_SLOW_MS it says so, and that the session will answer or discard
+ *  it (not why: the page cannot tell): a click is never left looking as if nothing was sent. */
+function pendingNote(requestId, now) {
+  const waited = now - (pendingSince.get(requestId) || now);
+  if (waited < PENDING_SLOW_MS) return 'sent, waiting for the task';
+  return 'sent ' + Math.round(waited / 1000) + ' s ago, not answered yet. ' +
+    'It will be answered or discarded, and is not sent again by clicking';
+}
 /** The session's newest acknowledgements, oldest first. */
 let acknowledgements = [];
 /** The last acknowledgement record number read from /api/commands. */
@@ -4989,6 +5029,14 @@ function takeAcknowledgements(records) {
   }
 }
 
+/** Whether the operator has the controls' Camera section open: kept across
+ *  the redraw every state brings. Folded until asked for. */
+let cameraSectionOpen = false;
+
+function isCameraCommand(name) {
+  return name.indexOf('camera_') === 0;
+}
+
 function renderControls() {
   document.querySelectorAll('[data-controls-host]').forEach(fillControlsHost);
 }
@@ -5009,8 +5057,20 @@ function fillControlsHost(host) {
   }
   const available = new Set(controls.available || []);
   const sending = new Set(pendingCommands.values());
-  const grid = htmlEl('div', 'control-grid', null, host);
+  const mainGrid = htmlEl('div', 'control-grid', null, host);
+  /* The camera's commands (eye image, thresholds) are one folded section
+   * under the buttons: there when wanted, never in the way of a calibration. */
+  const cameraNames = (controls.shown || []).filter(isCameraCommand);
+  let cameraGrid = null;
+  if (cameraNames.length) {
+    const camera = htmlEl('details', 'control-camera', null, host);
+    camera.open = cameraSectionOpen;
+    camera.ontoggle = () => { cameraSectionOpen = camera.open; };
+    htmlEl('summary', null, 'Camera', camera);
+    cameraGrid = htmlEl('div', 'control-grid', null, camera);
+  }
   (controls.shown || []).forEach((name) => {
+    const grid = isCameraCommand(name) ? cameraGrid : mainGrid;
     if (name === 'quit' && confirmingQuit) {
       quitConfirmation(grid);
       return;
@@ -5030,11 +5090,12 @@ function fillControlsHost(host) {
   });
   if (controlFeedback) htmlEl('p', 'control-feedback', controlFeedback, host);
   const log = htmlEl('ol', 'command-log', null, host);
-  pendingCommands.forEach((name) => {
+  const now = Date.now();
+  pendingCommands.forEach((name, requestId) => {
     const item = htmlEl('li', null, null, log);
     item.dataset.result = 'pending';
     htmlEl('span', 'command-name', commandLabel(name), item);
-    htmlEl('span', 'command-note', 'sent, waiting for the task', item);
+    htmlEl('span', 'command-note', pendingNote(requestId, now), item);
   });
   acknowledgements.slice(-ACKNOWLEDGEMENTS_SHOWN).reverse().forEach((record) => {
     const item = htmlEl('li', null, null, log);
@@ -5094,6 +5155,7 @@ function pressControl(name) {
 async function sendCommand(name) {
   const requestId = crypto.randomUUID();
   pendingCommands.set(requestId, name);
+  pendingSince.set(requestId, Date.now());
   ignoredRepeat = null;
   controlFeedback = '';
   renderControls();
@@ -5123,6 +5185,9 @@ async function watchAcknowledgements() {
   watchingAcknowledgements = true;
   try {
     while (pendingCommands.size) {
+      /* Each turn (at most the wait below apart) redraws the list, so a
+       * command that goes unanswered says for how long. */
+      renderControls();
       let retryMs = 0;
       try {
         const response = await api('/api/commands?token=' + encodeURIComponent(token) +

@@ -60,8 +60,25 @@ _STAGE_COMMANDS = frozenset({"promote_stage", "demote_stage", "hold_stage"})
 
 _RUNNING = frozenset({"pause", "skip_trial", "manual_reward", "quit"})
 _PAUSED = frozenset({"resume", "calibrate", "validate", "drift_correct", "manual_reward", "quit"})
-_WAITING = frozenset({"resume", "calibrate", "reuse_calibration", "accept_calibration", "quit"})
-_PROCEDURE = frozenset({"resume", "back", "pause", "manual_reward"})
+# Validate is taken before trial 1 only where the calibration request offers
+# it (session/startup_calibration.py: after a calibration or a reuse was tried
+# there); elsewhere at that request it is off, and says so.
+_WAITING = frozenset(
+    {"resume", "calibrate", "validate", "reuse_calibration", "accept_calibration", "quit"}
+)
+# The camera section of a calibration, on a tracker that offers it (the
+# EyeLink; devices/eyetracker/eyelink_drive.py CAMERA_COMMANDS): the eye
+# image and its thresholds. Optional: a calibration needs none of them.
+CAMERA_COMMANDS: tuple[str, ...] = (
+    "camera_image",
+    "camera_next_image",
+    "camera_auto_threshold",
+    "camera_pupil_threshold_up",
+    "camera_pupil_threshold_down",
+    "camera_cr_threshold_up",
+    "camera_cr_threshold_down",
+)
+_PROCEDURE = frozenset({"resume", "back", "pause", "manual_reward"}) | frozenset(CAMERA_COMMANDS)
 STATUS_COMMANDS: dict[str, frozenset[str]] = {
     "running": _RUNNING | _STAGE_COMMANDS,
     "paused": _PAUSED | _STAGE_COMMANDS,
@@ -71,7 +88,9 @@ STATUS_COMMANDS: dict[str, frozenset[str]] = {
 
 # The commands that answer one screen only, and are listed on the page only
 # while that screen offers them (session/operator_commands.py controls).
-CONTEXT_COMMANDS: frozenset[str] = frozenset({"reuse_calibration", "accept_calibration", "back"})
+CONTEXT_COMMANDS: frozenset[str] = frozenset(
+    {"reuse_calibration", "accept_calibration", "back"}
+) | frozenset(CAMERA_COMMANDS)
 
 KNOWN_COMMANDS: frozenset[str] = frozenset().union(*STATUS_COMMANDS.values())
 
@@ -94,6 +113,13 @@ LABELS = {
     "reuse_calibration": "Reuse calibration",
     "accept_calibration": "Accept calibration",
     "back": "Back",
+    "camera_image": "Eye image",
+    "camera_next_image": "Next image",
+    "camera_auto_threshold": "Auto threshold",
+    "camera_pupil_threshold_up": "Pupil threshold +",
+    "camera_pupil_threshold_down": "Pupil threshold -",
+    "camera_cr_threshold_up": "CR threshold +",
+    "camera_cr_threshold_down": "CR threshold -",
 }
 
 _TERMINAL_REFUSAL = "the session has ended"

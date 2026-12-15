@@ -12,20 +12,16 @@ from __future__ import annotations
 import logging
 import sys
 import types
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 
 from alhazen.config.models import EYELINK_CALIBRATION_TYPES, EyeTrackerConfig
 from alhazen.devices.eyetracker import eyelink
-from alhazen.devices.eyetracker.eyelink import (
-    ABORT_RESULT,
-    GUIDE_KEYS,
-    NO_REPLY,
-    OK_RESULT,
-    EyeLinkTracker,
-    _eye_code,
-)
-from alhazen.devices.eyetracker.guide import GUIDE_TITLE, TARGET_COUNTS, target_count
+from alhazen.devices.eyetracker.eyelink import EyeLinkTracker, _eye_code
+from alhazen.devices.eyetracker.eyelink_result import ABORT_RESULT, NO_REPLY, OK_RESULT
+from alhazen.devices.eyetracker.guide import TARGET_COUNTS, target_count
 from alhazen.errors import TrackerError
 from alhazen.testing import FakeClock
 from fake_sdk import (
@@ -39,10 +35,19 @@ from fake_sdk import (
 )
 from support import SCREEN
 
+# The tracker's modes (eyelink.h): its setup menu and its calibration.
+MENU, CALIBRATE = 3, 11
+ENTER, ESC, SPACE, BACKSPACE = 0x0D, 27, 32, 8
+
 
 class FakeEyeLink:
-    """The pylink.EyeLink connection object: records what it is told and
-    answers the few queries calibrate() makes."""
+    """The pylink.EyeLink connection object, with a tracker behind it that
+    does what an EyeLink does with the keys ``doTrackerSetup()`` passes it:
+    C starts its calibration, SPACE takes a target, BACKSPACE goes back one,
+    ENTER accepts the fit once every target is taken, ESC leaves the
+    calibration and then the setup. What a real one does with them is for
+    the rig; what alhazen sends, when, and what it makes of the answers is
+    tested against this one."""
 
     def __init__(self, host_ip: str) -> None:
         self.host_ip = host_ip
@@ -50,46 +55,164 @@ class FakeEyeLink:
         self.messages: list[str] = []
         self.setups = 0
         self.exits = 0
-        # What doTrackerSetup() does: nothing, or raise the way pylink does
-        # when the experimenter aborts with ESC.
-        self.setup_error: RuntimeError | None = None
-        # What the Host PC says about its last calibration.
+        self.offline = 0
+        # The tracker's result for a finished calibration, and what it holds
+        # before one: ``text_only`` is the tracker that never gives a code.
         self.result_code = OK_RESULT
-        self.result_message = "GOOD"
+        self.result_message = "calibration_result: 0"
+        self.text_only = False
+        self.held: tuple[int, str] = (NO_REPLY, "")
         self.result_error: Exception | None = None
+        self.message_error: Exception | None = None
+        # Faults, each set by the test that wants it.
+        self.refuses_calibration = False
+        # No steady eye in front of the camera: SPACE takes no target, and
+        # the tracker says nothing of it.
+        self.no_eye = False
+        self.leaves_after: int | None = None  # targets taken, then its menu
+        self.link_dies_after: int | None = None
+        self.ignores_enter = False
+        self.setup_error: RuntimeError | None = None
+        self.repeats_first_target = False
+        self.connected = True
+        # What happens at each turn of pylink's loop: ``on_turn(self, turn)``.
+        self.on_turn: Callable[[FakeEyeLink, int], None] | None = None
+        self.mode = MENU
+        self.auto = False
+        self.n_targets = 9
+        self.taken = 0
+        self.up: int | None = None
+        self.camera = False
+        self.keys_received: list[tuple[str, int]] = []
+        self.graphics: Any = None
+        self.clock: FakeClock | None = None
         self.eye = -1  # eyeAvailable(): no sample to answer from until recording
         self.newest: FakeSample | None = None  # what getNewestSample() hands back
 
-    def openDataFile(self, name: str) -> None:  # noqa: N802 - pylink's names
+    # The tracker ------------------------------------------------------
+
+    def _show(self, index: int) -> None:
+        self.up = index
+        self.graphics.draw_cal_target(100.0 + 50 * (index % self.n_targets), 100.0)
+
+    def _take(self) -> None:
+        self.graphics.erase_cal_target()
+        self.taken += 1
+        self.up = None
+        if self.link_dies_after == self.taken:
+            self.connected = False
+            raise RuntimeError("Link terminated")
+        if self.leaves_after == self.taken:
+            self.mode = MENU
+            self.graphics.exit_cal_display()
+        elif self.taken < self.n_targets:
+            self._show(self.taken)
+        elif self.repeats_first_target and self.taken == self.n_targets:
+            self._show(0)
+        else:
+            self.held = (
+                (NO_REPLY, self.result_message)
+                if self.text_only
+                else (self.result_code, self.result_message)
+            )
+
+    def _key(self, key: int) -> bool:
+        """One key; True when it closed the setup."""
+        where = {MENU: "menu", CALIBRATE: "calibration"}[self.mode]
+        self.keys_received.append((where, key))
+        if self.mode == MENU:
+            if key == ESC:
+                return True
+            if key == ENTER:
+                self.camera = not self.camera
+            if key == ord("c") and not self.refuses_calibration:
+                self.held = (NO_REPLY, self.held[1] if self.text_only else "")
+                self.mode, self.taken = CALIBRATE, 0
+                self.graphics.setup_cal_display()
+                self._show(0)
+            return False
+        done = self.up is None
+        if key == SPACE and not done:
+            if not self.no_eye:
+                self._take()
+        elif key == BACKSPACE and not done and self.taken:
+            self.taken -= 1
+            self._show(self.taken)
+        elif key == ENTER and done and not self.ignores_enter:
+            self.mode = MENU
+            self.graphics.exit_cal_display()
+        elif key == ESC:
+            if not self.text_only:
+                self.held = (ABORT_RESULT, "Abort")
+            self.mode, self.up = MENU, None
+            self.graphics.exit_cal_display()
+        return False
+
+    def doTrackerSetup(self) -> None:  # noqa: N802 - pylink's names
+        self.setups += 1
+        if self.setup_error is not None:
+            raise self.setup_error
+        self.mode, self.left = MENU, False
+        was_up: int | None = None
+        for turn in range(4000):
+            if self.on_turn is not None:
+                self.on_turn(self, turn)
+            for key in self.graphics.get_input_key() or ():
+                if self._key(key.code):
+                    return
+            if self.left:
+                return
+            # Its automatic acceptance: a target is up for a turn, then taken.
+            dwelt = self.mode == CALIBRATE and self.up is not None and self.up == was_up
+            was_up = self.up if self.mode == CALIBRATE else None
+            if self.auto and dwelt:
+                self._take()
+                was_up = None
+            if self.clock is not None:
+                self.clock.advance(0.05)
+        raise AssertionError(
+            f"the tracker's setup was never left: {self.keys_received} "
+            f"mode {self.mode} up {self.up} taken {self.taken}"
+        )
+
+    def exitCalibration(self) -> None:  # noqa: N802
+        self.exits += 1
+        self.mode, self.left = MENU, True
+
+    def getTrackerMode(self) -> int:  # noqa: N802
+        return self.mode
+
+    def isConnected(self) -> int:  # noqa: N802
+        return int(self.connected)
+
+    def openDataFile(self, name: str) -> None:  # noqa: N802
         self.data_file = name
 
     def sendCommand(self, text: str) -> None:  # noqa: N802
         self.commands.append(text)
+        if text.startswith("enable_automatic_calibration"):
+            self.auto = text.endswith("YES")
+        if text.startswith("calibration_type"):
+            self.n_targets = target_count(text.split("=")[1].strip())
 
     def sendMessage(self, text: str) -> None:  # noqa: N802
         self.messages.append(text)
 
     def setOfflineMode(self) -> None:  # noqa: N802
-        pass
+        self.offline += 1
 
     def getTrackerVersionString(self) -> str:  # noqa: N802
         return "EYELINK CL 5.15"
 
-    def doTrackerSetup(self) -> None:  # noqa: N802
-        self.setups += 1
-        if self.setup_error is not None:
-            raise self.setup_error
-
-    def exitCalibration(self) -> None:  # noqa: N802
-        self.exits += 1
-
     def getCalibrationResult(self) -> int:  # noqa: N802
         if self.result_error is not None:
             raise self.result_error
-        return self.result_code
+        return self.held[0]
 
     def getCalibrationMessage(self) -> str:  # noqa: N802
-        return self.result_message
+        if self.message_error is not None:
+            raise self.message_error
+        return self.held[1]
 
     def eyeAvailable(self) -> int:  # noqa: N802
         return self.eye
@@ -161,7 +284,14 @@ def fake_pylink(monkeypatch):
 
     module.EyeLink = make  # type: ignore[attr-defined]
     module.EyeLinkCustomDisplay = object  # type: ignore[attr-defined]
-    module.openGraphicsEx = lambda graphics: None  # type: ignore[attr-defined]
+
+    def open_graphics(graphics: Any) -> None:
+        connections[-1].graphics = graphics
+
+    module.openGraphicsEx = open_graphics  # type: ignore[attr-defined]
+    module.KeyInput = lambda code, modifier=0: types.SimpleNamespace(  # type: ignore[attr-defined]
+        code=code, modifier=modifier
+    )
     module.OK_RESULT = OK_RESULT  # type: ignore[attr-defined]
     module.ABORT_RESULT = ABORT_RESULT  # type: ignore[attr-defined]
     module.NO_REPLY = NO_REPLY  # type: ignore[attr-defined]
@@ -186,11 +316,22 @@ def fake_psychopy(monkeypatch):
         """Any psychopy visual/event object the calibration graphics build."""
 
         def __init__(self, *args, **kwargs) -> None:
+            self.pos = (0.0, 0.0)
+
+        def draw(self) -> None:
             pass
 
     event_module = types.ModuleType("psychopy.event")
     event_module.waitKeys = wait_keys  # type: ignore[attr-defined]
     event_module.Mouse = Stim  # type: ignore[attr-defined]
+    pressed: list[str] = []
+
+    def get_keys(modifiers=False):
+        taken = [(name, {}) for name in pressed]
+        pressed.clear()
+        return taken
+
+    event_module.getKeys = get_keys  # type: ignore[attr-defined]
     visual_module = types.ModuleType("psychopy.visual")
     visual_module.Circle = Stim  # type: ignore[attr-defined]
     visual_module.TextStim = Stim  # type: ignore[attr-defined]
@@ -200,31 +341,21 @@ def fake_psychopy(monkeypatch):
     monkeypatch.setitem(sys.modules, "psychopy", package)
     monkeypatch.setitem(sys.modules, "psychopy.event", event_module)
     monkeypatch.setitem(sys.modules, "psychopy.visual", visual_module)
-    return types.SimpleNamespace(keys=keys)
+    return types.SimpleNamespace(keys=keys, pressed=pressed)
 
 
 def configured(fake_pylink, **cfg_kwargs) -> tuple[EyeLinkTracker, FakeEyeLink, FakeDisplay]:
-    """A connected and configured tracker with a display, ready to calibrate."""
-    cfg = EyeTrackerConfig(backend="eyelink", **cfg_kwargs)
+    """A connected and configured tracker with a display, ready to calibrate;
+    the tracker behind it runs on the same clock."""
+    cfg = EyeTrackerConfig(backend="eyelink", **{"calibration_type": "HV9", **cfg_kwargs})
     display = FakeDisplay()
-    tracker = EyeLinkTracker(cfg, display, SCREEN, FakeClock())
+    clock = FakeClock()
+    tracker = EyeLinkTracker(cfg, display, SCREEN, clock)
     tracker.connect()
-    tracker.configure(SCREEN, FakeClock())
+    tracker.configure(SCREEN, clock)
     (connection,) = fake_pylink.connections
+    connection.clock = clock
     return tracker, connection, display
-
-
-def guide_body(caplog: pytest.LogCaptureFixture, display: FakeDisplay) -> str:
-    """The guide as the session log has it: written there, never drawn —
-    nothing but targets goes on the subject's screen during a calibration."""
-    assert display.texts == [], "a calibration drew text on the subject's screen"
-    bodies = [
-        r.getMessage().split("\n", 1)[1]
-        for r in caplog.records
-        if r.getMessage().startswith(GUIDE_TITLE + "\n")
-    ]
-    assert bodies, "the calibration guide was never logged"
-    return bodies[-1]
 
 
 class TestConfigure:
@@ -280,181 +411,414 @@ class TestLayouts:
             EyeTrackerConfig(backend="eyelink", calibration_type="HV7")
 
 
-class TestGuide:
-    def test_the_guide_precedes_the_host_setup(self, fake_pylink, fake_psychopy, caplog):
-        tracker, connection, display = configured(fake_pylink, calibration_type="HV9")
-        fake_psychopy.keys.append("space")
-        with caplog.at_level(logging.INFO):
-            tracker.calibrate()
-        body = guide_body(caplog, display)
-        assert "EyeLink (the Host PC drives the procedure)" in body
-        assert "set on the Host PC" in body
-        assert "HV9 — 9 targets over 60% of the screen" in body
-        assert "MANUAL — press SPACE" in body
-        for key, label in GUIDE_KEYS:
-            assert key in body and label in body
-        assert body.endswith("press SPACE to open the Host PC setup, ESC to skip")
-        assert connection.setups == 1
+def take_each_target(press: list[str], key: str = "space") -> Callable[[FakeEyeLink, int], None]:
+    """The experimenter at the keyboard: ``key`` once for every target that
+    comes up."""
+    seen: list[int | None] = [None]
 
-    def test_the_subjects_screen_is_emptied_and_shows_no_text(self, fake_pylink, fake_psychopy):
-        """User decision (2026-10-15): nothing but targets on the subject's
-        screen during a calibration. Whatever was up (the pause menu) is
-        taken down with one empty flip before the wait, and no text panel is
-        ever drawn — the Host PC's procedure then draws only its targets
-        (and the camera image the experimenter asks for) through the
-        graphics (test_calibration_graphics)."""
-        tracker, connection, display = configured(fake_pylink)
-        flips_before = display.flips
-        fake_psychopy.keys.append("space")
-        tracker.calibrate()
+    def on_turn(host: FakeEyeLink, turn: int) -> None:
+        if host.mode == CALIBRATE and host.up is not None and host.up != seen[0]:
+            press.append(key)
+        seen[0] = host.up if host.mode == CALIBRATE else None
+
+    return on_turn
+
+
+class TestOneCalibration:
+    """Calibrate is one call: alhazen puts the tracker into its calibration,
+    the targets come up, and when the last is taken alhazen accepts the fit
+    and leaves. Nobody presses a key to start it, to accept the result or to
+    finish."""
+
+    def test_auto_advance_runs_from_start_to_an_accepted_fit(self, fake_pylink, fake_psychopy):
+        tracker, connection, display = configured(fake_pylink, calibration_advance="auto")
+        result = tracker.calibrate()
+        # What alhazen sent, and nothing else: start, accept the fit, leave.
+        assert connection.keys_received == [
+            ("menu", ord("c")),
+            ("calibration", ENTER),
+            ("menu", ESC),
+        ]
+        assert result.ok is True and not result.aborted
+        assert result.verdict == "calibrated"
+        assert result.note.startswith("9 of 9 targets taken, fit accepted")
+        assert (result.layout, result.n_targets, result.advance) == ("HV9", 9, "auto")
+        assert len(result.shown) == 9
+        # Nothing was written on the subject's screen, and no key waited for.
         assert display.texts == []
-        assert display.flips == flips_before + 1
-        assert connection.setups == 1
+        assert connection.setups == 1 and connection.exits == 0
 
-    def test_auto_advance_is_announced(self, fake_pylink, fake_psychopy, caplog):
-        tracker, _, display = configured(fake_pylink, calibration_advance="auto")
-        fake_psychopy.keys.append("space")
-        with caplog.at_level(logging.INFO):
-            tracker.calibrate()
-        assert "AUTO — each target is accepted by itself" in guide_body(caplog, display)
+    def test_manual_advance_takes_each_target_on_space(self, fake_pylink, fake_psychopy):
+        tracker, connection, _ = configured(fake_pylink, calibration_type="HV5")
+        connection.on_turn = take_each_target(fake_psychopy.pressed)
+        result = tracker.calibrate()
+        assert connection.keys_received == [
+            ("menu", ord("c")),
+            *[("calibration", SPACE)] * 5,
+            ("calibration", ENTER),
+            ("menu", ESC),
+        ]
+        assert result.ok is True and result.n_targets == 5
 
-    def test_escape_at_the_guide_skips_the_host_setup(self, fake_pylink, fake_psychopy, caplog):
+    def test_manual_advance_waits_for_the_experimenter(self, fake_pylink, fake_psychopy):
+        # No key: the first target stays up, however long; ESC ends it.
         tracker, connection, _ = configured(fake_pylink)
-        fake_psychopy.keys.append("escape")
-        with caplog.at_level(logging.WARNING):
-            result = tracker.calibrate()
-        assert connection.setups == 0
-        assert result.aborted and result.ok is None
-        assert result.verdict == "aborted"
-        assert "keeps its previous calibration" in result.note
-        assert "skipped at the guide" in caplog.text
 
-    def test_without_a_display_there_is_nowhere_to_show_the_guide(self, fake_pylink):
+        def later(host: FakeEyeLink, turn: int) -> None:
+            if turn == 600:  # 30 s on the fake clock
+                assert host.up == 0 and host.taken == 0
+                fake_psychopy.pressed.append("escape")
+
+        connection.on_turn = later
+        result = tracker.calibrate()
+        assert result.aborted
+
+    def test_back_goes_back_one_target(self, fake_pylink, fake_psychopy):
+        tracker, connection, _ = configured(fake_pylink, calibration_type="HV3")
+        script = iter(["space", "backspace", "space", "space", "space"])
+        state = {"up": None, "taken": None}
+
+        def on_turn(host: FakeEyeLink, turn: int) -> None:
+            now = (host.up, host.taken) if host.mode == CALIBRATE else None
+            if now is not None and host.up is not None and now != state["up"]:
+                fake_psychopy.pressed.append(next(script))
+            state["up"] = now
+
+        connection.on_turn = on_turn
+        result = tracker.calibrate()
+        assert [key for _, key in connection.keys_received[1:-2]] == [
+            SPACE,
+            BACKSPACE,
+            SPACE,
+            SPACE,
+            SPACE,
+        ]
+        assert result.ok is True
+        assert result.note.startswith("3 of 3 targets taken")
+
+    def test_a_key_that_is_not_the_walks_never_reaches_the_tracker(
+        self, fake_pylink, fake_psychopy
+    ):
+        # V at the keyboard would start the tracker's own validation, C a
+        # second calibration: neither is passed on.
+        tracker, connection, _ = configured(fake_pylink, calibration_advance="auto")
+        fake_psychopy.pressed += ["v", "c", "return", "a"]
+        tracker.calibrate()
+        assert [key for _, key in connection.keys_received] == [ord("c"), ENTER, ESC]
+
+    def test_a_target_the_tracker_shows_again_is_waited_for(self, fake_pylink, fake_psychopy):
+        tracker, connection, _ = configured(fake_pylink, calibration_type="HV3")
+        connection.repeats_first_target = True
+        connection.on_turn = take_each_target(fake_psychopy.pressed)
+        connection.n_targets = 3
+        result = tracker.calibrate()
+        assert result.ok is True
+        assert [key for _, key in connection.keys_received].count(SPACE) == 4
+
+    def test_the_tracker_is_offline_and_on_the_rigs_eye_first(self, fake_pylink, fake_psychopy):
+        tracker, connection, _ = configured(
+            fake_pylink, monocular=True, eye="left", calibration_advance="auto"
+        )
+        tracker.calibrate()
+        assert connection.offline >= 1
+        assert connection.commands.count("active_eye = LEFT") == 2  # configure, then this
+
+    def test_progress_is_the_walks_own(self, fake_pylink, fake_psychopy):
+        tracker, _, _ = configured(fake_pylink, calibration_advance="auto")
+        stages: list[tuple[str, str]] = []
+        tracker.set_progress_hook(lambda stage, detail: stages.append((stage, detail)))
+        tracker.calibrate()
+        assert {stage for stage, _ in stages} == {
+            "calibrating",
+            "accepting the fit",
+            "finishing the calibration",
+        }
+        details = [detail for stage, detail in stages if stage == "calibrating"]
+        assert details[0] == "starting"
+        for i in range(1, 10):
+            assert any(d.startswith(f"target {i} of 9") for d in details)
+        # No word of the tracker's own computer, its menu or its keys.
+        assert not [d for d in details if "Host" in d or "setup" in d]
+
+    def test_the_targets_shown_are_told_as_they_come(self, fake_pylink, fake_psychopy):
+        tracker, connection, _ = configured(fake_pylink, calibration_type="HV3")
+        seen: list[int] = []
+        connection.on_turn = lambda host, turn: seen.append(
+            len(tracker.calibration_targets_shown())
+        )
+        connection.auto = True
+        tracker.calibrate()
+        assert seen[0] == 0 and max(seen) == 3
+
+    def test_without_a_display_there_is_nowhere_to_show_targets(self, fake_pylink):
         tracker = EyeLinkTracker(EyeTrackerConfig(backend="eyelink"), None, SCREEN, FakeClock())
         tracker.connect()
         with pytest.raises(TrackerError, match="needs an open display"):
             tracker.calibrate()
 
-    def test_progress_is_reported_at_the_guide_and_the_setup(self, fake_pylink, fake_psychopy):
-        tracker, _, _ = configured(fake_pylink)
-        stages: list[tuple[str, str]] = []
-        tracker.set_progress_hook(lambda stage, detail: stages.append((stage, detail)))
-        fake_psychopy.keys.append("space")
-        tracker.calibrate()
-        # The keys that answer the wait go to the live monitor, since the
-        # subject's screen no longer says them.
-        assert stages == [
-            ("calibration guide", "press SPACE to open the Host PC setup, ESC to skip"),
-            ("calibrating", "on the Host PC's setup screen"),
-        ]
-        tracker.set_progress_hook(None)
-        fake_psychopy.keys.append("space")
-        tracker.calibrate()
-        assert len(stages) == 2
-
-
-class TestHostResult:
-    def test_a_good_calibration_carries_the_hosts_own_words(self, fake_pylink, fake_psychopy):
-        tracker, connection, _ = configured(fake_pylink, calibration_type="HV5")
-        connection.result_message = "GOOD"
-        connection.eye = fake_pylink.module.RIGHT_EYE
-        fake_psychopy.keys.append("space")
-        result = tracker.calibrate()
-        assert result.ok is True
-        assert result.verdict == "calibrated"
-        assert result.note == "Host PC: GOOD"
-        assert (result.layout, result.n_targets, result.advance) == ("HV5", 5, "manual")
-        assert result.eye == "right (reported by the tracker)"
+    def test_the_result_is_stamped_from_the_session_clock(self, fake_pylink, fake_psychopy):
+        tracker, connection, _ = configured(fake_pylink, calibration_advance="auto")
+        connection.clock.advance(12.5)
+        assert tracker.calibrate().t >= 12.5
 
     def test_the_eye_is_reported_as_the_tracker_names_it(self, fake_pylink, fake_psychopy):
         module = fake_pylink.module
         for eye, words in [
             (module.LEFT_EYE, "left (reported by the tracker)"),
             (module.BINOCULAR, "both (reported by the tracker; the session reads the left)"),
-            (-1, "set on the Host PC (the tracker reports it when recording starts)"),
+            (-1, "not known yet (the tracker reports it when recording starts)"),
         ]:
-            tracker, connection, _ = configured(fake_pylink)
+            tracker, connection, _ = configured(fake_pylink, calibration_advance="auto")
             fake_pylink.connections.clear()
             connection.eye = eye
-            fake_psychopy.keys.append("space")
             assert tracker.calibrate().eye == words
 
-    def test_the_result_is_stamped_from_the_session_clock(self, fake_pylink, fake_psychopy):
-        cfg = EyeTrackerConfig(backend="eyelink")
-        clock = FakeClock()
-        tracker = EyeLinkTracker(cfg, FakeDisplay(), SCREEN, clock)
-        tracker.connect()
-        tracker.configure(SCREEN, clock)
-        clock.advance(12.5)
-        fake_psychopy.keys.append("space")
-        assert tracker.calibrate().t == 12.5
 
-    def test_a_failed_calibration_is_loud(self, fake_pylink, fake_psychopy, caplog):
-        tracker, connection, _ = configured(fake_pylink)
-        connection.result_code = -1
-        connection.result_message = "POOR"
-        fake_psychopy.keys.append("space")
+class TestTheTrackersResult:
+    """The fit stands on what alhazen saw: every target taken, the fit
+    accepted, the calibration left. The tracker's code decides when it gives
+    one; its text is evidence."""
+
+    def test_a_result_code_of_zero_confirms_the_fit(self, fake_pylink, fake_psychopy):
+        tracker, connection, _ = configured(fake_pylink, calibration_advance="auto")
+        result = tracker.calibrate()
+        fit = result.host_calibration
+        assert result.ok is True
+        assert (fit.ok, fit.code, fit.message) == (True, OK_RESULT, "calibration_result: 0")
+        assert "the tracker confirms it (result code 0)" in result.note
+
+    def test_no_result_code_and_a_text_is_still_a_fit(self, fake_pylink, fake_psychopy):
+        # The rig's tracker: NO_REPLY throughout, 'calibration_result: 0'.
+        tracker, connection, _ = configured(fake_pylink, calibration_advance="auto")
+        connection.text_only = True
+        result = tracker.calibrate()
+        assert result.ok is True and not result.aborted
+        assert result.verdict == "calibrated"
+        fit = result.host_calibration
+        assert (fit.ok, fit.code, fit.no_reply, fit.text_only) == (None, NO_REPLY, True, True)
+        assert fit.message == "calibration_result: 0"
+        assert result.note == (
+            "9 of 9 targets taken, fit accepted; the tracker gives no result code "
+            "(NO_REPLY, 1000), its text is 'calibration_result: 0'"
+        )
+        # It was not asked again and again: one bounded wait, then ENTER.
+        assert connection.keys_received[-2:] == [("calibration", ENTER), ("menu", ESC)]
+
+    def test_no_result_code_and_no_text_is_still_a_fit(self, fake_pylink, fake_psychopy):
+        tracker, connection, _ = configured(fake_pylink, calibration_advance="auto")
+        connection.text_only, connection.result_message = True, ""
+        result = tracker.calibrate()
+        assert result.ok is True
+        assert result.host_calibration.message == ""
+
+    @pytest.mark.parametrize("text", ["CAL GOOD", "GOOD", "calibration_result: 0", "POOR"])
+    def test_a_text_is_never_read_as_success_or_as_a_code(self, fake_pylink, fake_psychopy, text):
+        tracker, connection, _ = configured(fake_pylink, calibration_advance="auto")
+        connection.text_only, connection.result_message = True, text
+        fit = tracker.calibrate().host_calibration
+        assert (fit.ok, fit.code, fit.message) == (None, NO_REPLY, text)
+
+    @pytest.mark.parametrize("text", ["calibration_result: -1", "calibration_result: 1"])
+    def test_a_text_that_reports_a_failure_is_a_failure(self, fake_pylink, fake_psychopy, text):
+        tracker, connection, _ = configured(fake_pylink, calibration_advance="auto")
+        connection.text_only, connection.result_message = True, text
+        result = tracker.calibrate()
+        assert result.ok is False and not result.aborted
+        assert f"the tracker reports the calibration failed (its text is {text!r})" in result.note
+        assert result.host_calibration.message == text
+
+    def test_a_text_held_from_before_reports_nothing(self, fake_pylink, fake_psychopy):
+        # A failure's text from an earlier calibration, never replaced.
+        tracker, connection, _ = configured(fake_pylink, calibration_advance="auto")
+        connection.text_only, connection.result_message = True, "calibration_result: -1"
+        connection.held = (NO_REPLY, "calibration_result: -1")
+        result = tracker.calibrate()
+        assert result.ok is True
+
+    def test_a_failure_code_is_a_failed_calibration(self, fake_pylink, fake_psychopy, caplog):
+        tracker, connection, _ = configured(fake_pylink, calibration_advance="auto")
+        connection.result_code, connection.result_message = -1, "calibration_result: -1"
         with caplog.at_level(logging.ERROR):
             result = tracker.calibrate()
-        assert result.ok is False
-        assert result.verdict == "NOT calibrated"
-        assert result.note == "Host PC: POOR (code -1) — calibrate again"
-        assert "did not succeed" in caplog.text
+        assert result.ok is False and result.verdict == "NOT calibrated"
+        assert "the tracker reports the calibration failed (result code -1)" in result.note
+        assert result.host_calibration.code == -1
+        # The failed fit was discarded, never accepted.
+        assert ("calibration", ENTER) not in connection.keys_received
+        assert "EyeLink calibration" in caplog.text
 
-    def test_no_reply_means_nothing_was_calibrated(self, fake_pylink, fake_psychopy, caplog):
-        # The experimenter opened the setup screen, looked at the camera, and
-        # left without pressing C: the Host PC has no result to give.
+    def test_a_code_held_from_before_is_not_this_calibrations(self, fake_pylink, fake_psychopy):
+        tracker, connection, _ = configured(fake_pylink, calibration_advance="auto")
+        connection.held = (-1, "calibration_result: -1")  # yesterday's failure
+        connection.text_only, connection.result_message = True, "calibration_result: 0"
+        result = tracker.calibrate()
+        assert result.ok is True
+
+    def test_a_code_that_cannot_be_read_does_not_lose_the_text(self, fake_pylink, fake_psychopy):
+        tracker, connection, _ = configured(fake_pylink, calibration_advance="auto")
+        connection.result_error = AttributeError("getCalibrationResult")
+        result = tracker.calibrate()
+        fit = result.host_calibration
+        assert result.ok is True
+        assert fit.code is None and "AttributeError" in fit.code_error
+        assert fit.message == "calibration_result: 0"
+
+    def test_a_text_that_cannot_be_read_does_not_lose_the_code(self, fake_pylink, fake_psychopy):
+        tracker, connection, _ = configured(fake_pylink, calibration_advance="auto")
+        connection.message_error = RuntimeError("no message")
+        result = tracker.calibrate()
+        fit = result.host_calibration
+        assert result.ok is True
+        assert fit.code == OK_RESULT and fit.message == ""
+        assert fit.as_dict()["message_error"] == "RuntimeError: no message"
+
+
+class TestWhatIsNotAFit:
+    """Each in its own words, none of them calibrated, none validated."""
+
+    def test_abandoned_mid_walk(self, fake_pylink, fake_psychopy, caplog):
         tracker, connection, _ = configured(fake_pylink)
-        connection.result_code = NO_REPLY
-        connection.result_message = ""
-        fake_psychopy.keys.append("space")
+        script = iter(["space", "space", "escape"])
+        connection.on_turn = lambda host, turn: (
+            fake_psychopy.pressed.append(next(script))
+            if host.mode == CALIBRATE and turn % 5 == 4 and host.taken < 3
+            else None
+        )
         with caplog.at_level(logging.WARNING):
             result = tracker.calibrate()
-        assert result.ok is None and not result.aborted
-        assert result.verdict == "result unknown"
-        assert "was C pressed" in result.note
-        assert "reports no calibration" in caplog.text
+        assert result.aborted and result.ok is None
+        assert result.verdict == "aborted"
+        assert result.note.startswith("abandoned at target 3 of 9; no fit was made")
+        # Left the calibration, then the setup: never ENTER.
+        assert [key for _, key in connection.keys_received[-2:]] == [ESC, ESC]
+        assert ("calibration", ENTER) not in connection.keys_received
 
-    def test_an_escape_on_the_host_is_an_abort(self, fake_pylink, fake_psychopy):
+    def test_abandoned_before_the_fit_is_accepted(self, fake_pylink, fake_psychopy):
+        tracker, connection, _ = configured(fake_pylink, calibration_advance="auto")
+        connection.text_only = True  # so the fit waits a moment for a code
+        connection.on_turn = lambda host, turn: (
+            fake_psychopy.pressed.append("escape")
+            if host.taken == 9 and not fake_psychopy.pressed and host.mode == CALIBRATE
+            else None
+        )
+        result = tracker.calibrate()
+        assert result.aborted
+        assert ("calibration", ENTER) not in connection.keys_received
+
+    def test_the_tracker_does_not_enter_its_calibration(self, fake_pylink, fake_psychopy):
         tracker, connection, _ = configured(fake_pylink)
-        connection.result_code = ABORT_RESULT
-        connection.result_message = "ABORTED"
-        fake_psychopy.keys.append("space")
+        connection.refuses_calibration = True
+        result = tracker.calibrate()
+        assert result.ok is False and not result.aborted
+        assert "the tracker did not enter its calibration (9 s, 3 tries)" in result.note
+        assert "calibrate again" in result.note
+        # Asked three times, then the API ends the setup: no endless wait.
+        assert [key for _, key in connection.keys_received].count(ord("c")) == 3
+        assert connection.exits == 1
+
+    def test_the_tracker_leaves_its_calibration_early(self, fake_pylink, fake_psychopy):
+        tracker, connection, _ = configured(fake_pylink, calibration_advance="auto")
+        connection.leaves_after = 4
+        result = tracker.calibrate()
+        assert result.ok is False and not result.aborted
+        assert "the tracker left its calibration after 4 of 9 targets" in result.note
+        assert ("calibration", ENTER) not in connection.keys_received
+
+    def test_the_tracker_does_not_take_the_accepted_fit(self, fake_pylink, fake_psychopy):
+        tracker, connection, _ = configured(fake_pylink, calibration_advance="auto")
+        connection.ignores_enter = True
+        result = tracker.calibrate()
+        assert result.ok is False
+        assert "did not leave its calibration when the fit was accepted" in result.note
+
+    def test_the_link_is_lost(self, fake_pylink, fake_psychopy, caplog):
+        tracker, connection, _ = configured(fake_pylink, calibration_advance="auto")
+        connection.link_dies_after = 5
+        with caplog.at_level(logging.ERROR):
+            result = tracker.calibrate()
+        assert result.ok is False and not result.aborted
+        assert result.note.startswith("the link to the tracker was lost after 5 of 9 targets")
+        assert "Link terminated" in result.note
+        # Nothing more is asked of a tracker that is gone.
+        assert connection.exits == 0
+
+    def test_a_setup_that_ends_with_an_error_is_not_a_fit(self, fake_pylink, fake_psychopy):
+        tracker, connection, _ = configured(fake_pylink)
+        connection.setup_error = RuntimeError("could not enter setup")
+        result = tracker.calibrate()
+        assert result.ok is False and not result.aborted
+        assert "could not enter setup" in result.note
+        assert connection.exits == 1
+
+
+class TestTheCameraSection:
+    """Optional: the eye image and its thresholds, asked for from the live
+    monitor. Opening it puts the walk aside; Resume calibrates."""
+
+    def run(self, fake_pylink, fake_psychopy, script, **cfg):
+        tracker, connection, _ = configured(fake_pylink, **cfg)
+        asked: list[tuple[str, ...]] = []
+        queue = list(script)
+
+        def source(accepted):
+            asked.append(tuple(accepted))
+            # MENU: once the camera section is open, as the page offers it.
+            where = MENU if tracker._drive.state == "camera" else connection.mode
+            if queue and where == queue[0][0] and tracker._drive.state in ("camera", "walk"):
+                return [queue.pop(0)[1]]
+            return []
+
+        tracker.set_command_source(source)
+        return tracker, connection, asked
+
+    def test_the_image_then_thresholds_then_a_calibration(self, fake_pylink, fake_psychopy):
+        tracker, connection, _ = self.run(
+            fake_pylink,
+            fake_psychopy,
+            [
+                (CALIBRATE, "camera_image"),
+                (MENU, "camera_auto_threshold"),
+                (MENU, "camera_pupil_threshold_up"),
+                (MENU, "camera_cr_threshold_down"),
+                (MENU, "resume"),
+            ],
+            calibration_type="HV3",
+        )
+        connection.on_turn = lambda host, turn: setattr(host, "auto", host.camera)
+        result = tracker.calibrate()
+        keys = [key for _, key in connection.keys_received]
+        up, minus = 0x4800, ord("-")
+        assert keys[:7] == [ord("c"), ESC, ENTER, ord("a"), up, minus, ord("c")]
+        assert connection.camera
+        assert result.ok is True and result.note.startswith("3 of 3 targets taken")
+
+    def test_closing_it_without_calibrating_is_no_fit(self, fake_pylink, fake_psychopy):
+        tracker, connection, _ = self.run(
+            fake_pylink, fake_psychopy, [(CALIBRATE, "camera_image"), (MENU, "pause")]
+        )
         result = tracker.calibrate()
         assert result.aborted and result.ok is None
-        assert "aborted with ESC" in result.note
-        assert "Host PC: ABORTED" in result.note
+        assert "the camera section was closed without calibrating" in result.note
 
-    def test_a_code_without_a_message_is_still_named(self, fake_pylink, fake_psychopy):
-        tracker, connection, _ = configured(fake_pylink)
-        connection.result_message = ""
-        fake_psychopy.keys.append("space")
-        assert tracker.calibrate().note == "Host PC result code 0"
+    def test_a_threshold_command_outside_the_section_is_dropped(self, fake_pylink, fake_psychopy):
+        # Sent while a target is up: not kept for a later screen.
+        tracker, connection, _ = self.run(
+            fake_pylink,
+            fake_psychopy,
+            [(CALIBRATE, "camera_auto_threshold"), (MENU, "pause")],
+            calibration_type="HV3",
+        )
+        result = tracker.calibrate()
+        # It opened the section (any camera command does); nothing typed A.
+        assert ord("a") not in [key for _, key in connection.keys_received]
+        assert result.aborted
 
-    def test_an_sdk_without_the_query_gives_an_unknown_result(
-        self, fake_pylink, fake_psychopy, caplog
-    ):
-        tracker, connection, _ = configured(fake_pylink)
-        connection.result_error = AttributeError("getCalibrationResult")
-        fake_psychopy.keys.append("space")
-        with caplog.at_level(logging.WARNING):
-            result = tracker.calibrate()
-        assert result.ok is None
-        assert "check the Host PC" in result.note
-        assert "reported no calibration result" in caplog.text
-
-    def test_a_runtime_abort_inside_the_setup_leaves_the_tracker_clean(
-        self, fake_pylink, fake_psychopy, caplog
-    ):
-        tracker, connection, _ = configured(fake_pylink)
-        connection.setup_error = RuntimeError("ESC pressed")
-        fake_psychopy.keys.append("space")
-        with caplog.at_level(logging.WARNING):
-            result = tracker.calibrate()
-        assert connection.exits == 1
-        assert result.aborted and result.ok is None
-        assert result.note == "aborted on the Host PC (ESC pressed)"
-        assert "aborted by the experimenter" in caplog.text
+    def test_the_tracker_offers_no_host_command(self, fake_pylink, fake_psychopy):
+        tracker, _, asked = self.run(fake_pylink, fake_psychopy, [], calibration_advance="auto")
+        tracker.calibrate()
+        names = {name for accepted in asked for name in accepted}
+        assert names == {"resume", "back", "pause", *tracker.camera_commands}
+        assert not [name for name in names if "host" in name]
 
 
 class TestGazeSampleTimes:
@@ -956,29 +1320,6 @@ class TestMonocular:
         _, connection, _ = configured(fake_pylink)
         assert not [c for c in connection.commands if "binocular" in c or "active_eye" in c]
 
-    def test_every_calibration_starts_from_the_rigs_eye(self, fake_pylink, fake_psychopy):
-        tracker, connection, _ = configured(fake_pylink, monocular=True, eye="left")
-        sent_before_setup: list[list[str]] = []
-        setup = connection.doTrackerSetup
-
-        def recording_setup() -> None:
-            sent_before_setup.append(list(connection.commands))
-            setup()
-
-        connection.doTrackerSetup = recording_setup  # type: ignore[method-assign]
-        fake_psychopy.keys.append("space")
-        tracker.calibrate()
-        (commands,) = sent_before_setup
-        assert commands.count("active_eye = LEFT") == 2  # configure, then this calibration
-        assert commands[-1] == "active_eye = LEFT"
-
-    def test_the_guide_names_the_one_eye(self, fake_pylink, fake_psychopy, caplog):
-        caplog.set_level(logging.INFO)
-        tracker, _, display = configured(fake_pylink, monocular=True, eye="right")
-        fake_psychopy.keys.append("escape")
-        tracker.calibrate()
-        assert "RIGHT eye only (monocular" in guide_body(caplog, display)
-
     def test_a_refused_command_stops_the_session_set_up(self, fake_pylink, fake_psychopy):
         cfg = EyeTrackerConfig(backend="eyelink", monocular=True, eye="right")
         tracker = EyeLinkTracker(cfg, FakeDisplay(), SCREEN, FakeClock())
@@ -1006,70 +1347,6 @@ class TestMonocular:
     def test_a_recording_on_any_other_eye_is_refused(self, host_pylink, host_eye):
         with pytest.raises(TrackerError, match="monocular on the right eye"):
             self._start(host_pylink, host_eye)
-
-
-class TestHostCalibrationAndValidationAreSeparate:
-    """The Host PC keeps one result: its last procedure's. A validation run
-    after the fit used to overwrite the fit's, so a poor validation read as
-    a failed calibration (review 2.1, B1-07)."""
-
-    CALIBRATE, VALIDATE, MENU = 11, 12, 3
-
-    def host(self, fake_pylink, fake_psychopy, steps):
-        """A setup screen that walks ``steps``: (mode, code, message), the
-        result being what the Host PC holds once that mode is left."""
-        tracker, connection, _ = configured(fake_pylink)
-        connection.mode = self.MENU
-        connection.getTrackerMode = lambda: connection.mode
-
-        def setup():
-            for mode, code, message in steps:
-                connection.mode = mode
-                tracker.watch_host_setup()
-                connection.result_code, connection.result_message = code, message
-                connection.mode = self.MENU
-                tracker.watch_host_setup()
-
-        connection.doTrackerSetup = setup
-        fake_psychopy.keys.append("space")
-        return tracker
-
-    def test_a_poor_host_validation_is_not_a_failed_fit(self, fake_pylink, fake_psychopy):
-        tracker = self.host(
-            fake_pylink,
-            fake_psychopy,
-            [(self.CALIBRATE, OK_RESULT, "GOOD"), (self.VALIDATE, 1, "POOR ERROR 1.9 avg.")],
-        )
-        result = tracker.calibrate()
-        assert result.ok is True
-        assert result.host_calibration.ok is True
-        assert result.host_calibration.message == "GOOD"
-        assert result.host_validation.ok is False
-        assert result.host_validation.message == "POOR ERROR 1.9 avg."
-        assert "Host validation" in result.note
-
-    def test_a_failed_fit_is_still_a_failed_fit(self, fake_pylink, fake_psychopy):
-        tracker = self.host(fake_pylink, fake_psychopy, [(self.CALIBRATE, -1, "POOR")])
-        result = tracker.calibrate()
-        assert result.ok is False and result.host_validation is None
-
-    def test_a_validation_alone_is_not_a_new_calibration(self, fake_pylink, fake_psychopy):
-        tracker = self.host(fake_pylink, fake_psychopy, [(self.VALIDATE, OK_RESULT, "GOOD")])
-        result = tracker.calibrate()
-        assert result.ok is None and not result.aborted
-        assert result.host_calibration is None and result.host_validation.ok is True
-        assert "no calibration was run" in result.note
-
-    def test_without_the_mode_a_result_that_names_validation_is_not_the_fits(
-        self, fake_pylink, fake_psychopy
-    ):
-        tracker, connection, _ = configured(fake_pylink)
-        connection.result_code = 1
-        connection.result_message = "VALIDATION HV9 R RIGHT POOR ERROR 1.9 avg. 3.2 max"
-        fake_psychopy.keys.append("space")
-        result = tracker.calibrate()
-        assert result.ok is None
-        assert result.host_validation.ok is False
 
 
 # ---------------------------------------------------------------------------
@@ -1158,12 +1435,11 @@ class TestAPylinkWithoutEyeNames:
             (1, "right (reported by the tracker)"),
             (0, "left (reported by the tracker)"),
             (2, "both (reported by the tracker; the session reads the left)"),
-            (-1, "set on the Host PC (the tracker reports it when recording starts)"),
+            (-1, "not known yet (the tracker reports it when recording starts)"),
         ]:
-            tracker, connection, _ = configured(fake_pylink)
+            tracker, connection, _ = configured(fake_pylink, calibration_advance="auto")
             fake_pylink.connections.clear()
             connection.eye = eye
-            fake_psychopy.keys.append("space")
             assert tracker.calibrate().eye == words
 
     def test_names_pylink_does_have_are_its_own(self, host_pylink):

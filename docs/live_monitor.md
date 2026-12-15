@@ -98,7 +98,7 @@ What a button does depends on what the session is doing:
 | Status | Buttons that act |
 | --- | --- |
 | waiting (the instructions screen) | Resume (= Space: start), Quit (cancel) |
-| waiting (the calibration request before trial 1) | Calibrate (= Enter/C), Reuse calibration (= R) and Accept calibration (= A) when the request offers them, Quit |
+| waiting (the calibration request before trial 1) | Calibrate (= Enter/C), Reuse calibration (= R), Validate (= V) and Accept calibration (= A) when the request offers them, Quit |
 | running (a trial or the gap between trials) | Pause, Skip trial, Reward, Quit, stage keys |
 | paused | Resume, Calibrate, Validate, Drift correct, Reward, Quit, stage keys |
 | calibrating (a procedure's walk) | Resume (= Space: start at the guide, accept the target), Back (= Backspace), Pause (stop the walk) |
@@ -212,10 +212,11 @@ guide and accepts the target on screen; in auto advance it takes the fixation
 window as it stands), **Back** its BACKSPACE, and **Pause** stops the walk: the
 previous calibration (or gaze model) is kept and the session goes back to the
 menu the procedure was started from (the pause menu, or the calibration
-request before trial 1). The rig's keys still work alongside. A calibration
-the tracker runs on its own screen (the EyeLink's setup screen) does not read
-the page: its buttons stay off with that reason, and its keys are the rig's.
-See [eye-tracker.md](eye-tracker.md).
+request before trial 1). The rig's keys still work alongside. They are the
+same on a TRACKPixx3, an EyeLink and the mouse stand-in. An EyeLink's
+calibration adds a folded **Camera** section under them (eye image,
+thresholds), which a calibration does not need. See
+[eye-tracker.md](eye-tracker.md#calibrating-an-eyelink).
 
 **Quitting asks twice.** At the rig, ESC (or Q) on the pause menu, ESC at the
 instructions screen and ESC or Q at the calibration request put up *QUIT THE
@@ -237,12 +238,11 @@ and the dashboard's Live monitor tab show it without scrolling):
 - the heading: **Calibration**, **Validation** or **Drift correction**;
 - the instruction, the largest text on the page, with the keys drawn as
   keys: *Press Space to start, P or Esc to go back to the pause menu* while a
-  TRACKPixx3 waits at its guide, *Press Space to open the Host PC setup, Esc
-  to skip* on an EyeLink, *Press Space when the subject is looking at the
+  TRACKPixx3 waits at its guide, *Press Space when the subject is looking at the
   target* while a target is up in manual mode (*Keep the subject looking at
-  the target; it moves on by itself* in auto mode), *Calibrating on the Host
-  PC's setup screen* while the EyeLink's Host PC has the procedure, and
-  *Camera image: …* while its camera image is open;
+  the target; it moves on by itself* in auto mode), *Accepting the fit* after
+  an EyeLink's last target, and *Camera image: …* while its camera image is
+  open;
 - the tracker's status line: on a TRACKPixx3 the eyes the camera sees
   (`eyes: left only`), in the critical colour when it sees none;
 - the step: *Target 2 of 5*, with one mark per target (taken, up now, still
@@ -1025,6 +1025,10 @@ or calibrating. Under the picture are the task controls (the same buttons as
 the sidebar's, rendered into `<div data-controls-host>`). The saved copy in
 `figures/` has no Trial view: it has no trial running.
 
+When a session fails while a trial is starting or running, the head reads
+"Trial N failed" with the number of trials completed and the session's
+error: that trial was not completed and has no row.
+
 ### The picture
 
 Every coordinate is in dva, centred on the screen, y up: the frame stimulus
@@ -1176,9 +1180,9 @@ the camera box never shows a live picture during a trial:
   camera setup is not available during recording"; during a trial the eye
   images are only on the Host PC's own display (bottom left). What the
   camera setup sends is routed here, never to the subject's screen (round 5):
-  the backend's `camera_frame` is the newest image from the setup screen,
-  stamped when it arrived, so the box shows it with its age; before the first
-  one the Camera panel says to press ENTER on the setup screen.
+  the backend's `camera_frame` is the newest image from a calibration's
+  Camera section, stamped when it arrived, so the box shows it with its age;
+  before the first one the Camera panel says how to open it.
   Sources: SR Research, *EyeLink Programmer's Guide*, "Calibration Camera
   Image Presentation Example" and `eyelink.h`
   (sr-research.com/download/dispdoc); SR Research support on the PsychoPy
