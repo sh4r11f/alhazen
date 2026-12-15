@@ -1611,6 +1611,12 @@ class RewardPumpConfig(Model):
 # The DATAPixx3 gate's settings, which the NI-DAQ backend has no use for.
 REWARD_DATAPIXX_ONLY_FIELDS = ("polarity", "pump", "dout_buffer_address", "dac_buffer_address")
 
+# An NI-DAQ digital reward line's settings (output: digital), which an
+# analog-output line and a DATAPixx3 gate have no use for.
+REWARD_NIDAQ_DIGITAL_FIELDS = ("active_level", "pulse_ms", "inter_pulse_ms", "rearm_ms")
+
+_NIDAQ_DIGITAL_LINE = re.compile(r"port\d+/line\d+", re.IGNORECASE)
+
 
 class RewardHwConfig(Model):
     """The reward line.
@@ -1632,6 +1638,19 @@ class RewardHwConfig(Model):
       ``pump`` declares the pump's own settings, which set the volume;
     - ``simulated`` records deliveries instead.
 
+    ``output: digital`` on ``nidaq`` (opt-in; the default is ``analog``, the
+    waveform above) drives a pump's TTL input from one NI-DAQ digital line
+    instead (docs/nidaq-reward.md). Nothing about that line has a default,
+    because the wrong value runs a pump: ``device`` and ``channel``
+    (``port<N>/line<M>``) name the line as wired; ``active_level`` (``high``
+    or ``low``) is the level that means "deliver", the other being where the
+    line rests; ``pulse_ms`` and ``inter_pulse_ms`` are the pulse the pump's
+    input was set up for and the rest after each one; ``rearm_ms`` is the
+    least time the line must rest before the next pulse (at most
+    ``inter_pulse_ms``). ``voltage`` does not apply (a digital line has its
+    device's logic levels) and is refused. These four fields are refused on
+    an analog line and on ``datapixx``.
+
     ``polarity``, ``pump``, ``dout_buffer_address`` and
     ``dac_buffer_address`` belong to ``datapixx`` and are refused on
     ``nidaq`` (unless left at their defaults, as a dumped config carries
@@ -1647,6 +1666,13 @@ class RewardHwConfig(Model):
     pump: RewardPumpConfig | None = None
     dout_buffer_address: int = DATAPIXX_DOUT_BUFFER_ADDRESS
     dac_buffer_address: int = DATAPIXX_DAC_BUFFER_ADDRESS
+    # NI-DAQ only. "analog", the default: the analog-output waveform, as
+    # before this existed. "digital": one digital line, set out below.
+    output: Literal["analog", "digital"] = "analog"
+    active_level: Literal["high", "low"] | None = None
+    pulse_ms: int | None = None
+    inter_pulse_ms: int | None = None
+    rearm_ms: int | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -1685,7 +1711,69 @@ class RewardHwConfig(Model):
                 )
         if self.backend == "datapixx":
             self._valid_datapixx()
+        if self.backend == "nidaq" and self.output == "digital":
+            self._valid_nidaq_digital()
+        elif self.backend != "simulated":
+            # A simulated line may keep them, as it keeps a gate's: test and
+            # simulate modes stand a real line down by changing its backend.
+            if self.output == "digital":
+                raise ValueError(
+                    f"reward output 'digital' is the NI-DAQ digital line (backend 'nidaq'); "
+                    f"backend {self.backend!r} has no such output — remove output"
+                )
+            named = sorted(
+                name for name in REWARD_NIDAQ_DIGITAL_FIELDS if getattr(self, name) is not None
+            )
+            if named:
+                raise ValueError(
+                    f"{', '.join(named)} belong{'s' if len(named) == 1 else ''} to an NI-DAQ "
+                    f"digital reward line (backend 'nidaq' with output: digital) — remove "
+                    f"{'them' if len(named) > 1 else 'it'}, or set output: digital"
+                )
         return self
+
+    def _valid_nidaq_digital(self) -> None:
+        for name in ("device", "channel"):
+            if name not in self.model_fields_set:
+                raise ValueError(
+                    f"an NI-DAQ digital reward line needs {name}: the line is a fact of the "
+                    f"wiring, and there is no default (e.g. device: Dev1, channel: port0/line0)"
+                )
+        if _NIDAQ_DIGITAL_LINE.fullmatch(self.channel) is None:
+            raise ValueError(
+                f"an NI-DAQ digital reward line's channel is port<N>/line<M> (one line, e.g. "
+                f"port0/line0), not {self.channel!r}"
+            )
+        if self.active_level is None:
+            raise ValueError(
+                "an NI-DAQ digital reward line needs active_level: high (rests LOW, HIGH "
+                "delivers) or low (rests HIGH, LOW delivers). There is no default: the wrong "
+                "one runs the pump whenever it should be stopped"
+            )
+        for name in ("pulse_ms", "inter_pulse_ms", "rearm_ms"):
+            if getattr(self, name) is None:
+                raise ValueError(
+                    f"an NI-DAQ digital reward line needs {name} (ms). There is no default: "
+                    f"pulse_ms is the pulse the pump's input needs, inter_pulse_ms the rest "
+                    f"after each pulse, rearm_ms the least rest before the next one"
+                )
+        assert self.pulse_ms is not None and self.inter_pulse_ms is not None
+        assert self.rearm_ms is not None
+        if self.pulse_ms < 1:
+            raise ValueError("an NI-DAQ digital reward line's pulse_ms must be >= 1")
+        if self.rearm_ms < 0:
+            raise ValueError("an NI-DAQ digital reward line's rearm_ms must be >= 0")
+        if self.inter_pulse_ms < self.rearm_ms:
+            raise ValueError(
+                f"inter_pulse_ms ({self.inter_pulse_ms}) must be at least rearm_ms "
+                f"({self.rearm_ms}): the line rests inter_pulse_ms after every pulse, and a "
+                f"shorter rest would start the next pulse before the pump is ready for it"
+            )
+        if "voltage" in self.model_fields_set and self.voltage != 5.0:
+            raise ValueError(
+                "an NI-DAQ digital reward line has no voltage setting: its levels are the "
+                "device's logic levels. Remove voltage"
+            )
 
     def _valid_datapixx(self) -> None:
         if self.device != DATAPIXX_DEVICE:
@@ -1788,6 +1876,12 @@ class RewardHwConfig(Model):
         stand-in test and simulate modes make of one (it keeps them)."""
         return self.polarity is not None
 
+    @property
+    def digital(self) -> bool:
+        """An NI-DAQ digital reward line's settings: such a line, or the
+        simulated stand-in test and simulate modes make of one."""
+        return self.output == "digital"
+
     def calibration_identity(self) -> dict[str, Any]:
         """Everything besides the line (device and channel) and voltage that
         a reward calibration must have been measured at to be valid for this
@@ -1795,7 +1889,18 @@ class RewardHwConfig(Model):
         polarity and the pump's declared settings. None for all three on an
         NI-DAQ line, whose recorded calibrations carry none of them. A
         simulated stand-in of a DATAPixx3 gate keeps "datapixx", so simulate
-        mode reads the same volumes the rig would."""
+        mode reads the same volumes the rig would. An NI-DAQ digital line
+        adds its own: "nidaq_digital", its active level and its re-arm time,
+        so a calibration made on an analog line, or at the other polarity,
+        is not one of this line."""
+        if self.digital:
+            return {
+                "backend": "nidaq_digital",
+                "polarity": None,
+                "pump": None,
+                "active_level": self.active_level,
+                "rearm_ms": self.rearm_ms,
+            }
         return {
             "backend": "datapixx" if self.gated else None,
             "polarity": self.polarity,

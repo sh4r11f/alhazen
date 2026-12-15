@@ -686,6 +686,8 @@ def _reward_connection(ctx: JobContext) -> Measurement:
         )
     channel = f"{cfg.device}/{cfg.channel}"
     found = cfg.device in devices
+    if cfg.digital:
+        return _nidaq_digital_connection(cfg, driver, devices)
     channels = list(devices[cfg.device].ao_physical_chans.channel_names) if found else []
     ok = found and channel in channels
     detail = {
@@ -712,6 +714,82 @@ def _reward_connection(ctx: JobContext) -> Measurement:
     return Measurement("reward connection", summary, ok, detail)
 
 
+def _nidaq_digital_connection(cfg: RewardHwConfig, driver: str, devices: Any) -> Measurement:
+    """The same read-only question for an NI-DAQ digital reward line: is the
+    line among the device's digital-output lines. No task, no write."""
+    found = cfg.device in devices
+    lines = list(devices[cfg.device].do_lines.channel_names) if found else []
+    ok = found and cfg.line.lower() in {name.lower() for name in lines}
+    detail = {
+        "backend": cfg.backend,
+        "output": cfg.output,
+        "driver": driver,
+        "devices": sorted(devices),
+        "device": cfg.device,
+        "product": getattr(devices.get(cfg.device), "product_type", None),
+        "channel": cfg.line,
+        "do_lines": lines,
+        "active_level": cfg.active_level,
+        "notes": [
+            "Read only: no task was created and no line was written, so the line's level "
+            "is whatever it was. Whether the pump runs at the active level, and how much it "
+            "delivers, is reward.volume's question."
+        ],
+    }
+    if not found:
+        listed = ", ".join(sorted(devices)) or "none"
+        summary = f"{cfg.device} is not among the devices the driver lists ({listed})"
+    elif not ok:
+        summary = f"{cfg.device} has no digital output line {cfg.channel}"
+    else:
+        summary = (
+            f"NI-DAQmx {driver}: {cfg.line} present on {detail['product'] or cfg.device} "
+            f"(digital, active {cfg.active_level})"
+        )
+    return Measurement("reward connection", summary, ok, detail)
+
+
+def _delivery_report(dispenser: Any, pulses: RewardPulses, error: str | None) -> dict[str, Any]:
+    """One delivery of the bench run, for the saved report: what was asked
+    for, and what the backend says it played (its trace's ``output``, or its
+    own ``last_output``): what timed it, the pulses in it and their widths
+    and gaps. None of it is a measurement of the pump."""
+    from alhazen.devices.reward import reward_trace
+
+    trace = reward_trace(dispenser)
+    played: Any = None
+    if trace is not None:
+        played = trace.timing.get("output")
+    if played is None:
+        played = getattr(dispenser, "last_output", None)
+    played = dict(played) if isinstance(played, Mapping) else {}
+    return {
+        "commanded": {
+            "n_pulses": pulses.n_pulses,
+            "pulse_ms": pulses.pulse_ms,
+            "inter_pulse_ms": pulses.inter_pulse_ms,
+        },
+        "completed": error is None,
+        "error": error,
+        "request_id": trace.request_id if trace is not None else None,
+        "timing": played.get("timing"),
+        "n_pulses": played.get("n_pulses"),
+        "pulse_ms": played.get("pulse_ms"),
+        "gap_ms": played.get("gap_ms"),
+        "edges": played.get("pulses"),
+        "final_level": played.get("final_level"),
+    }
+
+
+def _final_level(dispenser: Any, deliveries: list[dict[str, Any]]) -> str:
+    """The level the line was last commanded to, as the backend reports it;
+    said to be unreported when it reports none. Commanded, never measured."""
+    level = getattr(dispenser, "final_level", None)
+    if not isinstance(level, str) and deliveries:
+        level = deliveries[-1].get("final_level")
+    return level if isinstance(level, str) else "not reported by this backend"
+
+
 def _reward_volume(ctx: JobContext) -> Measurement:
     """Juice per pulse: armed trains into a beaker, the volume read off it.
 
@@ -733,10 +811,21 @@ def _reward_volume(ctx: JobContext) -> Measurement:
     n_pulses = int(
         ctx.number("pulses", "Pulses in each train", unit="pulses", low=1, high=MAX_PULSES)
     )
-    pulse_ms = int(ctx.number("pulse_ms", "Pulse width", unit="ms", low=1, high=MAX_PULSE_MS))
-    # 0 is a continuous train: its own measurement, never borrowed from
-    # separated pulses (config/reward_calibration.py spacing_refusal).
-    gap_ms = int(ctx.number("inter_pulse_ms", "Gap between pulses", unit="ms", low=0, high=5000))
+    if hardware.digital and hardware.pulse_ms is not None and hardware.inter_pulse_ms is not None:
+        # An NI-DAQ digital line's pulse is the rig's own, not a choice made
+        # at the bench: the line refuses any other (NidaqDigitalReward).
+        pulse_ms, gap_ms = hardware.pulse_ms, hardware.inter_pulse_ms
+        if pulse_ms > MAX_PULSE_MS:
+            raise ValueError(
+                f"the rig's reward pulse_ms is {pulse_ms} ms; the limit here is {MAX_PULSE_MS} ms"
+            )
+    else:
+        pulse_ms = int(ctx.number("pulse_ms", "Pulse width", unit="ms", low=1, high=MAX_PULSE_MS))
+        # 0 is a continuous train: its own measurement, never borrowed from
+        # separated pulses (config/reward_calibration.py spacing_refusal).
+        gap_ms = int(
+            ctx.number("inter_pulse_ms", "Gap between pulses", unit="ms", low=0, high=5000)
+        )
     total_pulses = trains * n_pulses
     open_s = total_pulses * pulse_ms / 1000.0
     if total_pulses > MAX_PULSES:
@@ -753,7 +842,9 @@ def _reward_volume(ctx: JobContext) -> Measurement:
     line = hardware.line
     # A DATAPixx3 gate: the pump's own settings decide the volume, so the arm
     # prompt states them and the calibration records them (gate_identity).
-    gate_identity: dict[str, Any] = hardware.calibration_identity() if hardware.gated else {}
+    gate_identity: dict[str, Any] = (
+        hardware.calibration_identity() if hardware.gated or hardware.digital else {}
+    )
     level = (
         f" at {hardware.voltage:g} V / 0 V" if dac_channel_of(hardware.channel) is not None else ""
     )
@@ -762,6 +853,8 @@ def _reward_volume(ctx: JobContext) -> Measurement:
         f"{hardware.pump.rate_ul_per_min:g} µL/min, {hardware.pump.syringe_diameter_mm:g} mm "
         f"syringe — as set on the pump)"
         if hardware.pump is not None
+        else f"{line} (digital, active {hardware.active_level}, rearm {hardware.rearm_ms} ms)"
+        if hardware.digital
         else f"{line} at {hardware.voltage:g} V"
     )
     train_s = n_pulses * (pulse_ms + gap_ms) / 1000.0
@@ -804,12 +897,18 @@ def _reward_volume(ctx: JobContext) -> Measurement:
     dispenser = ctx.devices.get("reward")
     started = time.perf_counter()
     delivered = 0
+    # The run's own record, saved with the report whether it finishes or
+    # not: asked for, handed to the device, and returned without error.
+    deliveries: list[dict[str, Any]] = []
     for index in range(trains):
         if index:
             time.sleep(INTER_TRAIN_S)
         try:
             dispenser.deliver(pulses)
         except Exception as error:
+            deliveries.append(
+                _delivery_report(dispenser, pulses, f"{type(error).__name__}: {error}")
+            )
             # Uncertain: some pulses of this train may have run. Never
             # retried, and no volume is asked for or recorded.
             return Measurement(
@@ -823,8 +922,17 @@ def _reward_volume(ctx: JobContext) -> Measurement:
                     "delivered": "uncertain",
                     "trains_completed": delivered,
                     "error": str(error),
+                    "counts": {
+                        "requested": trains,
+                        "started": len(deliveries),
+                        "completed": delivered,
+                    },
+                    "deliveries": deliveries,
+                    "final_level": _final_level(dispenser, deliveries),
+                    "volume_ml": None,
                 },
             )
+        deliveries.append(_delivery_report(dispenser, pulses, None))
         delivered += 1
     commanded_s = time.perf_counter() - started
     volume_ml = ctx.number(
@@ -933,6 +1041,10 @@ def _reward_volume(ctx: JobContext) -> Measurement:
             "expected": comparison,
             "plan": plan,
             "delivered": f"{delivered} train(s), commanded once each",
+            "counts": {"requested": trains, "started": len(deliveries), "completed": delivered},
+            "deliveries": deliveries,
+            "final_level": _final_level(dispenser, deliveries),
+            "volume_ml": volume_ml,
             "command_returned_after_s": round(commanded_s, 3),
             "calibration_file": stored,
             "notes": notes,

@@ -39,6 +39,12 @@ The file, schema 1::
 A DATAPixx3 gate's entry adds ``backend: datapixx``, ``polarity`` and
 ``pump: {model, syringe_diameter_mm, rate_ul_per_min}`` (its line reads
 ``DATAPIXX3/dout0``, its voltage 5.0).
+
+An NI-DAQ digital line's entry (``output: digital``, docs/nidaq-reward.md)
+adds ``backend: nidaq_digital``, ``active_level`` and ``rearm_ms`` (its line
+reads ``Dev1/port0/line0``; its voltage, which a digital line has none of,
+is the config's unused 5.0). So a calibration made on an analog line, or at
+the other active level, is not one of that line.
 """
 
 from __future__ import annotations

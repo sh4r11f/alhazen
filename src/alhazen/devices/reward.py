@@ -1,11 +1,14 @@
 """Reward delivery: pure waveform builders plus simulated, NI-DAQ and
 DATAPixx3 backends.
 
-A rig drives its juice/water line one of two ways. An NI-DAQ analog output
+A rig drives its juice/water line one of three ways. An NI-DAQ analog output
 drives a solenoid (or a pump's driver) with an active-high waveform:
 :func:`build_reward_waveform`. A DATAPixx3 digital output drives a pump's
 own TTL gate — a WPI SP220i runs while its Gate input is held LOW — with a
-hardware-timed DOUT schedule: :func:`build_gate_words`. Both builders are
+hardware-timed DOUT schedule: :func:`build_gate_words`. An NI-DAQ digital
+line drives a pump's TTL input at the polarity its rig declares:
+:func:`build_digital_levels` (:class:`NidaqDigitalReward`, opt-in with
+``output: digital``; docs/nidaq-reward.md). The builders are
 pure, so the timing that controls how much the subject receives is testable
 on any machine, and the backends only play it out.
 
@@ -24,13 +27,14 @@ which is never cut short.
 
 from __future__ import annotations
 
+import atexit
 import logging
 import math
 import queue
 import threading
 import time
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, runtime_checkable
 
@@ -116,6 +120,14 @@ class RewardTrace:
     never latched by the device; and they are None, unknown, when the
     delivery never reached the device or the backend reports no such reads
     (the simulated dispenser, or any that only returns from ``deliver``).
+
+    A backend that describes the train it played (``last_output``: the NI-DAQ
+    backends) adds ``output``: what timed it (``timing``: ``"hardware"``, the
+    device's sample clock, or ``"software"``, this process's own writes and
+    waits), the pulses in it (count, widths and gaps), the level the line
+    was last commanded to, and, for a software-timed train, each pulse's
+    ``rise`` and ``fall`` as ``{not_before, not_after}``: the reads either
+    side of the write that made the edge. Absent for every other backend.
     """
 
     request_id: str
@@ -188,6 +200,60 @@ def build_reward_waveform(
 # (DATAPIXX_DOUT_BUFFER_BYTES from dout_buffer_address) holds this many
 # one-millisecond words, a little over 8.7 minutes. Checked arithmetically,
 # before any list is built, so a pulse count of any size costs nothing.
+def describe_train(active: Sequence[bool], rate_hz: int = SAMPLE_RATE_HZ) -> dict[str, Any]:
+    """The pulses in a sample buffer, read back from the buffer itself:
+    ``active`` says, sample by sample, whether the line is at its active
+    level. Returns the pulse count, each pulse's width and each gap between
+    two pulses (ms), and whether the last sample is at rest. It is what was
+    written, not what a pump did with it."""
+    widths: list[float] = []
+    gaps: list[float] = []
+    run = 0
+    previous: bool | None = None
+    for sample in [*active, None]:
+        if sample is not None and sample == previous:
+            run += 1
+            continue
+        if previous is True:
+            widths.append(run * 1000.0 / rate_hz)
+        elif previous is False and widths and sample is True:
+            gaps.append(run * 1000.0 / rate_hz)
+        previous = sample
+        run = 1
+    return {
+        "n_pulses": len(widths),
+        "pulse_ms": widths,
+        "gap_ms": gaps,
+        "samples": len(active),
+        "rate_hz": rate_hz,
+        "ends_at_rest": bool(len(active)) and not active[-1],
+    }
+
+
+def build_digital_levels(
+    active_level: Literal["high", "low"], pulses: RewardPulses, rate_hz: int = SAMPLE_RATE_HZ
+) -> list[bool]:
+    """The digital-output buffer for one delivery on an NI-DAQ digital line:
+    one logic level per ``1/rate_hz`` seconds, True for HIGH.
+
+    Each pulse is ``pulse_ms`` at the active level and ``inter_pulse_ms`` at
+    rest, and the buffer always ends at rest (a finite task leaves its last
+    sample on the line), whichever level that is: for ``active_level: low``
+    the line rests HIGH and a pulse is LOW.
+    """
+    if pulses.pulse_ms < 1 or pulses.n_pulses < 1:
+        raise ValueError(
+            f"cannot build a reward train from {pulses!r}: n_pulses and pulse_ms must be >= 1"
+        )
+    active = active_level == "high"
+    on = [active] * round(pulses.pulse_ms * rate_hz / 1000)
+    off = [not active] * round(pulses.inter_pulse_ms * rate_hz / 1000)
+    levels = (on + off) * pulses.n_pulses
+    if levels[-1] == active:
+        levels.append(not active)
+    return levels
+
+
 MAX_GATE_WORDS = DATAPIXX_DOUT_BUFFER_BYTES // 2
 
 
@@ -274,6 +340,14 @@ class SimulatedReward:
         return  # nothing was opened
 
 
+# The range the NI-DAQ analog-output channel is opened with (NidaqReward).
+NIDAQ_AO_MIN_V = 0.0
+NIDAQ_AO_MAX_V = 10.0
+
+# A line whose last commanded level is not known (a safe write that failed).
+LEVEL_UNKNOWN = "unknown"
+
+
 class NidaqReward:
     """Delivers reward as a finite buffered analog-output waveform.
 
@@ -299,14 +373,27 @@ class NidaqReward:
                 "nidaqmx is not installed — install alhazen's [nidaq] extra on the rig, or "
                 "use reward backend 'simulated'"
             ) from e
+        if not (math.isfinite(cfg.voltage) and NIDAQ_AO_MIN_V < cfg.voltage <= NIDAQ_AO_MAX_V):
+            # The channel is created with this range (deliver), so the driver
+            # would refuse the write anyway — at the first reward, mid-session.
+            # Said here instead, before anything is opened.
+            raise RewardError(
+                f"reward voltage {cfg.voltage:g} V is outside what the analog-output channel "
+                f"is opened for (above {NIDAQ_AO_MIN_V:g} V, at most {NIDAQ_AO_MAX_V:g} V): "
+                f"nothing was written to {cfg.device}/{cfg.channel}"
+            )
         self._cfg = cfg
         self._closed = False
         # time.monotonic() reads around the last train (see deliver): a
         # caller that keeps times maps them onto its own clock.
         self.last_timing: dict[str, float] | None = None
+        # The train last written, read back from its buffer (describe_train),
+        # and the level the line was last commanded to (RewardTrace.output).
+        self.last_output: dict[str, Any] | None = None
 
     def deliver(self, pulses: RewardPulses) -> None:
         self.last_timing = None
+        self.last_output = None
         if pulses.n_pulses == 0 or pulses.pulse_ms == 0:
             # A deliberately empty spec (a training stage that has not earned
             # juice yet) is a no-op, not an error — but it is logged, because
@@ -319,6 +406,11 @@ class NidaqReward:
 
         waveform = build_reward_waveform(self._cfg.voltage, pulses)
         channel = self._channel()
+        self.last_output = {
+            "timing": "hardware",
+            **describe_train([bool(v) for v in waveform]),
+            "final_level": LEVEL_UNKNOWN,
+        }
         # Set just before the write that starts generation, never after it: a
         # write that raises may already have started the train, so from that
         # call on the line's state is unknown until it is forced to 0 V.
@@ -346,11 +438,15 @@ class NidaqReward:
                 task.wait_until_done(timeout=10.0 + len(waveform) / SAMPLE_RATE_HZ)
                 self.last_timing["end_seen_by"] = time.monotonic()
                 task.stop()
+                # The buffer's last sample, which a finished finite task
+                # leaves on the line: commanded, not measured.
+                self.last_output["final_level"] = "0 V"
         except BaseException as e:  # a DAQ fault, a bug, an interrupt
             if not may_have_started:
                 # Nothing was played, so this stays a plain failure; the line
                 # is still commanded to 0 V, best effort, on every way out.
-                self._force_zero(f"after a fault before a reward train ({type(e).__name__})")
+                safe = self._force_zero(f"after a fault before a reward train ({type(e).__name__})")
+                self.last_output["final_level"] = "0 V" if safe else LEVEL_UNKNOWN
                 if isinstance(e, nidaqmx.DaqError):
                     # Chained so the nidaqmx traceback survives, while callers
                     # still only need one alhazen exception type to catch.
@@ -363,6 +459,7 @@ class NidaqReward:
             # catches BaseException — and the delivery is reported uncertain,
             # never as nothing delivered.
             safe = self._force_zero(f"after a fault during a reward train ({type(e).__name__})")
+            self.last_output["final_level"] = "0 V" if safe else LEVEL_UNKNOWN
             raise RewardUncertainError(
                 f"reward output failed on {channel} after the train may have started "
                 f"({type(e).__name__}: {e}). {_zero_outcome(safe)} Some, all or none of "
@@ -424,6 +521,382 @@ def _zero_outcome(safe: bool) -> str:
     if safe:
         return "The line was then commanded to 0 V and the DAQ accepted the write."
     return "The 0 V safe write FAILED as well: the valve line may still be active."
+
+
+# How often a running train is checked for an abort or for the device's
+# report that its buffer has played out (NidaqDigitalReward).
+_DIGITAL_POLL_S = 0.002
+
+
+class _Aborted(Exception):
+    """A train stopped by ``NidaqDigitalReward.abort``."""
+
+
+class NidaqDigitalReward:
+    """Delivers reward as TTL pulses on one NI-DAQ digital-output line.
+
+    Opt-in (``backend: nidaq`` with ``output: digital``), for a pump whose
+    trigger or gate input is wired to a digital line. Which level runs the
+    pump is a fact of the pump and its wiring that alhazen cannot read, so
+    the rig says it (``active_level``), with no default: the line rests at
+    the other level, the *idle* level.
+
+    The idle level is written:
+
+    - when the line is opened, before anything else — and a line that cannot
+      be driven idle is not opened at all;
+    - at the end of every train (the last sample of a hardware-timed buffer;
+      the last write of a software-timed one);
+    - after any fault, abort or interrupt, in a fresh task (`_force_idle`),
+      on every way out of ``deliver``;
+    - at ``close``, and at interpreter exit if ``close`` never ran.
+
+    None of that runs when the process is killed, the host loses power or
+    the device is unplugged, and a returned write is the driver accepting a
+    command, not a measurement of the pin: the pump needs its own hardware
+    limit (a volume or time limit set on the pump, or an interlock).
+
+    **Timing.** Asked of the device once, at open: a finite, sample-clocked
+    digital-output task on this line is configured and verified, never
+    started. If the driver accepts it, trains are played by the device's
+    sample clock at SAMPLE_RATE_HZ (``timing == "hardware"``). Many NI
+    devices clock only some of their ports and none of the lines on the
+    others; then each edge is a write from this process and each width a
+    wait in it (``timing == "software"``), and the reads either side of
+    every edge are kept (``last_output["pulses"]``) so the record says what
+    the widths were, to within those reads.
+
+    **The pulse is the rig's.** ``pulse_ms`` and ``inter_pulse_ms`` are part
+    of the line's configuration; a delivery asking for another width or gap
+    is refused before anything is written, rather than played at a width the
+    pump's input was not set up for. ``n_pulses`` is the delivery's own.
+    The line rests ``inter_pulse_ms`` after every pulse, the last included,
+    and ``inter_pulse_ms >= rearm_ms``; a delivery that follows another
+    sooner than ``rearm_ms`` after its last pulse waits out the difference.
+
+    A fault once a pulse may have started raises RewardUncertainError (the
+    queue's fault latch, QueuedReward); one before that stays RewardError.
+    Nothing is retried.
+    """
+
+    # Real hardware, also when handed to build_session as an object (devices/stand_ins.py).
+    is_stand_in = False
+
+    def __init__(self, cfg: RewardHwConfig) -> None:
+        try:
+            import nidaqmx  # noqa: F401  (imported only to prove the SDK is present)
+        except ImportError as e:
+            raise RewardError(
+                "nidaqmx is not installed — install alhazen's [nidaq] extra on the rig, or "
+                "use reward backend 'simulated'"
+            ) from e
+        # The config model refuses these too; a config built around its
+        # validation (model_construct, a stand-in changed back) must not arm.
+        if cfg.active_level not in ("high", "low"):
+            raise RewardError(
+                "an NI-DAQ digital reward line is not armed without active_level (high or "
+                "low): the level that runs the pump has no default"
+            )
+        missing = [
+            name
+            for name in ("pulse_ms", "inter_pulse_ms", "rearm_ms")
+            if getattr(cfg, name) is None
+        ]
+        if missing:
+            raise RewardError(
+                f"an NI-DAQ digital reward line is not armed without {', '.join(missing)}"
+            )
+        assert cfg.pulse_ms is not None and cfg.inter_pulse_ms is not None
+        assert cfg.rearm_ms is not None
+        self._cfg = cfg
+        self._line = f"{cfg.device}/{cfg.channel}"
+        self._active_level: Literal["high", "low"] = cfg.active_level
+        self._active = cfg.active_level == "high"
+        self._idle = not self._active
+        self._pulse_ms = cfg.pulse_ms
+        self._gap_ms = cfg.inter_pulse_ms
+        self._rearm_s = cfg.rearm_ms / 1000.0
+        self._closed = False
+        self._abort = threading.Event()
+        self._last_fall: float | None = None
+        self.last_timing: dict[str, float] | None = None
+        self.last_output: dict[str, Any] | None = None
+        # What the line was last commanded to: "idle (HIGH)", or unknown.
+        self.final_level = LEVEL_UNKNOWN
+        # Idle first: a line that powers up, or was left, at the active level
+        # runs the pump until something says otherwise.
+        if not self._force_idle("at open"):
+            raise RewardError(
+                f"reward line {self._line} could not be driven to its idle level "
+                f"({self._name(self._idle)}) at open: the line is not armed. Check the device "
+                f"and line names, and the pump, by hand"
+            )
+        self.timing: Literal["hardware", "software"] = self._probe_timing()
+        log.info(
+            "reward line %s: digital, %s-timed, idle %s",
+            self._line,
+            self.timing,
+            self._name(self._idle),
+        )
+        atexit.register(self._at_exit)
+
+    # -- delivery ---------------------------------------------------------
+
+    def deliver(self, pulses: RewardPulses) -> None:
+        self.last_timing = None
+        self.last_output = None
+        if pulses.n_pulses == 0 or pulses.pulse_ms == 0:
+            log.info("reward delivery skipped: %s delivers nothing", pulses)
+            return
+        if self._closed:
+            raise RewardError(f"reward line {self._line} is closed: nothing was written")
+        if pulses.pulse_ms != self._pulse_ms or pulses.inter_pulse_ms != self._gap_ms:
+            raise RewardError(
+                f"reward line {self._line} delivers {self._pulse_ms} ms pulses with "
+                f"{self._gap_ms} ms between them (the rig's reward pulse_ms and "
+                f"inter_pulse_ms), not {pulses.pulse_ms} ms with {pulses.inter_pulse_ms} ms: "
+                f"nothing was written. Give the reward the rig's pulse, or change the rig"
+            )
+        self._abort.clear()
+        self._wait_rearm()
+        if self.timing == "hardware":
+            self._deliver_hardware(pulses)
+        else:
+            self._deliver_software(pulses)
+
+    def abort(self) -> None:
+        """Stop the train on the line, from any thread: the delivering thread
+        drives the line idle and its ``deliver`` raises RewardUncertainError
+        (part of the train was played). With no train running, nothing."""
+        self._abort.set()
+
+    def close(self) -> None:
+        """Drive the line idle once, best effort and logged; idempotent."""
+        if self._closed:
+            return
+        self._closed = True
+        self._abort.set()
+        self._force_idle("at close")
+        atexit.unregister(self._at_exit)
+
+    # -- the two ways a train is timed ------------------------------------
+
+    def _deliver_hardware(self, pulses: RewardPulses) -> None:
+        import nidaqmx
+        from nidaqmx.constants import AcquisitionType, LineGrouping
+
+        levels = build_digital_levels(self._active_level, pulses)
+        self.last_output = {
+            "timing": "hardware",
+            **describe_train([level == self._active for level in levels]),
+            "final_level": LEVEL_UNKNOWN,
+        }
+        train_s = len(levels) / SAMPLE_RATE_HZ
+        may_have_started = False
+        try:
+            with nidaqmx.Task() as task:
+                task.do_channels.add_do_chan(self._line, line_grouping=LineGrouping.CHAN_PER_LINE)
+                task.timing.cfg_samp_clk_timing(
+                    rate=SAMPLE_RATE_HZ,
+                    sample_mode=AcquisitionType.FINITE,
+                    samps_per_chan=len(levels),
+                )
+                may_have_started = True
+                before_start = time.monotonic()
+                task.write(levels, auto_start=True)
+                self.last_timing = {
+                    "start_not_before": before_start,
+                    "start_not_after": time.monotonic(),
+                    "train_s": train_s,
+                }
+                deadline = before_start + 10.0 + train_s
+                while not task.is_task_done():
+                    if self._abort.wait(_DIGITAL_POLL_S):
+                        raise _Aborted("the train was aborted")
+                    if time.monotonic() > deadline:
+                        raise TimeoutError(
+                            f"the device did not report the train done within {10.0 + train_s:g} s"
+                        )
+                self.last_timing["end_seen_by"] = time.monotonic()
+                task.stop()
+            self._last_fall = time.monotonic()
+            self._set_final(True)
+        except BaseException as e:  # a DAQ fault, an abort, a bug, an interrupt
+            self._fail(e, pulses, may_have_started)
+
+    def _deliver_software(self, pulses: RewardPulses) -> None:
+        import nidaqmx
+        from nidaqmx.constants import LineGrouping
+
+        pulse_s, gap_s = self._pulse_ms / 1000.0, self._gap_ms / 1000.0
+        edges: list[dict[str, Any]] = []
+        self.last_output = {
+            "timing": "software",
+            "n_pulses": 0,
+            "pulse_ms": [],
+            "gap_ms": [],
+            "pulses": edges,
+            "final_level": LEVEL_UNKNOWN,
+        }
+        may_have_started = False
+        try:
+            with nidaqmx.Task() as task:
+                task.do_channels.add_do_chan(self._line, line_grouping=LineGrouping.CHAN_PER_LINE)
+                for index in range(pulses.n_pulses):
+                    may_have_started = True
+                    rise_before = time.monotonic()
+                    task.write(self._active)
+                    rise_after = time.monotonic()
+                    edge: dict[str, Any] = {
+                        "rise": {"not_before": rise_before, "not_after": rise_after}
+                    }
+                    edges.append(edge)
+                    if index == 0:
+                        self.last_timing = {
+                            "start_not_before": rise_before,
+                            "start_not_after": rise_after,
+                            "train_s": pulses.n_pulses * (pulse_s + gap_s),
+                        }
+                    self._wait_until(rise_after + pulse_s)
+                    fall_before = time.monotonic()
+                    task.write(self._idle)
+                    fall_after = time.monotonic()
+                    edge["fall"] = {"not_before": fall_before, "not_after": fall_after}
+                    self._last_fall = fall_after
+                    self._note_pulse(edges)
+                    self._wait_until(fall_after + gap_s)
+                assert self.last_timing is not None
+                self.last_timing["end_seen_by"] = time.monotonic()
+            self._set_final(True)
+        except BaseException as e:  # a DAQ fault, an abort, a bug, an interrupt
+            self._fail(e, pulses, may_have_started)
+
+    def _note_pulse(self, edges: list[dict[str, Any]]) -> None:
+        """Widths and gaps as measured: from the read after each rising
+        write returned to the read before the falling write was made (the
+        least the pulse can have been; the edge intervals bound the rest)."""
+        assert self.last_output is not None
+        last = edges[-1]
+        self.last_output["n_pulses"] = len(edges)
+        self.last_output["pulse_ms"].append(
+            round(1000.0 * (last["fall"]["not_before"] - last["rise"]["not_after"]), 3)
+        )
+        if len(edges) > 1:
+            self.last_output["gap_ms"].append(
+                round(1000.0 * (last["rise"]["not_before"] - edges[-2]["fall"]["not_after"]), 3)
+            )
+
+    def _fail(self, error: BaseException, pulses: RewardPulses, may_have_started: bool) -> None:
+        import nidaqmx
+
+        when = "during" if may_have_started else "before"
+        safe = self._force_idle(f"after a fault {when} a reward train ({type(error).__name__})")
+        if self.last_output is not None:
+            self.last_output["final_level"] = self.final_level
+        if not may_have_started:
+            if isinstance(error, nidaqmx.DaqError):
+                raise RewardError(f"reward output failed on {self._line}: {error}") from error
+            raise error
+        raise RewardUncertainError(
+            f"reward output failed on {self._line} after the train may have started "
+            f"({type(error).__name__}: {error}). {self._idle_outcome(safe)} Some, all or none "
+            f"of {pulses} may have been delivered: inspect the pump and the line before "
+            f"resetting the reward fault.",
+            safe_write_succeeded=safe,
+        ) from error
+
+    # -- waits ------------------------------------------------------------
+
+    def _wait_until(self, deadline: float) -> None:
+        """Wait for a time.monotonic() deadline; an abort ends it at once."""
+        remaining = deadline - time.monotonic()
+        if remaining > 0 and self._abort.wait(remaining):
+            raise _Aborted("the train was aborted")
+        if self._abort.is_set():
+            raise _Aborted("the train was aborted")
+
+    def _wait_rearm(self) -> None:
+        if self._last_fall is None:
+            return
+        remaining = self._last_fall + self._rearm_s - time.monotonic()
+        if remaining > 0:
+            time.sleep(remaining)
+
+    # -- the line ---------------------------------------------------------
+
+    def _probe_timing(self) -> Literal["hardware", "software"]:
+        """Whether this line can be clocked by the device: a finite
+        sample-clocked task is configured and verified, never started, and
+        nothing is written. Any refusal means software timing."""
+        try:
+            import nidaqmx
+            from nidaqmx.constants import AcquisitionType, LineGrouping, TaskMode
+
+            with nidaqmx.Task() as task:
+                task.do_channels.add_do_chan(self._line, line_grouping=LineGrouping.CHAN_PER_LINE)
+                task.timing.cfg_samp_clk_timing(
+                    rate=SAMPLE_RATE_HZ, sample_mode=AcquisitionType.FINITE, samps_per_chan=2
+                )
+                task.control(TaskMode.TASK_VERIFY)
+        except Exception as e:  # the driver saying no, in whatever way it does
+            log.warning(
+                "reward line %s cannot be clocked by the device (%s: %s): its pulses are "
+                "timed by software, and each edge's times are kept in the delivery's record",
+                self._line,
+                type(e).__name__,
+                e,
+            )
+            return "software"
+        return "hardware"
+
+    def _force_idle(self, when: str) -> bool:
+        """Write the idle level in a fresh on-demand task; True when the
+        write returned without error. Never raises (cleanup paths). A
+        returned write is the driver accepting it, not a reading of the pin."""
+        try:
+            import nidaqmx
+            from nidaqmx.constants import LineGrouping
+
+            with nidaqmx.Task() as task:
+                task.do_channels.add_do_chan(self._line, line_grouping=LineGrouping.CHAN_PER_LINE)
+                task.write(self._idle)
+        except BaseException as e:  # cleanup: reported, never raised over the fault
+            log.error(
+                "reward line %s: the idle (%s) safe write %s FAILED (%s: %s) — the pump line "
+                "may still be active; check it by hand",
+                self._line,
+                self._name(self._idle),
+                when,
+                type(e).__name__,
+                e,
+            )
+            self._set_final(False)
+            return False
+        log.info("reward line %s: driven idle (%s) %s", self._line, self._name(self._idle), when)
+        self._set_final(True)
+        return True
+
+    def _set_final(self, idle: bool) -> None:
+        self.final_level = f"idle ({self._name(self._idle)})" if idle else LEVEL_UNKNOWN
+        if self.last_output is not None:
+            self.last_output["final_level"] = self.final_level
+
+    def _idle_outcome(self, safe: bool) -> str:
+        level = self._name(self._idle)
+        if safe:
+            return f"The line was then commanded idle ({level}) and the DAQ accepted the write."
+        return f"The idle ({level}) safe write FAILED as well: the pump line may still be active."
+
+    def _at_exit(self) -> None:
+        # Interpreter exit without close(): the last chance to leave the
+        # line idle. A killed process never gets here.
+        if not self._closed:
+            self._closed = True
+            self._force_idle("at interpreter exit")
+
+    @staticmethod
+    def _name(level: bool) -> str:
+        return "HIGH" if level else "LOW"
 
 
 # How often the reward worker asks the DATAPixx3 whether a train's schedule
@@ -1528,23 +2001,29 @@ class _Job:
     hardware_end: dict[str, Any] | None = None
     # Why they are unknown, when the dispenser's own timing was unusable.
     hardware_timing_note: str | None = None
+    # What the backend says of the train it played (RewardTrace.output);
+    # None from a backend that says nothing, and then not in the trace.
+    output: dict[str, Any] | None = None
     # A manual reward queued without a waiting caller (submit_manual).
     manual: bool = False
     delivered_nothing: bool = False
 
     def trace(self) -> RewardTrace:
+        timing: dict[str, Any] = {
+            "clock": "session",
+            "requested": self.requested,
+            "queued": self.queued,
+            "dispatched": self.dispatched,
+            "returned": self.returned,
+            "hardware_start": self.hardware_start,
+            "hardware_end": self.hardware_end,
+            "hardware_timing_note": self.hardware_timing_note,
+        }
+        if self.output is not None:
+            timing["output"] = self.output
         return RewardTrace(
             request_id=self.request_id,
-            timing={
-                "clock": "session",
-                "requested": self.requested,
-                "queued": self.queued,
-                "dispatched": self.dispatched,
-                "returned": self.returned,
-                "hardware_start": self.hardware_start,
-                "hardware_end": self.hardware_end,
-                "hardware_timing_note": self.hardware_timing_note,
-            },
+            timing=timing,
             delivered_nothing=self.delivered_nothing,
         )
 
@@ -2094,6 +2573,12 @@ class QueuedReward:
             start, end = None, None
             note = _bounded(f"reading the delivery's timing raised {type(e).__name__}: {e}")
         job.hardware_start, job.hardware_end, job.hardware_timing_note = start, end, note
+        try:
+            job.output = _output_detail(
+                getattr(self.dispenser, "last_output", None), dispatched - mono_at_dispatch
+            )
+        except BaseException:  # optional telemetry: never the delivery's result
+            job.output = None
         if note is not None:
             if not self._timing_warned:
                 self._timing_warned = True
@@ -2207,6 +2692,30 @@ def _output_times(
     return start, end, None
 
 
+def _output_detail(reported: Any, shift: float) -> dict[str, Any] | None:
+    """A backend's ``last_output`` for the trace: a copy, with a
+    software-timed train's edge reads (time.monotonic()) placed on the
+    session clock by ``shift``. None unless it is a mapping that says what
+    timed the train."""
+    if not isinstance(reported, Mapping) or reported.get("timing") not in ("hardware", "software"):
+        return None
+    detail = {key: value for key, value in reported.items() if key != "pulses"}
+    for key in ("pulse_ms", "gap_ms"):
+        if isinstance(detail.get(key), list):
+            detail[key] = list(detail[key])
+    edges = reported.get("pulses")
+    if isinstance(edges, list):
+        detail["pulses"] = [
+            {
+                name: {bound: float(at) + shift for bound, at in edge[name].items()}
+                for name in ("rise", "fall")
+                if name in edge
+            }
+            for edge in edges
+        ]
+    return detail
+
+
 def _latched_message(fault: str) -> str:
     return (
         f"cancelled: {LINE_FAULTED}. No reward is delivered until the operator resets the "
@@ -2218,7 +2727,9 @@ def make_reward(cfg: RewardHwConfig) -> RewardDispenser:
     """Construct the dispenser a rig config names. Shared by session build and
     ``check-rig`` so a clean check exercises the real constructor."""
     if cfg.backend == "nidaq":
-        return NidaqReward(cfg)
+        # Digital only when the rig says so: every NI-DAQ rig from before
+        # the digital line existed has no `output` and gets the analog train.
+        return NidaqDigitalReward(cfg) if cfg.output == "digital" else NidaqReward(cfg)
     if cfg.backend == "datapixx":
         return DatapixxReward(cfg)
     return SimulatedReward()
