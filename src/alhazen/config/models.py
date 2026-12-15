@@ -702,6 +702,9 @@ STREAMING_ONLY_FIELDS = ("max_sample_gap_ms", "max_consecutive_dropouts")
 EYE_CHOICE_FIELDS = ("eye", "monocular")
 # The calibration target: only a backend that draws one reads it.
 TARGET_DRAWING_ONLY_FIELDS = ("calibration_target",)
+# The live monitor's camera-setup opt-in: only a real tracker has camera
+# actions that could be unverified.
+CAMERA_SETUP_FIELDS = ("camera_bench_actions",)
 # The fields each eye tracker backend has no use for. The simulated backends
 # have no hardware fields at all, no eyes to choose, and stream nothing that
 # could drop out. The mouse stand-in draws the calibration target; the
@@ -712,12 +715,14 @@ EYETRACKER_IGNORED_FIELDS: dict[str, tuple[str, ...]] = {
     "mouse_sim": EYELINK_ONLY_FIELDS
     + VIEWPIXX_ONLY_FIELDS
     + STREAMING_ONLY_FIELDS
-    + EYE_CHOICE_FIELDS,
+    + EYE_CHOICE_FIELDS
+    + CAMERA_SETUP_FIELDS,
     "scripted": EYELINK_ONLY_FIELDS
     + VIEWPIXX_ONLY_FIELDS
     + STREAMING_ONLY_FIELDS
     + TARGET_DRAWING_ONLY_FIELDS
-    + EYE_CHOICE_FIELDS,
+    + EYE_CHOICE_FIELDS
+    + CAMERA_SETUP_FIELDS,
 }
 # The layouts the mouse stand-in walks: it lays its grid out itself, as the
 # viewpixx backend does, with the same positions (viewpixx.calibration_targets).
@@ -1223,6 +1228,14 @@ class EyeTrackerConfig(Model):
     # taken for pupil. None leaves the device as it is. The live monitor's
     # camera panel changes it too, recorded as a TRACKER_SETTING event.
     pupil_threshold: int | None = None
+    # The live monitor's Camera setup: offer the camera actions nobody has
+    # verified on this rig yet, for a bench check with an operator at the
+    # tracker (docs/live_monitor.md, "Verifying camera actions on a rig").
+    # Off, those controls stay grey ("Not verified on this rig"). On, each is
+    # sent when clicked and reported as "sent, not verified": the operator
+    # compares it with the tracker's own screen. It never enables CR-only
+    # tracking and never sets the species. eyelink and viewpixx only.
+    camera_bench_actions: bool = False
     # Dropout detection (docs/eye-tracker.md, "When the tracker drops out"):
     # how long the tracker may go without delivering a new sample mid-trial
     # before its recording is called dead and the trial ends as a system

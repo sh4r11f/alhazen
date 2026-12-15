@@ -1811,6 +1811,7 @@ def build_session(
             display_timing=display_timing,
             display_record=display_record,
             hardware_record=hardware_record,
+            device_identities=device_ids,
             # A params field typed loosely (a mapping) is read as an
             # ErrorTimeout here, and refused here if it is not one: before
             # the first trial, never during the session.

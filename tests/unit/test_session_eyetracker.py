@@ -170,6 +170,21 @@ class Session:
         return panels[title]
 
 
+def picture(data: dict[str, Any]) -> dict[str, Any]:
+    """A Camera panel's data about its image: without the camera setup that
+    stands beside it (test_camera_setup.py)."""
+    return {key: value for key, value in data.items() if key != "setup"}
+
+
+def brief(events: list[tuple[str, dict[str, Any]]]) -> list[tuple[str, dict[str, Any]]]:
+    """A setting event's first three fields: what every reader has had since
+    the event existed. The rest is the camera setup's (test_camera_setup.py)."""
+    return [
+        (name, {key: payload[key] for key in ("setting", "value", "previous")})
+        for name, payload in events
+    ]
+
+
 @pytest.fixture
 def session(monkeypatch):
     """A Session factory whose targets the fake subject can see: the
@@ -702,7 +717,7 @@ class TestPanelSet:
 class TestCameraPanel:
     def test_no_frame_yet(self, session) -> None:
         s = session(CameraTracker)
-        data = s.panel("Camera")["data"]
+        data = picture(s.panel("Camera")["data"])
         assert data == {
             "form": "empty",
             "message": "no camera image yet — read while paused or calibrating",
@@ -817,8 +832,8 @@ class TestCameraPanel:
         s = session(CameraTracker)
         s.tracker.camera_error = TrackerError("TPxGetImagePtr returned no image")
         with caplog.at_level(logging.WARNING, logger="alhazen.session.eyetracker"):
-            first = s.panel("Camera", camera=True)["data"]
-            second = s.panel("Camera", camera=True)["data"]
+            first = picture(s.panel("Camera", camera=True)["data"])
+            second = picture(s.panel("Camera", camera=True)["data"])
         assert first == {
             "form": "empty",
             "message": "camera image unavailable: TPxGetImagePtr returned no image",
@@ -966,7 +981,8 @@ class TestCameraStream:
             s.monitor._on_progress("calibrating", "target 1 of 5")
             s.clock.advance(CAMERA_STREAM_S)
         assert (s.tracker.reads, frames) == (0, [])
-        assert s.panel("Camera", camera=True)["data"] == {"form": "empty", "message": CAMERA_OFF}
+        off = picture(s.panel("Camera", camera=True)["data"])
+        assert off == {"form": "empty", "message": CAMERA_OFF}
         assert s.tracker.reads == 0, "the panel reads no frame either"
         assert s.monitor.trial_camera() == {
             "live": False,
@@ -1207,7 +1223,7 @@ class TestIrisSizeFromTheLiveMonitor:
             message = s.monitor.set_iris_size(120)
         assert message == "Iris size set to 120 px (was 90 px)."
         assert s.tracker.iris == 120
-        assert s.events == [
+        assert brief(s.events) == [
             ("TRACKER_SETTING", {"setting": "iris_size_px", "value": 120, "previous": 90})
         ]
         assert "expected iris size changed from 90 to 120 camera px" in caplog.text
@@ -1307,7 +1323,7 @@ class TestIrAndPupilThresholdFromTheLiveMonitor:
             messages = s.monitor.service_live_monitor()
         assert messages == ["IR intensity set to 3 (was 6)."]
         assert s.tracker.led == 3
-        assert s.events == [
+        assert brief(s.events) == [
             ("TRACKER_SETTING", {"setting": "led_intensity", "value": 3, "previous": 6})
         ]
         assert "eye tracker's IR intensity changed from 6 to 3" in caplog.text
@@ -1320,7 +1336,7 @@ class TestIrAndPupilThresholdFromTheLiveMonitor:
             "Black threshold set to auto (was 60).",
         ]
         assert s.tracker.threshold == 0
-        assert s.events == [
+        assert brief(s.events) == [
             ("TRACKER_SETTING", {"setting": "pupil_threshold", "value": 60, "previous": None}),
             ("TRACKER_SETTING", {"setting": "pupil_threshold", "value": 0, "previous": 60}),
         ]

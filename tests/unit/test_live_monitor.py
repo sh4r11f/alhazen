@@ -1213,7 +1213,9 @@ class TestTrackerSettingsThroughThePause:
         gaze = GazeSample(gx=SCREEN.width_px / 2, gy=SCREEN.height_px / 2, t=0.0)
         tracker = IrisScriptedTracker([(0.0, gaze)], clock)
         commands = ScriptedCommands([[Command.PAUSE]])
-        live_monitor = FakeLiveMonitor([[], [], ["resume"]])
+        # The iris size is a tracking setting: the fit made before the change
+        # is stale, so Resume is refused until a calibration is made after it.
+        live_monitor = FakeLiveMonitor([[], [], ["resume"], ["calibrate"], ["resume"]])
         live_monitor.setting_batches = [[], [("iris_size_px", 124)]]
         harness = SessionHarness(
             tmp_path,
@@ -1229,7 +1231,18 @@ class TestTrackerSettingsThroughThePause:
         paused = [s["message"] for s in live_monitor.states if s["status"] == "paused"]
         assert "Iris size set to 124 px (was 96 px)." in paused, paused
         settings = [e.payload for e in harness.collector.events if e.name == "TRACKER_SETTING"]
-        assert settings == [{"setting": "iris_size_px", "value": 124, "previous": 96}]
+        assert len(settings) == 1
+        assert (
+            settings[0].items()
+            >= {
+                "setting": "iris_size_px",
+                "value": 124,
+                "previous": 96,
+                "fit_invalidated": True,
+            }.items()
+        )
+        assert any("fit is stale" in message for message in paused), paused
+        assert harness.runner._eyetracker.fit_stale is None
 
 
 class TestCameraThroughThePause:

@@ -143,7 +143,9 @@
     return d.problem || ''; };
   K.lamps = (name) => {
     const r = K.rig(name), v = r.values || {}, m = v.monitor || {}, dv = v.devices || {};
-    const lamp = (n, state, word, reading) => ({name: n, state, word, reading});
+    /* The device rows are drawn as the device view (K.deviceUnits); the rest stay lines. */
+    const DEVICES = ['Display', 'Eye tracker', 'Reward', 'Event lines'];
+    const lamp = (n, state, word, reading) => ({name: n, state, word, reading, device: DEVICES.includes(n)});
     const disk = fx.system.disk, free = disk ? ` · ${Math.round(disk.free / 1e9)} of ${Math.round(disk.total / 1e9)} GB free` : '';
     /* A setting the file does not hold reads "not set", never an empty value. */
     const has = (...xs) => xs.every((x) => x != null && x !== '');
@@ -208,6 +210,7 @@
     document.querySelectorAll('[data-sum]').forEach((n) => { n.textContent = sm[n.dataset.sum] ?? ''; });
     document.querySelectorAll('[data-when]').forEach((n) => { const [k, v] = n.dataset.when.split('='); n.hidden = !v.split('|').includes(String(K.setup[k])); });
     document.querySelectorAll('[data-rig-lamps]').forEach((n) => { n.innerHTML = K.lampList(K.setup.rig); });
+    K.drawDevices();
   };
   K.refresh = () => {
     const failed = window.Safe.each('The page', [refreshOwn].concat(K.onRefresh || []));
@@ -232,7 +235,16 @@
 
   /* ---- Components ---- */
   K.lamp = (state, word) => `<span class="status"><span class="lamp ${state}" aria-hidden="true"></span>${esc(word)}</span>`;
-  K.lampList = (rig) => K.lamps(rig).map((l) => `<div class="lampline"><span class="lamp ${l.state}" aria-hidden="true"></span><span><b>${esc(l.name)}</b> · ${esc(l.word)}</span><span class="reading">${esc(l.reading)}</span></div>`).join('');
+  /* The rig's devices as the chosen mode would use them, for the device view (device_view.js). Nothing is opened
+   * or asked: a real device reads "Configured", a stand-in "Simulated", and the display's size check keeps its words. */
+  K.deviceUnits = (rig) => {
+    const r = K.rig(rig), v = r.values || {}, s = K.setup || {}, et = (v.devices || {}).eyetracker;
+    if (r.problem || !window.DeviceView) return [];
+    return window.DeviceView.planned(v, s.mode, {mouse: !!s.mouseGaze && s.mode === 'test', headless: !!s.headless, problem: K.displayProblem(rig) || '',
+      eyetracker: et ? `${et.calibration_type || ''}${et.backend === 'viewpixx' ? ` · species ${s.species || 'not set'}` : ''}` : ''});
+  };
+  K.drawDevices = (root) => (root || document).querySelectorAll('[data-rig-devices]').forEach((n) => { if (!n.dataset.live && window.DeviceView) window.DeviceView.render(n, K.deviceUnits(K.setup.rig), {compact: n.dataset.rigDevices === 'compact', label: 'Devices this rig config names'}); });
+  K.lampList = (rig) => K.lamps(rig).filter((l) => !l.device || !window.DeviceView || K.rig(rig).problem).map((l) => `<div class="lampline"><span class="lamp ${l.state}" aria-hidden="true"></span><span><b>${esc(l.name)}</b> · ${esc(l.word)}</span><span class="reading">${esc(l.reading)}</span></div>`).join('');
   K.statusTag = (s) => ['cancelled', 'killed', 'stopped'].includes(s.status) ? '<span class="tag">Stopped</span>' : s.status === 'completed' ? '<span class="tag ok">Completed</span>' : s.status === 'running' ? '<span class="tag run">Running</span>' : s.status === 'stopping' ? '<span class="tag run">Stopping</span>' : '<span class="tag bad">Failed</span>';
   K.uploadTag = (s) => !s.hasData ? '<span class="tag">Nothing recorded</span>' : s.upload ? `<span class="tag ok">Uploaded · ${esc(s.upload.server)}</span>` : '<span class="tag run">Not uploaded</span>';
   K.illus = (t) => `<span class="illus">${esc(t || 'Illustrative')}</span>`;
@@ -258,6 +270,7 @@
     document.querySelectorAll('[data-act=theme]').forEach((b) => { b.setAttribute('aria-pressed', String(t === 'dark')); const l = b.querySelector('[data-theme-label]'); if (l) l.textContent = t === 'dark' ? 'Dark' : 'Light'; });
     let m = document.querySelector('meta[name=theme-color]');
     if (m) m.content = t === 'dark' ? '#0c0c0e' : '#e6e4df';
+    document.dispatchEvent(new CustomEvent('adc-theme', {detail: t}));
   };
   K.themeKey = (cls = '') => `<button type="button" class="${cls}" data-act="theme" aria-pressed="false">Theme: <span data-theme-label>Light</span></button>`;
   (function () {

@@ -286,6 +286,8 @@ body.r4 { font-size: 15.5px; }
 .r4 .monbar[hidden] { display: none; }
 .r4 .monbar .count { margin-left: 6px; color: var(--muted); font-size: 12px; }
 .r4 .livegrid { display: grid; grid-template-columns: minmax(0, 1fr) 216px; gap: 12px; align-items: start; }
+/* A phone has no room for a column beside the monitor: what the session counts goes under it. */
+@media (max-width: 700px) { .r4 .livegrid { grid-template-columns: minmax(0, 1fr); } }
 .r4 .monpane { min-width: 0; border: 1px solid var(--line-strong); border-radius: var(--r-m, 12px); background: var(--panel, transparent); overflow: hidden; }
 .r4 .monbar:not([hidden]) + .livegrid .monpane { border-top-left-radius: 0; border-top-right-radius: 0; }
 .r4 .monnote { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0; padding: 18px; color: var(--muted); }

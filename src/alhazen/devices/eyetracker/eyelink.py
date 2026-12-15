@@ -28,16 +28,34 @@ from alhazen.core.clock import Clock
 from alhazen.core.commands import DEFAULT_KEYMAP, Command
 from alhazen.devices.eyetracker import host_files
 from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets
+from alhazen.devices.eyetracker.camera_setup import (
+    CameraContext,
+    CameraOutcome,
+    CameraRequest,
+    Capability,
+    rejected,
+)
+from alhazen.devices.eyetracker.eyelink_camera import CLOSED as SECTION_CLOSED
+from alhazen.devices.eyetracker.eyelink_camera import ELSEWHERE as CAMERA_ELSEWHERE
+from alhazen.devices.eyetracker.eyelink_camera import OPEN as SECTION_OPEN
+from alhazen.devices.eyetracker.eyelink_camera import REACHABLE as SECTION_REACHABLE
+from alhazen.devices.eyetracker.eyelink_camera import UNAVAILABLE as CAMERA_UNAVAILABLE
+from alhazen.devices.eyetracker.eyelink_camera import EyeLinkCamera
 from alhazen.devices.eyetracker.eyelink_drive import (
     ABANDONED,
     BACK,
+    CAMERA,
     CAMERA_CLOSED,
+    CAMERA_COMMANDS,
+    CAMERA_IMAGE,
     ENTERING,
     EXIT,
     FIT,
     LEFT_EARLY,
+    OPEN,
     PAUSE,
     RESUME,
+    WALK,
     CalibrationDrive,
     TrackerSays,
 )
@@ -87,6 +105,15 @@ LEFT_EYE = 0
 RIGHT_EYE = 1
 BINOCULAR = 2
 _EYE_CODES = {"LEFT_EYE": LEFT_EYE, "RIGHT_EYE": RIGHT_EYE, "BINOCULAR": BINOCULAR}
+
+
+def _camera_section(state: str, *, sending: bool = False) -> str:
+    """Where a calibration's camera section stands for the camera setup
+    (eyelink_camera.py): open while the drive rests in it and sends no key
+    of its own, reachable while the walk can still be put aside for it."""
+    if state == CAMERA:
+        return SECTION_CLOSED if sending else SECTION_OPEN
+    return SECTION_REACHABLE if state in (OPEN, ENTERING, WALK) else SECTION_CLOSED
 
 
 def _eye_code(pylink: Any, name: str) -> int:
@@ -260,12 +287,12 @@ class EyeLinkTracker:
     )
     # When the camera image is live, for the live monitor's camera panel
     # (session/eyetracker.py): only while the setup screen shows it.
-    camera_live_when = "while the calibration's Camera section has the eye image open"
+    camera_live_when = "while a calibration has the camera image open (Camera setup: Show camera)"
     # Why camera_frame() has nothing to give before the experimenter has
     # opened the camera image on the setup screen.
     NO_CAMERA_IMAGE_YET = (
-        "no EyeLink camera image yet: the tracker sends it only while the Camera "
-        "section of a calibration has the eye image open (Calibrate, then Camera: Eye image)"
+        "no EyeLink camera image yet: the tracker sends it only while a calibration has "
+        "the camera image open (Calibrate, then Show camera in Camera setup)"
     )
 
     def __init__(
@@ -368,6 +395,10 @@ class EyeLinkTracker:
         # live monitor draws it (camera_frame), and its caption. Never drawn
         # on the subject's screen (calibration.py).
         self._camera: CameraFrame | None = None
+        # The live monitor's camera setup (eyelink_camera.py): named Host
+        # actions in, keys and a mouse state for pylink's polls out.
+        self._camera_setup: EyeLinkCamera | None = None
+        self._idle: Callable[[], None] | None = None
 
     # ------------------------------------------------------------------
     # Setup
@@ -742,6 +773,9 @@ class EyeLinkTracker:
         # psychopy, neither of which may exist off the rig.
         from alhazen.devices.eyetracker.calibration import make_calibration_graphics
 
+        self._camera_setup = EyeLinkCamera(
+            self._pylink, now=clock.now, eye=self._cfg.eye, monocular=self._cfg.monocular
+        )
         graphics = make_calibration_graphics(
             tracker,
             self._display.window,
@@ -751,6 +785,7 @@ class EyeLinkTracker:
             camera_sink=self._camera_image_arrived,
             on_target=self._drive_target,
             drive_keys=self._drive_keys,
+            camera_input=self._camera_setup,
         )
         self._pylink.openGraphicsEx(graphics)
         if not self._cfg.calibration_target.is_default:
@@ -825,7 +860,7 @@ class EyeLinkTracker:
         """The newest camera image the tracker sent.
 
         The EyeLink sends its eye image over the link only while it is open
-        in a calibration's Camera section (``camera_commands``). That image
+        in a calibration's camera section (``camera_action``). That image
         is never drawn on the subject's screen; it
         reaches the experimenter here, on the live monitor's camera view
         (session/eyetracker.py streams it during the procedure, and the
@@ -846,10 +881,57 @@ class EyeLinkTracker:
         hands the session a moment to stream the frame to the live monitor
         (session/eyetracker.py ``_on_progress`` -> ``stream_camera``), which
         throttles both the stream and the status line itself."""
-        self._camera = CameraFrame(pixels=pixels, t=self._clock.now())
         self._camera_reported_at = self._clock.now()
+        rgb = None
+        if self._camera_setup is not None:
+            self._camera_setup.note_title(caption)
+            rgb = self._camera_setup.take_colour(pixels.shape)
+        self._camera = CameraFrame(pixels=pixels, t=self._clock.now(), rgb=rgb)
         where = "shown on the live monitor"
         self._report("camera image", f"{caption} · {where}" if caption else where)
+
+    # ------------------------------------------------------------------
+    # The camera setup (optional capability, protocol.py; eyelink_camera.py)
+    # ------------------------------------------------------------------
+
+    camera_unavailable = CAMERA_UNAVAILABLE
+
+    def _camera_polled(self, drive: CalibrationDrive, mode: int | None) -> list[str]:
+        """One key poll of a calibration, before its drive's turn: the camera
+        setup is told the tracker's mode and whether the calibration has its
+        camera section open, then the session is given a moment to take the
+        page's requests, whether or not an image or a report comes. Returns
+        the drive command a request asked for (opening the section)."""
+        camera = self._camera_setup
+        if camera is None:
+            return []
+        camera.note_mode(mode)
+        camera.note_section(_camera_section(drive.state))
+        if self._idle is not None:
+            try:
+                self._idle()
+            except Exception:  # noqa: BLE001 - nothing is raised into pylink's loop
+                log.exception("the camera setup's requests could not be served at this poll")
+        return [CAMERA_IMAGE] if camera.take_wanted() else []
+
+    def set_idle_hook(self, hook: Callable[[], None] | None) -> None:
+        """Called at each key poll of a calibration, so camera-setup requests
+        are taken while nothing else reports."""
+        self._idle = hook
+
+    def camera_capabilities(self, context: CameraContext) -> list[Capability]:
+        return self._camera_setup.capabilities(context) if self._camera_setup is not None else []
+
+    def camera_action(self, request: CameraRequest) -> CameraOutcome:
+        if self._camera_setup is None:
+            return rejected("the camera setup is not open: the tracker is not configured")
+        return self._camera_setup.act(request)
+
+    def camera_phase(self) -> str:
+        return self._camera_setup.phase() if self._camera_setup is not None else CAMERA_ELSEWHERE
+
+    def camera_fit_is_fresh(self) -> bool | None:
+        return self._camera_setup.fit_is_fresh() if self._camera_setup is not None else None
 
     def _report(self, stage: str, detail: str) -> None:
         if self._progress is not None:
@@ -875,24 +957,10 @@ class EyeLinkTracker:
 
     def set_command_source(self, source: CommandSource | None) -> None:
         """Where the live monitor's commands for a calibration come from
-        (protocol.py): Resume, Back and Pause for the walk, and the camera
-        section's (``camera_commands``). None: the keyboard alone."""
+        (protocol.py): Resume, Back and Pause for the walk. None: the
+        keyboard alone. The camera section is not worked from here: it is
+        the Camera setup panel's (``camera_action``)."""
         self._command_source = source
-
-    # The camera section the live monitor offers during a calibration: each
-    # command and what it does, in the page's words (eyelink_drive.py).
-    camera_commands: dict[str, str] = {
-        "camera_image": (
-            "the eye image is shown here and the calibration is put aside; Resume "
-            "starts the calibration again from its first target"
-        ),
-        "camera_next_image": "the next camera image (the other eye, or the wider view)",
-        "camera_auto_threshold": "the tracker sets its thresholds itself",
-        "camera_pupil_threshold_up": "pupil threshold up one step",
-        "camera_pupil_threshold_down": "pupil threshold down one step",
-        "camera_cr_threshold_up": "corneal-reflection threshold up one step",
-        "camera_cr_threshold_down": "corneal-reflection threshold down one step",
-    }
 
     def calibration_target_serial(self) -> int:
         """How many times a target has come up in the calibration running
@@ -971,6 +1039,8 @@ class EyeLinkTracker:
             error = e
         finally:
             self._in_setup = False
+            if self._camera_setup is not None:
+                self._camera_setup.note_section(SECTION_CLOSED)
         error = error or self._step_error
         reader.poll()
         drive.finished()
@@ -992,13 +1062,21 @@ class EyeLinkTracker:
             reader.poll()
             says = TrackerSays(reader.calibrating, reader.code)
             commands = [_KEY_COMMANDS[key] for key in pressed if key in _KEY_COMMANDS]
+            commands += self._camera_polled(drive, reader.mode)
             if self._command_source is not None:
                 # Only what the drive can act on now: a Resume clicked
                 # before a target is up waits for it, and is not
                 # acknowledged for a key that was never sent.
-                commands += self._command_source(drive.accepts(says))
+                # The camera section is not among them: it has one way
+                # in, the camera setup's named actions (_camera_polled).
+                offered = tuple(c for c in drive.accepts(says) if c not in CAMERA_COMMANDS)
+                commands += [c for c in self._command_source(offered) if c in offered]
             before = (drive.state, drive.current)
             keys = drive.step(says, commands)
+            if self._camera_setup is not None and (keys or drive.state != CAMERA):
+                # The drive sent a key or left its camera section at this
+                # turn: no camera key goes with it or after it.
+                self._camera_setup.note_section(_camera_section(drive.state, sending=bool(keys)))
             self._step_failures = 0
             if commands or keys or drive.state != before[0]:
                 # What was asked, what the tracker was sent and where it
@@ -1211,6 +1289,8 @@ class EyeLinkTracker:
                 continue
             values[name] = text
             read_by[name] = f"readRequest({name!r})"
+        if self._camera_setup is not None:
+            self._camera_setup.note_reported(values)
         return ReportedSettings(
             values=values, not_reported=missing, read_by=read_by, applied=applied
         )

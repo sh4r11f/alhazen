@@ -34,6 +34,7 @@ from alhazen.devices.eyetracker.calibration import (
     make_calibration_graphics,
 )
 from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets
+from alhazen.devices.eyetracker.camera_setup import CameraRequest
 from alhazen.devices.eyetracker.eyelink import OK_RESULT, EyeLinkTracker
 from alhazen.errors import TrackerError
 from alhazen.live_monitor.runtime import LiveMonitorController
@@ -145,14 +146,17 @@ def send_camera_image(graphics: Any, frames: int = 1) -> None:
 
 def camera_then_leave(tracker: EyeLinkTracker):
     """The live monitor's commands for a calibration in which only the
-    camera section is used: Eye image once a target is up, then Pause."""
+    camera section is used: Show camera (the camera setup's named action,
+    the one way in) once a target is up, then Pause."""
     sent: list[str] = []
 
     def source(accepted: Any) -> list[str]:
         state = tracker._drive.state
         if state == "walk" and not sent:
-            sent.append("camera_image")
-            return ["camera_image"]
+            sent.append("image_request")
+            outcome = tracker.camera_action(CameraRequest("image_request", "show", generation=0))
+            assert outcome.status == "unverified", outcome
+            return []
         if state == "camera" and tracker._camera is not None and len(sent) == 1:
             sent.append("pause")
             return ["pause"]
@@ -258,7 +262,7 @@ def eyelink(monkeypatch, clock: FakeClock) -> tuple[EyeLinkTracker, Any, Subject
 class TestTheTracker:
     def test_before_any_camera_image_the_tracker_says_how_to_get_one(self, monkeypatch):
         tracker, _state, _display = eyelink(monkeypatch, FakeClock())
-        with pytest.raises(TrackerError, match="Calibrate, then Camera: Eye image"):
+        with pytest.raises(TrackerError, match="Calibrate, then Show camera in Camera setup"):
             tracker.camera_frame()
 
     def test_a_camera_setup_leaves_the_newest_image_stamped_when_it_came(self, monkeypatch):
@@ -299,8 +303,35 @@ def calibrated_monitor(monkeypatch) -> tuple[EyeTrackerMonitor, Any, list[Any], 
     monitor.camera_sink = sent.append
     published: list[tuple[str, str]] = []
     monitor.publisher = lambda status, message: published.append((status, message))
+    work_camera_from_the_page(monitor, tracker)
     monitor.calibrate()
     return monitor, state, sent, display
+
+
+def work_camera_from_the_page(monitor: EyeTrackerMonitor, tracker: EyeLinkTracker) -> None:
+    """The session's own route: Show camera as the Camera setup panel's
+    named request once a target is up, then ESC at the keyboard once the
+    image has come."""
+    asked: list[str] = []
+
+    def requests() -> list[CameraRequest]:
+        if asked or tracker._drive.state != "walk":
+            return []
+        asked.append("image_request")
+        return [
+            CameraRequest(
+                "image_request", "show", generation=monitor.setup.generation, phase="calibration"
+            )
+        ]
+
+    def keys(modifiers: bool = False) -> list[Any]:
+        if tracker._drive.state == "camera" and tracker._camera is not None and len(asked) == 1:
+            asked.append("escape")
+            return [("escape", {})]
+        return []
+
+    monitor.requests_source = requests
+    sys.modules["psychopy.event"].getKeys = keys  # type: ignore[attr-defined]
 
 
 class TestTheSession:
@@ -330,7 +361,8 @@ class TestTheSession:
         camera = next(p for p in monitor.panels(camera=True) if p["title"] == "Camera")
         assert camera["data"]["form"] == "image"
         assert camera["data"]["width"] == 6 and camera["data"]["height"] == 4
-        assert camera["data"]["note"].startswith("live while the calibration's Camera section")
+        note = camera["data"]["note"]
+        assert note.startswith("live while a calibration has the camera image open")
         trial = monitor.trial_camera()
         assert trial["has_frames"] is True and trial["live"] is False
         assert "only during camera setup" in trial["reason"]
@@ -350,7 +382,7 @@ class TestTheSession:
             camera = next(p for p in monitor.panels(camera=True) if p["title"] == "Camera")
             monitor.panels(camera=True)
         assert camera["data"]["form"] == "empty"
-        assert "Calibrate, then Camera: Eye image" in camera["data"]["message"]
+        assert "Calibrate, then Show camera in Camera setup" in camera["data"]["message"]
         # Not a fault: noted once, at info, never a warning.
         notes = [r for r in caplog.records if "camera image not read" in r.getMessage()]
         assert [r.levelno for r in notes] == [logging.INFO]
@@ -377,6 +409,7 @@ class TestTheSession:
                 frame.pixels, frame.t, eyes=eye_markers(frame)
             )
             state.keys.append("space")
+            work_camera_from_the_page(monitor, tracker)
             monitor.calibrate()
             request = urllib.request.urlopen(
                 f"{root}/api/camera?token={token}&after=0&wait_ms=3000", timeout=10

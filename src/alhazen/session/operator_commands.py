@@ -46,7 +46,6 @@ from typing import Any, Literal, Protocol
 from alhazen.core.clock import Clock
 from alhazen.core.commands import DEFAULT_KEYMAP, Command
 from alhazen.live_monitor.controls import (
-    CAMERA_COMMANDS,
     CONTEXT_COMMANDS,
     KNOWN_COMMANDS,
     LABELS,
@@ -71,7 +70,6 @@ ORDER = (
     "pause",
     "resume",
     "back",
-    *CAMERA_COMMANDS,
     "calibrate",
     "reuse_calibration",
     "accept_calibration",

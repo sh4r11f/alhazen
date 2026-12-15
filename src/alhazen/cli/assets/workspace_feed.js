@@ -65,7 +65,7 @@
   function drawMonitor() {
     /* A session asked to stop closes its monitor at once: the frame goes first, so it does not ask a closed port. */
     const url = L.detail && !L.done && !mon.released && L.detail.status === 'running' ? L.detail.monitor || '' : '';
-    if (L.root) L.root.querySelectorAll('[data-mon-open]').forEach((a) => { a.hidden = !url; if (url && a.getAttribute('href') !== url) a.setAttribute('href', url); });
+    if (L.root) L.root.querySelectorAll('[data-mon-open]').forEach((a) => { const open = url ? url + (url.includes('?') ? '&' : '?') + 'theme=' + K.theme() : ''; a.hidden = !url; if (url && a.getAttribute('href') !== open) a.setAttribute('href', open); });
     const frame = monFrame(); if (!frame) return;
     const note = frame.parentNode.querySelector('[data-mon-note]');
     /* A run that has ended: its saved monitor in the same frame (L.saved). */
@@ -88,7 +88,8 @@
     const old = frame.closest('[data-mon]').querySelector('[data-mon-own]');
     if (old) { old.hidden = !own; if (own) old.textContent = `This experiment runs alhazen ${L.detail.alhazen_version || 'of an unknown version'}, whose live monitor the dashboard cannot read; its own page is shown as it is.`; }
     if (mon.src !== src) { clearTimeout(mon.wait); mon = {src, origin: new URL(src).origin, hello: false, legacy: false, heights: {}, section: 'all', sections: [], bar: '', wait: 0}; }
-    if (frame.dataset.src !== src) { frame.dataset.src = src; frame.src = src; mon.hello = false; }
+    /* The theme rides on the address the frame is given, not on the one compared: a change of theme is told, not a reload. */
+    if (frame.dataset.src !== src) { frame.dataset.src = src; frame.src = src + (src.includes('?') ? '&' : '?') + 'theme=' + K.theme(); mon.hello = false; }
     if (kept) saved.frame = frame;
     if (frame.hidden) frame.hidden = false;
     if (note && !note.hidden) note.hidden = true;
@@ -108,8 +109,10 @@
     monApply(frame);
     /* Given back once the page has said its groups, which is when the plot bar is drawn above it again. */
     if (frame.parentNode.style.minHeight && mon.sections.length) free(frame.parentNode);
-    if (first) monSay(frame, {viewport: monRoom(frame)});
+    if (first) monSay(frame, {viewport: monRoom(frame), theme: K.theme()});
   });
+  /* The monitor wears the dashboard's theme, framed or opened in its own tab (another origin: the address carries it). */
+  document.addEventListener('adc-theme', () => { const frame = monFrame(); if (frame && mon.hello) monSay(frame, {theme: K.theme()}); drawMonitor(); });
   window.addEventListener('resize', () => { const frame = monFrame(); mon.heights = {}; if (frame && mon.hello) monSay(frame, {viewport: monRoom(frame)}); });
   /* The bar's choice: the monitor shows the group and answers with its height. The page keeps its place: scrolled
    * past the monitor's top, it goes back to it, since the new group starts there. */
@@ -222,6 +225,13 @@
     /* An older monitor does not say that it is ending; the session's report does. */
     if (L.report && ['complete', 'stopped', 'failed', 'cancelled', 'stopping'].includes(L.report.status)) mon.released = true;
     drawMonitor();
+    /* The session's own word on its devices, where it sends one; else the rig config's view stays (K.drawDevices). */
+    L.root.querySelectorAll('[data-rig-devices="compact"]').forEach((n) => {
+      const told = rep && Array.isArray(rep.devices) && window.DeviceView ? rep.devices : null;
+      if (!told) { if (n.dataset.live) { delete n.dataset.live; K.drawDevices(L.root); } return; }
+      n.dataset.live = '1';
+      window.DeviceView.render(n, told, {compact: true, stale: !!rep.stale && !['complete', 'stopped', 'failed', 'cancelled'].includes(rep.status)});
+    });
     const count = L.trialCount(rep, L.total);
     set('trials', count.line); set('trials-n', count.value); set('trials-k', count.label);
     set('elapsed', L.t.toFixed(1) + ' s');

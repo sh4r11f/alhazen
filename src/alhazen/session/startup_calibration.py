@@ -665,6 +665,10 @@ class StartupCalibration:
                     )
                 elif result.ok is False:
                     message = f"NOT calibrated: {result.note}. Calibrate again, or cancel."
+                elif isinstance(stale := getattr(self.monitor, "fit_stale", None), str):
+                    # A camera tracking change the fit was not made after:
+                    # nothing to accept, only to calibrate again.
+                    message = f"{stale} Calibrate again, or cancel."
                 elif result.ok is None:
                     message = (
                         f"The calibration finished, but the tracker did not report whether it "

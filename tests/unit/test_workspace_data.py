@@ -698,6 +698,39 @@ class TestRoutes:
         # The workspace's own page keeps its strict policy.
         assert "script-src 'self'" in call("/")[1]["Content-Security-Policy"]
 
+    def test_two_runs_saved_panels_are_compared_without_writing(self, routes, project):
+        """GET /api/data/compare pairs two runs' saved monitor panels by
+        condition key; a run with no saved monitor is said to be missing."""
+        call, _, key, root = routes
+        runs = ["v1.2.0/sub-01/ses-001/run-01_task-demo", "v1.2.0/sub-02/ses-001/run-02_task-demo"]
+
+        def panel(groups):
+            data = {"form": "dots", "y_label": "Bias (°)", "x_label": "Coherence (%)"}
+            data["groups"] = [{"label": k, "mean": v, "sem": 0.1, "n": 4} for k, v in groups]
+            return {"kind": "grouped_mean", "title": "Bias", "value": "bias", "data": data}
+
+        ask = f"/api/data/compare?project={key}&root={root}&run={runs[0]}&root_b={root}&run_b="
+        assert json.loads(call(ask + runs[1])[2])["status"] == "missing"
+        for run_id, groups in zip(
+            runs, ([("5", 1.0), ("10", 2.0)], [("10", 2.5), ("5", 0.5)]), strict=True
+        ):
+            state = {"identity": {"task_name": "demo"}, "panels": [panel(groups)]}
+            page = project / "data" / run_id / "figures/live_monitor.html"
+            page.write_text(
+                f"<!doctype html><script>const STATIC_STATE = {json.dumps(state)};</script>",
+                encoding="utf-8",
+            )
+        before = {p: p.stat().st_mtime_ns for p in (project / "data").rglob("*")}
+        status, _, body = call(ask + runs[1])
+        result = json.loads(body)
+        assert status == 200 and result["status"] == "ok"
+        (bias,) = result["fields"]
+        assert bias["unit"] == "°" and bias["status"] == "paired"
+        assert [(r["label"], r["diff"]) for r in bias["rows"]] == [("5", -0.5), ("10", 0.5)]
+        assert {p: p.stat().st_mtime_ns for p in (project / "data").rglob("*")} == before
+        # A run that is not one is refused as every data route refuses it.
+        assert call(ask + "../../etc")[0] == 400
+
     def test_a_finished_runs_numbers_are_read_from_its_saved_monitor(self, routes, project):
         """Live session and Session setup show, beside the saved monitor, what
         that page's own snapshot says: the last live report can be a trial short."""

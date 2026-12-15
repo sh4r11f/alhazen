@@ -22,7 +22,7 @@
     ? f('Mode', `<select data-bind="mode" name="mode">${K.opts(K.modes.map((m) => [m.id, m.label]), S().mode)}</select>`, `<span data-mode-desc></span>`)
     : `<fieldset class="stack tight" data-css="border:0;padding:0;margin:0;min-width:0"><legend class="f" data-css="padding:0;margin-bottom:5px">Mode</legend><div class="seg">${K.modes.map((m) => `<label><input type="radio" name="mode" value="${m.id}" data-bind="mode"${S().mode === m.id ? ' checked' : ''}>${m.label}</label>`).join('')}</div><p class="muted" data-mode-desc aria-live="polite"></p><p class="small muted">Measure rig is offered with the rig, where it is used.</p></fieldset>`;
   B.fRig = (withLamps = true) => `<div class="stack tight">${f('Rig config', `<select data-bind="rig" name="rig">${K.opts(K.rigs.map((r) => [r.name, r.name + (r.default ? ' (default)' : '')]), S().rig)}</select>`)}
-    ${withLamps ? '<div class="well stack tight" data-rig-lamps></div>' : ''}
+    ${withLamps ? '<div data-rig-devices></div><div class="well stack tight" data-rig-lamps></div>' : ''}
     <div class="row">${key('Rig settings', 'rig-settings')}${key('Measure rig', 'measure')}</div></div>`;
   /* A TRACKPixx3 rig whose file does not say which eye is on the left of the camera image (eyetracker.camera_left_is). Never blocks a session. */
   B.eyesUnknown = (et) => (et && et.backend === 'viewpixx' && !et.camera_left_is ? 'Left and right on this rig are the sides of the camera image. Which is the subject’s left eye is not tested: run the cover test and set “Left of the camera image” in Rig settings.' : '');
@@ -125,7 +125,7 @@
    * it, the last trial's events. Nothing here is redrawn by this page. */
   B.monitor = (note) => `<div class="mon" data-mon><div class="tabs monbar" role="tablist" aria-label="Plots of the live monitor" data-monbar hidden></div>
     <div class="livegrid"><div class="monpane"><p class="monnote" data-mon-note>${note}</p><iframe data-mon-frame title="Live session monitor" sandbox="allow-scripts allow-same-origin allow-downloads allow-modals" referrerpolicy="no-referrer" hidden></iframe></div>
-    <aside class="liveside" aria-label="What the session reports">${B.watch('counts')}<div class="sidebox dialbox" data-live-dial></div><div class="sidebox"><h3>Outcomes</h3><p class="small" data-live="outcomes"></p></div><div class="sidebox"><h3>Rig</h3><div class="stack tight" data-rig-lamps></div></div><div data-live="lag" aria-live="polite"></div></aside></div>
+    <aside class="liveside" aria-label="What the session reports">${B.watch('counts')}<div class="sidebox dialbox" data-live-dial></div><div class="sidebox"><h3>Outcomes</h3><p class="small" data-live="outcomes"></p></div><div class="sidebox"><h3>Rig</h3><div data-rig-devices="compact"></div><div class="stack tight" data-rig-lamps></div></div><div data-live="lag" aria-live="polite"></div></aside></div>
     <p class="small" data-mon-own hidden></p>
   <ol class="phasestrip" data-live="phasestrip" aria-label="The last trial’s events"></ol></div>`;
   B.watch = (cls = 'display') => { const cell = (k, v) => `<div class="readout"><span class="v" data-live="${v}">–</span><span class="k">${k}</span></div>`;

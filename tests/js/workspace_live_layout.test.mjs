@@ -127,17 +127,17 @@ test('Live session frames the run’s own monitor, asked for framed', async () =
   const page = await started('simulate', '#/live');
   const frame = page.document.querySelector('[data-mon-frame]');
   assert.ok(frame);
-  assert.equal(frame.src || frame.getAttribute('src'), MONITOR + '&framed=1');
+  assert.equal(frame.src || frame.getAttribute('src'), MONITOR + '&framed=1&theme=light', 'framed, in the dashboard’s theme');
   assert.equal(frame.hidden, false);
   const open = page.document.querySelector('[data-mon-open]');
-  assert.equal(open.getAttribute('href'), MONITOR);
+  assert.equal(open.getAttribute('href'), MONITOR + '&theme=light');
 });
 
 test('Live session frames the dashboard’s own monitor page for a run whose alhazen it can read', async () => {
   const page = await started('simulate', '#/live', {monitor_adapted: true, alhazen_version: '3.9.9'});
   const frame = page.document.querySelector('[data-mon-frame]');
   const src = frame.src || frame.getAttribute('src');
-  assert.match(src, new RegExp(`/api/runs/${RUN}/monitor-page\\?token=[^&]+&framed=1$`));
+  assert.match(src, new RegExp(`/api/runs/${RUN}/monitor-page\\?token=[^&]+&framed=1&theme=light$`));
   assert.doesNotMatch(src, /45000|token=abc/, 'neither the session’s server nor its token');
   assert.equal(page.document.querySelector('[data-mon-own]').hidden, true);
 });
@@ -145,7 +145,7 @@ test('Live session frames the dashboard’s own monitor page for a run whose alh
 test('an alhazen the dashboard cannot read is framed as its own page, and the page says so in one line', async () => {
   const page = await started('simulate', '#/live', {monitor_adapted: false, alhazen_version: '3.2.0'});
   const frame = page.document.querySelector('[data-mon-frame]');
-  assert.equal(frame.src || frame.getAttribute('src'), MONITOR + '&framed=1');
+  assert.equal(frame.src || frame.getAttribute('src'), MONITOR + '&framed=1&theme=light', 'framed, in the dashboard’s theme');
   const own = page.document.querySelector('[data-mon-own]');
   assert.equal(own.hidden, false);
   assert.match(own.textContent, /^This experiment runs alhazen 3\.2\.0, whose live monitor the dashboard cannot read; its own page is shown as it is\.$/);

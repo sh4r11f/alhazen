@@ -2700,7 +2700,13 @@ of the page is described in [`live_monitor.md`](live_monitor.md):
   the spec's own panels. So does the
   session's eye-tracker monitor (`session/eyetracker.py`), whose
   calibration, validation and drift-correction results and camera image
-  make up the *Eye tracker* group — and the runner's own *Frame intervals*
+  make up the *Eye tracker* group. The camera's controls are described by
+  one vocabulary for every tracker (`devices/eyetracker/camera_setup.py`:
+  numbers, choices, actions, measurements and rectangles, each with its
+  effect, scope, phases, evidence and disabled reason), filled in by the
+  backend (`trackpixx_camera.py`, `eyelink_camera.py`) and checked and
+  recorded by the session, which stays the tracker's only owner
+  (`session/camera_setup.py`; [Camera setup](camera_setup.md)) — and the runner's own *Frame intervals*
   panel (`panels.frame_intervals_panel`), a histogram of every flip-to-flip
   interval from the `FrameMonitor` in eighths of a frame period: the one
   panel drawn from the frame log rather than the trials, because the

@@ -90,10 +90,11 @@
   Boot.open = (id) => { localStorage.setItem(PROJECT_KEY, id); location.hash = '#/setup'; location.reload(); };
 
   /* measure and rig_measure are the rig's measurement section, shown in the Measure rig dialog. */
-  const SCRIPTS = ['problem', 'gate', 'forms', 'measure', 'rig_measure', 'upload', 'juice', 'training', 'kit', 'feed', 'blocks', 'shell', 'actions', 'ui', 'options', 'dialogs', 'page'];
+  const SCRIPTS = ['problem', 'gate', 'forms', 'measure', 'rig_measure', 'upload', 'juice', 'compare', 'training', 'kit', 'feed', 'blocks', 'shell', 'actions', 'ui', 'options', 'dialogs', 'page'];
+  /* device_view is the live monitor's own device status view, served from its assets: one drawing for both pages. */
   const script = (name) => new Promise((done, fail) => {
-    const s = document.createElement('script');
-    s.src = `workspace_${name}.js`; s.onload = done; s.onerror = () => fail(new Error(`workspace_${name}.js did not load`));
+    const s = document.createElement('script'), file = name === 'device_view' ? 'device_view.js' : `workspace_${name}.js`;
+    s.src = file; s.onload = done; s.onerror = () => fail(new Error(`${file} did not load`));
     document.body.append(s);
   });
   async function start() {
@@ -106,6 +107,7 @@
       const active = FX.experiments.active && FX.experiments.runs.find((r) => r.id === FX.experiments.active);
       Boot.project = (active && active.project) || (open.find((p) => p.id === kept) || open[0] || FX.experiments.projects[0] || {}).id || '';
       await Boot.load(...Object.keys(SOURCES).filter((k) => k !== 'experiments'));
+      await script('device_view');
       for (const name of SCRIPTS) await script(name);
     } catch (e) {
       note.textContent = token

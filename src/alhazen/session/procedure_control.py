@@ -230,9 +230,6 @@ class ProcedureControl:
                 notes[REWARD_COMMAND] = "one reward; the walk carries on"
             if kind == "calibration":
                 keys["pause"] = "p"
-                # The tracker's camera section (eye image, thresholds), when
-                # it has one: optional, and listed apart on the page.
-                notes.update(getattr(tracker, "camera_commands", {}))
                 if self._shown is not None:
                     # A calibration the tracker fits (the EyeLink's).
                     notes["pause"] = "the calibration is abandoned: no fit is made"
@@ -381,6 +378,24 @@ class ProcedureControl:
                     role="stimulus" if on else "annotation",
                 ).payload()
             )
+        # The same targets for the operator's map, each with where the walk
+        # is on it. A target the walk has left is "collected" in a
+        # calibration (it moves on only once the fixation is taken) and
+        # only "shown" in a validation, which measures at its end and may
+        # have missed it.
+        left = "collected" if self._kind == "calibration" else "shown"
+        targets = [
+            {
+                "n": index + 1,
+                "at": [deg(x), deg(y)],
+                "state": "active"
+                if index == current
+                else left
+                if ended or (current is not None and index < current)
+                else "pending",
+            }
+            for index, (x, y) in enumerate(self._positions)
+        ]
         return {
             "trial_index": self._trial_index(),
             "attempt": 0,
@@ -404,6 +419,7 @@ class ProcedureControl:
                 "line": line,
                 "ended": ended,
                 "targets_known": bool(self._positions),
+                "targets": targets,
                 # The targets are added as the tracker shows them (one that
                 # orders its own: the EyeLink).
                 "targets_as_shown": self._shown is not None,

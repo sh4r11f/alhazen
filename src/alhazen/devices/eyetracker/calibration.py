@@ -295,6 +295,7 @@ def make_calibration_graphics(
     on_poll: Callable[[], None] | None = None,
     on_target: Callable[[tuple[float, float] | None], None] | None = None,
     drive_keys: Callable[[list[str]], list[str]] | None = None,
+    camera_input: Any | None = None,
 ) -> Any:
     """Build the object pylink calibrates through, for this window.
 
@@ -337,6 +338,13 @@ def make_calibration_graphics(
     as itself: the EyeLink backend's calibration reads them as its own
     accept / back / abandon and sends the tracker's key for each step
     (eyelink_drive.py). Without it every key pressed is passed on.
+
+    ``camera_input`` is the live monitor's camera setup (eyelink_camera.py
+    ``EyeLinkCamera``): its ``take_keys()`` are handed to the Host PC with
+    the keyboard's at each key poll, its ``mouse(image_size)`` answers the
+    mouse poll, and its ``colour_frame(image)`` is given each finished image
+    in the Host PC's own colours before ``camera_sink`` gets the grey one.
+    None: the keyboard alone, and a mouse that never presses.
     """
     import pylink
     from psychopy import event, visual
@@ -457,6 +465,8 @@ def make_calibration_graphics(
             self._frame = None
             # Never drawn on the subject's screen: handed to the operator's
             # view (the live monitor), or, with no sink, to nobody.
+            if camera_input is not None:
+                camera_input.colour_frame(frame)
             if camera_sink is not None:
                 camera_sink(grey_camera_image(plain, frame), self._title)
 
@@ -492,6 +502,8 @@ def make_calibration_graphics(
             for key_name, modifiers in pressed:
                 code, modifier = resolve_key(key_name, modifiers, pylink)
                 keys.append(pylink.KeyInput(code, modifier))
+            if camera_input is not None:
+                keys += [pylink.KeyInput(code, mod) for code, mod in camera_input.take_keys()]
             return keys or None
 
         def get_mouse_state(self) -> tuple[tuple[float, float], int]:
@@ -501,6 +513,10 @@ def make_calibration_graphics(
             # in it: the image's centre, never pressed, so a hand resting on
             # this machine's mouse cannot drag the Host PC's search limits.
             # The Host PC's own mouse and keys still can.
+            if camera_input is not None:
+                # A click the operator made on the live monitor's image.
+                state: tuple[tuple[float, float], int] = camera_input.mouse(self._image_size)
+                return state
             width, height = self._image_size
             return ((width / 2.0, height / 2.0), 0)
 

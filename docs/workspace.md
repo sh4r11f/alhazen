@@ -230,7 +230,7 @@ are the last-used experiment's, so Session setup is always one click away:
 | **Session setup** | The launch form, laid out as the signal path and three panels: Rig check, Calibration and Session, with More options folded under them ([Configure and run](#configure-and-run)). **Subject** and **Experimenter** menus of the records on General (a subject that is not registered can still be typed under *Type an unregistered subject instead*). |
 | **Live session** | The run in progress, or the last one: its live monitor framed large, the last trial's events, the console, and what the monitor reports so far ([Live monitor](#live-monitor)). It opens by itself when a run starts here. |
 | **Sessions** | Every session folder in the experiment's data folders — launched from here or from a terminal — with a status ring, a mode filter with counts, Sort by and the totals in a display window; then every launch this workspace made, joined where a launch's console names its folder. A session opens to its records, its log, its files (downloads) and its saved live monitor page; a launch to its console, `launch.json` and `run.json`. The details appear above the lists, and Open jumps the page to them. What a record does not say is "not recorded", not a guess. |
-| **Results** | One session, picked from the runs started here: dials from its trials file (correct, median reaction time with its IQR, rewarded, completed of all trials, each only when the file has the column), each figure it saved as a panel with the notes alhazen wrote beside it (`figures/<name>.txt`), Open in Data, the saved live monitor, Download trials, and the run's own images and movies. |
+| **Results** | One session, picked from the runs started here: dials from its trials file (correct, median reaction time with its IQR, rewarded, completed of all trials, each only when the file has the column), each figure it saved as a panel with the notes alhazen wrote beside it (`figures/<name>.txt`), Open in Data, the saved live monitor, Download trials, and the run's own images and movies. **Compare with another session** opens [Compare](#compare-two-sessions). |
 | **General** | The experiment's notes (description, notes), its registration (folder, interpreter, versions, whether its alhazen records the experimenter), and Project settings / Archive. Its **subjects** and **experimenters**: add, edit, archive, import from the data folders' `participants.tsv`, and read back an edited CSV copy. One line links to **Rigs**, where this machine's rig configs are. |
 | **Data** | The Data view ([below](#data)). |
 
@@ -962,6 +962,29 @@ the monitor page runs its own script against its own server, can save a figure
 and show a dialog, and cannot navigate the workspace or open windows from it.
 Running `python run.py` from a terminal is unchanged: the monitor then opens in
 its own browser tab as before.
+
+### Compare two sessions
+
+**Compare with another session** on Results sets session B against session A
+(`#/results/<A>/compare/<B>`): two selectors, *Swap*, and one saved panel at a
+time drawn as two plots on one value scale. A condition is linked across
+both, by pointer, tap or the selector's arrow keys, and the page prints A's
+value, B's value and B minus A with its sign and unit.
+
+The values are the ones each session's live monitor saved in its page
+(`figures/live_monitor.html`), read by `GET /api/data/compare`
+(`cli/workspace_compare.py`); nothing is recomputed, pooled or written.
+Panels are paired by what they measure (kind, value, grouping, filter,
+aggregate) and their unit, and conditions by their own keys, never by
+position. Compared: grouped means and rates, single-number panels, outcome
+and response shares. Not compared, and listed as such: panels drawn over one
+session's own trials (performance and reward curves, histograms, scatters,
+vectors, series), which have no condition to pair on. The page says, and
+draws nothing, when a session saved no monitor page this release can read,
+when the two ran different tasks, when a panel is in one session only or
+differs in unit, and when it has no values; a condition one session lacks
+has one value and no difference. B minus A is the difference of two saved
+values, not a test.
 
 ## Data
 

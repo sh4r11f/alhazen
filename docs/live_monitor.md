@@ -213,9 +213,9 @@ window as it stands), **Back** its BACKSPACE, and **Pause** stops the walk: the
 previous calibration (or gaze model) is kept and the session goes back to the
 menu the procedure was started from (the pause menu, or the calibration
 request before trial 1). The rig's keys still work alongside. They are the
-same on a TRACKPixx3, an EyeLink and the mouse stand-in. An EyeLink's
-calibration adds a folded **Camera** section under them (eye image,
-thresholds), which a calibration does not need. See
+same on a TRACKPixx3, an EyeLink and the mouse stand-in. The camera has no
+buttons among them: an EyeLink's eye image and thresholds are in the Camera
+setup panel ([camera_setup.md](camera_setup.md)). See
 [eye-tracker.md](eye-tracker.md#calibrating-an-eyelink).
 
 **Quitting asks twice.** At the rig, ESC (or Q) on the pause menu, ESC at the
@@ -679,6 +679,18 @@ rests on colour alone — every chart with more than one series carries a
 legend, marks are direct-labelled at their endpoints, and the table view
 carries every value in text.
 
+The page is set in the workspace's Rams + Signal theme: the same tokens,
+controls, surfaces and borders as the dashboard's Live session, Albert Sans
+for text and JetBrains Mono for numbers. The two fonts ship in the package
+(`live_monitor/assets/fonts/`, SIL Open Font License) and are served by the
+session's own server, and embedded in the saved page, so the monitor looks the
+same with no workspace running. The theme is chosen in this order: the
+`?theme=light|dark` the dashboard puts on every monitor address it frames or
+opens (the monitor is another origin, so storage cannot carry it), a theme
+message from the framing dashboard, the choice made on the page itself, and
+the system's. The trial picture keeps its light ground and the stimulus its
+colours in both themes.
+
 Reward failures are the one status colour on the page. They appear as a red
 cross on the reward curve, with "delivery failed" in the legend and the count
 in the panel's header — colour, shape and words, because a pump failure is not
@@ -880,6 +892,14 @@ true` to calibrate that eye alone). The note is information; the verdict
 does not follow it
 ([Both eyes after a calibration](eye-tracker.md#both-eyes-after-a-calibration)).
 
+The Camera panel is also where the camera is set up: the image large, every
+control in a fixed place beside it, and the procedures' last results under
+it. What each control does on each tracker, what a press sends and what is
+recorded are in [Camera setup](camera_setup.md). A session that sends no
+`setup` in the panel's data (an older one) is drawn as before. `/api/camera`
+sends `X-Frame-Format: gray8`, or `rgb8` (three bytes a pixel) when the page
+asked with `?format=rgb` and the tracker supplied colour.
+
 The camera is the one panel that is a picture, and it introduces the
 `image` wire form: width, height and one grayscale byte per pixel, drawn
 straight into a canvas with nearest-neighbour scaling (a blurred-up eye looks
@@ -1006,6 +1026,30 @@ a rebuild landed on a button that was no longer on the page, and the browser
 then reports no click, so steps went missing under repeated presses. Each
 press also steps on from the value just sent rather than the one last
 published. `click` is kept for the keyboard, which reports no press.
+
+## A page that keeps still
+
+Every region of the live page has room of its own, set from the window's
+size and nothing else. What a region says is drawn inside that room and
+scrolls there when it is longer. A region's bounds change when the window is
+resized, when the sidebar's group is changed, or when the operator presses a
+layout control (the Camera card's **Expand**, a table view opened), and not
+because a camera frame arrived, a trial began or ended, a target advanced, a
+procedure started, Resume or Pause was pressed, or the session answered a
+button.
+
+| Region | Its room |
+| --- | --- |
+| Procedure guide and calibration routine | One band above the Trial view, kept for the whole session once the tracker has procedures. Between procedures it holds the session's line. The guide scrolls inside it. |
+| Trial view head and banner | One line each; a long condition or banner is cut with an ellipsis. |
+| The picture | A box whose height follows the window's height only. The screen is drawn in it at its own aspect, centred. |
+| Under the picture | One room for the strips, the legend and the status line; it scrolls. |
+| Operator buttons | Four fixed columns under the picture. Back, Reuse calibration and Accept calibration have a row of their own, kept while none is offered. Quit's confirmation is laid over the buttons. The session's answers scroll in a room of one height. |
+| Camera card | See [Camera setup](camera_setup.md). |
+| Other cards | A minimum height that a first result does not exceed. A card grows when its table view is opened, and may when a result is longer than that room. |
+
+In the dashboard's frame the picture's height is the workspace's to give, as
+before; the rest is the same.
 
 ## Trial view
 
@@ -1161,6 +1205,52 @@ on the trial channel at the start, at each new target and at the end
 (`session/procedure_control.py`). A tracker that lays out its own calibration
 targets (the EyeLink) is shown without them.
 
+The targets are drawn large, where the tracker put them, numbered in the
+order shown: the one on the subject's screen filled, those done marked
+collected (a calibration) or shown (a validation), the rest pending
+(`procedure.targets`; `live_monitor/assets/target_map.js`). The picture's box
+does not change size between targets or on pause and resume.
+
+When a calibration or validation ends, its panel under Eye tracker draws the
+result as the same map (`target_map` in the panel's data, built in
+`session/eyetracker.py` from the result the tracker returned): each target at
+its position, collected, missing or rejected in shape and words, the measured
+gaze joined to its target, and the mean and worst error against the rig's
+limits. Choosing a target, by pointer, tap or the arrow keys, shows it in a
+loupe whose rings are a fixed scale in degrees, with the offset's size and
+direction (right/left, up/down); *Find worst* goes to the largest error. A
+binocular result keeps the left and right eye apart, each with its own
+totals. Nothing is drawn that was not measured: a result without positions
+(an EyeLink layout the Host PC owns, an older saved page) or without offsets
+keeps its text and table, and no grid is assumed.
+
+### Devices
+
+*Devices*, in the side column, is a compact row of the devices this session uses,
+in a fixed order: display, eye tracker, reward, event line, recording, probe.
+Reward and event line that share one box (an NI-DAQ, a DATAPixx3) are one
+drawing with both roles named. Each carries a short state in words and
+shape; focus, hover or a tap opens its name, reading, evidence and next
+action in place. The summary is built from what the session already holds
+(`devices/device_status.py`) and is read between trials; nothing is opened,
+probed, polled or written for it. What can be known:
+
+| Device | States it can show | Why |
+|--------|--------------------|-----|
+| Display | live, simulated, ended | the session is drawing on it, or a stand-in is |
+| Eye tracker | live, simulated, ended | samples are read this run, or the stand-in supplies gaze |
+| Reward | not verified, simulated, fault, unused, ended | a pulse written is not juice seen to flow; a latched delivery fault is known |
+| Event line | not verified, simulated, ended | nothing reads the line back |
+| Recording | live, not verified, simulated, fault, ended | the recorder's stored answer; `verify: off` stays not verified |
+| Probe | not verified, simulated, ended | the recorder saving says nothing of the probe |
+
+A device the rig configures is never left out, whatever its state; one the
+rig does not have is not shown. When the session stops answering, what was
+live or not verified is shown as stale: the last report, not the present.
+The Rig section of Session setup draws the same row before a run from the
+rig and the run mode, where a real device is at most configured, not
+verified.
+
 While the pause menu is up, a banner over the picture says so (and, before
 trial 1, that the session is waiting, with what it waits for), so the picture
 of the last trial is never read as a live one.
@@ -1181,7 +1271,7 @@ the camera box never shows a live picture during a trial:
   images are only on the Host PC's own display (bottom left). What the
   camera setup sends is routed here, never to the subject's screen (round 5):
   the backend's `camera_frame` is the newest image from a calibration's
-  Camera section, stamped when it arrived, so the box shows it with its age;
+  camera section, stamped when it arrived, so the box shows it with its age;
   before the first one the Camera panel says how to open it.
   Sources: SR Research, *EyeLink Programmer's Guide*, "Calibration Camera
   Image Presentation Example" and `eyelink.h`

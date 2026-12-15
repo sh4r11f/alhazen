@@ -74,6 +74,22 @@ today, and must go on doing so without growing methods it has no use for.
 - ``set_calibration_target_hook(hook: TargetAcceptedHook | None)``: a callable
   the backend calls after sampling a calibration point for the first time in
   a walk. Only trackers that can confirm sampling a point offer this hook.
+- ``camera_capabilities(context: CameraContext) -> Sequence[Capability]`` and
+  ``camera_action(request: CameraRequest) -> CameraOutcome``: what the live
+  monitor's Camera setup can show and do on this tracker beyond the numeric
+  settings above, and one named action (camera_setup.py). A capability the
+  backend cannot back with its SDK is declared greyed with the reason, or
+  left out (``camera_unavailable: Mapping[slot, reason]`` says why a whole
+  place is empty). ``camera_action`` never retries and never reports
+  "confirmed" without reading the device afterwards.
+- ``camera_phase() -> str`` and ``camera_fit_is_fresh() -> bool | None``: for
+  a tracker whose own host runs the calibration (the EyeLink). The first says
+  what the host is doing now ("setup" on its camera setup screen), the second
+  whether the host fitted a calibration after the last tracking action sent
+  to it; None when it cannot tell, which is treated as no.
+- ``set_idle_hook(hook: Callable[[], None] | None)``: called by such a
+  tracker from its host's key poll, so the session can take camera-setup
+  requests off the queue while no frame and no progress report arrives.
 - ``set_command_source(source: CommandSource | None)``: a callable the
   backend's own calibration walk reads between its key reads, for the live
   monitor's buttons: ``source(accepted)`` returns the commands it can act on
@@ -81,8 +97,8 @@ today, and must go on doing so without growing methods it has no use for.
   guide, accept the target), ``"back"`` (BACKSPACE) and ``"pause"`` (the stop
   key) — and only those of ``accepted``; the others wait for a later read.
   Offered by every backend whose calibration alhazen runs: the TRACKPixx3,
-  the mouse stand-in, and the EyeLink (which adds its camera section's
-  commands, ``camera_commands``).
+  the mouse stand-in, and the EyeLink. The EyeLink's camera section is not
+  among them: it is opened and worked by ``camera_action``.
 - ``set_calibration_rng(rng: numpy.random.Generator)``: the generator a
   random calibration picture order is dealt from — the session seed's
   ``calibration_target`` stream, handed over by the session builder before
@@ -538,6 +554,11 @@ class CameraFrame:
     # The image's grey levels, measured on the full-resolution frame it was
     # read as; None from a backend that does not measure them.
     grey: CameraGrey | None = None
+    # The same image in colour, uint8 of shape (height, width, 3), from a
+    # backend whose image carries colours that mean something (the EyeLink
+    # Host PC's palette, threshold colours and overlays). Optional beside
+    # ``pixels``, never instead of it: None from a grey-only camera.
+    rgb: Any = None
 
 
 # What a backend calls, from inside a blocking procedure, to say how far it

@@ -846,9 +846,14 @@ class TestNoIrAboveTheHumanRangeFromTheLiveSetters:
         assert "set to" in line
         assert led_calls(device) == [level]
         assert device.libdpx.led_level == level
-        assert emitted == [
-            ("TRACKER_SETTING", {"setting": "led_intensity", "value": level, "previous": 6})
-        ]
+        ((name, payload),) = emitted
+        assert name == "TRACKER_SETTING"
+        # The fields this event always had; the camera setup's are beside them.
+        assert {key: payload[key] for key in ("setting", "value", "previous")} == {
+            "setting": "led_intensity",
+            "value": level,
+            "previous": 6,
+        }
         with pytest.raises(ValueError, match=r"\[1, 15\]"):
             tracker.set_led_intensity(16)
         assert led_calls(device) == [level]

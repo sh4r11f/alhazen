@@ -28,9 +28,10 @@ from test_devices_eyelink import (  # noqa: F401 - the two fixtures are used by 
 )
 
 from alhazen.config.models import EyeTrackerConfig
+from alhazen.devices.eyetracker.camera_setup import CameraRequest
 from alhazen.devices.eyetracker.eyelink import EyeLinkTracker
 from alhazen.devices.eyetracker.eyelink_result import NO_REPLY
-from alhazen.live_monitor.controls import CAMERA_COMMANDS, KNOWN_COMMANDS, LABELS
+from alhazen.live_monitor.controls import KNOWN_COMMANDS, LABELS
 from alhazen.live_monitor.runtime import LiveMonitorCommand
 from alhazen.session.eyetracker import EyeTrackerMonitor
 from alhazen.session.operator_commands import ORDER, Capabilities, OperatorCommands
@@ -275,12 +276,11 @@ class TestThePageShowsOneProcedure:
         during = [block for block in rig.controls if "back" in block["shown"]]
         assert during
         for block in during:
-            walk = [name for name in block["available"] if name not in CAMERA_COMMANDS]
+            walk = block["available"]
             assert set(walk) <= {"resume", "back", "pause", "manual_reward"}
             assert {"resume", "back", "pause"} <= set(walk)
-            assert [name for name in block["shown"] if name in CAMERA_COMMANDS] == list(
-                CAMERA_COMMANDS
-            )
+            # The camera has no buttons among the procedure's: one panel.
+            assert not [name for name in block["shown"] if "camera" in name]
 
     def test_no_host_command_and_no_host_wording_reaches_the_page(
         self, fake_pylink, fake_psychopy
@@ -302,20 +302,29 @@ class TestThePageShowsOneProcedure:
         assert counts and max(counts) == 3
 
     def test_the_camera_section_is_used_from_the_page(self, fake_pylink, fake_psychopy) -> None:
-        rig = Rig(
-            fake_pylink,
-            ["camera_image", "camera_auto_threshold", "resume"],
-            calibration_advance="auto",
-        )
+        # The Camera setup panel's named actions, then the procedure's own
+        # Resume: the image, a threshold, and the calibration from target 1.
+        rig = Rig(fake_pylink, ["resume"], calibration_advance="auto")
         # The stand-in takes targets by itself only once the image was opened.
         rig.connection.on_turn = lambda host, turn: setattr(host, "auto", host.camera)
-        rig.page.when = lambda name: name == "camera_image" or rig.tracker._drive.state == "camera"
+        actions = [("image_request", "calibration"), ("pupil_threshold_auto", "setup")]
+
+        def requests() -> list[CameraRequest]:
+            if not actions or rig.monitor.camera_phase != actions[0][1]:
+                return []
+            name, phase = actions.pop(0)
+            generation = rig.monitor.setup.generation
+            return [CameraRequest(name, f"a-{name}", generation=generation, phase=phase)]
+
+        rig.monitor.requests_source = requests
+        rig.page.when = lambda name: not actions and rig.keys().count(ord("a")) > 0
         result = rig.monitor.calibrate()
         assert rig.keys()[:5] == [ord("c"), ESC, ENTER, ord("a"), ord("c")]
-        assert rig.page.results() == [
-            ("camera_image", "applied"),
-            ("camera_auto_threshold", "applied"),
-            ("resume", "applied"),
+        assert rig.page.results() == [("resume", "applied")]
+        settings = [payload for name, payload in rig.events if name == "TRACKER_SETTING"]
+        assert [(s["action"], s["status"]) for s in settings] == [
+            ("image_request", "unverified"),
+            ("pupil_threshold_auto", "unverified"),
         ]
         assert result.ok is True and rig.validations == 1
 

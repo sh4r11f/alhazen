@@ -51,6 +51,7 @@ nav:
   - Data on disk: data.md
   - Live spikes and live analysis: live-spikes.md
   - Eye tracker procedures: eye-tracker.md
+  - Camera setup: camera_setup.md
   - Pre-session checkout: pre-session-checkout.md
   - How-to:
       - Add a stimulus, phase or paradigm: how-to.md

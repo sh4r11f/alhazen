@@ -51,10 +51,21 @@ from alhazen.config.models import (
 )
 from alhazen.core.clock import Clock
 from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets
+from alhazen.devices.eyetracker.camera_setup import (
+    ALL_PHASES,
+    SETUP,
+    TRIALS,
+    CameraContext,
+    CameraOutcome,
+    CameraRequest,
+    Capability,
+    rejected,
+)
 from alhazen.devices.eyetracker.data_quality import session_summary
 from alhazen.devices.eyetracker.eye_naming import CAMERA_NAMING, eye_words
 from alhazen.devices.eyetracker.guide import TARGET_COUNTS
 from alhazen.devices.eyetracker.procedures import (
+    ABORT_KEY,
     Advance,
     DriftResult,
     GazeCorrection,
@@ -76,6 +87,7 @@ from alhazen.devices.eyetracker.trackpixx_setup import (
 from alhazen.display.backend import DisplayBackend
 from alhazen.display.screen import Screen
 from alhazen.errors import NoCameraImageYet, SessionError, TrackerError
+from alhazen.session.camera_setup import STALE_FIT, CameraSetup
 from alhazen.session.procedure_guide import (
     Kind,
     ProcedureGuide,
@@ -100,6 +112,9 @@ SECTION = "Eye tracker"
 # calibration reports every 0.1 s refresh, which is more often than a page
 # needs redrawing.
 PROGRESS_PUBLISH_S = 0.5
+# How often a host tracker's key poll serves the live monitor (_on_idle): fast
+# enough that a pressed control feels immediate, far slower than the poll.
+IDLE_SERVICE_S = 0.05
 
 # How often a camera frame is sent to the live monitor while somebody is looking
 # at the image (paused, or a procedure running): about fifteen a second. A
@@ -108,6 +123,16 @@ PROGRESS_PUBLISH_S = 0.5
 # than a rebuild of every panel. A TRACKPixx3 calibration reports every 0.1 s,
 # which caps the stream at ten a second while it runs.
 CAMERA_STREAM_S = 1.0 / 15.0
+
+# How many times one calibration is started again because a tracking setting
+# changed while a target was up.
+MAX_WALK_RESTARTS = 20
+# The camera-setup phase each procedure is (devices/eyetracker/camera_setup.py).
+PHASE_OF_PROCEDURE = {
+    "calibration": "calibration",
+    "validation": "validation",
+    "drift_correction": "drift",
+}
 
 # The live monitor status while any procedure runs. One word for all three: the
 # server refuses commands unless the status is "paused", so this is also what
@@ -129,6 +154,8 @@ Emitter = Callable[[str, dict[str, Any]], object]
 CameraSink = Callable[[CameraFrame], object]
 # Where the live monitor's tracker settings come from: (setting, value) pairs.
 SettingsSource = Callable[[], list[tuple[str, object]]]
+# Where the live monitor's camera-setup requests come from, oldest first.
+RequestsSource = Callable[[], list[CameraRequest]]
 # Whether the operator has the eye camera on (the live monitor's camera_on).
 CameraSwitch = Callable[[], bool]
 
@@ -172,6 +199,7 @@ class TrackerSetting:
     noun: str  # in the log: "eye tracker's <noun> changed from ..."
     log_unit: str = ""
     zero_means: str | None = None  # what a value of 0 is called, if not a number
+    slot: str = "advanced"  # its place on the Camera setup panel (camera_setup.SLOTS)
 
     @property
     def lower(self) -> str:
@@ -199,6 +227,7 @@ TRACKER_SETTINGS = (
         "set_iris_size",
         "expected iris size",
         " camera px",
+        slot="size",
     ),
     TrackerSetting(
         LED_INTENSITY_SETTING,
@@ -209,6 +238,7 @@ TRACKER_SETTINGS = (
         "led_intensity",
         "set_led_intensity",
         "IR intensity",
+        slot="illuminator",
     ),
     TrackerSetting(
         PUPIL_THRESHOLD_SETTING,
@@ -220,6 +250,7 @@ TRACKER_SETTINGS = (
         "set_pupil_threshold",
         "black threshold",
         zero_means="auto",
+        slot="pupil_threshold",
     ),
 )
 SETTINGS_BY_NAME = {setting.name: setting for setting in TRACKER_SETTINGS}
@@ -348,6 +379,123 @@ def calibration_eyes(result: CalibrationResult) -> dict[str, Any]:
     if line is not None:
         data["eye_note"] = line
     return data
+
+
+def _map_eye(label: str, key: str, targets: list[dict[str, Any]]) -> dict[str, Any]:
+    """One eye of a target map: its targets, and the mean and worst of the
+    errors that were measured (none of either when nothing was)."""
+    errors = [(t["error_deg"], t["n"]) for t in targets if t["error_deg"] is not None]
+    worst = max(errors) if errors else None
+    return {
+        "eye": key,
+        "label": label,
+        "targets": targets,
+        "mean_deg": sum(e for e, _ in errors) / len(errors) if errors else None,
+        "worst_deg": worst[0] if worst else None,
+        "worst_target": worst[1] if worst else None,
+    }
+
+
+def _map_target(
+    n: int,
+    target_px: tuple[float, float],
+    gaze_px: tuple[float, float] | None,
+    error_deg: float | None,
+    deg: Callable[[float], float],
+    *,
+    reason: str = "",
+) -> dict[str, Any]:
+    """One target of a target map, in degrees with y up: where it was, the
+    gaze measured on it and that gaze's offset from it (right and up are
+    positive), or "missing" with nothing invented in their place."""
+    at = [deg(target_px[0]), deg(target_px[1])]
+    entry: dict[str, Any] = {
+        "n": n,
+        "at": at,
+        "state": "missing",
+        "gaze": None,
+        "offset": None,
+        "error_deg": None,
+    }
+    if gaze_px is not None and error_deg is not None:
+        gaze = [deg(gaze_px[0]), deg(gaze_px[1])]
+        entry.update(
+            state="collected",
+            gaze=gaze,
+            offset=[gaze[0] - at[0], gaze[1] - at[1]],
+            error_deg=float(error_deg),
+        )
+    if reason:
+        entry["reason"] = reason
+    return entry
+
+
+def validation_target_map(
+    result: ValidationResult, deg: Callable[[float], float], *, eye: str = ""
+) -> dict[str, Any] | None:
+    """A validation as the operator's target map: every target where it was
+    shown, with the gaze measured on it, or said to be missing. A measured
+    target over the worst-target limit is "rejected". None for a result
+    with no targets. ``eye`` is the eye the session reads, in the rig's
+    words; the validation measures that one gaze."""
+    if not result.targets:
+        return None
+    targets = []
+    for n, target in enumerate(result.targets, start=1):
+        entry = _map_target(
+            n, target.target_px, target.gaze_px, target.error_deg, deg, reason=target.reason
+        )
+        if entry["error_deg"] is not None and entry["error_deg"] > result.worst_limit_deg:
+            entry["state"] = "rejected"
+        targets.append(entry)
+    label = {"average": "Both eyes, averaged"}.get(
+        eye, f"{eye.capitalize()} eye" if eye else "Gaze"
+    )
+    return {
+        "kind": "validation",
+        "layout": result.target_set,
+        "unit": "deg",
+        "limits": {"mean_deg": result.threshold_deg, "worst_deg": result.worst_limit_deg},
+        "eyes": [_map_eye(label, eye or "gaze", targets)],
+    }
+
+
+def calibration_target_map(
+    result: CalibrationResult, deg: Callable[[float], float]
+) -> dict[str, Any] | None:
+    """A calibration as the operator's target map, one map per eye the
+    device fitted (left before right): each target, and where the fitted
+    model puts that eye's fixation on it. None for a result that carries no
+    targets (a tracker that lays out and fits its own, the EyeLink): no
+    positions are assumed for it."""
+    if not result.targets:
+        return None
+    whose = "Camera's " if result.eye_naming == CAMERA_NAMING else ""
+    eyes = []
+    for side in ("left", "right"):
+        targets = [
+            _map_target(
+                n,
+                target.target_px,
+                getattr(target, f"{side}_px"),
+                getattr(target, f"{side}_error_deg"),
+                deg,
+            )
+            for n, target in enumerate(result.targets, start=1)
+        ]
+        if any(t["state"] != "missing" for t in targets):
+            label = f"{whose}{side} eye"
+            eyes.append(_map_eye(label[0].upper() + label[1:], side, targets))
+    if not eyes:
+        return None
+    return {
+        "kind": "calibration",
+        "layout": result.layout,
+        "unit": "deg",
+        "limits": None,
+        "fitted": True,
+        "eyes": eyes,
+    }
 
 
 def grey_record(frame: CameraFrame) -> dict[str, Any] | None:
@@ -490,6 +638,35 @@ class EyeTrackerMonitor:
         # pupil threshold reads as None until a value is set: the device
         # cannot say whether it is automatic.
         self.setting_values: dict[str, int | None] = {}
+        # Set by the runner with the camera sink: the page's named camera
+        # requests (session/camera_setup.py).
+        self.requests_source: RequestsSource | None = None
+        # The Camera setup's bookkeeping: generations, outcomes, the record.
+        self.setup = CameraSetup(
+            clock,
+            capabilities=self.camera_capabilities,
+            execute=self._execute_camera_request,
+            on_tracking_change=self._tracking_changed,
+            emit=self._emit,
+        )
+        # What the tracker last declared for the camera setup, and whether
+        # it may be asked again now (never while trials run: _camera).
+        self._declared: list[Capability] = []
+        self._read_device_now = True
+        # Why the fit the tracker holds may not be used, or None: set by a
+        # tracking change, cleared by a calibration made after it.
+        self.fit_stale: str | None = None
+        self._last_idle = float("-inf")
+        self._idle_phase: str | None = None
+        # A tracking change arrived while a target was being measured: the
+        # walk is stopped at its next read (_walk_commands, _walk_keys).
+        self._stop_walk = False
+        # The stop was taken by a calibration walk, which then starts again.
+        self._restart_walk = False
+        # A tracking change arrived during a calibration whose walk the
+        # tracker's own host runs: only the tracker can say whether the fit
+        # came after it (``camera_fit_is_fresh``).
+        self._ask_fit_fresh = False
         # A TRACKPixx3's camera set-up as last read (the suggested iris size,
         # the search limits), for the Camera panel; None until read.
         self._iris_suggestion: dict[str, Any] | None = None
@@ -545,26 +722,45 @@ class EyeTrackerMonitor:
         set_hook = getattr(self._tracker, "set_progress_hook", None)
         if set_hook is not None:
             set_hook(self._on_progress)
+        # A tracker whose host runs the walk gives the session its key poll,
+        # so the camera setup's requests are taken while nothing reports.
+        set_idle = getattr(self._tracker, "set_idle_hook", None)
+        if set_idle is not None:
+            set_idle(self._on_idle)
         # A walk alhazen draws reads the live monitor's Resume/Back/Pause too
         # (protocol.py set_command_source); one that runs elsewhere does not.
         set_source = getattr(self._tracker, "set_command_source", None)
-        if set_source is not None and self.control is not None:
-            set_source(self.control.walk_source)
+        if set_source is not None:
+            set_source(self._walk_commands)
         set_target_hook = getattr(self._tracker, "set_calibration_target_hook", None)
         on_target = self.on_target_accepted
         if set_target_hook is not None and on_target is not None:
             set_target_hook(lambda index: on_target("calibration", index))
+        self._stop_walk = False
+        self._ask_fit_fresh = False
+        self._restart_walk = False
         try:
             reported = self._tracker.calibrate()
+            restarts = 0
+            # A tracking change stopped the walk: the targets measured before
+            # it belong to other settings, so the calibration starts again
+            # from its first target. Bounded, so a stuck page cannot loop it.
+            while self._restart_walk and restarts < MAX_WALK_RESTARTS:
+                self._restart_walk = False
+                restarts += 1
+                log.info("calibration restarted after a tracking change (%d)", restarts)
+                self._stage("calibrating", "started again after a tracking change")
+                reported = self._tracker.calibrate()
         finally:
             if set_target_hook is not None and on_target is not None:
                 set_target_hook(None)
             if set_hook is not None:
                 set_hook(None)
-            if set_source is not None and self.control is not None:
+            if set_source is not None:
                 set_source(None)
         result = reported if reported is not None else self._no_result()
         self.calibration = result
+        self._fit_made(result)
         self._end_guide(ended_calibration, result, result.summary())
         log.log(logging.INFO if result.ok else logging.WARNING, result.summary())
         correction_reset = bool(
@@ -662,6 +858,55 @@ class EyeTrackerMonitor:
         if self._cfg.validate_after_calibration and not result.aborted and result.ok is not False:
             self.validate()
         return result
+
+    def _fit_made(self, result: CalibrationResult) -> None:
+        """Whether a calibration that just ended is a fit made under the
+        tracking settings in force now: if so the stale mark comes down."""
+        if result.aborted or result.ok is False:
+            return
+        self.setup.advance()
+        if self.fit_stale is None:
+            return
+        fresh = not self._stop_walk and not self._restart_walk
+        if fresh and self._ask_fit_fresh:
+            # Only a tracker whose host runs the walk is asked; anything but
+            # a plain yes leaves the fit stale.
+            says = getattr(self._tracker, "camera_fit_is_fresh", None)
+            fresh = says is not None and says() is True
+        if fresh:
+            log.info("the calibration was made after the last tracking change: fit is current")
+            self.fit_stale = None
+        else:
+            log.warning("calibration finished, but not after the last tracking change: stale")
+
+    def _walk_commands(self, accepted: Any) -> list[str]:
+        """What a tracker's own walk reads between keys: the stop a tracking
+        change asks for, then the live monitor's Resume/Back/Pause."""
+        if self._stop_walk and "pause" in accepted:
+            self._stop_walk = False
+            self._restart_walk = True
+            return ["pause"]
+        return self.control.walk_source(accepted) if self.control is not None else []
+
+    def _tracking_changed(self, label: str) -> None:
+        """A tracking change may have reached the device: what the tracker
+        measures is no longer what the fit, its validation and the drift
+        corrections were made on."""
+        now = self._clock.now()
+        self.setup.advance()
+        self.fit_stale = f"{label} changed. {STALE_FIT}"
+        self.correction.reset(now)
+        self.validation = None
+        self.drift = None
+        log.warning("eye tracker: %s", self.fit_stale)
+        if self._depth == 0:
+            return
+        if hasattr(self._tracker, "camera_fit_is_fresh"):
+            self._ask_fit_fresh = True
+        elif self._guide is not None and self._guide.step is not None:
+            # A target is up: its samples and the ones before it were taken
+            # under other settings.
+            self._stop_walk = True
 
     def _calibration_was_cleared(self, result: CalibrationResult) -> bool:
         """Did a calibration that was not completed leave the tracker with no
@@ -785,7 +1030,11 @@ class EyeTrackerMonitor:
     def settings_end_record(self, start: dict[str, Any], utc: str) -> dict[str, Any]:
         """The device read again at teardown, and what changed since
         ``start`` (``settings_record``'s return)."""
-        return end_record(start, self._tracker, utc)
+        record = end_record(start, self._tracker, utc)
+        if self.setup.changes or self.fit_stale is not None:
+            # Every camera-setup request that may have reached the device.
+            record["camera_setup"] = self.setup.record(self.fit_stale)
+        return record
 
     def setting_bounds(self, setting: TrackerSetting) -> tuple[int, int]:
         """The range the page may ask for: the setting's own, or for the IR
@@ -825,6 +1074,11 @@ class EyeTrackerMonitor:
         keys = list(self._poll_keys())
         if self.control is not None:
             keys += self.control.walk_keys()
+        if self._stop_walk:
+            # A tracking change during this walk: stop it, never finish it on
+            # targets measured under two settings.
+            self._stop_walk = False
+            keys.append(ABORT_KEY)
         return keys
 
     def _walk_tracker(self) -> EyeTracker:
@@ -962,6 +1216,26 @@ class EyeTrackerMonitor:
             self.publisher(PROCEDURE_STATUS, f"{stage}: {detail}")
         self._show_progress(f"{stage}: {detail}")
 
+    def _on_idle(self) -> None:
+        """A host tracker's key poll (``set_idle_hook``): the page's requests
+        are taken and a frame streamed although no progress report came. At
+        most every IDLE_SERVICE_S, since the poll runs far more often; a
+        state is published only when a request was answered or the host
+        moved to another phase, which is when the panel changes."""
+        now = self._clock.now()
+        if self._depth == 0 or now - self._last_idle < IDLE_SERVICE_S:
+            return
+        self._last_idle = now
+        messages = self.service_live_monitor()
+        phase = self.camera_phase
+        if not messages and phase == self._idle_phase:
+            return
+        self._idle_phase = phase
+        self._last_publish = now
+        if self.publisher is not None:
+            line = " · ".join(messages) if messages else f"camera setup: tracker in {phase}"
+            self.publisher(PROCEDURE_STATUS, line)
+
     def _on_progress(self, stage: str, detail: str) -> None:
         """A procedure's progress line, published at most every PROGRESS_PUBLISH_S.
 
@@ -1081,6 +1355,54 @@ class EyeTrackerMonitor:
         )
 
     def _camera(self, live: bool, image: bool) -> dict[str, Any]:
+        data = self._camera_image(live, image)
+        if image:
+            # The camera setup stands beside the image whether or not there
+            # is one yet: asking for the image is one of its actions. The
+            # device is read only while paused or in a procedure (``live``);
+            # during trials the page keeps what was read last, locked.
+            self._read_device_now = live
+            try:
+                data["setup"] = self.setup.state(
+                    self.camera_phase if live else TRIALS,
+                    stale_fit=self.fit_stale,
+                    reasons=self._slot_reasons(),
+                )
+            finally:
+                self._read_device_now = True
+            data["setup"]["results"] = self._last_results()
+        return data
+
+    def _last_results(self) -> list[dict[str, Any]]:
+        """The last result of each procedure, for the lines under the camera
+        setup: what it said, and each eye where the result names them. A fit
+        made before a tracking change is said to be out of date."""
+        results: list[dict[str, Any]] = []
+        for procedure, label, result in (
+            ("calibration", "Calibrate", self.calibration),
+            ("validation", "Validate", self.validation),
+            ("drift", "Drift check", self.drift),
+        ):
+            entry: dict[str, Any] = {
+                "procedure": procedure,
+                "label": label,
+                "line": result.summary() if result is not None else "not run",
+            }
+            if isinstance(result, CalibrationResult):
+                entry["eyes"] = [
+                    {
+                        "eye": column["eye"],
+                        "role": column["role"],
+                        "line": f"mean {column['mean']}, worst {column['worst']}",
+                    }
+                    for column in calibration_eyes(result).get("eye_results", [])
+                ]
+                if self.fit_stale is not None:
+                    entry["stale"] = True
+            results.append(entry)
+        return results
+
+    def _camera_image(self, live: bool, image: bool) -> dict[str, Any]:
         if image and self.camera_switched_off:
             # Off at the source: no frame read, no eye line read, no pixels.
             # The copy saved at teardown (image=False) is unchanged.
@@ -1179,6 +1501,7 @@ class EyeTrackerMonitor:
         if controls:
             data["controls"] = controls
         self._camera_setup(data, live)
+
         # When the image is live, in the tracker's words if it has its own
         # (the EyeLink's comes only from its camera setup screen).
         own = getattr(self._tracker, "camera_live_when", None)
@@ -1264,8 +1587,103 @@ class EyeTrackerMonitor:
         one is due. Returns one line per setting, for the caller to publish."""
         requests = self.settings_source() if self.settings_source is not None else []
         messages = [self._apply_setting(name, value) for name, value in requests]
+        named: list[CameraRequest] = []
+        if self.requests_source is not None:
+            try:
+                named = list(self.requests_source())
+            except Exception:  # noqa: BLE001 - this can run inside a tracker's own loop
+                # A calibration is not ended by the page's queue: nothing is
+                # taken at this read, and the next one asks again.
+                log.exception("the camera setup's requests could not be read")
+        for request in named:
+            line = self.setup.handle(request, self.camera_phase)
+            if line is not None:
+                messages.append(line)
         self.stream_camera()
         return messages
+
+    # ------------------------------------------------------------------
+    # Camera setup (session/camera_setup.py)
+    # ------------------------------------------------------------------
+
+    @property
+    def camera_phase(self) -> str:
+        """Where the camera setup stands: "setup" between procedures, else
+        the running procedure — or what the tracker says its own host is
+        doing (``camera_phase``), which is narrower than "a procedure runs"."""
+        if self._depth == 0 or self._guide is None:
+            return SETUP
+        own = getattr(self._tracker, "camera_phase", None)
+        if own is not None:
+            return str(own())
+        return PHASE_OF_PROCEDURE.get(self._guide.kind, SETUP)
+
+    def camera_capabilities(self, phase: str) -> list[Capability]:
+        """Everything the Camera setup panel shows for this tracker now: the
+        numeric settings it always had, then what the tracker declares."""
+        capabilities = [self._setting_capability(setting) for setting in self.available_settings()]
+        declare = getattr(self._tracker, "camera_capabilities", None)
+        if declare is not None and self._read_device_now:
+            context = CameraContext(phase=phase, bench=self._cfg.camera_bench_actions)
+            try:
+                self._declared = list(declare(context))
+            except TrackerError as e:
+                # Not read is not offered: every place then says so itself.
+                log.warning("the tracker's camera capabilities could not be read: %s", e)
+                self._declared = []
+        return capabilities + self._declared
+
+    def _setting_capability(self, setting: TrackerSetting) -> Capability:
+        if setting.name not in self.setting_values and self._read_device_now:
+            self._read_setting(setting)
+        value = self.setting_values.get(setting.name)
+        extra: dict[str, Any] = {}
+        if setting.zero_means is not None:
+            extra["zero_label"] = setting.zero_means
+        if setting.name == IRIS_SIZE_SETTING:
+            extra["coarse_step"] = IRIS_SIZE_COARSE_STEP_PX
+        return Capability(
+            name=setting.name,
+            slot=setting.slot,
+            label=setting.label,
+            kind="number",
+            unit=setting.unit,
+            bounds=self.setting_bounds(setting),
+            step=setting.step,
+            phases=ALL_PHASES,
+            value=value,
+            evidence="read back" if value is not None else "unknown",
+            setting=setting.name,
+            extra=extra,
+        )
+
+    def _slot_reasons(self) -> dict[str, str]:
+        """Why a place this tracker leaves empty is empty, in its own words
+        (``camera_unavailable``), for the panel's greyed entries."""
+        own = getattr(self._tracker, "camera_unavailable", None)
+        return dict(own) if own is not None else {}
+
+    def _execute_camera_request(
+        self, capability: Capability, request: CameraRequest
+    ) -> CameraOutcome:
+        if capability.setting is not None:
+            outcome, _previous = self._write_setting(
+                SETTINGS_BY_NAME[capability.setting], request.value
+            )
+            return outcome
+        geometry, frame = request.geometry, self._frame
+        if geometry is not None and frame is not None:
+            height, width = frame.pixels.shape[:2]
+            if (geometry["width"], geometry["height"]) != (int(width), int(height)):
+                # Mapped onto a frame of another size: it would land elsewhere.
+                return rejected("late: the camera image changed size after this was clicked")
+        act = getattr(self._tracker, "camera_action", None)
+        if act is None:
+            return rejected("this tracker takes no camera actions")
+        outcome = act(request)
+        if not isinstance(outcome, CameraOutcome):
+            raise TrackerError(f"camera action {request.action!r} reported no outcome")
+        return outcome
 
     def _apply_setting(self, name: str, value: object) -> str:
         if name == CALIBRATION_ROUTINE_SETTING:
@@ -1287,20 +1705,54 @@ class EyeTrackerMonitor:
 
         Every change is logged and recorded as a TRACKER_SETTING event with
         the value before it, because from this moment on the device measures
-        differently. A change the tracker refuses is logged as an error and
-        said on the page, and nothing is recorded, since nothing changed.
+        differently — and for the same reason the fit made before it is
+        stale (``_tracking_changed``). A change the tracker refuses is logged
+        as an error and said on the page, and nothing is recorded, since
+        nothing changed.
         """
-        noun = setting.lower
         if setting not in self.available_settings():
+            noun = setting.lower
             log.error("a %s change was asked for, but this eye tracker has no such setting", noun)
             return f"This eye tracker has no {noun} setting; nothing changed."
+        phase = self.camera_phase
+        outcome, previous = self._write_setting(setting, value)
+        if outcome.status == "rejected":
+            return f"{setting.label} not changed: {outcome.detail}"
+        held = outcome.observed
+        generation = self.setup.generation
+        changed = held != previous
+        if changed:
+            self._tracking_changed(setting.label)
+        record = {
+            "setting": setting.name,
+            "value": held,
+            "previous": previous,
+            "requested": value,
+            "observed": held,
+            "status": outcome.status,
+            "source": "live monitor",
+            "t": self._clock.now(),
+            "generation": generation,
+            "phase": phase,
+            "fit_invalidated": changed,
+        }
+        self.setup.changes.append(record)
+        self._emit("TRACKER_SETTING", record)
+        return f"{setting.label} set to {setting.show(held)} (was {setting.show(previous)})."
+
+    def _write_setting(
+        self, setting: TrackerSetting, value: object
+    ) -> tuple[CameraOutcome, int | None]:
+        """Send one numeric setting to the tracker: what became of it, and
+        the value held before. Records nothing."""
+        noun = setting.lower
         if setting.name == LED_INTENSITY_SETTING and isinstance(value, int):
             # Held here too, before the tracker is asked: a backend that
             # does not know the subject must not be the only gate.
             refusal = ir_refusal(self._cfg.species, self._subject_kind, value)
             if refusal is not None:
                 log.error("%s not changed: %s", noun, refusal)
-                return f"{setting.label} not changed: {refusal}"
+                return rejected(refusal), None
         if setting.name in self.setting_values:
             previous = self.setting_values[setting.name]
         else:
@@ -1309,7 +1761,7 @@ class EyeTrackerMonitor:
             held = int(getattr(self._tracker, setting.setter)(value))
         except (ValueError, TrackerError) as e:
             log.error("%s not changed: %s", noun, e)
-            return f"{setting.label} not changed: {e}"
+            return rejected(str(e)), previous
         self.setting_values[setting.name] = held
         log.info(
             "eye tracker's %s changed from %s to %s%s",
@@ -1318,10 +1770,12 @@ class EyeTrackerMonitor:
             setting.show(held) if setting.zero_means and held == 0 else held,
             setting.log_unit,
         )
-        self._emit(
-            "TRACKER_SETTING", {"setting": setting.name, "value": held, "previous": previous}
-        )
-        return f"{setting.label} set to {setting.show(held)} (was {setting.show(previous)})."
+        # The setter read the device back, except for "automatic": the device
+        # takes the request and cannot say which mode it is in.
+        automatic = setting.zero_means is not None and held == 0
+        status: Any = "unverified" if automatic else "confirmed"
+        detail = "automatic was requested; the device cannot confirm it" if automatic else ""
+        return CameraOutcome(status, detail, held), previous
 
     def _read_setting(self, setting: TrackerSetting) -> int | None:
         """Ask the tracker for a setting and keep it; None, with a warning,
@@ -1454,8 +1908,10 @@ class EyeTrackerMonitor:
         )
         if result.note:
             note += f" · {result.note}"
+        target_map = calibration_target_map(result, deg)
         return {
             **calibration_eyes(result),
+            **({"target_map": target_map} if target_map is not None else {}),
             "form": "scatter",
             "series": series,
             "targets": [[deg(t.target_px[0]), deg(t.target_px[1])] for t in result.targets],
@@ -1514,7 +1970,9 @@ class EyeTrackerMonitor:
             if result.worst_limit_deg == result.threshold_deg
             else f"limit: mean {result.threshold_deg:g}°, worst {result.worst_limit_deg:g}°"
         )
+        target_map = validation_target_map(result, deg, eye=self._cfg.eye)
         return {
+            **({"target_map": target_map} if target_map is not None else {}),
             "form": "scatter",
             "series": [{"name": "gaze", "slot": 1, "points": points}],
             "targets": targets,

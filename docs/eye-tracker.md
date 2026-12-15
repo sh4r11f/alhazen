@@ -67,8 +67,8 @@ When C is pressed the screen is cleared to the background, and the first
 thing the subject sees is the first target.
 
 **The EyeLink camera image is never on the subject's screen** either (user
-decision, 2026-10-15, round 5). When the experimenter opens it (the
-calibration's **Camera** section on the live monitor, *Eye image*),
+decision, 2026-10-15, round 5). When the experimenter opens it (**Show
+camera** in the live monitor's Camera setup, during a calibration),
 alhazen's calibration graphics assemble the image the tracker sends
 (`draw_image_line`), draw the tracker's overlays into it, and hand it to the
 live monitor instead of the subject's window, which stays empty. The
@@ -263,14 +263,20 @@ the log, none of them followed by a validation:
 - *the link to the tracker was lost after i of n targets*: check the tracker
   and its cable.
 
-**Camera** (optional). The calibration's controls have a folded **Camera**
-section: *Eye image* shows the tracker's camera image on the live monitor
-(never on the subject's screen), *Next image* switches it, *Auto threshold*
-and the pupil and CR threshold buttons adjust it. Opening it puts the
-calibration aside; **Resume** then calibrates from the first target and
-**Pause** leaves without calibrating. A calibration needs none of it. The
-eye and the tracking mode come from the rig file (`eye`, `monocular`), not
-from the page.
+**Camera** (optional). The camera is worked from the live monitor's
+**Camera setup** panel ([camera_setup.md](camera_setup.md)), the same panel
+as on a TRACKPixx3, and from nowhere else on the page. During a calibration,
+until its last target is taken, *Show camera* puts the calibration aside and
+shows the tracker's camera image on the live monitor (never on the subject's
+screen); *View ▶*, *Auto* and the pupil and CR threshold steps then act on
+it. **Resume** then calibrates from the first target and **Pause** leaves
+without calibrating. A calibration needs none of it. Camera actions are
+taken only while that camera section is open: one clicked while targets are
+shown, while a fit is being accepted, in a validation or after the
+calibration ended is refused and sends nothing. The other Host keys of the
+panel stay grey until the rig opts in (`eyetracker.camera_bench_actions`).
+The eye and the tracking mode come from the rig file (`eye`, `monocular`),
+not from the page.
 
 **Drift correct** (D, or the button) is alhazen's own single-target check
 and correction, the same on every tracker
@@ -300,8 +306,8 @@ it against a simulated tracker. On a rig, from the live monitor only:
 4. The validation's result decides: pass and the trials start (or A).
 5. Calibrate again and press **Pause** at the third target: the request or
    pause menu returns, nothing is validated.
-6. Calibrate, open **Camera**, click *Eye image*, *Auto threshold* and each
-   threshold button, then **Resume**: the image shows on the page, each
+6. Calibrate, then in **Camera setup** click *Show camera*, *Auto* and each
+   threshold step, then **Resume**: the image shows on the page, each
    button does what it says, and the calibration starts from target 1.
 7. Run one trial: the tracker's own screen shows the trial's overlay and the
    events have `TRIAL_START`.

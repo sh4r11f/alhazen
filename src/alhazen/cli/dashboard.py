@@ -44,8 +44,10 @@ from alhazen.cli.workspace_manage import Management
 from alhazen.cli.workspace_upload import Uploads
 from alhazen.errors import AlhazenError
 from alhazen.experiment_platform.library import LibraryError
+from alhazen.live_monitor import runtime as live_monitor_runtime
 
 ASSETS = Path(__file__).with_name("assets")
+MONITOR_ASSETS = Path(live_monitor_runtime.__file__).with_name("assets")
 # The page's own files, by URL: (file under ASSETS, content type). Served to
 # anyone who can reach the loopback port, without the token: none of them
 # holds anything but the page itself. The fonts are the workspace's own
@@ -84,8 +86,17 @@ PAGE_ASSETS = {
     "/workspace_upload.css": ("workspace_upload.css", "text/css; charset=utf-8"),
     "/workspace_juice.js": ("workspace_juice.js", "text/javascript; charset=utf-8"),
     "/workspace_juice.css": ("workspace_juice.css", "text/css; charset=utf-8"),
+    "/workspace_compare.js": ("workspace_compare.js", "text/javascript; charset=utf-8"),
+    "/workspace_compare.css": ("workspace_compare.css", "text/css; charset=utf-8"),
     "/workspace_training.js": ("workspace_training.js", "text/javascript; charset=utf-8"),
     "/workspace_training.css": ("workspace_training.css", "text/css; charset=utf-8"),
+    # The device status view, the live monitor's own (it carries it inline):
+    # one drawing of the devices for Session setup, Live session and the monitor.
+    "/device_view.js": (
+        str(MONITOR_ASSETS / "device_view.js"),
+        "text/javascript; charset=utf-8",
+    ),
+    "/device_view.css": (str(MONITOR_ASSETS / "device_view.css"), "text/css; charset=utf-8"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
     "/fonts/AlbertSans-latin.woff2": ("fonts/AlbertSans-latin.woff2", "font/woff2"),
     "/fonts/JetBrainsMono-latin.woff2": ("fonts/JetBrainsMono-latin.woff2", "font/woff2"),
@@ -108,7 +119,8 @@ PAGE_CSP = (
 # one self-contained document, framed only by this dashboard, asking only it.
 MONITOR_PAGE_CSP = (
     "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-    "img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'"
+    "img-src 'self' data: blob:; font-src data:; connect-src 'self'; "
+    "frame-ancestors 'self'; base-uri 'none'"
 )
 # A figure from a data folder (/data/file). Shown in an <img>, where no
 # policy matters; opened on its own, an SVG is a document that could carry

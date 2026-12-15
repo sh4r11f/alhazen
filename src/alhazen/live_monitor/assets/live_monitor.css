@@ -386,6 +386,107 @@ svg.camera-eyes {
 .tracker-control button:disabled,
 .tracker-control input:disabled { opacity: 0.42; cursor: not-allowed; }
 
+/* Camera setup: the image beside its controls. The image takes what room
+ * there is and the controls a fixed column; in a narrow card the controls
+ * wrap under the image, which then has the full width. */
+/* The card takes the whole row, so the image is large and the controls
+ * stand beside it rather than under it. */
+.grid > .panel:has(.camera-setup) { grid-column: 1 / -1; }
+.camera-setup { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; }
+.camera-setup-picture { flex: 3 1 340px; min-width: 0; }
+.camera-setup-panel { flex: 1 1 300px; min-width: 0; max-width: 460px; }
+.camera-setup-picture .camera-box { overflow: hidden; border-radius: 6px; }
+.camera-setup-picture canvas.camera,
+.camera-setup-picture svg.camera-eyes { transform-origin: 0 0; }
+.camera-setup-picture canvas.camera.armed { cursor: crosshair; }
+/* One line always, so its text changing moves nothing under it. */
+.camera-setup-picture .camera-live { min-height: 2.8em; }
+.camera-view-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.camera-view-label { margin-right: 4px; }
+.camera-view-button,
+.camera-choice,
+.camera-action,
+.camera-step,
+.camera-edge {
+  height: 26px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+.camera-view-button, .camera-choice, .camera-action { padding: 0 9px; cursor: pointer; }
+.camera-step { width: 28px; cursor: pointer; }
+.camera-edge { width: 58px; padding: 0 4px; text-align: right; font-variant-numeric: tabular-nums; }
+.camera-view-button.active,
+.camera-choice.active { border-color: var(--ink-2); font-weight: 600; }
+.camera-choice:disabled,
+.camera-action:disabled,
+.camera-step:disabled,
+.camera-edge:disabled { opacity: 0.42; cursor: not-allowed; }
+/* The choice in force stays readable although it cannot be pressed again. */
+.camera-choice.active:disabled { opacity: 1; cursor: default; }
+.camera-setup-title { color: var(--ink); font-size: 13px; font-weight: 600; }
+.camera-setup-stale {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--critical);
+  border-radius: 6px;
+  color: var(--critical);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.camera-slot {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: 2px 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--rule);
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.camera-setup-title + .camera-slot,
+.camera-setup-stale + .camera-slot { margin-top: 6px; }
+.camera-slot-label { padding-top: 5px; color: var(--muted); }
+.camera-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 26px; }
+.camera-slot-body { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.camera-slot-body > .camera-entry { flex: 1 1 100%; }
+/* Buttons stand in a row; everything else has a line to itself. */
+.camera-slot-body > .camera-entry[data-kind="action"] { flex: 0 0 auto; }
+.camera-entry .tracker-control { flex: 1 1 100%; flex-wrap: wrap; margin-top: 0; }
+.camera-entry .tracker-control-label { display: none; }
+.camera-entry .iris-suggestion,
+.camera-entry .camera-setup-note,
+.camera-entry .grey-levels { flex: 1 1 100%; }
+.camera-choices { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.camera-readout { color: var(--ink); font-variant-numeric: tabular-nums; }
+.camera-evidence { color: var(--muted); font-size: 12px; }
+.camera-entry.unavailable > .camera-entry-label,
+.camera-entry.unavailable > .camera-action { color: var(--muted); }
+.camera-reason { flex: 1 1 100%; color: var(--muted); font-size: 12px; font-style: italic; }
+.camera-results,
+.camera-outcomes { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--rule); font-size: 12.5px; }
+.camera-result { display: flex; gap: 8px; color: var(--ink-2); }
+.camera-result-label { flex: 0 0 104px; color: var(--muted); }
+.camera-result.stale .camera-result-line { color: var(--critical); }
+.camera-result-eye { margin-left: 112px; color: var(--muted); font-size: 12px; }
+.camera-outcome { color: var(--ink-2); }
+.camera-outcome[data-status="rejected"],
+.camera-outcome[data-status="timed out"] { color: var(--critical); }
+.camera-outcome[data-status="unverified"] { font-style: italic; }
+/* A search box over the image: solid when the device says it is in use. */
+.camera-search-box { fill: none; stroke: var(--eye-marker); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.camera-search-box-off,
+.camera-search-box-unknown { stroke-dasharray: 4 3; opacity: 0.7; }
+
 /* Reserved whether or not this panel has a legend, so a panel that does not
  * sits at the same height as one that does. */
 .legend-slot { min-height: 26px; margin-top: 10px; }
@@ -709,9 +810,6 @@ button.control:focus-visible { outline: 2px solid var(--series-1); outline-offse
 }
 .trial-view[hidden] { display: none; }
 
-.control-camera { margin-top: 8px; }
-.control-camera > summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
-.control-camera > .control-grid { margin-top: 6px; }
 .trial-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
 .trial-head h2 { margin: 0; font-size: 16px; font-weight: 650; }
 #trial-meta { color: var(--ink-2); font-size: 13px; }
@@ -1357,3 +1455,656 @@ html[data-framed] .note { min-height: 75px; }
   html[data-framed] main { grid-template-columns: minmax(0, 1fr); }
   html[data-framed] main > .trial-view { grid-column: 1 / -1; }
 }
+
+
+/* ------------------------------------------------------------------ */
+/* Stable layout                                                       */
+/* ------------------------------------------------------------------ */
+/* Every region below has room of its own, set from the window's size and
+ * nothing else. What a region says (a new camera frame, an instruction, an
+ * acknowledgement, a reason, a trial's result) is drawn inside that room and
+ * scrolls there when it is longer; it never resizes the region or moves the
+ * one after it. The bounds change when the window is resized or when the
+ * operator presses a layout control (the camera's Expand), and only then. */
+
+/* The scrollbar's width is kept whether or not the page scrolls, so a page
+ * that grows past the window does not narrow every panel. */
+html { scrollbar-gutter: stable; }
+/* A region that scrolls in itself stays where the operator left it: the
+ * page restores it after a redraw ([data-keep-scroll]), and the browser's
+ * own guess at an anchor, which shifts it by a few pixels, is off. */
+.sidebar, [data-keep-scroll] { overflow-anchor: none; }
+
+:root {
+  --guide-h: 168px;
+  --routine-h: 50px;
+  --stage-h: clamp(240px, calc(100vh - 620px), 900px);
+  --under-h: 104px;
+  --record-h: 84px;
+  --camera-w: clamp(400px, 27vw, 520px);
+  --camera-record-h: 132px;
+}
+
+/* -- The guide band -- */
+.guide-band[data-reserved="false"] > .guide-idle { display: none; }
+.guide-band[data-reserved="true"] {
+  display: grid;
+  grid-template-rows: var(--guide-h) var(--routine-h);
+  gap: 10px;
+  margin: 0 0 16px;
+}
+.guide-band[data-reserved="true"] > .procedure,
+.guide-band[data-reserved="true"] > .guide-idle {
+  grid-row: 1;
+  grid-column: 1;
+  margin: 0;
+  height: var(--guide-h);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.guide-band[data-reserved="true"] > .procedure { padding: 12px 20px 14px; }
+.guide-band[data-reserved="true"][data-idle="false"] > .guide-idle { display: none; }
+.guide-idle {
+  padding: 14px 20px;
+  border: 1px dashed var(--rule);
+  border-radius: 12px;
+  color: var(--ink-2);
+  font: 500 15px/1.45 var(--font);
+}
+.guide-band[data-reserved="true"] > .routine {
+  grid-row: 2;
+  margin: 0;
+  height: var(--routine-h);
+  padding: 0 18px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+/* Kept in its row while the session takes no routine change, unseen. */
+.guide-band[data-reserved="true"] > .routine[hidden] { display: flex; visibility: hidden; }
+.guide-band[data-reserved="true"] .routine-label,
+.guide-band[data-reserved="true"] .routine-choice { flex: none; }
+.guide-band[data-reserved="true"] .routine-note {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.routine-label { font-size: 15px; }
+.routine-note { font-size: 14px; }
+/* In the band the guide's type is sized to be read whole without scrolling:
+ * heading, target row, instruction and the tracker's line. */
+.guide-band[data-reserved="true"] .procedure-head h2 { font-size: 18px; }
+.guide-band[data-reserved="true"] .procedure-step { font-size: 15px; }
+.guide-band[data-reserved="true"] .procedure-track { margin-top: 8px; }
+.guide-band[data-reserved="true"] .procedure-instruction { margin-top: 8px; font-size: 21px; line-height: 1.25; }
+.guide-band[data-reserved="true"] .procedure-status,
+.guide-band[data-reserved="true"] .procedure-check { margin-top: 6px; font-size: 15px; }
+.guide-band[data-reserved="true"] .procedure-failure { margin-top: 8px; }
+.guide-band[data-reserved="true"] .procedure-failure-text { font-size: 18px; }
+
+/* -- The Trial view -- */
+/* One line for the head: a long condition is cut with an ellipsis rather
+ * than wrapping onto a second line and pushing the picture down. */
+.trial-head { flex-wrap: nowrap; height: 34px; align-items: center; overflow: hidden; }
+.trial-head > * { flex: none; }
+.trial-head h2 { white-space: nowrap; }
+.trial-head #trial-meta {
+  flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 15px;
+}
+.trial-trail { font-size: 15px; }
+/* The banner's line is kept while it has nothing to say. */
+.trial-view #trial-banner,
+.trial-view #trial-banner[hidden] {
+  display: block !important;
+  height: 36px;
+  margin: 0 0 8px;
+  padding: 0 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  line-height: 36px;
+}
+.trial-view #trial-banner[hidden] { visibility: hidden; }
+/* The picture's box: as tall as the window allows, whatever is drawn in it. */
+.trial-stage-box {
+  display: grid;
+  place-items: center;
+  height: var(--stage-h);
+  overflow: hidden;
+}
+.trial-stage-box svg { max-height: 100%; }
+/* Under the picture: the strips, the legend and the status line. */
+.trial-under {
+  height: var(--under-h);
+  margin-top: 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.trial-under > :first-child { margin-top: 0; }
+.trial-body figcaption { font-size: 15px; }
+/* The camera beside the picture: a box of the picture's height at most, and
+ * a note that scrolls in the room under it. */
+.trial-camera-box { max-height: var(--stage-h); margin-top: 44px; }
+.trial-camera figcaption {
+  height: var(--under-h);
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: 14px;
+}
+.trial-camera-empty { font-size: 15px; }
+@media (max-width: 1000px) {
+  .trial-stage-box svg { max-height: 100%; }
+  .trial-camera { height: 150px; overflow: hidden; }
+  .trial-camera-box { margin-top: 0; max-height: 150px; }
+  .trial-camera figcaption { height: 150px; }
+  .trial-camera[data-camera="none"] { height: 28px; }
+  .trial-camera[data-camera="none"] figcaption { height: 28px; overflow: hidden; }
+}
+
+/* -- The operator buttons -- */
+button.control { font-size: 15px; min-height: 38px; }
+.control-context { margin-top: 6px; }
+/* A cell that holds one button, or keeps its place while it has none. */
+.control-place { position: relative; min-height: 38px; min-width: 0; }
+.control-place > button.control { width: 100%; }
+
+.control-place > .quit-confirm {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  width: max(100%, 260px);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.25);
+}
+/* The sidebar clips what leaves it, so there the question keeps to the
+ * column's width and takes the lines it needs. */
+.sidebar .control-place > .quit-confirm { left: 0; right: 0; width: auto; }
+.sections button, .stream-switch { font-size: 15px; }
+.control-record {
+  height: var(--record-h);
+  margin-top: 10px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.control-record .control-feedback { margin: 0 0 6px; font-size: 14px; }
+.control-record .command-log { margin-top: 0; font-size: 14px; }
+.sidebar .control-record { height: 150px; }
+.trial-controls .control-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.trial-controls .control-context { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.sidebar .control-grid { grid-template-columns: minmax(0, 1fr); }
+.trial-controls button.control { min-width: 0; }
+.trial-controls button.control .control-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 700px) {
+  .trial-controls .control-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .trial-controls .control-context { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* -- The camera card -- */
+/* Two columns: the image in a frame of a fixed width, and the controls in
+ * everything else. The card's height is the image column's; the controls
+ * scroll inside theirs. */
+.camera-setup {
+  display: grid;
+  grid-template-columns: var(--camera-w) minmax(0, 1fr);
+  gap: 20px;
+  align-items: stretch;
+  font-size: 15px;
+}
+.camera-setup-picture { min-width: 0; }
+.camera-frame {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  background: #0b0d10;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  overflow: hidden;
+}
+/* The image's box inside the frame: placed by fitCameraBox at the image's
+ * own shape, so the image is whole and the frame does not follow it. */
+.camera-frame > .camera-box { position: absolute; inset: 0; overflow: hidden; border-radius: 0; }
+.camera-frame canvas.camera { width: 100%; height: 100%; border-radius: 0; }
+/* Seven buttons in cells of one size, two rows: none is cut off in the
+ * narrowest frame (240 px), and the pressed one's mark moves no other. */
+.camera-view-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: 32px 32px;
+  gap: 4px;
+  height: 68px;
+  margin-bottom: 8px;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+.camera-view-label {
+  grid-column: 4; grid-row: 2; align-self: center; min-width: 0; margin: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px;
+}
+.camera-view-bar > .camera-view-button { min-width: 0; padding: 0 2px; overflow: hidden; }
+.camera-view-bar > .camera-view-expand { grid-column: 4; grid-row: 1; }
+/* What is on is marked by a second rule inside the border, not by a weight
+ * that would change the button's width and move its neighbours. */
+.camera-view-button.active,
+.camera-choice.active,
+.tracker-control .tracker-control-auto.active {
+  font-weight: inherit;
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+/* The numeric settings' steppers, in the type of the other controls. */
+.camera-entry .tracker-control { font-size: 15px; }
+.camera-entry .tracker-control button,
+.camera-entry .tracker-control input { height: 32px; border-radius: 6px; font-size: 15px; }
+.camera-entry .tracker-control button { width: 34px; }
+.camera-entry .tracker-control input { width: 76px; }
+.camera-entry .tracker-control .tracker-control-coarse,
+.camera-entry .tracker-control .tracker-control-auto { width: auto; padding: 0 10px; }
+.camera-entry .iris-suggestion-apply { height: 30px; font: inherit; font-size: 15px; }
+.camera-view-button,
+.camera-choice,
+.camera-action,
+.camera-step,
+.camera-edge { height: 32px; border-radius: 6px; font-size: 15px; }
+.camera-view-button, .camera-choice, .camera-action { padding: 0 12px; }
+.camera-step { width: 34px; }
+.camera-edge { width: 72px; }
+.camera-setup-picture .camera-live {
+  height: 24px;
+  min-height: 0;
+  margin-top: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 24px;
+}
+.camera-record {
+  height: var(--camera-record-h);
+  margin-top: 6px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+.camera-record > :first-child { margin-top: 0; border-top: 0; padding-top: 0; }
+.camera-results, .camera-outcomes { font-size: 14px; }
+.camera-result-label { flex: 0 0 96px; color: var(--ink-2); }
+.camera-result-eye { margin-left: 104px; color: var(--ink-2); font-size: 13.5px; }
+/* The controls' column takes the picture column's height, not its own. */
+.camera-setup-panel {
+  display: flex;
+  flex-direction: column;
+  max-width: none;
+  min-width: 0;
+  height: 0;
+  min-height: 100%;
+}
+.camera-setup-title { flex: none; font-size: 16px; font-weight: 700; }
+/* The stale-fit notice has its line whether or not the fit is stale. */
+.camera-setup-stale {
+  flex: none;
+  height: 32px;
+  margin-top: 6px;
+  padding: 0 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 30px;
+}
+.camera-setup-stale[data-shown="false"] { visibility: hidden; }
+.camera-slots {
+  flex: 1 1 0;
+  min-height: 0;
+  margin-top: 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-x: hidden;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr));
+  align-content: start;
+  gap: 0 28px;
+  scrollbar-gutter: stable;
+}
+.camera-slot {
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: 2px 12px;
+  padding: 7px 0;
+  align-content: start;
+  color: var(--ink);
+  font-size: 15px;
+}
+/* The notes under a numeric setting: room of one height each, scrolling. */
+.tracker-note-room {
+  flex: 1 1 100%;
+  height: 44px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+.tracker-note-room[data-setting="iris_size_px"] { height: 92px; }
+.tracker-note-room[data-setting="pupil_threshold"] { height: 104px; }
+.tracker-note-room > :first-child { margin-top: 0; }
+.tracker-note-room .iris-suggestion,
+.tracker-note-room .iris-note,
+.tracker-note-room .camera-setup-note,
+.tracker-note-room .grey-levels { color: var(--ink-2); font-size: 13.5px; }
+.camera-slots > .camera-setup-note { grid-column: 1 / -1; color: var(--ink-2); font-size: 13.5px; }
+.camera-slot-label { padding-top: 6px; color: var(--ink-2); font-weight: 600; }
+.camera-entry { min-height: 32px; }
+.camera-evidence { color: var(--ink-2); font-size: 13.5px; }
+.camera-reason { color: var(--ink-2); font-size: 13.5px; }
+.camera-entry[data-kind="measurement"] { flex-wrap: nowrap; height: 32px; overflow: hidden; }
+.camera-entry[data-kind="measurement"] > * { flex: none; white-space: nowrap; }
+.camera-entry[data-kind="measurement"] > .camera-readout { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.camera-entry[data-kind="measurement"] > .camera-evidence { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* One line, kept while there is no reason to give. */
+.camera-slot-reason {
+  height: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 20px;
+}
+/* The card's own lines around the setup: one line each, kept. */
+.panel:has(.camera-setup) > .stats { height: 44px; min-height: 0; margin: 8px 0 6px; overflow: hidden; flex-wrap: nowrap; }
+.panel:has(.camera-setup) > .note {
+  height: 22px; min-height: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.panel:has(.camera-setup) > .legend { height: 24px; overflow: hidden; flex-wrap: nowrap; white-space: nowrap; }
+/* The other cards keep a height that an arriving result does not exceed:
+ * a calibration's verdict, a validation's table of eyes or the first chart
+ * fills room that was already there. An opened table view is the reader's
+ * own choice, and makes its card as tall as it needs. */
+html:not([data-framed]):not([data-saved]) .grid > .panel:not(:has(.camera-setup)) { min-height: 680px; }
+/* Expanded (the operator's choice): the image over the controls. */
+.camera-setup[data-expanded="true"] { grid-template-columns: minmax(0, 1fr); }
+.camera-setup[data-expanded="true"] .camera-frame { max-width: 960px; }
+.camera-setup[data-expanded="true"] .camera-setup-panel { height: 440px; min-height: 0; }
+/* A narrow window (the monitor beside the stimulus window on one screen):
+ * a smaller image with the record beside it, and the controls under both in
+ * a room of their own height. */
+@media (max-width: 1280px) {
+  :root { --camera-w: clamp(240px, 34vw, 400px); }
+  .camera-setup:not([data-expanded="true"]) { grid-template-columns: minmax(0, 1fr); }
+  .camera-setup:not([data-expanded="true"]) .camera-setup-picture {
+    display: grid;
+    grid-template-columns: var(--camera-w) minmax(0, 1fr);
+    grid-template-rows: 68px auto 24px;
+    column-gap: 16px;
+  }
+  .camera-setup:not([data-expanded="true"]) .camera-view-bar { grid-column: 1; grid-row: 1; }
+  .camera-setup:not([data-expanded="true"]) .camera-frame { grid-column: 1; grid-row: 2; }
+  .camera-setup:not([data-expanded="true"]) .camera-live { grid-column: 1; grid-row: 3; }
+  .camera-setup:not([data-expanded="true"]) .camera-record {
+    grid-column: 2; grid-row: 1 / 4; height: 0; min-height: 100%; margin-top: 0;
+  }
+  .camera-setup .camera-setup-panel { height: 440px; min-height: 0; }
+}
+@media (max-width: 640px) {
+  :root { --stage-h: clamp(200px, 46vh, 420px); }
+  .camera-slot { grid-template-columns: minmax(0, 1fr); }
+}
+/* The dashboard's frame is as tall as its page, so the window's height says
+ * nothing there: the page gives the picture's height (drawTrialStage). */
+html[data-framed] { --under-h: 84px; --guide-h: 150px; }
+html[data-framed] .trial-camera-box { margin-top: 0; }
+@media print {
+  .trial-under, .camera-slots, .camera-record, .control-record { height: auto; overflow: visible; }
+  .camera-setup-panel { height: auto; }
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Rams + Signal                                                       */
+/* ------------------------------------------------------------------ */
+/* The page in the experiment workspace's own design language
+ * (docs/design/rams-signal.md): one set of tokens for the page framed in
+ * Live session and for the page opened on its own (the session's server, a
+ * new tab, the saved copy), so the two read as one instrument. Albert Sans
+ * for text and JetBrains Mono for numbers travel inside the page
+ * (runtime._font_faces), so neither needs a second request or the workspace.
+ *
+ * Colour and chrome only. Nothing here sets the size or place of the trial
+ * picture, the camera or a plot, and the chart tokens (--series-*, --ramp-*,
+ * the eye markers) keep their values: a plot means what it meant. */
+:root {
+  --sans: "Albert Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font: var(--sans);
+
+  --page:    #e6e4df;
+  --surface: #f1efea;
+  --ink:     #2b2b29;
+  --ink-2:   #55534d;
+  --muted:   #5f5c55;
+  --rule:    #dcd9d1;
+  --tick:    #a8a49b;
+  --axis:    #2b2b29;
+  --wash:    #e9e7e1;
+
+  --rule-strong: #c9c5bc;
+  --key:         #f9f8f5;
+  --key-hover:   #fcfbf9;
+  --hover-border:#6f6b63;
+  --accent:      #f06c1e;
+  --accent-hover:#f58240;
+  --accent-ink:  #a83a06;
+  --accent-soft: #fbe6d7;
+  --on-accent:   #1c1a17;
+  --focus:       #b23f08;
+  --live:        #3ccf7e;
+  --warn:        #f06c1e;
+  --bad:         #c2412b;
+  --lamp-off:    #8a877e;
+  --ok-ink:      #17703d;
+  --critical:    #a3301c;
+  --good:        #17703d;
+  --display:       #1d1d1b;
+  --display-ink:   #e9e7e1;
+  --display-muted: #a5a299;
+  --display-line:  #33332f;
+  --sh-panel: 0 1px 0 rgba(255,255,255,.8) inset, 0 1px 3px rgba(0,0,0,.08);
+  --sh-key: 0 1px 0 rgba(255,255,255,.85) inset, 0 1px 2px rgba(0,0,0,.16);
+  --sh-key-press: inset 0 1px 2px rgba(0,0,0,.18);
+  --sh-accent: 0 1px 0 rgba(255,255,255,.25) inset, 0 1px 2px rgba(0,0,0,.22);
+  --sh-display: inset 0 2px 3px rgba(0,0,0,.55), 0 1px 0 rgba(255,255,255,.8);
+  --radius: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --page:    #0c0c0e;
+    --surface: #141417;
+    --ink:     #ededef;
+    --ink-2:   #c4c4c8;
+    --muted:   #a1a1aa;
+    --rule:    #26262b;
+    --tick:    #6e6e76;
+    --axis:    #c4c4c8;
+    --wash:    #101013;
+    --rule-strong: #3a3a40;
+    --key:         #1f1f23;
+    --key-hover:   #26262b;
+    --hover-border:#8e8e96;
+    --accent:      #f2782f;
+    --accent-hover:#f58a48;
+    --accent-ink:  #ff9a5c;
+    --accent-soft: #2a1a10;
+    --on-accent:   #140a04;
+    --focus:       #ff9a5c;
+    --warn:        #f2782f;
+    --bad:         #ff6b6b;
+    --lamp-off:    #6e6e76;
+    --ok-ink:      #5fd895;
+    --critical:    #ff8a80;
+    --good:        #5fd895;
+    --display:       #050506;
+    --display-line:  #1c1c1f;
+    --sh-panel: 0 1px 0 rgba(255,255,255,.04) inset, 0 1px 3px rgba(0,0,0,.5);
+    --sh-key: 0 1px 0 rgba(255,255,255,.06) inset, 0 1px 2px rgba(0,0,0,.6);
+    --sh-key-press: inset 0 1px 2px rgba(0,0,0,.6);
+    --sh-accent: 0 1px 0 rgba(255,255,255,.2) inset, 0 1px 2px rgba(0,0,0,.6);
+    --sh-display: inset 0 2px 3px rgba(0,0,0,.8), 0 1px 0 rgba(255,255,255,.04);
+  }
+}
+:root[data-theme="dark"] {
+  --page:    #0c0c0e;
+  --surface: #141417;
+  --ink:     #ededef;
+  --ink-2:   #c4c4c8;
+  --muted:   #a1a1aa;
+  --rule:    #26262b;
+  --tick:    #6e6e76;
+  --axis:    #c4c4c8;
+  --wash:    #101013;
+  --rule-strong: #3a3a40;
+  --key:         #1f1f23;
+  --key-hover:   #26262b;
+  --hover-border:#8e8e96;
+  --accent:      #f2782f;
+  --accent-hover:#f58a48;
+  --accent-ink:  #ff9a5c;
+  --accent-soft: #2a1a10;
+  --on-accent:   #140a04;
+  --focus:       #ff9a5c;
+  --warn:        #f2782f;
+  --bad:         #ff6b6b;
+  --lamp-off:    #6e6e76;
+  --ok-ink:      #5fd895;
+  --critical:    #ff8a80;
+  --good:        #5fd895;
+  --display:       #050506;
+  --display-line:  #1c1c1f;
+  --sh-panel: 0 1px 0 rgba(255,255,255,.04) inset, 0 1px 3px rgba(0,0,0,.5);
+  --sh-key: 0 1px 0 rgba(255,255,255,.06) inset, 0 1px 2px rgba(0,0,0,.6);
+  --sh-key-press: inset 0 1px 2px rgba(0,0,0,.6);
+  --sh-accent: 0 1px 0 rgba(255,255,255,.2) inset, 0 1px 2px rgba(0,0,0,.6);
+  --sh-display: inset 0 2px 3px rgba(0,0,0,.8), 0 1px 0 rgba(255,255,255,.04);
+}
+
+body { font: 400 15px/1.5 var(--sans); }
+/* Numbers line up in columns and read as an instrument's. */
+#counts, .stat-value, .sections .count, button.control kbd, .num {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* -- The header: the workspace's bar, with the state as a display window -- */
+body > header {
+  padding: 12px 24px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--rule);
+  box-shadow: var(--sh-panel);
+}
+.brand { font-size: 15px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+#identity { color: var(--muted); font-family: var(--mono); font-size: 12.5px; }
+#counts { color: var(--muted); font-size: 12.5px; font-weight: 500; }
+#status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--display);
+  box-shadow: var(--sh-display);
+  color: var(--display-ink);
+  font: 500 13px/1.2 var(--mono);
+  letter-spacing: 0;
+  text-transform: capitalize;
+}
+#status::before {
+  content: "";
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--live);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--live) 70%, transparent);
+}
+#status[data-state="paused"], #status[data-state="calibrating"],
+#status[data-state="failed"], #status[data-state="disconnected"] { color: var(--display-ink); }
+#status[data-state="paused"]::before, #status[data-state="calibrating"]::before,
+#status[data-state="starting"]::before { background: var(--warn); box-shadow: 0 0 6px color-mix(in srgb, var(--warn) 70%, transparent); }
+#status[data-state="failed"]::before, #status[data-state="disconnected"]::before { background: #ff6b6b; box-shadow: none; }
+#status[data-state="completed"]::before, #status[data-state="cancelled"]::before,
+#status[data-state="ended"]::before { background: transparent; border: 1.5px solid var(--display-muted); box-shadow: none; }
+
+/* -- The sidebar: quiet labels, the chosen group raised like a key -- */
+.sidebar { background: var(--page); border-right-color: var(--rule); }
+.side-title { color: var(--muted); font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.sections button { color: var(--ink-2); font-size: 14.5px; font-weight: 500; border-left: 0; }
+.sections button:hover { background: var(--surface); }
+.sections button[aria-current="true"] {
+  background: var(--key);
+  box-shadow: var(--sh-key);
+  color: var(--ink);
+  font-weight: 600;
+}
+.sections button[aria-current="true"] .count { color: var(--accent-ink); }
+
+/* -- Keys -- */
+button.control {
+  border: 1px solid var(--rule-strong);
+  border-radius: 8px;
+  background: var(--key);
+  box-shadow: var(--sh-key);
+  color: var(--ink);
+  font: 500 14px/1.25 var(--sans);
+}
+button.control:hover:not(:disabled):not([aria-disabled="true"]) { border-color: var(--hover-border); background: var(--key-hover); }
+button.control:active:not(:disabled):not([aria-disabled="true"]) { box-shadow: var(--sh-key-press); }
+button.control kbd { border-color: var(--rule); background: var(--wash); color: var(--ink-2); font: 500 12px/1.3 var(--mono); }
+button.control[aria-disabled="true"] { box-shadow: none; background: var(--wash); color: var(--muted); border-color: transparent; }
+button.control.danger:not([aria-disabled="true"]) { color: var(--critical); }
+/* The one thing to press now (Resume while paused; live_monitor.js marks it):
+ * the workspace's orange key, its label in the dark ink that clears 4.5:1. */
+button.control[data-primary="true"]:not([aria-disabled="true"]) {
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: var(--sh-accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+button.control[data-primary="true"]:not([aria-disabled="true"]):hover { border-color: var(--accent-hover); background: var(--accent-hover); }
+button.control[data-primary="true"]:not([aria-disabled="true"]) kbd { border-color: transparent; background: color-mix(in srgb, var(--on-accent) 14%, transparent); color: var(--on-accent); }
+button.control[data-pending="true"] { color: var(--accent-ink); background: var(--accent-soft); border: 1px dashed var(--accent); box-shadow: none; }
+button.control[data-pending="true"] kbd { color: var(--accent-ink); border-color: var(--accent); }
+button.control:focus-visible, .sections button:focus-visible, .trial-trail select:focus-visible,
+.stream-switch:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.trial-trail select {
+  border: 1px solid var(--rule-strong);
+  background-color: var(--key);
+  color: var(--ink);
+  font-family: var(--sans);
+}
+.stream-switch[aria-checked="true"] .switch-track { background: var(--accent); border-color: var(--accent); }
+.stream-switch[aria-checked="true"] .switch-track::after { background: #ffffff; }
+
+/* -- Surfaces -- */
+.panel, .trial-view { border-color: var(--rule); border-radius: var(--radius); box-shadow: var(--sh-panel); }
+.panel h2 { font-size: 16px; font-weight: 600; }
+.trial-head h2 { font-size: 19px; font-weight: 600; letter-spacing: 0; }
+.stat-label { color: var(--muted); font-size: 12.5px; }
+.stat-value { font-family: var(--mono); font-weight: 500; }
+.trial-banner[data-status="waiting"] { border-left-color: var(--accent); }
+.trial-frame[aria-current] .trial-frame-name,
+.trial-stream-item[data-mark="probe"] { color: var(--accent-ink); }
+.procedure-track li[data-state="current"] { background: var(--accent); }
+.routine-choice button.control[aria-pressed="true"],
+.routine-choice button.control[aria-pressed="true"]:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--accent); border-color: var(--accent); color: var(--on-accent); box-shadow: var(--sh-accent);
+}
+
+/* A phone: the page is as wide as the window, and the one-line trial head
+ * cuts its condition rather than widening the page. */
+@media (max-width: 860px) {
+  html:not([data-framed]) main { align-self: stretch; }
+}
+
+/* The framed page never scrolls, so it keeps no scrollbar gutter: the empty
+ * gutter showed the frame's own white through a dark page. */
+html[data-framed] { scrollbar-gutter: auto; }

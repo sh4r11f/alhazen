@@ -183,6 +183,7 @@ class MeasureLiveView:
         # up like the session's: a stand-in controller has none.
         monitor.camera_enabled = getattr(self._controller, "camera_on", None)
         monitor.settings_source = self._controller.poll_settings
+        monitor.requests_source = getattr(self._controller, "poll_camera_requests", None)
         self._monitor = monitor
         self._publish(self._note)
 
@@ -292,7 +293,9 @@ class MeasureLiveView:
         eye markers that were read with it."""
         # The grey levels too, from a tracker that measures them.
         grey = grey_record(frame)
-        levels = {} if grey is None else {"grey": grey}
+        levels: dict[str, Any] = {} if grey is None else {"grey": grey}
+        if frame.rgb is not None:
+            levels["rgb"] = frame.rgb
         self._controller.publish_camera(frame.pixels, frame.t, eyes=eye_markers(frame), **levels)
 
     def _publish(self, message: str) -> None:

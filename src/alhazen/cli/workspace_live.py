@@ -295,6 +295,9 @@ def summarize(state: dict[str, Any]) -> dict[str, Any]:
             None,
         ),
         "has_eye_tracker": state.get("has_eye_tracker"),
+        # The session's own summary of its devices (devices/device_status.py);
+        # None from a session that sends none.
+        "devices": state.get("devices") if isinstance(state.get("devices"), list) else None,
         "controls": list(controls.get("available") or []),
         "updated_at": state.get("updated_at"),
     }

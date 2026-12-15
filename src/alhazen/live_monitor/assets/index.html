@@ -24,9 +24,16 @@
        [data-controls-host] on the page, this one included, from the
        session's own list of what it will act on; the server holds every
        click to the same list, so the buttons are a view, not the boundary. -->
-  <nav class="sidebar">
+  <nav class="sidebar" data-keep-scroll="sidebar">
     <h2 class="side-title">Panels</h2>
     <ul id="sections" class="sections"></ul>
+
+    <!-- What the session knows of each device it uses (device_view.js, from
+         devices/device_status.py). Away when the session reports none. Ahead of
+         the session controls: it is read at a glance, so it must not need a
+         scroll. -->
+    <h2 id="devices-title" class="side-title devices-title" hidden>Devices</h2>
+    <div id="devices" hidden></div>
 
     <h2 class="side-title">Session</h2>
     <div id="controls" class="controls" data-controls-host></div>
@@ -48,7 +55,7 @@
 
     <h2 class="side-title">View</h2>
     <div class="controls">
-      <button class="control" id="theme" type="button">Theme: auto</button>
+      <button class="control" id="theme" type="button">Theme: System</button>
     </div>
   </nav>
 
@@ -59,6 +66,12 @@
          The subject's screen shows nothing but targets meanwhile, so this is
          where the operator reads what to do; first in the page, so a
          one-screen rig sees it without scrolling. -->
+    <!-- The guide and the routine choice share one band whose height does
+         not follow what they say (live_monitor.js reserveGuideBand): a
+         procedure starting, a target advancing or a failure moves nothing
+         under it. -->
+    <div id="guide-band" class="guide-band" data-reserved="false" data-idle="true">
+    <p id="guide-idle" class="guide-idle"></p>
     <section id="procedure" class="procedure" aria-live="polite" hidden>
       <div class="procedure-head">
         <h2 id="procedure-heading"></h2>
@@ -83,6 +96,7 @@
       </div>
       <span id="routine-note" class="routine-note"></span>
     </section>
+    </div>
     <!-- Trial view: the running trial's screen in degrees, with the eye's
          position over it (live_monitor.js, "Trial view"). The live page only;
          the copy saved in figures/ has no trial running. -->
@@ -109,6 +123,7 @@
                frames, stream and readout"): the readout's scale, the trial's
                frames, its stream, and the response strip, which stays up
                through the inter-trial interval until the next picture. -->
+          <div class="trial-under" data-keep-scroll="trial-under">
           <div id="trial-readout" class="trial-readout" hidden></div>
           <div id="trial-frames" class="trial-frames" hidden></div>
           <div id="trial-stream" class="trial-stream" hidden></div>
@@ -116,6 +131,7 @@
           <div id="trial-legend" class="legend"></div>
           <figcaption id="trial-status"></figcaption>
           <p id="trial-note" class="note"></p>
+          </div>
         </figure>
         <figure id="trial-camera-panel" class="trial-camera">
           <div id="trial-camera" class="trial-camera-box"></div>

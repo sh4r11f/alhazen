@@ -66,19 +66,9 @@ _PAUSED = frozenset({"resume", "calibrate", "validate", "drift_correct", "manual
 _WAITING = frozenset(
     {"resume", "calibrate", "validate", "reuse_calibration", "accept_calibration", "quit"}
 )
-# The camera section of a calibration, on a tracker that offers it (the
-# EyeLink; devices/eyetracker/eyelink_drive.py CAMERA_COMMANDS): the eye
-# image and its thresholds. Optional: a calibration needs none of them.
-CAMERA_COMMANDS: tuple[str, ...] = (
-    "camera_image",
-    "camera_next_image",
-    "camera_auto_threshold",
-    "camera_pupil_threshold_up",
-    "camera_pupil_threshold_down",
-    "camera_cr_threshold_up",
-    "camera_cr_threshold_down",
-)
-_PROCEDURE = frozenset({"resume", "back", "pause", "manual_reward"}) | frozenset(CAMERA_COMMANDS)
+# The camera is not worked from here: its image, thresholds and the rest are
+# the Camera setup panel's named actions (/api/tracker), on every tracker.
+_PROCEDURE = frozenset({"resume", "back", "pause", "manual_reward"})
 STATUS_COMMANDS: dict[str, frozenset[str]] = {
     "running": _RUNNING | _STAGE_COMMANDS,
     "paused": _PAUSED | _STAGE_COMMANDS,
@@ -88,9 +78,7 @@ STATUS_COMMANDS: dict[str, frozenset[str]] = {
 
 # The commands that answer one screen only, and are listed on the page only
 # while that screen offers them (session/operator_commands.py controls).
-CONTEXT_COMMANDS: frozenset[str] = frozenset(
-    {"reuse_calibration", "accept_calibration", "back"}
-) | frozenset(CAMERA_COMMANDS)
+CONTEXT_COMMANDS: frozenset[str] = frozenset({"reuse_calibration", "accept_calibration", "back"})
 
 KNOWN_COMMANDS: frozenset[str] = frozenset().union(*STATUS_COMMANDS.values())
 
@@ -113,13 +101,6 @@ LABELS = {
     "reuse_calibration": "Reuse calibration",
     "accept_calibration": "Accept calibration",
     "back": "Back",
-    "camera_image": "Eye image",
-    "camera_next_image": "Next image",
-    "camera_auto_threshold": "Auto threshold",
-    "camera_pupil_threshold_up": "Pupil threshold +",
-    "camera_pupil_threshold_down": "Pupil threshold -",
-    "camera_cr_threshold_up": "CR threshold +",
-    "camera_cr_threshold_down": "CR threshold -",
 }
 
 _TERMINAL_REFUSAL = "the session has ended"

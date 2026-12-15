@@ -19,6 +19,7 @@ import pytest
 
 from alhazen.config.models import EYELINK_CALIBRATION_TYPES, EyeTrackerConfig
 from alhazen.devices.eyetracker import eyelink
+from alhazen.devices.eyetracker.camera_setup import CameraRequest
 from alhazen.devices.eyetracker.eyelink import EyeLinkTracker, _eye_code
 from alhazen.devices.eyetracker.eyelink_result import ABORT_RESULT, NO_REPLY, OK_RESULT
 from alhazen.devices.eyetracker.guide import TARGET_COUNTS, target_count
@@ -753,19 +754,27 @@ class TestWhatIsNotAFit:
 
 class TestTheCameraSection:
     """Optional: the eye image and its thresholds, asked for from the live
-    monitor. Opening it puts the walk aside; Resume calibrates."""
+    monitor's camera setup (``camera_action``), the one way in. Opening it
+    puts the walk aside; Resume calibrates."""
 
     def run(self, fake_pylink, fake_psychopy, script, **cfg):
         tracker, connection, _ = configured(fake_pylink, **cfg)
         asked: list[tuple[str, ...]] = []
         queue = list(script)
+        self.outcomes: list[tuple[str, str]] = []
 
         def source(accepted):
             asked.append(tuple(accepted))
             # MENU: once the camera section is open, as the page offers it.
             where = MENU if tracker._drive.state == "camera" else connection.mode
             if queue and where == queue[0][0] and tracker._drive.state in ("camera", "walk"):
-                return [queue.pop(0)[1]]
+                name = queue.pop(0)[1]
+                if name in ("resume", "back", "pause"):
+                    return [name]
+                outcome = tracker.camera_action(
+                    CameraRequest(name, f"r{len(self.outcomes)}", generation=0)
+                )
+                self.outcomes.append((name, outcome.status))
             return []
 
         tracker.set_command_source(source)
@@ -776,10 +785,10 @@ class TestTheCameraSection:
             fake_pylink,
             fake_psychopy,
             [
-                (CALIBRATE, "camera_image"),
-                (MENU, "camera_auto_threshold"),
-                (MENU, "camera_pupil_threshold_up"),
-                (MENU, "camera_cr_threshold_down"),
+                (CALIBRATE, "image_request"),
+                (MENU, "pupil_threshold_auto"),
+                (MENU, "pupil_threshold_up"),
+                (MENU, "cr_threshold_down"),
                 (MENU, "resume"),
             ],
             calibration_type="HV3",
@@ -794,30 +803,52 @@ class TestTheCameraSection:
 
     def test_closing_it_without_calibrating_is_no_fit(self, fake_pylink, fake_psychopy):
         tracker, connection, _ = self.run(
-            fake_pylink, fake_psychopy, [(CALIBRATE, "camera_image"), (MENU, "pause")]
+            fake_pylink, fake_psychopy, [(CALIBRATE, "image_request"), (MENU, "pause")]
         )
         result = tracker.calibrate()
         assert result.aborted and result.ok is None
         assert "the camera section was closed without calibrating" in result.note
 
-    def test_a_threshold_command_outside_the_section_is_dropped(self, fake_pylink, fake_psychopy):
-        # Sent while a target is up: not kept for a later screen.
+    def test_a_threshold_action_outside_the_section_is_refused(self, fake_pylink, fake_psychopy):
+        # Sent while a target is up: refused, not kept for a later screen,
+        # and the walk is not put aside for it.
         tracker, connection, _ = self.run(
             fake_pylink,
             fake_psychopy,
-            [(CALIBRATE, "camera_auto_threshold"), (MENU, "pause")],
+            [(CALIBRATE, "pupil_threshold_auto"), (CALIBRATE, "pause")],
             calibration_type="HV3",
         )
         result = tracker.calibrate()
-        # It opened the section (any camera command does); nothing typed A.
-        assert ord("a") not in [key for _, key in connection.keys_received]
+        assert self.outcomes == [("pupil_threshold_auto", "rejected")]
+        keys = [key for _, key in connection.keys_received]
+        assert ord("a") not in keys and ENTER not in keys
+        assert result.aborted and "abandoned at target" in result.note
+
+    def test_the_command_source_cannot_work_the_camera(self, fake_pylink, fake_psychopy):
+        # One way in: a camera command from the walk's command source (a
+        # page of an older build) is never offered and never acted on.
+        tracker, connection, _ = configured(fake_pylink, calibration_type="HV3")
+        queue = ["camera_image", "camera_auto_threshold", "pause"]
+        offered: set[str] = set()
+
+        def source(accepted):
+            offered.update(accepted)
+            if tracker._drive.state == "walk" and queue:
+                return [queue.pop(0)]
+            return []
+
+        tracker.set_command_source(source)
+        result = tracker.calibrate()
+        keys = [key for _, key in connection.keys_received]
+        assert not [name for name in offered if name.startswith("camera")]
+        assert ord("a") not in keys and ENTER not in keys and not connection.camera
         assert result.aborted
 
     def test_the_tracker_offers_no_host_command(self, fake_pylink, fake_psychopy):
         tracker, _, asked = self.run(fake_pylink, fake_psychopy, [], calibration_advance="auto")
         tracker.calibrate()
         names = {name for accepted in asked for name in accepted}
-        assert names == {"resume", "back", "pause", *tracker.camera_commands}
+        assert names == {"resume", "back", "pause"}
         assert not [name for name in names if "host" in name]
 
 

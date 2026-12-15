@@ -83,6 +83,8 @@ class ResultReader:
         self.last: Reply | None = None
         self.mode_reported = False
         self.calibrating = False
+        # The tracker's mode as last read (None: not read, or the read failed).
+        self.mode: int | None = None
         self._before: Reply | None = None
         self._gap = False
         self._new: Reply | None = None
@@ -132,9 +134,11 @@ class ResultReader:
             # (the "aborted" of a failed fit being discarded) is not.
             self._new = reply
         try:
-            self.calibrating = int(self._tracker.getTrackerMode()) == self._calibrate_mode
+            self.mode = int(self._tracker.getTrackerMode())
+            self.calibrating = self.mode == self._calibrate_mode
             self.mode_reported = True
         except Exception as e:  # noqa: BLE001 - as above
+            self.mode = None
             why = _why(e)
             if why != self._mode_error:
                 self._mode_error = why

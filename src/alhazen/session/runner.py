@@ -47,7 +47,7 @@ import os
 import sys
 import time
 from collections import Counter, deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -81,7 +81,9 @@ from alhazen.data.manifest import write_manifest
 from alhazen.data.participants import check_participant, ensure_participant
 from alhazen.data.paths import SessionPaths
 from alhazen.data.percents import threshold_percent
+from alhazen.devices.device_status import device_status
 from alhazen.devices.eyetracker import EyeTracker, HostShape
+from alhazen.devices.eyetracker.camera_setup import CameraRequest
 from alhazen.devices.eyetracker.protocol import CameraFrame
 from alhazen.devices.recording import RecordingSystem
 from alhazen.devices.reward import (
@@ -92,6 +94,7 @@ from alhazen.devices.reward import (
     trace_payload,
 )
 from alhazen.devices.spikes import SpikeSource
+from alhazen.devices.stand_ins import DeviceIdentity
 from alhazen.devices.sync import SyncOutput
 from alhazen.display.backend import DisplayBackend
 from alhazen.display.frames import FrameMonitor
@@ -153,6 +156,9 @@ log = logging.getLogger(__name__)
 # How many earlier final values of one readout group travel with a trial's
 # picture: more than a staircase's reversals, few enough to stay small.
 _READOUT_HISTORY = 50
+# The statuses a session publishes once it is over: what its devices were
+# doing is then the last known, not the present.
+_ENDED_STATUSES = frozenset({"complete", "stopped", "failed", "cancelled"})
 
 
 def host_overlay_shapes(screen: Screen, regions: dict[str, CircleRegion]) -> list[HostShape]:
@@ -295,6 +301,7 @@ class SessionRunner:
         display_timing: dict[str, Any] | None = None,
         display_record: dict[str, Any] | None = None,
         hardware_record: dict[str, Any] | None = None,
+        device_identities: Mapping[str, DeviceIdentity] | None = None,
         score: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
         on_pause: Callable[[PauseMenu], str] | None = None,
         eyetracker: EyeTrackerMonitor | None = None,
@@ -417,6 +424,11 @@ class SessionRunner:
         self._display_timing = display_timing
         self._display_record = display_record
         self._hardware_record = hardware_record
+        # What each device of this session is (devices/stand_ins.py), for the
+        # operator's device view; None from a caller that builds a runner
+        # without the builder, which then shows no device view.
+        self._device_identities = device_identities
+        self._recording_answer: dict[str, Any] | None = None
         self._iti_error_timeout_s = iti_error_timeout_s
         self._iti_error_timeout_after = iti_error_timeout_after
         self._iti_timed_from = iti_timed_from
@@ -794,6 +806,7 @@ class SessionRunner:
                     # And the tracker settings the page sends (the iris size),
                     # applied between frames, even while a procedure runs.
                     self._eyetracker.settings_source = self._poll_tracker_settings
+                    self._eyetracker.requests_source = self._poll_camera_requests
                     # The page's hold on a running procedure: its Resume,
                     # Back and Pause read by the walk, the Trial view's
                     # picture of the targets and the gaze measured on them.
@@ -1867,7 +1880,8 @@ class SessionRunner:
             return
         if status is None:
             return
-        self._emit_session_event("RECORDING_STATUS", status.to_dict())
+        self._recording_answer = status.to_dict()
+        self._emit_session_event("RECORDING_STATUS", self._recording_answer)
         if status.verified:
             log.info(
                 "recording after trial %d: verified, saving %s",
@@ -2054,6 +2068,25 @@ class SessionRunner:
         self._tracker.draw_host_overlay(host_overlay_shapes(self._screen, ctx.regions))
         self._tracker.start_trial(ctx.trial_index, f"attempt {attempt}")
 
+    def _device_summary(self, status: str) -> list[dict[str, Any]] | None:
+        """What the session knows of its devices, for the monitor's device
+        view. Stored answers only (the recorder's last, the reward latch):
+        nothing is asked of a device here."""
+        if self._device_identities is None:
+            return None
+        latch = self._reward_latch
+        try:
+            return device_status(
+                self._device_identities,
+                self._cfg.rig,
+                recording=self._recording_answer,
+                reward_fault=latch.fault if latch is not None else None,
+                ended=status in _ENDED_STATUSES,
+            )
+        except Exception:  # the view of the devices, not the session
+            log.exception("summarising the devices for the live monitor failed")
+            return None
+
     def _publish_live_monitor(
         self, status: str, message: str | None = None, full: bool = False
     ) -> dict[str, Any]:
@@ -2139,6 +2172,7 @@ class SessionRunner:
             has_eye_tracker=self._tracker is not None,
             choice_labels=self._trial_choice_labels,
             answered_by_gaze=bool(self._answered_by_gaze),
+            devices=self._device_summary(status),
         )
         self._live_monitor_status = status
         self._live_monitor_message = message
@@ -2210,13 +2244,21 @@ class SessionRunner:
         """The tracker settings the page sent, for the monitor to apply."""
         return self._live_monitor.poll_settings() if self._live_monitor is not None else []
 
+    def _poll_camera_requests(self) -> list[CameraRequest]:
+        """The page's named camera-setup requests, for the monitor to judge
+        and execute. A controller from before they existed has none."""
+        poll = getattr(self._live_monitor, "poll_camera_requests", None)
+        return list(poll()) if poll is not None else []
+
     def _send_camera_frame(self, frame: CameraFrame) -> None:
         """The monitor's streamed camera frames, onto the live monitor's camera channel."""
         if self._live_monitor is not None:
             # The eye markers go with the frame they were read with.
             # The grey levels too, from a tracker that measures them.
             grey = grey_record(frame)
-            levels = {} if grey is None else {"grey": grey}
+            levels: dict[str, Any] = {} if grey is None else {"grey": grey}
+            if frame.rgb is not None:
+                levels["rgb"] = frame.rgb
             self._live_monitor.publish_camera(
                 frame.pixels, frame.t, eyes=eye_markers(frame), **levels
             )

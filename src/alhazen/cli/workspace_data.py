@@ -756,6 +756,24 @@ class DataView:
             return {"available": False}
         return {"available": True, "stale": False, "final": True, **summarize(state)}
 
+    def compare(
+        self, project_id: str, root_a: str, run_a: str, root_b: str, run_b: str
+    ) -> dict[str, Any]:
+        """Run B's saved panels against run A's (GET /api/data/compare;
+        cli/workspace_compare.py). Reads the two saved monitor pages and
+        writes nothing."""
+        from alhazen.cli.monitor_proxy import saved_state
+        from alhazen.cli.workspace_compare import compare
+
+        def state(root_id: str, run_id: str) -> dict[str, Any] | None:
+            folder = _run_folder(self._root(project_id, root_id).path, run_id)
+            try:
+                return saved_state(path_inside(folder, SAVED_PAGES[0]).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return None
+
+        return compare(state(root_a, run_a), state(root_b, run_b))
+
     def page(self, ticket: str) -> Path:
         """The file a ticket was issued for, while it is valid."""
         with self._ticket_lock:
@@ -792,6 +810,10 @@ class DataView:
             return self.table(arg("project"), arg("root"), runs, arg("kind"))
         if route == "final":
             return self.final(arg("project"), arg("root"), arg("run"))
+        if route == "compare":
+            return self.compare(
+                arg("project"), arg("root"), arg("run"), arg("root_b"), arg("run_b")
+            )
         if route == "page":
             link = self.page_ticket(arg("project"), arg("root"), arg("run"), arg("name"))
             # Live session frames the saved monitor in place of the live one: only

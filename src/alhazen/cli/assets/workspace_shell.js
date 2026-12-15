@@ -235,6 +235,7 @@
         ${f('Clip names (optional, comma separated)', `<input name="clips" data-bind="clips" autocomplete="off" spellcheck="false" placeholder="Leave empty to record every clip…" value="${esc(s.clips || '')}">`)}</div>
       ${f('<span data-when="mode=run|test|simulate|demo|movie|measure">Extra run.py arguments (optional)</span><span data-when="mode=preview">Extra script arguments (optional)</span>', `<input class="mono" data-bind="extra" name="extra" autocomplete="off" spellcheck="false" placeholder="e.g. --curriculum configs/shaping.yaml…" value="${esc(s.extra)}">`)}`));
     const rig = part('Session setup, rig', () => stage('rig', 'Rig', `<div class="pick three">${f('Rig config', `<select data-bind="rig" name="rig">${K.opts(K.rigs.length ? K.rigs.map((r) => [r.name, r.name + (r.default ? ' (default)' : '')]) : [['', 'No rig config on this machine']], s.rig)}</select>`)}${key('Settings', 'r4-rig', '', 'setkey')}${key('Measure rig', 'measure')}</div>
+      <div data-rig-devices></div>
       <div class="display lamps" data-r4-lamps role="group" aria-label="What this rig config reports"></div>
       <p class="small muted" data-eye-naming role="status" hidden></p>
       <p class="small muted" data-eye-species-note role="status" hidden></p>
@@ -364,8 +365,15 @@
       <div class="g12"><div class="c7 stack">${panel('Dials', B.sessionDials(s))}${((j) => (j ? panel('Reward delivered', j) : ''))(B.sessionJuice(s))}${panel('Saved figures', B.sessionFigures(s))}${panel('Media and the saved live monitor', B.sessionMedia(s))}</div>
       <div class="c5 stack">${panel('The setup it ran with', B.sessionSetup(s) + B.sessionCard(s))}${panel('Notes', B.sessionNotes(s))}${panel('Data files', B.sessionFiles(s) + B.sessionTables(s))}${((r) => (r ? panel('Launch records', r) : ''))(B.sessionRecords(s))}${panel('Upload', B.sessionUpload(s))}</div></div>`,
     /* The Session menu's Results: one session's results, with a select for the others. */
-    results: (s) => { const all = K.sessions.filter((x) => x.hasData);
-      return panel('Results', `${!all.length ? '' : f('Session', `<select name="results-session" data-r4-goto>${all.map((x) => `<option value="#/results/${x.id}"${x === s ? ' selected' : ''}>${esc(x.name)} · ${esc(x.modeLabel)} · ${when(x.started)}</option>`).join('')}</select>`)}${s ? resultsBlock(s, B.sessionUpload(s)) : '<div class="empty"><h3>No results yet</h3><p class="muted">A session’s dials and figures show here once one has recorded data.</p><a class="key" href="#/setup">Go to Session setup</a></div>'}`, 'out results'); },
+    results: (s, other) => { const all = K.sessions.filter((x) => x.hasData);
+      const opt = (x, on, href) => `<option value="${href(x)}"${on ? ' selected' : ''}>${esc(x.name)} · ${esc(x.modeLabel)} · ${when(x.started)}</option>`;
+      const none = '<div class="empty"><h3>No results yet</h3><p class="muted">A session’s dials and figures show here once one has recorded data.</p><a class="key" href="#/setup">Go to Session setup</a></div>';
+      if (other === undefined || !s) return panel('Results', `${!all.length ? '' : f('Session', `<select name="results-session" data-r4-goto>${all.map((x) => opt(x, x === s, (y) => `#/results/${y.id}`)).join('')}</select>`)}${s ? resultsBlock(s, B.sessionUpload(s)) : none}`, 'out results', s && all.length > 1 ? `<a class="key" href="#/results/${s.id}/compare" data-cmp-open>Compare with another session</a>` : '');
+      /* Compare: session B against session A, from what each one's monitor saved. It reads two sessions and writes nothing. */
+      const names = {a: s.name, b: other ? other.name : ''}, pair = (a, b) => `#/results/${a.id}/compare/${b.id}`;
+      const ask = other && other !== s ? K.need(`/api/data/compare?${K.runQuery(s)}&root_b=${encodeURIComponent(other.root)}&run_b=${encodeURIComponent(other.dataId)}`) : null;
+      const body = !other ? '<p class="cmp-note" role="status">Choose a second session to set against session A.</p>' : other === s ? '<p class="cmp-note" role="status">A and B are the same session. Choose another for one of them.</p>' : window.Compare.html(ask, names);
+      return panel('Results <span class="muted">/</span> Compare sessions', `<div class="cmp-pick">${f('Session A', `<select name="compare-a" data-r4-goto>${all.map((x) => opt(x, x === s, (y) => (other ? pair(y, other) : `#/results/${y.id}/compare`))).join('')}</select>`)}<a class="key cmp-swap${other && other !== s ? '' : ' off'}" ${other && other !== s ? `href="${pair(other, s)}"` : 'aria-disabled="true"'} data-cmp-swap>⇄ Swap</a>${f('Session B', `<select name="compare-b" data-r4-goto>${other ? '' : '<option value="" selected>Choose a session</option>'}${all.map((x) => opt(x, x === other, (y) => pair(s, y))).join('')}</select>`)}</div><div data-cmp-root>${body}</div>`, 'out results compare', `<a class="key" href="#/results/${s.id}">Back to session A’s results</a>`); },
     monitor: () => { const s = cur() || K.last;
       if (s && !B.trialMode(s.mode)) return panel(K.mode(s.mode).label, `<div class="out">${B.viewer(s)}</div>`, 'stack');
       return panel('Live monitor', `${B.liveWarn()}<div class="out">${B.monitor('<span>The live monitor is framed here while a session runs.</span>')}</div>`, 'stack'); },
@@ -509,7 +517,7 @@
     else if (p0 === RP()) { crumb([exp, cfg.menu ? 'Session setup' : 'Run']); html = phead() + cfg.run(ctx); }
     else if (cfg.menu && p0 === 'live') { crumb([exp, 'Live session']); html = cfg.live(ctx); }
     else if (cfg.menu && p0 === 'sessions') { crumb([exp, 'Sessions']); html = phead() + pages.history(); }
-    else if (cfg.menu && p0 === 'results') { const all = K.sessions.filter((x) => x.hasData), s = all.find((x) => x.id === parts[1]) || (run.state === 'done' && cur() && cur().hasData ? cur() : all[0]) || null; crumb(parts[1] && s ? [exp, ['#/results', 'Results'], esc(s.name)] : [exp, 'Results']); html = phead() + pages.results(s); }
+    else if (cfg.menu && p0 === 'results') { const all = K.sessions.filter((x) => x.hasData), s = all.find((x) => x.id === parts[1]) || (run.state === 'done' && cur() && cur().hasData ? cur() : all[0]) || null; const cmp = s && parts[2] === 'compare', other = cmp ? all.find((x) => x.id === parts[3]) || null : undefined; crumb(cmp ? [exp, ['#/results', 'Results'], [`#/results/${s.id}`, esc(s.name)], 'Compare'] : parts[1] && s ? [exp, ['#/results', 'Results'], esc(s.name)] : [exp, 'Results']); html = phead() + pages.results(s, other); }
     else { const id = ['general', 'data'].concat(cfg.menu ? [] : ['history']).includes(p0) ? p0 : 'general'; crumb([exp, NAV.find((n) => n[0] === id)[1]]); html = phead() + pages[id](); }
     };
     try { draw(); } catch (x) { window.Safe.report(`Page ${path}`, x); html = window.Safe.html(`Page ${path}`, x); }
@@ -524,7 +532,7 @@
   K.onRefresh.push(
     function rigLamps() {
       const s = S(), et = (K.rig(s.rig).values.devices || {}).eyetracker;
-      document.querySelectorAll('[data-r4-lamps]').forEach((n) => { n.innerHTML = K.lamps(s.rig).map((l) => `<div class="lrow"><span class="lamp ${l.state}" aria-hidden="true"></span><span><b>${esc(l.name)}</b> · ${esc(l.word)}</span><span class="reading">${esc(l.name === 'Eye tracker' && et ? `${et.backend === 'viewpixx' ? 'TRACKPixx3 (viewpixx)' : et.backend} · ${et.calibration_type}${et.backend === 'viewpixx' ? ` · species ${s.species || 'not set'}` : ''}` : l.reading)}</span></div>`).join(''); });
+      document.querySelectorAll('[data-r4-lamps]').forEach((n) => { n.innerHTML = K.lamps(s.rig).filter((l) => !l.device || !window.DeviceView || K.rig(s.rig).problem).map((l) => `<div class="lrow"><span class="lamp ${l.state}" aria-hidden="true"></span><span><b>${esc(l.name)}</b> · ${esc(l.word)}</span><span class="reading">${esc(l.name === 'Eye tracker' && et ? `${et.backend === 'viewpixx' ? 'TRACKPixx3 (viewpixx)' : et.backend} · ${et.calibration_type}${et.backend === 'viewpixx' ? ` · species ${s.species || 'not set'}` : ''}` : l.reading)}</span></div>`).join(''); });
       /* The notice follows what a launch would run: "Use for this run" values stand in for the saved ones, as in S4.draft. */
       const r = K.rig(s.rig), run = K.tempRig && K.tempRig.name === r.name ? (K.tempRig.values.devices || {}).eyetracker : et;
       document.querySelectorAll('[data-eye-naming]').forEach((n) => { const t = B.eyesUnknown(run); n.textContent = t; n.hidden = !t; });
@@ -582,7 +590,15 @@
     'r4-monitor': () => { window.open(location.pathname + location.search + monitorHref(), '_blank', 'noopener'); },
     'r4-measure': (el) => { const k = el.dataset.measure, l = (S().measurements || []).filter((x) => x !== k); if (el.checked) l.push(k); K.setSetup('measurements', l); renderLaunch(); },
   });
-  document.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.bind === 'mode' && ctx.p0 === RP()) quiet(S4.runHref({mode: e.target.value})); if (e.target.matches && e.target.matches('[data-r4-goto]')) location.hash = e.target.value; });
+  document.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.bind === 'mode' && ctx.p0 === RP()) quiet(S4.runHref({mode: e.target.value})); if (e.target.matches && e.target.matches('[data-r4-goto]') && e.target.value) location.hash = e.target.value; });
+  /* Results' Compare (workspace_compare.js): the linked condition follows the pointer, a tap and the selector's keys in
+   * place; another panel is drawn again from the answer already read. */
+  const cmpRoot = (t) => (t && t.closest ? t.closest('[data-cmp-root]') : null);
+  const cmpRow = (e) => { const t = e.target && e.target.closest ? e.target.closest('[data-cmp-row]') : null; if (t) window.Compare.select(cmpRoot(t), Number(t.dataset.cmpRow)); };
+  document.addEventListener('mouseover', cmpRow); document.addEventListener('click', cmpRow);
+  document.addEventListener('change', (e) => { const t = e.target; if (!t.dataset || !cmpRoot(t)) return;
+    if (t.dataset.cmpPick !== undefined) window.Compare.select(cmpRoot(t), Number(t.dataset.cmpPick));
+    else if (t.dataset.cmpChoose !== undefined) { window.Compare.pick({field: t.value}); rerender(); } });
 
   /* The skip link moves focus; its #main is not a route. */
   document.addEventListener('click', (e) => { const a = e.target.closest('a.skip'); if (!a) return; e.preventDefault(); const m = document.getElementById('main'); m.setAttribute('tabindex', '-1'); m.focus(); m.scrollIntoView(); });

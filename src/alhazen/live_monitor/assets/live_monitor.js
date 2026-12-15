@@ -873,6 +873,11 @@ function drawHistogram(legendHost, host, data) {
  * of the scatter is a lie about where the subject looked.
  */
 function drawScatter(legendHost, host, data) {
+  /* A calibration or validation whose targets the session sent: the
+   * operator's target map (target_map.js). One without (an older session,
+   * a tracker that lays out its own) keeps the plain plot below. */
+  if (data.target_map && typeof TargetMap !== 'undefined' &&
+      TargetMap.render(host, data.target_map, { width: host.clientWidth || 480 })) return;
   const series = (data.series || []).filter((one) => one.points && one.points.length);
   if (!series.length) return drawEmpty(host, 'No data yet');
   const points = series.flatMap((one) => one.points);
@@ -2138,6 +2143,9 @@ let cameraPaintQueued = false;
  *  text changes (in a narrow card a longer text takes a second line), so
  *  both are under the controls. */
 function drawCameraStream(legendHost, host, data) {
+  /* A session that sends the camera setup gets the image beside its
+   * controls; one from before it is drawn as it always was. */
+  if (data.setup) return drawCameraSetupLayout(legendHost, host, data);
   const canvas = cameraBox(legendHost, host, data);
   canvas.dataset.stream = '1';
   drawTrackerControls(host, data);
@@ -2187,9 +2195,21 @@ function drawIrisSuggestion(host, control, suggestion, live) {
  * server passes a setting on; the saved copy shows it inert.
  */
 function drawTrackerControls(host, data) {
-  const live = STATIC_STATE === null && !!state &&
+  const live = trackerControlsLive();
+  (data.controls || []).forEach((control) => drawTrackerControl(host, data, control, live));
+}
+
+/** Whether the server passes a tracker request on now: paused or in a procedure. */
+function trackerControlsLive() {
+  return STATIC_STATE === null && !!state &&
     (state.status === 'paused' || state.status === 'calibrating');
-  (data.controls || []).forEach((control) => {
+}
+
+const NOTED_SETTINGS = ['iris_size_px', 'led_intensity', 'pupil_threshold'];
+
+/** One numeric setting's row (drawTrackerControls), and what goes with it. */
+function drawTrackerControl(host, data, control, live) {
+  {
     const row = htmlEl('div', 'tracker-control', null, host);
     htmlEl('span', 'tracker-control-label', control.label, row);
     /* A setting with a coarse step (the iris size: 10 beside 2) gets a
@@ -2256,14 +2276,23 @@ function drawTrackerControls(host, data) {
     }
     input.onchange = () => sendTrackerSetting(control, Number(input.value));
     [farDown, down, input, up, farUp, auto].forEach((element) => { if (element) element.disabled = !live; });
+    /* What is said under these three settings comes and goes with the
+     * image and the value (a suggestion once a pupil is measured, a note
+     * while the illuminator is off its mark), so each has room of one
+     * height that is there with nothing in it (.tracker-note-room). */
+    const room = NOTED_SETTINGS.includes(control.setting) ? htmlEl('div', 'tracker-note-room', null, host) : null;
+    if (room) {
+      room.dataset.setting = control.setting;
+      room.dataset.keepScroll = 'tracker-note-' + control.setting;
+    }
     if (control.setting === 'iris_size_px' && data.iris_suggestion) {
-      drawIrisSuggestion(host, control, data.iris_suggestion, live);
+      drawIrisSuggestion(room, control, data.iris_suggestion, live);
     }
     if (control.setting === 'led_intensity' && data.illuminator_note) {
-      htmlEl('div', 'camera-setup-note illuminator-note', data.illuminator_note, host);
+      htmlEl('div', 'camera-setup-note illuminator-note', data.illuminator_note, room);
     }
-    if (control.setting === 'pupil_threshold' && data.shows_grey) drawGreyLevels(host, data);
-  });
+    if (control.setting === 'pupil_threshold' && data.shows_grey) drawGreyLevels(room, data);
+  }
 }
 
 /* Whether the panel's eye names are the sides of the camera image (the rig
@@ -2295,6 +2324,479 @@ function drawGreyLevels(host, data) {
     line.textContent = greyLevelsText(cameraFrame ? cameraFrame.grey : null);
   }
   if (data.threshold_note) htmlEl('div', 'camera-setup-note threshold-note', data.threshold_note, host);
+}
+
+/* ------------------------------------------------------------------ */
+/* Camera setup                                                        */
+/* ------------------------------------------------------------------ */
+
+/* The setup the Camera panel last drew: the generation and phase a request
+ * quotes, so the session can tell a click made under an older setup. */
+let cameraSetup = null;
+/* How the image is shown on this page only: the whole frame or one eye, and
+ * how far zoomed. Nothing here reaches the tracker or the fit. */
+const cameraView = { crop: 'full', zoom: 1, expanded: false };
+/* The pointer action waiting for a click in the image, or null. */
+let armedPointer = null;
+
+/** A frame came within the last two seconds: only then is the image live. */
+function cameraIsLive() {
+  const now = performance.now();
+  while (cameraArrivals.length && now - cameraArrivals[0] > 2000) cameraArrivals.shift();
+  return Boolean(streams.camera && cameraFrame && cameraArrivals.length && !cameraProblem);
+}
+
+/** How old the frame on the page is, said beside the rate. A frame that is
+ *  not live is named the last frame, never live. */
+function cameraFrameAgeText() {
+  if (!cameraFrame || !streams.camera) return '';
+  const age = (performance.now() - cameraFrame.at) / 1000;
+  if (cameraIsLive()) return ' · frame ' + age.toFixed(1) + ' s old';
+  return ' · showing the last frame, ' + (age < 10 ? age.toFixed(1) : Math.round(age)) + ' s old';
+}
+
+/**
+ * The Camera setup: the image, large, with the controls beside it (under it
+ * in a narrow card), every control in the same place on every tracker.
+ *
+ *     ┌ view: Full Left Right · zoom ┐ ┌ Eye            ┐
+ *     │                              │ │ Tracking       │
+ *     │         camera image         │ │ Pupil fit      │
+ *     │                              │ │ …              │
+ *     └ live line ───────────────────┘ └ Advanced       ┘
+ *     last results · what the tracker answered · alert
+ *
+ * The procedures themselves stay on the page's own Calibrate, Validate and
+ * Drift check buttons; this shows what each last said.
+ */
+function drawCameraSetupLayout(legendHost, host, data) {
+  const setup = data.setup;
+  cameraSetup = setup;
+  const layout = htmlEl('div', 'camera-setup', null, host);
+  layout.dataset.expanded = String(cameraView.expanded);
+  const picture = htmlEl('div', 'camera-setup-picture', null, layout);
+  drawCameraViewBar(picture, layout);
+  /* The frame is the room kept for the image, the same whatever arrives; the
+   * box inside it is the image's own shape (fitCameraBox). */
+  const frame = htmlEl('div', 'camera-frame', null, picture);
+  const canvas = cameraBox(legendHost, frame, data);
+  canvas.dataset.stream = '1';
+  canvas.dataset.setup = '1';
+  canvas.onclick = (event) => cameraImageClicked(canvas, event);
+  htmlEl('div', 'camera-live', null, picture);
+  drawCameraRecord(picture, data);
+  drawCameraPanel(layout, data, true);
+  paintCamera();
+}
+
+/** The camera setup beside a panel that has no picture (the camera switched
+ *  off): the controls keep their places. */
+function drawCameraSetupOnly(host, data) {
+  cameraSetup = data.setup;
+  const layout = htmlEl('div', 'camera-setup', null, host);
+  layout.dataset.expanded = 'true';
+  drawCameraPanel(layout, data, false);
+  drawCameraRecord(layout, data);
+}
+
+/** The controls' column: the title, the room kept for the stale-fit notice,
+ *  and the ten places, which scroll inside the column when they are longer
+ *  than it. Nothing in it changes the column's own size. */
+function drawCameraPanel(layout, data, withNotes) {
+  const setup = data.setup;
+  const live = trackerControlsLive();
+  const panel = htmlEl('div', 'camera-setup-panel', null, layout);
+  htmlEl('div', 'camera-setup-title', 'Camera setup', panel);
+  const stale = htmlEl('div', 'camera-setup-stale', setup.stale_fit || '', panel);
+  stale.dataset.shown = String(Boolean(setup.stale_fit));
+  if (setup.stale_fit) stale.title = setup.stale_fit;
+  const slots = htmlEl('div', 'camera-slots', null, panel);
+  slots.dataset.keepScroll = 'camera-slots';
+  (setup.slots || []).forEach((slot) => drawCameraSlot(slots, data, slot, live));
+  if (withNotes) drawCameraSetup(slots, data);
+}
+
+/** Under the image: what each procedure last said, what the tracker answered
+ *  and the panel's alert, in a room of one height that scrolls inside. */
+function drawCameraRecord(host, data) {
+  const record = htmlEl('div', 'camera-record', null, host);
+  record.dataset.keepScroll = 'camera-record';
+  drawCameraAlert(record, data);
+  drawCameraResults(record, data.setup);
+  drawCameraOutcomes(record, data.setup);
+}
+
+/** Full, left or right, and the zoom: this page's view of the image only. */
+function drawCameraViewBar(host, layout) {
+  const bar = htmlEl('div', 'camera-view-bar', null, host);
+  const label = htmlEl('span', 'camera-view-label', 'This page only', bar);
+  label.title = 'The view: these change the picture on this page and nothing on the tracker';
+  const pick = (label, change, active) => {
+    const button = htmlEl('button', 'camera-view-button', label, bar);
+    button.type = 'button';
+    button.classList.toggle('active', active);
+    button.onclick = () => {
+      change();
+      bar.querySelectorAll('button').forEach((node) => node.classList.toggle('active', node.isActive()));
+      queueCameraPaint();
+    };
+    button.isActive = () => false;
+    return button;
+  };
+  [['full', 'Full'], ['left', 'Left'], ['right', 'Right']].forEach(([crop, label]) => {
+    const button = pick(label, () => {
+      cameraView.crop = crop;
+      if (crop === 'full') cameraView.zoom = 1;
+      else if (cameraView.zoom < 2) cameraView.zoom = 2;
+    }, cameraView.crop === crop);
+    button.isActive = () => cameraView.crop === crop;
+  });
+  [1, 2, 3].forEach((zoom) => {
+    const button = pick(zoom + '×', () => { cameraView.zoom = zoom; }, cameraView.zoom === zoom);
+    button.isActive = () => cameraView.zoom === zoom;
+  });
+  /* The one thing here that changes the card's layout, and only when
+   * pressed: the image over the controls, as wide as the card allows. */
+  const expand = pick('Expand', () => {
+    cameraView.expanded = !cameraView.expanded;
+    if (layout) layout.dataset.expanded = String(cameraView.expanded);
+    expand.textContent = cameraView.expanded ? 'Compact' : 'Expand';
+    expand.setAttribute('aria-pressed', String(cameraView.expanded));
+  }, cameraView.expanded);
+  expand.classList.add('camera-view-expand');
+  expand.textContent = cameraView.expanded ? 'Compact' : 'Expand';
+  expand.setAttribute('aria-pressed', String(cameraView.expanded));
+  expand.title = 'Show the image larger, over the controls (this page only)';
+  expand.isActive = () => cameraView.expanded;
+}
+
+/* The shape of the room kept for the image (the CSS's .camera-frame). */
+const CAMERA_FRAME_ASPECT = 4 / 3;
+
+/** Where an image of `width` × `height` sits in the frame, in percent of the
+ *  frame: as large as fits, its own shape, centred. Percentages, so the fit
+ *  holds at any width of the frame without being measured again. */
+function cameraFit(width, height) {
+  if (!(width > 0 && height > 0)) return { left: 0, top: 0, width: 100, height: 100 };
+  const aspect = width / height;
+  const w = aspect >= CAMERA_FRAME_ASPECT ? 100 : 100 * aspect / CAMERA_FRAME_ASPECT;
+  const h = aspect >= CAMERA_FRAME_ASPECT ? 100 * CAMERA_FRAME_ASPECT / aspect : 100;
+  return { left: (100 - w) / 2, top: (100 - h) / 2, width: w, height: h };
+}
+
+/** Give the image's box the image's shape inside the frame: never cropped,
+ *  never stretched, and the frame itself the same size for every source. */
+function fitCameraBox(canvas, frame) {
+  const box = canvas.parentElement;
+  if (!box || !box.style) return;
+  const fit = cameraFit(frame ? frame.width : 0, frame ? frame.height : 0);
+  box.style.left = fit.left + '%';
+  box.style.top = fit.top + '%';
+  box.style.width = fit.width + '%';
+  box.style.height = fit.height + '%';
+}
+
+/** Where the view is centred, as fractions of the frame: the named eye
+ *  where the tracker found it, else the middle of that half. */
+function cameraViewCentre(frame) {
+  if (cameraView.crop === 'full') return [0.5, 0.5];
+  const found = frame && (frame.eyes || []).find((eye) => eye.eye === cameraView.crop);
+  if (found && frame.width > 0 && frame.height > 0) return [found.x / frame.width, found.y / frame.height];
+  return [cameraView.crop === 'left' ? 0.25 : 0.75, 0.5];
+}
+
+/** The shift and scale that show ``zoom`` times the frame around ``centre``
+ *  without leaving the box: percentages of the box, for a CSS transform
+ *  whose origin is the top left corner. */
+function cameraViewTransform(zoom, centre) {
+  const shift = (c) => Math.min(0, Math.max(100 - 100 * zoom, 50 - 100 * zoom * c));
+  return { zoom: zoom, x: shift(centre[0]), y: shift(centre[1]) };
+}
+
+/** Zoom the picture and its markers together, so a marker stays on its pixel. */
+function applyCameraView(canvas) {
+  const view = cameraViewTransform(cameraView.zoom, cameraViewCentre(cameraFrame));
+  const transform = view.zoom === 1 ? ''
+    : 'translate(' + view.x + '%, ' + view.y + '%) scale(' + view.zoom + ')';
+  canvas.style.transform = transform;
+  const svg = canvas.parentElement.querySelector('svg.camera-eyes');
+  if (svg) svg.style.transform = transform;
+}
+
+/**
+ * The frame pixel under a pointer, or null when it is outside the picture.
+ * ``rect`` is the canvas as it is on screen (getBoundingClientRect), so the
+ * zoom and the crop are already in it; the canvas has the frame's own shape,
+ * so there are no bars to subtract and nothing is flipped.
+ */
+function cameraPointAt(rect, frame, clientX, clientY) {
+  if (!frame || !(rect.width > 0 && rect.height > 0)) return null;
+  const x = Math.floor((clientX - rect.left) / rect.width * frame.width);
+  const y = Math.floor((clientY - rect.top) / rect.height * frame.height);
+  if (x < 0 || y < 0 || x >= frame.width || y >= frame.height) return null;
+  return { x: x, y: y };
+}
+
+/** A click in the image: sent only for an armed pointer action, and only
+ *  onto a live frame. A click on a still picture would land on an eye that
+ *  has since moved. */
+function cameraImageClicked(canvas, event) {
+  const entry = armedPointer;
+  if (!entry) return;
+  armedPointer = null;
+  canvas.classList.remove('armed');
+  if (!cameraIsLive()) {
+    byId('notice').textContent = entry.label + ' not sent: the image is not live.';
+    return;
+  }
+  const point = cameraPointAt(canvas.getBoundingClientRect(), cameraFrame, event.clientX, event.clientY);
+  if (!point) return;
+  sendCameraAction(entry, point, {
+    width: cameraFrame.width, height: cameraFrame.height, seq: cameraFrame.seq,
+  });
+}
+
+/** The search boxes the setup holds, over the image: solid where the device
+ *  says the limits are in use, dashed where it does not or cannot say. */
+function drawSearchBoxes(canvas) {
+  const svg = canvas.parentElement.querySelector('svg.camera-eyes');
+  if (!svg || !cameraSetup || !cameraFrame) return;
+  (cameraSetup.slots || []).forEach((slot) => (slot.entries || []).forEach((entry) => {
+    const box = entry.value;
+    const step = entry.image_step;
+    if (entry.kind !== 'rectangle' || !box || !box.set || !(step > 0)) return;
+    const state = box.enabled === true ? 'on' : box.enabled === false ? 'off' : 'unknown';
+    svgEl('rect', {
+      class: 'camera-search-box camera-search-box-' + state,
+      x: box.left / step, y: box.top / step,
+      width: (box.right - box.left) / step, height: (box.bottom - box.top) / step,
+    }, svg);
+  }));
+}
+
+/** One place on the panel: its name, then what the tracker has there. */
+function drawCameraSlot(host, data, slot, live) {
+  const box = htmlEl('div', 'camera-slot', null, host);
+  box.dataset.slot = slot.slot;
+  htmlEl('div', 'camera-slot-label', slot.label, box);
+  const body = htmlEl('div', 'camera-slot-body', null, box);
+  const entries = slot.entries || [];
+  entries.forEach((entry) => drawCameraEntry(body, data, entry, live, entry.kind === 'action'));
+  /* Why its buttons are off, on a line the place keeps whether or not it
+   * has anything to say: a reason that comes or goes with the phase moves
+   * no button. Each off button also says its own reason when pointed at. */
+  if (entries.some((entry) => entry.kind === 'action')) {
+    const text = cameraSlotReasons(entries);
+    const line = htmlEl('div', 'camera-reason camera-slot-reason', text, body);
+    if (text) line.title = text;
+  }
+}
+
+/** The reasons a place's buttons are off, each said once. With more than
+ *  one, each names the buttons it is about. */
+function cameraSlotReasons(entries) {
+  const reasons = new Map();
+  entries.forEach((entry) => {
+    if (entry.kind !== 'action' || !entry.disabled_reason) return;
+    if (!reasons.has(entry.disabled_reason)) reasons.set(entry.disabled_reason, []);
+    reasons.get(entry.disabled_reason).push(entry.label);
+  });
+  if (reasons.size <= 1) return [...reasons.keys()].join('');
+  return [...reasons.entries()].map(([reason, labels]) => labels.join(', ') + ': ' + reason).join(' · ');
+}
+
+const EVIDENCE_WORDS = {
+  requested: 'requested, not read back',
+  'host only': 'on the Host PC only',
+  unknown: 'not known',
+};
+
+/** What an entry holds, in words. */
+function cameraValueText(entry) {
+  const value = entry.value;
+  if (value === null || value === undefined) return 'not known';
+  if (entry.kind === 'choice') {
+    const choice = (entry.choices || []).find((item) => item.value === value);
+    return choice ? choice.label : String(value);
+  }
+  return (String(value) + ' ' + (entry.unit || '')).trim();
+}
+
+/** One capability, by its kind. A greyed one keeps its place and says why;
+ *  a measurement is a readout, never a disabled control. */
+function drawCameraEntry(host, data, entry, live, reasonElsewhere) {
+  const reason = entry.disabled_reason || null;
+  const usable = live && !reason;
+  const row = htmlEl('div', 'camera-entry', null, host);
+  row.dataset.name = entry.name;
+  row.dataset.kind = entry.kind;
+  if (reason) row.classList.add('unavailable');
+  if (entry.kind === 'number' && entry.setting) {
+    /* The settings the panel always had keep their own row and request. */
+    drawTrackerControl(row, data, {
+      setting: entry.setting, label: entry.label, unit: entry.unit, min: entry.min, max: entry.max,
+      step: entry.step, coarse_step: entry.coarse_step, zero_label: entry.zero_label, value: entry.value,
+    }, usable);
+  } else if (entry.kind === 'measurement') {
+    htmlEl('span', 'camera-entry-label', entry.label, row);
+    /* One line, cut with an ellipsis and whole when pointed at: a caption
+     * that arrives with the image does not make its place taller. */
+    const text = cameraValueText(entry);
+    htmlEl('span', 'camera-readout', text, row).title = text;
+    const words = entry.value === null || entry.value === undefined ? null : EVIDENCE_WORDS[entry.evidence];
+    if (words) htmlEl('span', 'camera-evidence', words, row);
+  } else if (entry.kind === 'choice') {
+    drawCameraChoice(row, entry, usable);
+  } else if (entry.kind === 'rectangle') {
+    drawCameraRectangle(row, entry, usable);
+  } else if (entry.kind === 'number') {
+    drawCameraNumber(row, entry, usable);
+  } else {
+    drawCameraButton(row, entry, usable);
+  }
+  if (reason && reasonElsewhere) row.title = reason;
+  else if (reason) htmlEl('div', 'camera-reason', reason, row);
+}
+
+function drawCameraChoice(row, entry, usable) {
+  htmlEl('span', 'camera-entry-label', entry.label, row);
+  const group = htmlEl('span', 'camera-choices', null, row);
+  (entry.choices || []).forEach((choice) => {
+    const button = htmlEl('button', 'camera-choice', choice.label, group);
+    button.type = 'button';
+    button.classList.toggle('active', entry.value === choice.value);
+    button.disabled = !usable || Boolean(choice.disabled_reason) || entry.value === choice.value;
+    if (choice.disabled_reason) button.title = choice.disabled_reason;
+    button.onclick = () => sendCameraAction(entry, choice.value);
+  });
+  if (entry.value === null || entry.value === undefined) htmlEl('span', 'camera-evidence', 'not known', row);
+}
+
+function drawCameraNumber(row, entry, usable) {
+  htmlEl('span', 'camera-entry-label', entry.label, row);
+  const down = htmlEl('button', 'camera-step', '−', row);
+  htmlEl('span', 'camera-readout', cameraValueText(entry), row);
+  const up = htmlEl('button', 'camera-step', '+', row);
+  [[down, -1], [up, 1]].forEach(([button, sign]) => {
+    button.type = 'button';
+    button.disabled = !usable || !Number.isInteger(entry.value);
+    button.onclick = () => sendCameraAction(entry, entry.value + sign * (entry.step || 1));
+  });
+}
+
+/** An action: one press, one request. A pointer action waits for the next
+ *  click in the image instead. */
+function drawCameraButton(row, entry, usable) {
+  const button = htmlEl('button', 'camera-action', entry.label, row);
+  button.type = 'button';
+  button.disabled = !usable;
+  if (entry.value !== null && entry.value !== undefined) {
+    htmlEl('span', 'camera-readout', cameraValueText(entry), row);
+    if (EVIDENCE_WORDS[entry.evidence]) htmlEl('span', 'camera-evidence', EVIDENCE_WORDS[entry.evidence], row);
+  }
+  button.onclick = () => {
+    if (!entry.pointer) return sendCameraAction(entry, null);
+    armedPointer = entry;
+    const canvas = document.querySelector('canvas.camera[data-setup]');
+    if (canvas) canvas.classList.add('armed');
+    byId('notice').textContent = entry.label + ': click the place in the camera image.';
+  };
+}
+
+/** A search box: its four edges in camera px, whether the device uses it,
+ *  and Set and Clear. Nothing is sent before a button is pressed. */
+function drawCameraRectangle(row, entry, usable) {
+  htmlEl('span', 'camera-entry-label', entry.label, row);
+  const box = entry.value || {};
+  const inputs = ['left', 'top', 'right', 'bottom'].map((edge) => {
+    const input = htmlEl('input', 'camera-edge', null, row);
+    input.type = 'number';
+    input.min = 0;
+    input.step = 1;
+    input.title = edge + ' edge, ' + (entry.unit || 'px');
+    input.placeholder = edge;
+    input.value = entry.value && box.set ? box[edge] : '';
+    input.dataset.edge = edge;
+    input.disabled = !usable;
+    return input;
+  });
+  const set = htmlEl('button', 'camera-action', 'Set', row);
+  const clear = htmlEl('button', 'camera-action', 'Clear', row);
+  set.type = 'button';
+  clear.type = 'button';
+  set.disabled = !usable;
+  clear.disabled = !usable || !box.set;
+  set.onclick = () => {
+    const [left, top, right, bottom] = inputs.map((input) => (input.value === '' ? NaN : Number(input.value)));
+    if (![left, top, right, bottom].every(Number.isInteger) || left < 0 || top < 0 || left >= right || top >= bottom) {
+      byId('notice').textContent = entry.label + ' needs whole numbers with left < right and top < bottom.';
+      return;
+    }
+    sendCameraAction(entry, { left: left, top: top, right: right, bottom: bottom });
+  };
+  clear.onclick = () => sendCameraAction(entry, null);
+  const words = !entry.value ? 'not read'
+    : !box.set ? 'none set'
+      : box.enabled === true ? 'in use'
+        : box.enabled === false ? 'set, not in use' : 'set; in use or not is not known';
+  htmlEl('span', 'camera-evidence', words, row);
+}
+
+/** What each procedure last said, and each eye where it names them. */
+function drawCameraResults(host, setup) {
+  if (!setup || !(setup.results || []).length) return;
+  const box = htmlEl('div', 'camera-results', null, host);
+  setup.results.forEach((result) => {
+    const row = htmlEl('div', 'camera-result', null, box);
+    htmlEl('span', 'camera-result-label', result.label, row);
+    htmlEl('span', 'camera-result-line', result.line + (result.stale ? ' — out of date: calibrate again' : ''), row);
+    if (result.stale) row.classList.add('stale');
+    (result.eyes || []).forEach((eye) => {
+      htmlEl('div', 'camera-result-eye', eye.eye + ' (' + eye.role + '): ' + eye.line, box);
+    });
+  });
+}
+
+/** What the tracker answered to the last requests: confirmed, sent and not
+ *  verified, not sent, or no reply. */
+function drawCameraOutcomes(host, setup) {
+  const outcomes = (setup && setup.outcomes) || [];
+  if (!outcomes.length) return;
+  const box = htmlEl('div', 'camera-outcomes', null, host);
+  outcomes.slice(-3).forEach((outcome) => {
+    const line = htmlEl('div', 'camera-outcome', outcome.line, box);
+    line.dataset.status = outcome.status;
+  });
+}
+
+/**
+ * Ask for one named camera action. The request says which setup it was
+ * clicked under (generation, phase, eye), so the session discards it if that
+ * has changed by the time it arrives. Queued is not applied: the panel says
+ * what the tracker answered when the session publishes it. Never resent.
+ */
+async function sendCameraAction(entry, value, geometry) {
+  const setup = cameraSetup;
+  if (!setup) return;
+  const body = {
+    action: entry.name, request_id: crypto.randomUUID(), value: value,
+    generation: setup.generation, phase: setup.phase,
+  };
+  if (entry.eye) body.eye = entry.eye;
+  if (geometry) body.geometry = geometry;
+  try {
+    const response = await api('/api/tracker', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Alhazen-Token': token },
+      body: JSON.stringify(body),
+    });
+    byId('notice').textContent = response.ok
+      ? entry.label + ': queued for the tracker…'
+      : entry.label + ' not sent: ' + await response.text();
+  } catch (error) {
+    console.error('camera action failed', error);
+    byId('notice').textContent = entry.label + ' not sent: ' + error;
+  }
 }
 
 /** Send one tracker setting. The session reads the device back and the
@@ -2340,26 +2842,45 @@ function paintCamera() {
   const canvas = document.querySelector('canvas.camera[data-stream]');
   if (!canvas) return;
   /* The line is beside the picture's box, not in it (drawCameraStream). */
-  const line = canvas.parentElement.parentElement.querySelector('.camera-live');
-  if (line) line.textContent = cameraRateText();
+  const beside = canvas.dataset.setup ? canvas.parentElement.parentElement.parentElement
+    : canvas.parentElement.parentElement;
+  const line = beside.querySelector('.camera-live');
+  if (line) line.textContent = cameraRateText() + (canvas.dataset.setup ? cameraFrameAgeText() : '');
   if (cameraFrame) drawCameraFrame(canvas, cameraFrame);
+  if (canvas.dataset.setup) {
+    fitCameraBox(canvas, cameraFrame);
+    canvas.dataset.live = cameraIsLive() ? '1' : '0';
+    drawSearchBoxes(canvas);
+    applyCameraView(canvas);
+  }
   const levels = document.querySelector('.grey-levels[data-stream]');
   if (levels) levels.textContent = greyLevelsText(cameraFrame ? cameraFrame.grey : null);
 }
 
 /** Draw the image and the markers from the same frame in either camera view. */
-function drawCameraFrame(canvas, { width, height, bytes, eyes }) {
+function drawCameraFrame(canvas, { width, height, bytes, eyes, format }) {
   if (canvas.width !== width) canvas.width = width;
   if (canvas.height !== height) canvas.height = height;
   const context = canvas.getContext('2d');
   const image = context.createImageData(width, height);
   const rgba = image.data;
-  /* Grey in, RGBA out: the same byte on all three colour channels, opaque. */
-  for (let i = 0, j = 0; i < bytes.length; i += 1, j += 4) {
-    rgba[j] = bytes[i];
-    rgba[j + 1] = bytes[i];
-    rgba[j + 2] = bytes[i];
-    rgba[j + 3] = 255;
+  if (format === 'rgb8') {
+    /* The tracker's own colours (an EyeLink's palette and overlay), three
+     * bytes a pixel, kept as they came. */
+    for (let i = 0, j = 0; i < bytes.length; i += 3, j += 4) {
+      rgba[j] = bytes[i];
+      rgba[j + 1] = bytes[i + 1];
+      rgba[j + 2] = bytes[i + 2];
+      rgba[j + 3] = 255;
+    }
+  } else {
+    /* Grey in, RGBA out: the same byte on all three colour channels, opaque. */
+    for (let i = 0, j = 0; i < bytes.length; i += 1, j += 4) {
+      rgba[j] = bytes[i];
+      rgba[j + 1] = bytes[i];
+      rgba[j + 2] = bytes[i];
+      rgba[j + 3] = 255;
+    }
   }
   context.putImageData(image, 0, 0);
   /* The eyes found in this frame, which came with it: the circles are
@@ -2386,13 +2907,16 @@ async function cameraLoop(signal) {
     let retryMs = 0;
     try {
       const response = await api('/api/camera?token=' + encodeURIComponent(token) +
-        '&after=' + cameraSeq + '&wait_ms=2000', { signal: signal });
+        '&after=' + cameraSeq + '&wait_ms=2000&format=rgb', { signal: signal });
       if (response.status === 200) {
         const width = Number(response.headers.get('X-Frame-Width'));
         const height = Number(response.headers.get('X-Frame-Height'));
         const seq = Number(response.headers.get('X-Frame-Seq'));
         const bytes = new Uint8Array(await response.arrayBuffer());
-        if (!(width > 0 && height > 0) || bytes.length !== width * height) {
+        /* Colour only when the server says so; a server from before colour
+         * names no format and sends grey. */
+        const format = response.headers.get('X-Frame-Format') === 'rgb8' ? 'rgb8' : 'gray8';
+        if (!(width > 0 && height > 0) || bytes.length !== width * height * (format === 'rgb8' ? 3 : 1)) {
           throw new Error('a frame of ' + bytes.length + ' bytes for ' +
             width + '×' + height + ' pixels');
         }
@@ -2415,7 +2939,10 @@ async function cameraLoop(signal) {
         /* The session time the frame was read at; the Trial view says how
          * long before the running trial that was. */
         const t = Number(response.headers.get('X-Frame-Time'));
-        cameraFrame = { width: width, height: height, bytes: bytes, eyes: eyes, grey: grey, t: t };
+        cameraFrame = {
+          width: width, height: height, bytes: bytes, eyes: eyes, grey: grey, t: t,
+          format: format, seq: seq, at: performance.now(),
+        };
         cameraArrivals.push(performance.now());
         cameraProblem = '';
       } else if (response.status !== 204) {
@@ -3046,9 +3573,11 @@ function buildPanel(panel, index, openTables) {
   htmlEl('span', null, sentenceStart(panel.title), heading);
   const data = panel.data || { form: 'empty', message: 'No data yet' };
 
-  if (data.stats && data.stats.length) {
+  /* The camera setup's card keeps the strip's room before its first frame
+   * says when it was read, so that frame moves nothing under it. */
+  if ((data.stats && data.stats.length) || data.setup) {
     const strip = htmlEl('div', 'stats', null, card);
-    data.stats.forEach((stat) => {
+    (data.stats || []).forEach((stat) => {
       const cell = htmlEl('div', null, null, strip);
       /* The sample size is an italic n, as it is everywhere in print. */
       const label = htmlEl('span', 'stat-label', stat.label === 'n' ? null : stat.label, cell);
@@ -3091,6 +3620,8 @@ function paintPanel(entry) {
   }
   if (data.form === 'empty' || !DRAW[data.form]) {
     drawEmpty(entry.host, data.message || 'Nothing to draw');
+    /* A camera with no picture keeps its setup beside the reason. */
+    if (data.setup) drawCameraSetupOnly(entry.host, data);
     return;
   }
   DRAW[data.form](entry.legendHost, entry.host, data);
@@ -3158,6 +3689,15 @@ function trainingLine(training) {
     + ` (${Math.round((100 * hits) / finished)}%)`;
 }
 
+/* The session's devices (device_view.js). `lost`: the page no longer hears
+ * the session, so what was live is the last report, not the present. */
+function renderDevices(lost) {
+  const host = byId('devices');
+  if (!host || typeof DeviceView === 'undefined' || !state) return;
+  DeviceView.render(host, state.devices, { compact: true, stale: !!lost || monitorGone });
+  byId('devices-title').hidden = host.hidden;
+}
+
 function render() {
   if (!state) return;
   const identity = state.identity || {};
@@ -3181,8 +3721,10 @@ function render() {
    * repeat it small. The buttons follow the session's own list of what it
    * accepts (renderControls, below). */
   const guided = renderProcedure(state.procedure);
-  renderRoutine(state.calibration_routine, state.status);
+  const routed = renderRoutine(state.calibration_routine, state.status);
+  reserveGuideBand(guided, routed, state);
   byId('notice').textContent = guided ? '' : state.message || '';
+  renderDevices();
 
   /* Which table views the reader had open, so a new trial does not close
    * one they were reading. */
@@ -3207,6 +3749,19 @@ function render() {
     ? { setting: active.dataset.setting, value: active.value }
     : null;
 
+  /* A target map's button that had the keyboard (target_map.js), given it
+   * back below: the rebuild replaces the map with every state. */
+  const mapFocus = typeof TargetMap !== 'undefined' ? TargetMap.focusKey() : '';
+
+  /* Where each region that scrolls inside itself had been scrolled to (the
+   * camera's controls, its record, the acknowledgements): the rebuild below
+   * replaces them, and a list that sprang back to its top at every state
+   * could not be read. */
+  const keptScroll = new Map();
+  document.querySelectorAll('[data-keep-scroll]').forEach((node) => {
+    keptScroll.set(node.dataset.keepScroll, node.scrollTop || 0);
+  });
+
   panels = (state.panels || []).map((panel, index) => buildPanel(panel, index, openTables));
   renderSections(panels);
   const shown = panels.filter((entry) => section === 'all' || entry.section === section);
@@ -3227,6 +3782,7 @@ function render() {
    * chart drawn against that width would be drawn wrong. */
   panels = shown;
   panels.forEach(paintPanel);
+  if (mapFocus) TargetMap.refocus(mapFocus);
   if (editing) {
     const input = document.querySelector('input[data-setting="' + editing.setting + '"]');
     if (input && !input.disabled) {
@@ -3239,6 +3795,12 @@ function render() {
    * (the trial view's), and has to exist before it can be filled. */
   takeAcknowledgements(state.commands || []);
   renderControls();
+  if (keptScroll.size) {
+    document.querySelectorAll('[data-keep-scroll]').forEach((node) => {
+      const top = keptScroll.get(node.dataset.keepScroll);
+      if (top !== undefined && node.scrollTop !== top) node.scrollTop = top;
+    });
+  }
 
   /* After painting, not before: the panels have their real heights only once
    * they are drawn, and restoring against a half-laid-out document would
@@ -3267,6 +3829,25 @@ new ResizeObserver(() => {
  * The session decides when it shows: from the procedure's start to its end,
  * and after a failure until the session resumes or the next procedure
  * starts. Nothing here reads the status line. */
+
+/* The guide and the routine choice stand in one band of a fixed height above
+ * the Trial view. A session whose tracker has procedures keeps the band for
+ * as long as the page is open, whether or not a procedure is running, so a
+ * procedure that starts or ends moves nothing under it. Kept from the first
+ * state that shows the session has one; a session with no tracker never
+ * reserves it. */
+let guideBandReserved = false;
+function reserveGuideBand(guided, routed, current) {
+  const band = byId('guide-band');
+  if (!band) return;
+  if (STATIC_STATE === null && (guided || routed || (current && current.calibration_routine))) {
+    guideBandReserved = true;
+  }
+  band.dataset.reserved = String(guideBandReserved);
+  band.dataset.idle = String(!guided);
+  const idle = byId('guide-idle');
+  if (idle) idle.textContent = guided ? '' : (current && current.message) || 'No eye-tracker procedure is running.';
+}
 
 /** The rig keys an instruction names, drawn as keys. Whole words only, so a
  *  capitalised word that is not a key ("NO calibration") stays text. */
@@ -3858,23 +4439,14 @@ function trialStageMaxHeight() {
     const room = framedViewport || 640;
     return Math.max(TRIAL_MIN_HEIGHT, Math.round(shownSection() === 'trial' ? room * 0.7 : room * 0.4));
   }
-  const fallback = Math.max(240, Math.round(window.innerHeight * 0.62) || 480);
-  const section = byId('trial-view');
+  /* The picture's box has a height of its own, set by the stylesheet from
+   * the window's height alone (--stage-h): nothing above or below the
+   * picture (the guide, a banner, the strips under it, the buttons, an
+   * acknowledgement) is measured, so none of them can resize it. */
   const host = byId('trial-stage');
-  if (!section || !host || section.hidden) return fallback;
-  if (!(section.offsetHeight > 0) || typeof host.offsetHeight !== 'number') return fallback;
-  const figure = host.parentNode;
-  const camera = section.querySelector('.trial-camera');
-  const body = section.querySelector('.trial-body');
-  let around = section.offsetHeight - host.offsetHeight;
-  /* Beside the screen, a camera taller than the picture lengthens the view
-   * without being above or below the picture. */
-  const beside = camera && figure && Math.abs((camera.offsetTop || 0) - (figure.offsetTop || 0)) < 2;
-  if (beside && body && figure.offsetHeight > 0) around -= Math.max(0, body.offsetHeight - figure.offsetHeight);
-  const top = section.getBoundingClientRect().top + (window.scrollY || 0);
-  const room = window.innerHeight - top - around - 12;
-  if (!(room > 0)) return TRIAL_MIN_HEIGHT;
-  return Math.max(TRIAL_MIN_HEIGHT, Math.floor(room));
+  const reserved = host && typeof host.clientHeight === 'number' ? host.clientHeight : 0;
+  if (reserved > 0) return Math.max(TRIAL_MIN_HEIGHT, reserved);
+  return Math.max(240, Math.round(window.innerHeight * 0.62) || 480);
 }
 
 /** Redraw the picture when the room for it has changed: the window resized,
@@ -3902,10 +4474,14 @@ function drawTrialStage() {
   }
   const width = host.clientWidth || 640;
   const maxHeight = trialStageMaxHeight();
+  const section = byId('trial-view');
+  /* Framed, the page says how tall the box is; alone, the stylesheet does. */
+  if (FRAMED && section && section.style && section.style.setProperty) {
+    section.style.setProperty('--stage-h', maxHeight + 'px');
+  }
   const fit = trialFit(view.screen.width_dva, view.screen.height_dva, width, maxHeight);
   trialView.fit = fit;
   trialView.maxHeight = maxHeight;
-  const section = byId('trial-view');
   if (section && section.style && section.style.setProperty) {
     section.style.setProperty('--trial-fit-h', Math.round(fit.height) + 'px');
   }
@@ -3934,9 +4510,19 @@ function drawTrialStage() {
   const shapes = svgEl('g', { class: 'trial-shapes' }, svg);
   /* Regions over stimuli, so a window is never hidden under a filled disc. */
   const order = { stimulus: 0, annotation: 1, region: 2 };
-  [...all]
-    .sort((a, b) => (order[a.role] || 0) - (order[b.role] || 0))
-    .forEach((shape) => drawTrialShape(shapes, fit, shape));
+  /* A procedure whose targets the session sent with their states: the
+   * operator's large round targets, where each is on the subject's screen
+   * (target_map.js). Otherwise (an older session) the shapes as sent. */
+  const walk = view.source === 'procedure' && view.procedure && typeof TargetMap !== 'undefined'
+    ? TargetMap.progress(view.procedure.targets, (at) => trialMap(fit, at[0], at[1]), 30 * fit.unit) : '';
+  if (walk) {
+    shapes.setAttribute('class', 'trial-shapes tm-walk-layer');
+    shapes.innerHTML = walk;
+  } else {
+    [...all]
+      .sort((a, b) => (order[a.role] || 0) - (order[b.role] || 0))
+      .forEach((shape) => drawTrialShape(shapes, fit, shape));
+  }
   svgEl('g', { class: 'trial-gaze-layer' }, svg);
   drawTrialLegend(view);
   drawTrialExtras();
@@ -3996,7 +4582,14 @@ function drawTrialLegend(view) {
   const roles = new Set(marks.map((s) => (s.approximate ? 'approx' : s.role)));
   const items = [];
   if (view.gaze && !keyboardSet()) items.push(['gaze', 'Gaze'], ['trail', 'Trail']);
-  if (view.source === 'procedure') {
+  const walked = view.source === 'procedure' && view.procedure && Array.isArray(view.procedure.targets)
+    ? new Set(view.procedure.targets.map((t) => t && t.state)) : null;
+  if (walked && walked.size && typeof TargetMap !== 'undefined') {
+    [['active', 'On the subject’s screen'], ['collected', 'Collected'],
+      ['shown', 'Shown; measured at the end'], ['pending', 'To come']]
+      .forEach(([name, words]) => { if (walked.has(name)) items.push(['tm-' + name, words]); });
+    roles.clear();
+  } else if (view.source === 'procedure') {
     if (roles.has('stimulus')) items.push(['stimulus', 'Target on screen']);
     if (roles.has('annotation')) items.push(['annotation', 'Other targets']);
     roles.clear();
@@ -4721,15 +5314,9 @@ function afterResize(stage) {
   });
 }
 new ResizeObserver(() => afterResize(true)).observe(byId('trial-stage'));
-{
-  const refit = new ResizeObserver(() => afterResize(false));
-  ['procedure', 'trial-controls', 'trial-legend', 'trial-response', 'trial-frames', 'trial-stream',
-    'trial-readout'].forEach((id) => {
-    const el = byId(id);
-    if (el) refit.observe(el);
-  });
-  if (typeof window.addEventListener === 'function') window.addEventListener('resize', refitTrialStage);
-}
+/* Only the box and the window: what stands above and below the picture has
+ * room of its own and is not watched, so it cannot ask for a redraw. */
+if (typeof window.addEventListener === 'function') window.addEventListener('resize', refitTrialStage);
 
 /* ------------------------------------------------------------------ */
 /* end Trial view                                                      */
@@ -4889,23 +5476,48 @@ renderStreamSwitches();
 /* ------------------------------------------------------------------ */
 
 const THEMES = ['auto', 'light', 'dark'];
-function applyTheme(name) {
+const THEME_LABELS = { auto: 'System', light: 'Light', dark: 'Dark' };
+/* `keep` false: a theme handed over by the workspace (its frame, or the link
+ * it opened this page with) is shown but not saved as this page's own choice. */
+function applyTheme(name, keep) {
   if (name === 'auto') document.documentElement.removeAttribute('data-theme');
   else document.documentElement.setAttribute('data-theme', name);
-  byId('theme').textContent = 'Theme: ' + name;
-  try { localStorage.setItem('alhazen-theme', name); } catch (e) { /* private mode */ }
+  byId('theme').textContent = 'Theme: ' + THEME_LABELS[name];
+  if (keep !== false) {
+    try { localStorage.setItem('alhazen-theme', name); } catch (e) { /* private mode */ }
+  }
   /* Most marks follow the theme through CSS variables and need nothing;
    * the heatmap interpolates its scale from resolved colours, so a theme
    * flip is a repaint. Empty before the first render, so this is safe at
    * startup. */
   panels.forEach(paintPanel);
 }
+/* Which theme: the one the workspace opened the page with (`?theme=`, which
+ * crosses to the session server's own origin where storage does not), else
+ * the one chosen on this page before, else the system's. */
+function handedTheme(value) {
+  if (value === 'system') return 'auto';
+  return THEMES.includes(value) ? value : null;
+}
 let theme = 'auto';
 try { theme = localStorage.getItem('alhazen-theme') || 'auto'; } catch (e) { /* private mode */ }
-applyTheme(THEMES.includes(theme) ? theme : 'auto');
+if (!THEMES.includes(theme)) theme = 'auto';
+const openedTheme = (() => {
+  try { return handedTheme(new URLSearchParams(location.search).get('theme')); } catch (e) { return null; }
+})();
+if (openedTheme) theme = openedTheme;
+applyTheme(theme, !openedTheme);
 byId('theme').onclick = () => {
   theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
   applyTheme(theme);
+  /* A choice made here outlives the theme the page was opened with. */
+  try {
+    const url = new URL(location.href);
+    if (url.searchParams.has('theme')) {
+      url.searchParams.delete('theme');
+      history.replaceState(null, '', url);
+    }
+  } catch (e) { /* a saved file in some browsers */ }
 };
 /* In "auto" the OS can flip the scheme underneath the page; the heatmap's
  * interpolated colours need the same repaint the toggle gets. */
@@ -5029,13 +5641,6 @@ function takeAcknowledgements(records) {
   }
 }
 
-/** Whether the operator has the controls' Camera section open: kept across
- *  the redraw every state brings. Folded until asked for. */
-let cameraSectionOpen = false;
-
-function isCameraCommand(name) {
-  return name.indexOf('camera_') === 0;
-}
 
 function renderControls() {
   document.querySelectorAll('[data-controls-host]').forEach(fillControlsHost);
@@ -5057,25 +5662,28 @@ function fillControlsHost(host) {
   }
   const available = new Set(controls.available || []);
   const sending = new Set(pendingCommands.values());
-  const mainGrid = htmlEl('div', 'control-grid', null, host);
-  /* The camera's commands (eye image, thresholds) are one folded section
-   * under the buttons: there when wanted, never in the way of a calibration. */
-  const cameraNames = (controls.shown || []).filter(isCameraCommand);
-  let cameraGrid = null;
-  if (cameraNames.length) {
-    const camera = htmlEl('details', 'control-camera', null, host);
-    camera.open = cameraSectionOpen;
-    camera.ontoggle = () => { cameraSectionOpen = camera.open; };
-    htmlEl('summary', null, 'Camera', camera);
-    cameraGrid = htmlEl('div', 'control-grid', null, camera);
-  }
-  (controls.shown || []).forEach((name) => {
-    const grid = isCameraCommand(name) ? cameraGrid : mainGrid;
+  /* The camera has no buttons here: its image, thresholds and the rest are
+   * the Camera panel's (renderCameraSetup), on every tracker. */
+  const grid = htmlEl('div', 'control-grid', null, host);
+  /* The buttons one screen alone offers (Back, Reuse calibration, Accept
+   * calibration) have a row of their own, kept whether or not any is
+   * offered: one that comes or goes moves none of the others. */
+  const context = htmlEl('div', 'control-grid control-context', null, host);
+  const shownNames = controls.shown || [];
+  const places = {};
+  CONTEXT_CONTROLS.forEach((name) => {
+    places[name] = htmlEl('div', 'control-place', null, context);
+    places[name].dataset.place = name;
+  });
+  shownNames.forEach((name) => {
     if (name === 'quit' && confirmingQuit) {
-      quitConfirmation(grid);
+      /* Quit's cell stays; the confirmation is laid over the buttons. */
+      const place = htmlEl('div', 'control-place', null, grid);
+      place.dataset.place = 'quit';
+      quitConfirmation(place);
       return;
     }
-    const button = htmlEl('button', 'control' + (name === 'quit' ? ' danger' : ''), null, grid);
+    const button = htmlEl('button', 'control' + (name === 'quit' ? ' danger' : ''), null, places[name] || grid);
     button.type = 'button';
     button.dataset.command = name;
     htmlEl('span', 'control-label', commandLabel(name), button);
@@ -5085,11 +5693,18 @@ function fillControlsHost(host) {
     button.setAttribute('aria-disabled', String(off || sending.has(name)));
     if (off) button.title = (controls.refused || {})[name] || '';
     if (sending.has(name)) button.dataset.pending = 'true';
+    /* Resume while paused is the one thing to press: the orange key. */
+    if (name === 'resume' && !off) button.dataset.primary = 'true';
     button.onclick = () => pressControl(name);
     if (name === focusName) button.focus({ preventScroll: true });
   });
-  if (controlFeedback) htmlEl('p', 'control-feedback', controlFeedback, host);
-  const log = htmlEl('ol', 'command-log', null, host);
+  /* What was said about a press and what the session answered, in a room of
+   * one height that scrolls inside: a long refusal or a new acknowledgement
+   * moves nothing. */
+  const record = htmlEl('div', 'control-record', null, host);
+  record.dataset.keepScroll = 'control-record-' + (host.id || 'host');
+  if (controlFeedback) htmlEl('p', 'control-feedback', controlFeedback, record);
+  const log = htmlEl('ol', 'command-log', null, record);
   const now = Date.now();
   pendingCommands.forEach((name, requestId) => {
     const item = htmlEl('li', null, null, log);
@@ -5110,7 +5725,11 @@ function fillControlsHost(host) {
   if (!log.children.length) log.remove();
 }
 
-/** Quit's in-page confirmation, in Quit's place. */
+/* The commands that answer one screen only (live_monitor/controls.py
+ * CONTEXT_COMMANDS), in the order their row keeps them. */
+const CONTEXT_CONTROLS = ['back', 'reuse_calibration', 'accept_calibration'];
+
+/** Quit's in-page confirmation, laid over the buttons so it moves none. */
 function quitConfirmation(parent) {
   const box = htmlEl('div', 'quit-confirm', null, parent);
   box.setAttribute('role', 'group');
@@ -5234,6 +5853,7 @@ async function poll() {
     const status = byId('status');
     status.textContent = 'disconnected';
     status.dataset.state = 'disconnected';
+    renderDevices(true);
   }
   if (monitorGone) return;
   setTimeout(poll, 50);
@@ -5313,6 +5933,8 @@ if (FRAMED) {
     const data = event.data || {};
     if (data.type !== 'alhazen-dashboard') return;
     if (data.leave) { pageLeaving = true; return; }
+    const handed = handedTheme(data.theme);
+    if (handed && handed !== theme) { theme = handed; applyTheme(theme, false); }
     if (typeof data.viewport === 'number' && data.viewport > 0 && data.viewport !== framedViewport) {
       framedViewport = data.viewport;
       if (trialView.view) drawTrialStage();

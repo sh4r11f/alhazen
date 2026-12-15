@@ -6,6 +6,7 @@ experiment process only performs non-blocking queue operations between trials.
 
 from __future__ import annotations
 
+import base64
 import ctypes
 import json
 import logging
@@ -34,6 +35,15 @@ from alhazen.config.models import (
     LED_INTENSITY_RANGE_NHP,
     PUPIL_THRESHOLD_RANGE,
     LiveMonitorConfig,
+)
+from alhazen.devices.eyetracker.camera_setup import (
+    ACTION_NAMES,
+    EYES,
+    PHASES,
+    CameraRequest,
+    valid_geometry,
+    valid_point,
+    valid_rectangle,
 )
 from alhazen.errors import SessionError
 from alhazen.live_monitor.controls import KNOWN_COMMANDS, status_refusal
@@ -86,6 +96,37 @@ _TRACKER_SETTINGS = {
 # because an eye dropping out mid-calibration is exactly when the experimenter
 # needs to change one without abandoning the walk.
 _SETTING_STATUSES = frozenset({"paused", "calibrating"})
+
+# The longest text value a camera request may carry (a choice's value).
+_MAX_CHOICE_CHARS = 32
+
+
+def _camera_request_problem(body: Mapping[str, Any]) -> str | None:
+    """Why a named camera request is malformed; None when it is well formed.
+    Whether it still applies is the session's question, asked when it is
+    taken off the queue (session/camera_setup.py)."""
+    action = body.get("action")
+    if not isinstance(action, str) or action not in ACTION_NAMES:
+        return f"unknown camera action {action!r}"
+    value = body.get("value")
+    plain = value is None or (isinstance(value, int) and not isinstance(value, bool))
+    text = isinstance(value, str) and 0 < len(value) <= _MAX_CHOICE_CHARS
+    if not (plain or text or valid_rectangle(value) or valid_point(value)):
+        return "value must be a whole number, a choice, a rectangle or a point in camera px"
+    generation = body.get("generation")
+    if isinstance(generation, bool) or not isinstance(generation, int) or generation < 0:
+        return "generation must be the setup generation the page was showing"
+    if body.get("phase") not in PHASES:
+        return f"phase must be one of {', '.join(PHASES)}"
+    if body.get("eye") is not None and body.get("eye") not in EYES:
+        return f"eye must be one of {', '.join(EYES)}"
+    geometry = body.get("geometry")
+    if geometry is not None and not valid_geometry(geometry):
+        return "geometry must be the frame's width, height and seq"
+    if valid_point(value) and geometry is None:
+        return "a point needs the geometry of the frame it was clicked on"
+    return None
+
 
 # The largest POST body the server reads. A command or a tracker setting is a
 # few dozen bytes of JSON; the cap is generous for that and small enough that
@@ -196,6 +237,9 @@ class LiveMonitorController:
         # setting is applied where it lands, even mid-procedure, and never
         # taken for a pause-menu choice.
         self._settings: Any = ctx.Queue(maxsize=64)
+        # What was taken off that queue and not yet handed to the session.
+        self._pending_settings: list[tuple[str, object]] = []
+        self._pending_requests: list[CameraRequest] = []
         self._ready: Any = ctx.Queue(maxsize=1)
         # --- Trial view (live_monitor/gaze.py, task/schematic.py) ----------
         # Two more channels: the picture of the trial that is about to run,
@@ -348,6 +392,7 @@ class LiveMonitorController:
         t: float,
         eyes: Sequence[Mapping[str, Any]] | None = None,
         grey: Mapping[str, Any] | None = None,
+        rgb: Any = None,
     ) -> None:
         """Replace any unread camera frame with this one.
 
@@ -370,6 +415,12 @@ class LiveMonitorController:
         always drawn on the picture it was read with. Markers that cannot be
         written as JSON (a NaN position) are refused for the same reason a
         mis-shaped frame is.
+
+        ``rgb`` is the same frame in colour, 8-bit of shape (height, width,
+        3), from a tracker whose image has colours that mean something (the
+        EyeLink Host PC's palette and overlays). It travels beside the grey
+        frame, never instead of it: a page that does not ask for colour is
+        served the grey bytes it always was.
 
         ``grey`` is the frame's grey levels (session/eyetracker.py
         ``grey_record``), or None from a tracker that measures none. They
@@ -406,7 +457,25 @@ class LiveMonitorController:
                 levels = json.dumps(dict(grey), allow_nan=False, separators=(",", ":"))
             except (TypeError, ValueError) as e:
                 raise ValueError(f"a camera frame's grey levels must be finite JSON: {e}") from e
-        frame: _CameraFrame = (width, height, float(t), pixels.tobytes(), markers, levels)
+        colour: bytes | None = None
+        if rgb is not None:
+            rgb_shape = tuple(getattr(rgb, "shape", ()))
+            if rgb_shape != (height, width, 3) or str(getattr(rgb, "dtype", "")) != "uint8":
+                raise ValueError(
+                    "a camera frame's colour is 8-bit RGB of shape (height, width, 3) matching "
+                    f"its grey frame {shape}; got dtype "
+                    f"{getattr(rgb, 'dtype', type(rgb).__name__)} and shape {rgb_shape}"
+                )
+            colour = rgb.tobytes()
+        frame: _CameraFrame = (
+            width,
+            height,
+            float(t),
+            pixels.tobytes(),
+            markers,
+            levels,
+            colour,
+        )
         try:
             self._camera.put_nowait(frame)
             return
@@ -543,14 +612,41 @@ class LiveMonitorController:
             log.debug("acknowledgement record dropped: the queue refilled while being replaced")
 
     def poll_settings(self) -> list[tuple[str, object]]:
-        """The tracker settings the page sent since the last call, oldest first."""
-        settings: list[tuple[str, object]] = []
+        """The tracker settings the page sent since the last call, oldest
+        first: the numeric requests every page has sent since 2.x."""
+        self._drain_tracker_queue()
+        settings, self._pending_settings = self._pending_settings, []
+        return settings
+
+    def poll_camera_requests(self) -> list[CameraRequest]:
+        """The named camera-setup requests the page sent since the last call,
+        oldest first (session/camera_setup.py)."""
+        self._drain_tracker_queue()
+        requests, self._pending_requests = self._pending_requests, []
+        return requests
+
+    def _drain_tracker_queue(self) -> None:
+        """Both kinds of tracker request share one queue, so the session sees
+        them in the order they were clicked within each kind."""
         while True:
             try:
                 item = self._settings.get_nowait()
             except queue.Empty:
-                return settings
-            settings.append((item["setting"], item["value"]))
+                return
+            if "action" in item:
+                self._pending_requests.append(
+                    CameraRequest(
+                        action=item["action"],
+                        request_id=item["request_id"],
+                        value=item.get("value"),
+                        generation=item.get("generation"),
+                        phase=item.get("phase"),
+                        eye=item.get("eye"),
+                        geometry=item.get("geometry"),
+                    )
+                )
+            else:
+                self._pending_settings.append((item["setting"], item["value"]))
 
     def save(self, figures_dir: Path, state: dict[str, Any]) -> None:
         # Written as UTF-8 explicitly, never in whatever the platform prefers:
@@ -643,7 +739,9 @@ class _State:
 # byte per pixel (row-major, top row first), the eye markers as JSON text, or
 # None when the tracker cannot say where the eyes are, and the frame's grey
 # levels as JSON text, or None when the tracker measures none.
-_CameraFrame = tuple[int, int, float, bytes, "str | None", "str | None"]
+# Last, the same frame as RGB bytes (three per pixel), or None for a tracker
+# whose image is grey only.
+_CameraFrame = tuple[int, int, float, bytes, "str | None", "str | None", "bytes | None"]
 
 
 class _AckState:
@@ -988,8 +1086,15 @@ def _serve(
                     # or none has arrived yet. The page asks again.
                     self._send_bytes(HTTPStatus.NO_CONTENT, b"", "application/octet-stream")
                     return
-                seq, (width, height, t, pixels, eyes, grey) = newest
+                seq, (width, height, t, pixels, eyes, grey, colour) = newest
+                # Colour only for a page that asks for it and a frame that
+                # has it; everything else is the grey frame, as before.
+                if colour is not None and params.get("format", [""])[0] == "rgb":
+                    pixels, frame_format = colour, "rgb8"
+                else:
+                    frame_format = "gray8"
                 frame_headers = {
+                    "X-Frame-Format": frame_format,
                     "X-Frame-Seq": str(seq),
                     "X-Frame-Width": str(width),
                     "X-Frame-Height": str(height),
@@ -1154,6 +1259,9 @@ def _serve(
             except _BadBody as refused:
                 self._send(refused.status, refused.message, "text/plain")
                 return
+            if isinstance(body, dict) and "action" in body:
+                self._camera_request(body)
+                return
             try:
                 setting, value, request_id = body["setting"], body["value"], body["request_id"]
             except (KeyError, TypeError):
@@ -1195,6 +1303,48 @@ def _serve(
                 self._send(HTTPStatus.SERVICE_UNAVAILABLE, "setting queue full", "text/plain")
                 return
             self._send(HTTPStatus.ACCEPTED, "accepted", "text/plain")
+
+        def _camera_request(self, body: dict[str, Any]) -> None:
+            """POST /api/tracker with ``action``: one named camera-setup
+            request. Only a name on the list passes (never a command string
+            or a key), with the generation, phase and eye the page was
+            showing, so the session can discard it if any moved on. Accepted
+            means queued, not applied: the outcome comes back in the Camera
+            panel's ``setup.outcomes``."""
+            action, request_id = body.get("action"), body.get("request_id")
+            if not _valid_request_id(request_id):
+                self._send(HTTPStatus.BAD_REQUEST, _REQUEST_ID_RULE, "text/plain")
+                return
+            problem = _camera_request_problem(body)
+            if problem is not None:
+                self._send(HTTPStatus.BAD_REQUEST, problem, "text/plain")
+                return
+            if state.status not in _SETTING_STATUSES:
+                self._send(
+                    HTTPStatus.CONFLICT,
+                    "the camera setup can be changed only while paused or calibrating",
+                    "text/plain",
+                )
+                return
+            item = {
+                key: body.get(key)
+                for key in (
+                    "action",
+                    "value",
+                    "request_id",
+                    "generation",
+                    "phase",
+                    "eye",
+                    "geometry",
+                )
+            }
+            try:
+                seen_settings.forward_once(str(request_id), lambda: settings.put_nowait(item))
+            except queue.Full:
+                self._send(HTTPStatus.SERVICE_UNAVAILABLE, "setting queue full", "text/plain")
+                return
+            log.debug("camera request %s queued (%s)", action, request_id)
+            self._send(HTTPStatus.ACCEPTED, "queued", "text/plain")
 
         def _json_body(self) -> Any:
             """The POST body, parsed as JSON; raises _BadBody when it cannot be.
@@ -1255,7 +1405,7 @@ def _serve(
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*",
+                "font-src data:; frame-ancestors 'self' http://127.0.0.1:* http://localhost:*",
             )
             # A camera frame's size and time ride in headers, so the body can
             # be the pixels alone; the page reads both from one response.
@@ -1370,6 +1520,7 @@ def live_monitor_state(
     has_eye_tracker: bool = True,
     choice_labels: Mapping[str, str] | None = None,
     answered_by_gaze: bool = False,
+    devices: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Construct the stable wire shape consumed by the bundled frontend.
 
@@ -1437,6 +1588,9 @@ def live_monitor_state(
     ``choice_labels`` maps a raw response (a key, or a saccade's region) to
     the label a task's ``Choice`` gave it, collected from the trials so far;
     the responses panel shows them as display twins of the raw names.
+    ``devices`` is the session's own summary of the devices it uses
+    (devices/device_status.py), passed through as it is.
+
     ``answered_by_gaze`` says every trial so far was answered by eye alone;
     an empty responses panel then says that rather than waiting for a key.
     Each is handed on only when it says something (no tracker, some labels),
@@ -1498,6 +1652,10 @@ def live_monitor_state(
             dict(calibration_routine) if calibration_routine is not None else None
         ),
         "has_eye_tracker": bool(has_eye_tracker),
+        # What the session knows of each device it uses
+        # (devices/device_status.py). Left out when the session gives none,
+        # so a page reading an older session's state sees no key at all.
+        **({"devices": [dict(unit) for unit in devices]} if devices is not None else {}),
         "updated_at": time.time(),
     }
 
@@ -1540,7 +1698,15 @@ def _page_template() -> str:
     copy saved into ``figures/`` must open from a filesystem with no server at
     all.
     """
-    wanted = ("index.html", "live_monitor.css", "live_monitor.js")
+    wanted = (
+        "index.html",
+        "live_monitor.css",
+        "live_monitor.js",
+        "device_view.css",
+        "device_view.js",
+        "target_map.css",
+        "target_map.js",
+    )
     missing = [name for name in wanted if not (_ASSETS / name).is_file()]
     if missing:
         # An installed package that shipped without its assets would otherwise
@@ -1552,9 +1718,52 @@ def _page_template() -> str:
     return (
         (_ASSETS / "index.html")
         .read_text(encoding="utf-8")
-        .replace("__STYLE__", (_ASSETS / "live_monitor.css").read_text(encoding="utf-8"))
-        .replace("__SCRIPT__", (_ASSETS / "live_monitor.js").read_text(encoding="utf-8"))
+        .replace(
+            "__STYLE__",
+            _font_faces()
+            + (_ASSETS / "live_monitor.css").read_text(encoding="utf-8")
+            + (_ASSETS / "device_view.css").read_text(encoding="utf-8")
+            + (_ASSETS / "target_map.css").read_text(encoding="utf-8"),
+        )
+        # The device view first: the page's script calls it. One file shared
+        # with the experiment workspace, which serves it as an asset.
+        .replace(
+            "__SCRIPT__",
+            (_ASSETS / "device_view.js").read_text(encoding="utf-8")
+            + (_ASSETS / "target_map.js").read_text(encoding="utf-8")
+            + (_ASSETS / "live_monitor.js").read_text(encoding="utf-8"),
+        )
     )
+
+
+# The page's two typefaces (the experiment workspace's own, both SIL OFL; the
+# licences sit beside the files): family, file, weight range.
+_FONTS = (
+    ("Albert Sans", "AlbertSans-latin.woff2", "100 900"),
+    ("JetBrains Mono", "JetBrainsMono-latin.woff2", "100 800"),
+)
+
+
+def _font_faces() -> str:
+    """The page's fonts as ``@font-face`` rules that carry the files themselves.
+
+    Inside the page for the reason the stylesheet is: the session's server
+    answers no second request, the saved copy opens with no server at all, and
+    neither may depend on the workspace running. A font file that is missing
+    is left out and the page falls back to the system's faces.
+    """
+    rules = []
+    for family, name, weights in _FONTS:
+        path = _ASSETS / "fonts" / name
+        if not path.is_file():
+            continue
+        data = base64.b64encode(path.read_bytes()).decode("ascii")
+        rules.append(
+            f'@font-face {{ font-family: "{family}"; '
+            f'src: url("data:font/woff2;base64,{data}") format("woff2"); '
+            f"font-weight: {weights}; font-style: normal; font-display: swap; }}"
+        )
+    return "\n".join(rules) + "\n"
 
 
 def page_html(static_state: str) -> str:

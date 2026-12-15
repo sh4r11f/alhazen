@@ -89,8 +89,11 @@ describe('the grey levels beside the pupil threshold', () => {
     const at = (test) => nodes.findIndex(test);
     const control = at((node) => node.querySelector && node.querySelector('input[data-setting="pupil_threshold"]'));
     assert.ok(control >= 0);
-    assert.equal(nodes[control + 1].className, 'grey-levels');
-    assert.equal(nodes[control + 2].textContent, THRESHOLD_NOTE);
+    /* In the room kept under the control (.tracker-note-room). */
+    const room = nodes[control + 1];
+    assert.equal(room.className, 'tracker-note-room');
+    assert.equal(room.children[0].className, 'grey-levels');
+    assert.equal(room.children[1].textContent, THRESHOLD_NOTE);
     assert.equal(card(live_monitor).querySelectorAll('.grey-levels').length, 1);
   });
 

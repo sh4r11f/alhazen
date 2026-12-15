@@ -28,7 +28,94 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ## Unreleased
 
+### Added
+
+- Device status: the Rig section of Session setup and a *Devices* row in
+  Live session and the standalone monitor draw the devices the session
+  uses (display, eye tracker, reward, event line, recording, probe) in a
+  fixed order, each with a short state in words and shape; focus, hover or
+  a tap opens its name, reading, evidence and next action in place. Reward
+  and event line on one box are one drawing with both roles. States are
+  live, not verified, simulated, fault, unused, ended and stale, from
+  what the session already holds (`devices/device_status.py`): a stand-in
+  is never shown connected, a reward or event pulse is never shown as
+  seen, and the recorder's answer says nothing of the probe. No device is
+  opened, probed, polled or written for it
+  ([docs/live_monitor.md](docs/live_monitor.md#devices)).
+- Calibration and validation in the live monitor are drawn as a map of
+  the targets the tracker used: large numbered targets at their positions,
+  active, pending and collected while it runs; in review each target
+  collected, missing or rejected, with its measured offset, mean and worst
+  against the rig's limits, a selectable target, *Find worst* and a
+  fixed-scale loupe giving the offset's size and direction. Both eyes of
+  a binocular result stay apart. A result without positions or offsets
+  keeps its text and table. Targets, timing, thresholds and the tracker's
+  own procedure are unchanged.
+- Results: **Compare with another session** sets two sessions' saved
+  panels side by side on one scale, with *Swap*, a linked condition and
+  A, B and signed B minus A in the panel's unit. Conditions pair by key,
+  panels by meaning and unit; what is missing, partial, of another task or
+  unit, or empty is said and not drawn. It reads the two saved monitor
+  pages (`GET /api/data/compare`) and writes nothing
+  ([docs/workspace.md](docs/workspace.md#compare-two-sessions)).
+
+- Camera setup in the live monitor's Camera panel, shared by the EyeLink
+  1000 CL and the TRACKPixx3: the image large, with eye, tracking mode,
+  pupil fit, illuminator, thresholds, size, search limits, overlay and
+  advanced entries in fixed places beside it and the last result of each
+  procedure under it. Unavailable controls stay grey with the reason,
+  measured values are readouts, and unread values are shown as unknown
+  ([docs/camera_setup.md](docs/camera_setup.md)).
+- `/api/tracker` accepts named camera actions beside the numeric settings.
+  The session rechecks the phase, setup generation and eye before acting,
+  runs a request id once, and reports confirmed, sent but not verified, not
+  sent or timed out. A tracking change makes the fit stale: a running walk
+  stops, Resume is refused and a fresh calibration is required. Display
+  changes do not. Requests are recorded in `TRACKER_SETTING` events and the
+  calibration record.
+- TRACKPixx3: per-eye search limits read and drawn, with their enable state
+  shown only when the device reports it; tracking mode and species
+  readouts. CR-only tracking stays disabled and the species is never
+  written.
+- EyeLink: the Host PC's documented camera-setup keys as named actions and
+  a click on the image, handed over at pylink's existing key and mouse
+  polls while the calibration has its camera section open and the Host PC
+  reports its setup screen. The Camera setup panel is the only route to the
+  camera: *Show camera* during a calibration puts it aside and opens the
+  image, and the camera buttons among the procedure controls are gone. An
+  action clicked while targets are shown, a fit is accepted, in a
+  validation or after the calibration is refused, and a key still waiting
+  when the section closes is dropped. No procedure key is sent. The camera
+  image reaches the page in the Host PC's colours (`CameraFrame.rgb`,
+  `X-Frame-Format: rgb8`); the 8-bit grey path is unchanged.
+- `eyetracker.camera_bench_actions` (default false): lets a rig press the
+  camera actions not yet verified on hardware, which then always report
+  sent, not verified. The EyeLink image, next view and threshold keys the
+  calibration already sent need no flag. None of the EyeLink actions, TRACKPixx3 search-limit
+  writes or mode reads has been run on hardware.
+
+
+### Changed
+
+- The standalone live monitor (the session's own server, a new tab, the
+  expanded view and the saved page) is set in the workspace's Rams +
+  Signal theme, with Albert Sans and JetBrains Mono packaged and served
+  by the monitor itself. It takes the dashboard's light or dark theme
+  when framed or opened from it (`?theme=`), else its own choice, else
+  the system's. Plots, the trial picture's colours, commands and saved
+  pages are otherwise as before.
+
 ### Fixed
+
+- Live monitor: the page keeps still. The Trial view's picture is sized
+  from the window alone, so it no longer changes size at each Resume, and
+  the procedure guide, the buttons, the session's answers and the strips
+  under the picture each have room of a fixed height and scroll inside it.
+  The camera image stands in a 4:3 frame 400 to 520 px wide instead of
+  filling the card, whole at any source size, with **Expand** for a larger
+  one; the camera controls have the rest of the width in 15 px type. Back,
+  Reuse calibration and Accept calibration have their own row of buttons
+  ([docs/live_monitor.md](docs/live_monitor.md#a-page-that-keeps-still)).
 
 - **Calibrate on an EyeLink runs alhazen's calibration, in one click, with
   the EyeLink as its backend.** Not run against an EyeLink: held against a
@@ -68,8 +155,9 @@ it to the new version. `scripts/release_check.py` enforces all of that.
       success.
     - Abandoned, refused by the tracker, left early and link lost are each
       reported in those words and are never followed by a validation.
-    - The eye image and the pupil and CR thresholds are an optional, folded
-      **Camera** section of the calibration's controls.
+    - The eye image and the pupil and CR thresholds are optional, and are
+      worked from the **Camera setup** panel (*Show camera*), not from the
+      calibration's buttons.
     - The request before trial 1 named V where Validate was off. After a
       validation there fails, V and the Validate button now run it again
       (on every tracker); a validation that then passes makes A a plain
@@ -109,6 +197,12 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 - **The live monitor marks the trial a session failed in.** Its Trial view
   kept showing "Trial 1" as if it were running. It now reads "Trial 1
   failed", with how many trials were completed and the session's error.
+
+- Experiment platform: a refresh that changes only the documentation of a
+  version is now always the latest version of its bundle. Its place in the
+  listing's history came from the wall clock alone, so a refresh in the same
+  millisecond as the one before, or after the clock was set back, could
+  leave a bundle id answering with the earlier documentation.
 
 ## 3.19.1 - 2026-12-10
 

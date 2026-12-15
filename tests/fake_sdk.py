@@ -479,6 +479,15 @@ class FakeLibdpx:
         self.pupil_size_calibrated = False
         self.pupil_size_clears = 0
         self.search_limit_clears = 0
+        # The camera setup's registers (trackpixx_camera.py). A test sets
+        # search_limits_enabled to None for a library that cannot say, turns
+        # mode_reads_return off for an older wrapper that discards the reply,
+        # and search_limit_writes_ignored on for a device that keeps its own.
+        self.search_limits_enabled: bool | None = False
+        self.search_limit_writes_ignored = False
+        self.tracking_mode = 0
+        self.species_mode = 0
+        self.mode_reads_return = True
         # Each corneal reflection's centre in the camera image, right eye
         # first like every array kept here; (0, 0) is "no reflection".
         self.reflections: list[float] = per_eye(right=(21.0, 13.0), left=(9.0, 11.0))
@@ -540,6 +549,11 @@ class FakeLibdpx:
                 "TPxSetFixedPupilThreshold": self._set_fixed_pupil_threshold,
                 "TPxGetFixedPupilThreshold": lambda: self.pupil_threshold or 0,
                 "TPxDisableFixedPupilThreshold": self._disable_fixed_pupil_threshold,
+                "TPxEnableSearchLimits": lambda: self._switch_search_limits(True),
+                "TPxDisableSearchLimits": lambda: self._switch_search_limits(False),
+                "TPxIsSearchLimitsEnabled": lambda: (
+                    None if self.search_limits_enabled is None else int(self.search_limits_enabled)
+                ),
             }
         )
         # The camera image TPxGetImagePtr hands back: 8-bit grey, row-major.
@@ -624,6 +638,11 @@ class FakeLibdpx:
 
     def TPxGetLens(self) -> int:  # noqa: N802 - vendor's name
         return self.lens
+
+    def _switch_search_limits(self, on: bool) -> None:
+        self._call("TPxEnableSearchLimits" if on else "TPxDisableSearchLimits")
+        if self.search_limits_enabled is not None:
+            self.search_limits_enabled = on
 
     def TPxGetSearchLimits(self) -> tuple[list[int], list[int]]:  # noqa: N802 - vendor's name
         return self.search_limits
@@ -787,6 +806,32 @@ class FakeLibdpx:
 
     def TPxIsPpSizeCalibrated(self) -> bool:  # noqa: N802 - vendor's name
         return self.pupil_size_calibrated
+
+    def TPxSetSearchLimits(  # noqa: N802 - vendor's name
+        self, left: list[int], right: list[int]
+    ) -> None:
+        self._call("TPxSetSearchLimits")
+        if self.search_limit_writes_ignored:
+            return
+        self.search_limits = (list(left), list(right))
+
+    def wrap_mode_registers(self) -> None:
+        """Give this library the TPxTrackingMode and TPxSpecies wrappers, as
+        pypixxlib has them; left out by default, like the oldest wrappers."""
+        self.TPxTrackingMode = self._tracking_mode
+        self.TPxSpecies = self._species
+
+    def _tracking_mode(self, setter: int, mode: int) -> int | None:
+        self._call(f"TPxTrackingMode({setter}, {mode})")
+        if setter:
+            self.tracking_mode = mode
+        return self.tracking_mode if self.mode_reads_return else None
+
+    def _species(self, setter: int, mode: int) -> int | None:
+        self._call(f"TPxSpecies({setter}, {mode})")
+        if setter:
+            self.species_mode = mode
+        return self.species_mode if self.mode_reads_return else None
 
     def TPxClearSearchLimits(self) -> int:  # noqa: N802 - vendor's name
         self._call("TPxClearSearchLimits")

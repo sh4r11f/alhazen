@@ -413,6 +413,12 @@ class PauseController:
                     continue
                 self._record_key("quit", "applied", QUIT_NOTE)
                 return False
+            if action == "resume" and self._stale_fit() is not None:
+                # A tracking change since the last calibration: no trial is
+                # run on that fit, whoever asks.
+                self._record_key("resume", "refused", self._stale_fit() or "")
+                menu = self._pause_menu(fault=self._stale_fit(), rest=None, due=due)
+                continue
             if action == "resume":
                 if not _owes_validation(due):
                     self._record_key("resume", "applied", "resumed")
@@ -444,6 +450,12 @@ class PauseController:
             # own heading (a block break's REST) never comes back.
             if action in PROCEDURE_ACTIONS:
                 menu = self._menu_after_procedure(action, fault=fault, rest=rest, due=due)
+
+    def _stale_fit(self) -> str | None:
+        """Why the eye tracker's fit may not be resumed on: a camera tracking
+        change made after it (EyeTrackerMonitor.fit_stale). None otherwise."""
+        stale = getattr(self._eyetracker, "fit_stale", None)
+        return stale if isinstance(stale, str) else None
 
     def _next_menu_action_before(self, menu: PauseMenu, deadline: float) -> str | None:
         """Draw the menu and poll the keyboard until a key picks an action or
@@ -743,6 +755,14 @@ class PauseController:
                 elif self._clock.now() >= deadline:
                     return self._resumed_by_itself(resume_after_s or 0.0, due)
             for index, (action, sent) in enumerate(actions):
+                if action == "resume" and self._stale_fit() is not None:
+                    stale_fit = self._stale_fit() or ""
+                    self._acknowledge(sent, action, "refused", stale_fit)
+                    menu = self._pause_menu(fault=stale_fit, rest=None, due=due)
+                    self._show_pause_menu(menu)
+                    self._publish("paused", stale_fit)
+                    published_at = self._clock.now()
+                    continue
                 if action == "resume" and not _owes_validation(due):
                     self._acknowledge(sent, action, "applied", "resumed")
                     self._publish("running", "Resumed.")

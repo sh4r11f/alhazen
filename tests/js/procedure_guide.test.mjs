@@ -166,6 +166,9 @@ describe('the procedure guide', () => {
     const html = readFileSync(new URL('../../src/alhazen/live_monitor/assets/index.html', import.meta.url), 'utf8');
     const main = html.slice(html.indexOf('<main>'));
     const first = /<(section|div)\b[^>]*\bid="([^"]+)"/.exec(main);
-    assert.equal(first[2], 'procedure');
+    /* Inside the band that keeps its room (reserveGuideBand). */
+    assert.equal(first[2], 'guide-band');
+    const section = /<section\b[^>]*\bid="([^"]+)"/.exec(main);
+    assert.equal(section[1], 'procedure');
   });
 });

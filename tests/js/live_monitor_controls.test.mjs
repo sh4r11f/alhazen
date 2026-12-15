@@ -315,9 +315,6 @@ describe('a screen waiting before the first trial', () => {
 describe('an EyeLink calibration on the page', () => {
   const NATIVE = ['pause', 'resume', 'back', 'calibrate', 'validate', 'drift_correct',
     'manual_reward', 'skip_trial', 'quit'];
-  const CAMERA = ['camera_image', 'camera_next_image', 'camera_auto_threshold',
-    'camera_pupil_threshold_up', 'camera_pupil_threshold_down',
-    'camera_cr_threshold_up', 'camera_cr_threshold_down'];
   const calibrating = () => livePage({
     state: {
       ...SAVED_STATE, revision: 1, status: 'calibrating',
@@ -330,7 +327,11 @@ describe('an EyeLink calibration on the page', () => {
   it('shows the walk’s own buttons and no other calibration control', async () => {
     const live_monitor = await calibrating();
     const sidebar = live_monitor.byId('controls');
-    assert.deepEqual(buttons(mainGrid(sidebar)).map((b) => b.dataset.command), NATIVE);
+    /* Back, which this screen alone offers, is in the row kept for such
+     * buttons, so it displaces none of the others. */
+    assert.deepEqual(buttons(mainGrid(sidebar)).map((b) => b.dataset.command),
+      NATIVE.filter((name) => name !== 'back'));
+    assert.deepEqual(buttons(sidebar.querySelector('.control-context')).map((b) => b.dataset.command), ['back']);
     for (const name of ['resume', 'back', 'pause']) {
       assert.equal(button(sidebar, name).getAttribute('aria-disabled'), 'false', name);
     }
@@ -349,33 +350,22 @@ describe('an EyeLink calibration on the page', () => {
     assert.doesNotMatch(JSON.stringify(CONTROLS.eyelink_calibration), /host/i);
   });
 
-  it('keeps the camera’s buttons in one section, folded until asked for', async () => {
+  it('has no camera button among the procedure’s: the Camera panel has them', async () => {
     const live_monitor = await calibrating();
     const sidebar = live_monitor.byId('controls');
-    const camera = sidebar.querySelector('.control-camera');
-    assert.equal(camera.tagName.toLowerCase(), 'details');
-    assert.equal(camera.open, false);
-    assert.equal(camera.querySelector('summary').textContent, 'Camera');
-    assert.deepEqual(buttons(camera).map((b) => b.dataset.command), CAMERA);
-    assert.equal(button(camera, 'camera_auto_threshold').textContent.includes('Auto threshold'), true);
+    assert.equal(sidebar.querySelector('.control-camera'), null);
+    assert.equal(sidebar.querySelectorAll('.control-grid').filter((node) => !node.classList.contains('control-context')).length, 1);
+    assert.deepEqual(
+      buttons(sidebar).map((b) => b.dataset.command).filter((name) => /camera/.test(name)), []);
+    assert.doesNotMatch(JSON.stringify(CONTROLS.eyelink_calibration), /camera_/);
   });
 
-  it('has no camera section on a session that offers none', async () => {
-    const live_monitor = await livePage({
-      state: running({ status: 'paused', controls: PAUSED_CONTROLS }),
-      command: () => response({ status: 202 }),
-    });
-    assert.equal(live_monitor.byId('controls').querySelector('.control-camera'), null);
-  });
-
-  it('sends Resume and a camera command as any other, once', async () => {
+  it('sends Resume as any other command, once', async () => {
     const live_monitor = await calibrating();
     button(live_monitor.byId('controls'), 'resume').onclick();
     await settle();
-    button(live_monitor.byId('controls'), 'camera_image').onclick();
-    await settle();
     const sent = posts(live_monitor).map((post) => JSON.parse(post.init.body).name);
-    assert.deepEqual(sent, ['resume', 'camera_image']);
+    assert.deepEqual(sent, ['resume']);
   });
 });
 

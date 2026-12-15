@@ -16,7 +16,9 @@ import { Document } from './soft_dom.mjs';
 
 const ASSETS = new URL('../../src/alhazen/cli/assets/', import.meta.url);
 const sources = new Map();
-const read = (name) => { if (!sources.has(name)) sources.set(name, readFileSync(new URL(name, ASSETS), 'utf8')); return sources.get(name); };
+/* device_view.js is the live monitor's own, which the server serves to this page from the monitor's assets. */
+const MONITOR_ASSETS = new URL('../../src/alhazen/live_monitor/assets/', import.meta.url);
+const read = (name) => { if (!sources.has(name)) sources.set(name, readFileSync(new URL(name, name === 'device_view.js' ? MONITOR_ASSETS : ASSETS), 'utf8')); return sources.get(name); };
 
 /* Each FX source and the address the page reads it from. */
 export const SOURCE_PATHS = {

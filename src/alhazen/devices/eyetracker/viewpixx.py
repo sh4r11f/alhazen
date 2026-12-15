@@ -92,6 +92,12 @@ from alhazen.config.models import (
 from alhazen.core.clock import Clock
 from alhazen.core.commands import DEFAULT_KEYMAP, Command
 from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets, TargetPresenter
+from alhazen.devices.eyetracker.camera_setup import (
+    CameraContext,
+    CameraOutcome,
+    CameraRequest,
+    Capability,
+)
 from alhazen.devices.eyetracker.data_quality import NativeSamples
 from alhazen.devices.eyetracker.eye_naming import (
     CAMERA_LEFT_IS,
@@ -121,6 +127,8 @@ from alhazen.devices.eyetracker.protocol import (
     TargetAcceptedHook,
 )
 from alhazen.devices.eyetracker.settings import ReportedSettings
+from alhazen.devices.eyetracker.trackpixx_camera import UNAVAILABLE as CAMERA_UNAVAILABLE
+from alhazen.devices.eyetracker.trackpixx_camera import TrackPixxCamera
 from alhazen.devices.eyetracker.trackpixx_clock import (
     FUTURE_TOLERANCE_S,
     RunningClockFit,
@@ -1840,6 +1848,10 @@ class ViewPixxTracker:
         # and read by either way, and ``_eye_words`` how a text names
         # ``cfg.eye`` ("left", or "camera's left"). eye_naming.py converts.
         self._camera_left_is = cfg.camera_left_is
+        # The camera setup's reads and writes, made on first use.
+        self._camera: TrackPixxCamera | None = None
+        # Camera px per px of the image last sent to the live monitor.
+        self._camera_step: int | None = None
         self._camera_eye = camera_eye_of(cfg.eye, cfg.camera_left_is)
         self._eye_words = eye_words(cfg.eye, cfg.camera_left_is)
         # Who the session's subject is, as its task declares ("human",
@@ -2522,6 +2534,35 @@ class ViewPixxTracker:
         self._require_device("search_limits()")
         with self._device_lock:
             return self._read_search_limits()
+
+    # The live monitor's Camera setup (trackpixx_camera.py).
+    camera_unavailable = CAMERA_UNAVAILABLE
+
+    def _camera_setup(self) -> TrackPixxCamera:
+        self._require_device("the camera setup")
+        return TrackPixxCamera(
+            self._libdpx,
+            locked=self._locked,
+            vendor_function=self._vendor_function,
+            eye=self._cfg.eye,
+            monocular=self._cfg.monocular,
+            camera_left_is=self._camera_left_is,
+            species=self._cfg.species,
+            image_step=lambda: self._camera_step,
+        )
+
+    def camera_capabilities(self, context: CameraContext) -> list[Capability]:
+        """What the Camera setup shows beyond the numeric settings. Optional
+        capability (protocol.py); reads only."""
+        if self._camera is None:
+            self._camera = self._camera_setup()
+        return self._camera.capabilities(context)
+
+    def camera_action(self, request: CameraRequest) -> CameraOutcome:
+        """One named camera action, performed once. Optional capability."""
+        if self._camera is None:
+            self._camera = self._camera_setup()
+        return self._camera.act(request)
 
     def iris_suggestion(self) -> dict[str, Any]:
         """The suggested expected iris size beside the held one
@@ -3437,6 +3478,7 @@ class ViewPixxTracker:
             # live monitor draws belong to this picture. Read before the
             # ring check below, which then covers these reads too.
             step = shrink_step(pixels)
+            self._camera_step = step
             eyes = self._camera_eyes(int(height), int(width), step)
             # A register-level read on this device has re-pointed the sample
             # ring before (recording_armed); if this one did, the ring is put
