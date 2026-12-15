@@ -2479,6 +2479,30 @@ class ResponseConfig(Model):
         return self
 
 
+class FeedbackConfig(Model):
+    """Opt-in UDP or simulated online feedback; no implicit port or cadence."""
+
+    backend: Literal["udp", "simulated"]
+    packet_schema: Literal["prestim_classifier_v1", "fs_rs_states_v1"]
+    port: int | None = Field(default=None, ge=1, le=65535, strict=True)
+    bind_scope: Literal["loopback", "all_interfaces"] = "loopback"
+    required: bool = False
+    max_age_ms: float = Field(gt=0, allow_inf_nan=False)
+    sample_rate_hz: float = Field(gt=0, allow_inf_nan=False)
+    expected_bin_samples: int = Field(gt=0, strict=True)
+    restart_backjump_bins: int = Field(gt=0, strict=True)
+    suspected_restart_count: int = Field(ge=2, strict=True)
+    poll_limit: int = Field(default=128, gt=0, strict=True)
+
+    @model_validator(mode="after")
+    def _valid(self) -> FeedbackConfig:
+        if self.backend == "udp" and self.port is None:
+            raise ValueError("devices.feedback.port must be explicit for UDP")
+        if self.backend == "simulated" and (self.port is not None or self.bind_scope != "loopback"):
+            raise ValueError("simulated feedback does not bind a UDP socket")
+        return self
+
+
 class DevicesConfig(Model):
     """Which device classes this rig has. ``None`` means "absent on this
     rig" — a display-only rig (a laptop, a psychophysics booth with no
@@ -2489,6 +2513,7 @@ class DevicesConfig(Model):
     sync: SyncHwConfig | None = None
     recording: RecordingConfig | None = None
     spikes: SpikeSourceConfig | None = None
+    feedback: FeedbackConfig | None = None
     # None = the window's key queue, as before (ResponseConfig).
     response: ResponseConfig | None = None
 
