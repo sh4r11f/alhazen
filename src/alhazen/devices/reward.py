@@ -57,6 +57,8 @@ from alhazen.core.trial import CANCELLED_BY_LINE_FAULT, RewardCompletion, Reward
 from alhazen.devices.vpixx import (
     HOST_DEVICE,
     PYPIXXLIB_HELP,
+    DpxFault,
+    backlight_pulse,
     dpx_fault,
     dpx_link,
     load_libdpx,
@@ -931,6 +933,7 @@ GATE_CALLS = (
     "DPxIsDoutPixelMode",
     "DPxIsDoutPixelModeGB",
     "DPxIsDoutButtonSchedules",
+    "DPxDetectDevice",
     "DPxIsDoutBacklightPulse",
     "DPxIsDoutSchedRunning",
     "DPxGetDoutValue",
@@ -968,13 +971,16 @@ def read_gate_state(lib: Any, cfg: RewardHwConfig) -> dict[str, Any]:
         pixel_b, pixel_b_basis = pixel_mode_b(lib)
         base, size = int(lib.TPxGetBuffBaseAddr()), int(lib.TPxGetBuffSize())
         value = int(lib.DPxGetDoutValue())
+        # None: not applicable, no VIEWPixx in the system (backlight_pulse).
+        backlight, backlight_basis = backlight_pulse(lib)
         state: dict[str, Any] = {
             "pixel_mode": bool(lib.DPxIsDoutPixelMode()),
             "pixel_mode_gb": bool(lib.DPxIsDoutPixelModeGB()),
             "pixel_mode_b": pixel_b,
             "pixel_mode_b_basis": pixel_b_basis,
             "button_schedules": bool(lib.DPxIsDoutButtonSchedules()),
-            "backlight_pulse": bool(lib.DPxIsDoutBacklightPulse()),
+            "backlight_pulse": backlight,
+            "backlight_pulse_basis": backlight_basis,
             "dout_schedule_running": bool(lib.DPxIsDoutSchedRunning()),
             # The static register as libdpx reads it back: register evidence,
             # not a measurement of the pins.
@@ -988,6 +994,8 @@ def read_gate_state(lib: Any, cfg: RewardHwConfig) -> dict[str, Any]:
             f"reward gate {cfg.line}: this pypixxlib lacks or rejects a call alhazen needs "
             f"({type(e).__name__}: {e}); {PYPIXXLIB_HELP}"
         ) from e
+    except DpxFault as e:
+        raise RewardError(f"reward gate {cfg.line}: the {HOST_DEVICE} reported {e}") from e
     fault = dpx_fault(lib)
     if fault is not None:
         raise RewardError(f"reward gate {cfg.line}: the {HOST_DEVICE} reported {fault}")

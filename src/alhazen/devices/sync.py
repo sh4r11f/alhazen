@@ -47,6 +47,8 @@ from alhazen.core.events import Event
 from alhazen.devices.vpixx import (
     HOST_DEVICE,
     PYPIXXLIB_HELP,
+    DpxFault,
+    backlight_pulse,
     dout_bits,
     dpx_fault,
     dpx_link,
@@ -218,6 +220,7 @@ SYNC_CALLS = (
     "DPxIsDoutPixelMode",
     "DPxIsDoutPixelModeGB",
     "DPxIsDoutButtonSchedules",
+    "DPxDetectDevice",
     "DPxIsDoutBacklightPulse",
     "DPxSetDoutValue",
 )
@@ -300,6 +303,7 @@ class DatapixxSync:
         self._pulse_mask = self._mask
         self._mask |= self._word_mask
         self._closed = False
+        self.preflight: dict[str, Any] = {}
         self._link.acquire("opening the DATAPixx3 sync lines", SyncError)
         try:
             try:
@@ -426,15 +430,28 @@ class DatapixxSync:
             pixel_gb = bool(lib.DPxIsDoutPixelModeGB())
             pixel_b, pixel_b_basis = pixel_mode_b(lib)
             buttons = bool(lib.DPxIsDoutButtonSchedules())
-            backlight = bool(lib.DPxIsDoutBacklightPulse())
+            # None: not applicable, no VIEWPixx in the system (backlight_pulse).
+            backlight, backlight_basis = backlight_pulse(lib)
         except (AttributeError, TypeError) as e:
             raise SyncError(
                 f"sync lines on the {HOST_DEVICE}: this pypixxlib lacks or rejects a call "
                 f"alhazen needs ({type(e).__name__}: {e}); {PYPIXXLIB_HELP}"
             ) from e
+        except DpxFault as e:
+            raise SyncError(f"sync lines on the {HOST_DEVICE}: it reported {e}") from e
         fault = dpx_fault(lib)
         if fault is not None:
             raise SyncError(f"sync lines on the {HOST_DEVICE}: it reported {fault}")
+        # The output modes as read at setup, kept as the gate keeps its own.
+        self.preflight = {
+            "pixel_mode": pixel,
+            "pixel_mode_gb": pixel_gb,
+            "pixel_mode_b": pixel_b,
+            "pixel_mode_b_basis": pixel_b_basis,
+            "button_schedules": buttons,
+            "backlight_pulse": backlight,
+            "backlight_pulse_basis": backlight_basis,
+        }
         upper = self._mask & 0xFF0000
         if pixel_b is None and upper:
             raise SyncError(

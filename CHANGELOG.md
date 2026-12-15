@@ -26,6 +26,25 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## Unreleased
+
+### Fixed
+
+- **A DATAPixx3 with no VIEWPixx attached failed `check-rig` at the reward gate
+  and at DATAPixx3 sync lines** (`DPX_ERR_USB_SYSDEVSEL_INDEX (Illegal system
+  device index)`). The backlight pulse (DOUT 15 gates a VIEWPixx's LCD
+  backlight) was read on every rig; with no VIEWPixx in the system libdpx
+  answers that read with the fault and 0, and the gate took it for a device
+  fault. It is now read only when `DPxDetectDevice("VIEWPIXX")` finds one
+  (`devices/vpixx.py` `backlight_pulse`, shared by the gate and the sync
+  lines). Without one the gate's state records `backlight_pulse: null` with
+  `backlight_pulse_basis` "not applicable: ...", not `false`. When it is read,
+  its fault is read and cleared at the read and named. Every other read's
+  fault fails the gate and the sync lines as before, and the DOUT 15 refusals
+  apply as before whenever the pulse is on. The gate and the sync lines now
+  also need `DPxDetectDevice` in pypixxlib.
+
+
 ## 3.20.0 - 2026-12-15
 
 ### Added

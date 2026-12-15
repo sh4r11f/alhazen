@@ -245,6 +245,7 @@ class TestOpen:
         ],
     )
     def test_another_output_mode_is_refused_before_any_write(self, libdpx, setting, match):
+        libdpx.present.add("VIEWPIXX")  # the backlight pulse is read only with one
         setattr(libdpx, setting, True)
         with pytest.raises(RewardError, match=f"refused before any digital-output write.*{match}"):
             make_reward(GATE)

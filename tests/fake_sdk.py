@@ -1033,7 +1033,20 @@ class FakeLibdpx:
     def DPxIsDoutButtonSchedules(self) -> int:  # noqa: N802 - vendor's name
         return int(self.button_schedules)
 
+    def DPxDetectDevice(self, name: str, offset: int = 0) -> int:  # noqa: N802 - vendor's name
+        self._call("DPxDetectDevice")
+        return 1 if name.upper().replace(" ", "") in self.present else 0
+
     def DPxIsDoutBacklightPulse(self) -> int:  # noqa: N802 - vendor's name
+        """The backlight is a VIEWPixx's. With none in the system libdpx
+        answers 0 and leaves DPX_ERR_USB_SYSDEVSEL_INDEX, whatever device is
+        selected: read on a rig with a DATAPixx3 (firmware 27, pypixxlib
+        1.9.2), a TRACKPixx3 and no VIEWPixx."""
+        self._call("DPxIsDoutBacklightPulse")
+        if "VIEWPIXX" not in self.present:
+            self.error = "DPX_ERR_USB_SYSDEVSEL_INDEX"
+            self.error_string = "Illegal system device index"
+            return 0
         return int(self.backlight_pulse)
 
     def DPxIsDoutSchedRunning(self) -> int:  # noqa: N802 - vendor's name

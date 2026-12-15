@@ -204,6 +204,52 @@ def pixel_mode_b(lib: Any) -> tuple[bool | None, str]:
     )
 
 
+# pypixxlib's DPxIsDoutBacklightPulse: "Non-zero if LCD backlight LED enables
+# are gated by DOUT15" (DPxEnableDoutBacklightPulse: "LCD backlight LED are
+# controlled by DOUT15"). The LCD backlight is a VIEWPixx's; VIEWPIXX,
+# VIEWPIXX3D, VIEWPIXXEEG and VIEWPIXXXL are one device code in pypixxlib's
+# api_constants, so this one name detects the whole family.
+BACKLIGHT_DEVICE = "VIEWPIXX"
+
+
+class DpxFault(RuntimeError):
+    """A libdpx fault a shared read helper found, already cleared; its text
+    is dpx_fault's. The caller turns it into its own device error."""
+
+
+def backlight_pulse(lib: Any) -> tuple[bool | None, str]:
+    """Whether the backlight pulse (DOUT 15 gates a VIEWPixx's LCD backlight)
+    is on, and how that is known: read from the device, or None — not
+    applicable — when no VIEWPixx is in the system. Without one, libdpx
+    answers the read with DPX_ERR_USB_SYSDEVSEL_INDEX and 0 (pypixxlib 1.9.2,
+    DATAPixx3 firmware 27), which is neither a reading nor a device fault, so
+    the read is not made.
+
+    libdpx's error is sticky, so every fault is read and cleared here, where
+    its cause is known: one an earlier read left pending, the detection's and
+    the backlight read's own each raise DpxFault, and none is left for a
+    later read to be blamed for. The caller holds the link's lock with the
+    DATAPixx3 selected."""
+    fault = dpx_fault(lib)
+    if fault is not None:
+        raise DpxFault(fault)
+    present = bool(lib.DPxDetectDevice(BACKLIGHT_DEVICE))
+    fault = dpx_fault(lib)
+    if fault is not None:
+        raise DpxFault(f"{fault} from DPxDetectDevice({BACKLIGHT_DEVICE!r})")
+    if not present:
+        return None, (
+            f"not applicable: no VIEWPixx in the system (DPxDetectDevice({BACKLIGHT_DEVICE!r}) "
+            f"is 0), and the backlight pulse gates a VIEWPixx's LCD backlight from DOUT 15 "
+            f"(pypixxlib DPxIsDoutBacklightPulse); not read"
+        )
+    on = bool(lib.DPxIsDoutBacklightPulse())
+    fault = dpx_fault(lib)
+    if fault is not None:
+        raise DpxFault(f"{fault} from DPxIsDoutBacklightPulse")
+    return on, "read from the device"
+
+
 def load_libdpx() -> Any:
     """pypixxlib's libdpx wrapper, imported only when a VPixx device is used.
 
