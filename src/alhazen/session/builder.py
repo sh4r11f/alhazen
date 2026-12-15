@@ -85,7 +85,13 @@ from alhazen.devices.stand_ins import (
     simulated_record,
     stand_in_refusal,
 )
-from alhazen.devices.sync import SyncOutput, make_sync, make_sync_subscriber
+from alhazen.devices.sync import (
+    LineSync,
+    LineSyncSubscriber,
+    SyncOutput,
+    make_sync,
+    make_sync_subscriber,
+)
 from alhazen.devices.visual_trigger import VisualTrigger, WordOutput
 from alhazen.devices.vpixx import panel_video_unknown, vpixx_records
 from alhazen.display.backend import DisplayBackend
@@ -1229,6 +1235,15 @@ def build_session(
         sync_cfg = rig_cfg.devices.sync
         if sync_cfg is not None:
             validate_event_names(sync_cfg.event_lines, event_schema, "the rig's sync.event_lines")
+            validate_event_names(
+                list(sync_cfg.event_levels), event_schema, "the rig's sync.event_levels"
+            )
+            for level_event, level in sync_cfg.event_levels.items():
+                validate_event_names(
+                    level.clear_on,
+                    event_schema,
+                    f"the rig's sync.event_levels.{level_event}.clear_on",
+                )
             if sync_cfg.visual_trigger is not None:
                 trigger_events = sync_cfg.visual_trigger.event_bits
                 validate_event_names(
@@ -1567,7 +1582,16 @@ def build_session(
                 flip_markers.append(messages)
         if response is not None and hasattr(response, "on_event"):
             bus.subscribe(response.on_event)
-        if sync is not None and sync_cfg is not None:
+        line_sync: LineSyncSubscriber | None = None
+        if isinstance(sync, LineSync) and sync_cfg is not None:
+            # Worker output (sync.output: worker): the events of a flip are
+            # one word, written off this thread; what was written comes back
+            # as SYNC_OUTPUT rows, which reach the recorder subscribed below.
+            sync.use_clock(clock)
+            line_sync = LineSyncSubscriber(sync, sync_cfg, clock=clock, emit=bus.emit)
+            bus.subscribe(line_sync)
+            flip_markers.append(line_sync)
+        elif sync is not None and sync_cfg is not None:
             bus.subscribe(make_sync_subscriber(sync, sync_cfg.event_lines))
         visual_trigger: VisualTrigger | None = None
         if sync is not None and sync_cfg is not None and sync_cfg.visual_trigger is not None:
@@ -1827,6 +1851,9 @@ def build_session(
             before_release=(
                 *((("tracker_messages.close", messages.close),) if messages is not None else ()),
                 *visual_trigger_summary,
+                # While the lines are still open: what is queued is written
+                # and recorded, and a write that failed is raised.
+                *((("sync.flush", line_sync.flush),) if line_sync is not None else ()),
                 *recording_summary,
                 *spikes_summary,
             ),

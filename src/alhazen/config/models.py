@@ -1875,6 +1875,34 @@ class VisualTriggerConfig(Model):
         return events, trial
 
 
+# The row a sync output worker writes for every output it made
+# (devices/sync.py). Never mapped to a line itself.
+SYNC_OUTPUT_EVENT = "SYNC_OUTPUT"
+
+# One NI-DAQ digital line, as ``sync.lines`` names it.
+_NIDAQ_LINE_RE = re.compile(r"^(?P<device>[^/\s]+)/port\d+/line\d+$")
+
+
+class SyncLevelConfig(Model):
+    """A line an event sets HIGH and leaves high until another event clears
+    it (``sync.event_levels``). ``clear_on`` names the events that take it
+    LOW again; a level nothing clears is refused."""
+
+    line: str
+    clear_on: list[str]
+
+    @model_validator(mode="after")
+    def _valid(self) -> SyncLevelConfig:
+        if not self.clear_on:
+            raise ValueError(
+                f"the level on {self.line} has no clear_on event: a line set HIGH and never "
+                f"cleared marks one event and then nothing"
+            )
+        if len(set(self.clear_on)) != len(self.clear_on):
+            raise ValueError(f"the level on {self.line} names a clear_on event twice")
+        return self
+
+
 class SyncHwConfig(Model):
     """TTL sync outputs: ``nidaq`` pulses real digital lines for an external
     recording system, ``simulated`` records them, ``none`` disables sync.
@@ -1884,11 +1912,32 @@ class SyncHwConfig(Model):
     of truth for which events reach hardware: an event with no entry pulses
     nothing, by design. Keys are validated against the experiment's
     EventSchema when the session is built (session/builder.py).
+
+    ``output: worker`` (opt-in; docs/nidaq-event-lines.md) writes the lines
+    from an ordered output thread instead of on the caller's: an event
+    returns at once, the events of one flip are one word, and every rise and
+    fall is put on the record with its host time (SYNC_OUTPUT). It needs
+    ``lines``: every line of the device this rig drives, in word order, each
+    with the bit of the recording's digital word it is wired to, or null for
+    a line that is not recorded. Nothing about a line is assumed. With it,
+    ``event_levels`` gives an event a level (set HIGH, cleared by another
+    event) instead of a pulse, and ``event_pulse_ms`` gives a pulsed event
+    its own width.
     """
 
     backend: Literal["nidaq", "simulated", "none", "datapixx"]
     pulse_ms: float = 2.0
     event_lines: dict[str, str] = {}
+    # "inline", the default: each pulse is written and timed on the thread
+    # that emitted the event, as before. "worker": see the class docstring.
+    output: Literal["inline", "worker"] = "inline"
+    # Worker output only. Line -> bit of the recording's digital word, or
+    # null when the recording does not sample it. The order is the word's.
+    lines: dict[str, int | None] = {}
+    # Worker output only. Event -> the line it holds HIGH until cleared.
+    event_levels: dict[str, SyncLevelConfig] = {}
+    # Worker output only. Event (in event_lines) -> its own pulse width.
+    event_pulse_ms: dict[str, float] = {}
     # None, the default: no hardware-latched word; event_lines pulse as before.
     visual_trigger: VisualTriggerConfig | None = None
     # Which bit of the recording's digital word each event's output is wired
@@ -1898,14 +1947,15 @@ class SyncHwConfig(Model):
 
     @model_validator(mode="after")
     def _valid(self) -> SyncHwConfig:
-        outputs = set(self.event_lines)
+        outputs = set(self.event_lines) | set(self.event_levels)
         if self.visual_trigger is not None:
             outputs |= set(self.visual_trigger.event_bits)
         unknown = sorted(set(self.recorded_bits) - outputs)
         if unknown:
             raise ValueError(
                 f"sync.recorded_bits names {', '.join(unknown)}, which no sync output "
-                f"carries (sync.event_lines, sync.visual_trigger.event_bits)"
+                f"carries (sync.event_lines, sync.event_levels, "
+                f"sync.visual_trigger.event_bits)"
             )
         bad = sorted(name for name, bit in self.recorded_bits.items() if not 0 <= bit <= 127)
         if bad:
@@ -1948,7 +1998,128 @@ class SyncHwConfig(Model):
                     f"sync backend 'datapixx' lines are {DATAPIXX_DEVICE}/dout<N>, N 0-"
                     f"{DATAPIXX_DOUT_BITS - 1}; not {', '.join(map(repr, wrong))}"
                 )
+        self._valid_worker_output()
         return self
+
+    def _valid_worker_output(self) -> None:
+        """What ``output: worker`` and its line semantics need, refused here
+        so a rig that cannot mark what it says it marks never starts."""
+        if self.output != "worker":
+            needs = [
+                name
+                for name, value in (
+                    ("lines", self.lines),
+                    ("event_levels", self.event_levels),
+                    ("event_pulse_ms", self.event_pulse_ms),
+                )
+                if value
+            ]
+            if needs:
+                raise ValueError(
+                    f"sync.{', sync.'.join(needs)} need sync.output: worker (the inline "
+                    f"output pulses one line per event and nothing else)"
+                )
+            return
+        if self.backend == "datapixx":
+            raise ValueError(
+                f"sync.output: worker is for NI-DAQ lines (backend 'nidaq', or 'simulated' "
+                f"/ 'none' standing in for one); the {DATAPIXX_DEVICE} lines are pulsed inline"
+            )
+        if self.visual_trigger is not None:
+            raise ValueError("sync.output: worker and sync.visual_trigger cannot be combined")
+        if not self.lines:
+            raise ValueError(
+                "sync.output: worker needs sync.lines: every line this rig drives, in word "
+                "order, each with its recorded bit or null. No line is assumed"
+            )
+        devices = set()
+        for line in self.lines:
+            match = _NIDAQ_LINE_RE.match(line)
+            if match is None:
+                raise ValueError(
+                    f"sync.lines: {line!r} is not one NI-DAQ line (<device>/port<N>/line<M>)"
+                )
+            devices.add(match["device"])
+        if len(devices) > 1:
+            raise ValueError(
+                f"sync.lines are on {len(devices)} devices ({', '.join(sorted(devices))}); "
+                f"one word is one write to one device"
+            )
+        bits = [bit for bit in self.lines.values() if bit is not None]
+        if any(not 0 <= bit <= 127 for bit in bits):
+            raise ValueError("sync.lines: a recorded bit must be 0 to 127, or null")
+        if len(set(bits)) != len(bits):
+            raise ValueError("sync.lines gives two lines the same recorded bit")
+        if SYNC_OUTPUT_EVENT in outputs_of(self) or any(
+            SYNC_OUTPUT_EVENT in level.clear_on for level in self.event_levels.values()
+        ):
+            raise ValueError(
+                f"{SYNC_OUTPUT_EVENT} is the record of an output and cannot drive a line"
+            )
+        both = sorted(set(self.event_lines) & set(self.event_levels))
+        if both:
+            raise ValueError(
+                f"{', '.join(both)} in both sync.event_lines (a pulse) and sync.event_levels "
+                f"(a level): one event, one mark"
+            )
+        used = {**self.event_lines, **{e: lv.line for e, lv in self.event_levels.items()}}
+        absent = sorted({line for line in used.values() if line not in self.lines})
+        if absent:
+            raise ValueError(
+                f"{', '.join(absent)} not in sync.lines ({', '.join(self.lines)}): an event "
+                f"on a line the rig does not drive would never be marked"
+            )
+        pulse_lines = set(self.event_lines.values())
+        level_lines = [level.line for level in self.event_levels.values()]
+        fought = sorted(pulse_lines & set(level_lines))
+        if fought:
+            raise ValueError(
+                f"{', '.join(fought)} carries both a pulse and a level: a pulse while the "
+                f"level is HIGH shows no rise, and its fall would end the level"
+            )
+        twice = sorted({line for line in level_lines if level_lines.count(line) > 1})
+        if twice:
+            raise ValueError(
+                f"{', '.join(twice)} is the level of more than one event: the second would "
+                f"find it already HIGH and mark nothing"
+            )
+        for event, level in self.event_levels.items():
+            if event in level.clear_on:
+                raise ValueError(f"sync.event_levels: {event} both sets and clears {level.line}")
+        stray = sorted(set(self.event_pulse_ms) - set(self.event_lines))
+        if stray:
+            raise ValueError(
+                f"sync.event_pulse_ms names {', '.join(stray)}, which sync.event_lines does "
+                f"not pulse"
+            )
+        if any(not width > 0 for width in self.event_pulse_ms.values()):
+            raise ValueError("sync.event_pulse_ms: a pulse width must be > 0")
+        # recorded_bits is what offline alignment reads, per event; lines is
+        # what the rig says is wired. They must say the same thing.
+        for event, line in sorted(used.items()):
+            wired, stated = self.lines[line], self.recorded_bits.get(event)
+            if wired is None and stated is not None:
+                raise ValueError(
+                    f"sync.recorded_bits gives {event} bit {stated}, but sync.lines says "
+                    f"{line} is not recorded"
+                )
+            if wired is not None and stated != wired:
+                said = "does not name it" if stated is None else f"says bit {stated}"
+                raise ValueError(
+                    f"{event} is on {line}, recorded on bit {wired} (sync.lines), but "
+                    f"sync.recorded_bits {said}: set recorded_bits.{event}: {wired}. Every "
+                    f"recorded output needs its bit there, and an event that shares a "
+                    f"recorded line with another cannot be told apart in the recording"
+                )
+
+    def pulse_ms_of(self, event: str) -> float:
+        """The pulse width of ``event``: its own, else the rig's."""
+        return self.event_pulse_ms.get(event, self.pulse_ms)
+
+
+def outputs_of(cfg: SyncHwConfig) -> set[str]:
+    """The events a software-written sync line marks: pulses and levels."""
+    return set(cfg.event_lines) | set(cfg.event_levels)
 
 
 class RewardPulses(Model):

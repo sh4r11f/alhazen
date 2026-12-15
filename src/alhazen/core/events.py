@@ -59,6 +59,11 @@ RESERVED_EVENTS = frozenset(
         "REWARD_FAULT_RESET",
         "PAUSED",
         "RESUMED",
+        # What a sync output worker wrote to the lines (sync.output: worker,
+        # devices/sync.py): one row per output, with the session-clock time
+        # of its rise and fall. Emitted after the write, so its own ``t`` is
+        # when the row was made, not when the line changed.
+        "SYNC_OUTPUT",
         # A curriculum moved the subject between stages. Reserved rather than
         # experiment-declared because the framework emits it, and because an
         # analysis of training data needs one name for it across every task.

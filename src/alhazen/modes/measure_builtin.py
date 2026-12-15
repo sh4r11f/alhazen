@@ -77,6 +77,7 @@ from alhazen.modes.measure_jobs import (
     MeasurementJob,
     OperatorCancelled,
 )
+from alhazen.modes.measure_sync import sync_jobs
 
 log = logging.getLogger(__name__)
 
@@ -1541,6 +1542,7 @@ def builtin_jobs() -> list[MeasurementJob]:
                 operator="a key press when the subject is steady on each target",
             ),
         ),
+        *sync_jobs(),
     ]
 
 

@@ -9,16 +9,40 @@ The division of labour: this module knows about *lines*, and
 :func:`make_sync_subscriber` is the single place that knows which event maps
 to which line. The rig config's ``event_lines`` is the source of truth for
 what reaches hardware at all; an event with no entry pulses nothing.
+
+Two ways a line is written (docs/nidaq-event-lines.md):
+
+- **inline**, the default and unchanged: ``pulse()`` writes HIGH, sleeps the
+  pulse width and writes LOW on the caller's thread (NidaqSync,
+  DatapixxSync). The caller is the frame loop.
+- **worker** (``sync.output: worker``, opt-in): :class:`LineSync` owns every
+  line of the rig as one word and writes it from one ordered output thread.
+  The caller only enqueues. What is submitted together is one write, so
+  lines that mark one flip change together; a line can be a pulse or a level
+  that one event sets and another clears. Every write is stamped on the
+  session clock and reported as an :class:`LineOutput`, which
+  :class:`LineSyncSubscriber` puts on the record as SYNC_OUTPUT. The timing
+  is still software: the worker is a thread of this process, and the stamp
+  is the host clock read when the driver's write returned, not the edge.
+
+A failed write is never swallowed in either. The worker keeps the error and
+the session thread raises it at its next event, its next flip and at
+teardown (invariant 6).
 """
 
 from __future__ import annotations
 
 import logging
+import queue
+import threading
 import time
-from collections.abc import Callable
-from typing import Any, Protocol, runtime_checkable
+from collections import deque
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Literal, Protocol, runtime_checkable
 
-from alhazen.config.models import SyncHwConfig, datapixx_sync_bit
+from alhazen.config.models import SYNC_OUTPUT_EVENT, SyncHwConfig, datapixx_sync_bit
+from alhazen.core.clock import Clock, MonotonicClock
 from alhazen.core.events import Event
 from alhazen.devices.vpixx import (
     HOST_DEVICE,
@@ -469,17 +493,663 @@ def make_sync_subscriber(sync: SyncOutput, event_lines: dict[str, str]) -> Calla
     return on_event
 
 
-def make_sync(cfg: SyncHwConfig) -> SyncOutput:
+# ----------------------------------------------------------------------
+# Worker output: every line as one word, written off the caller's thread
+# ----------------------------------------------------------------------
+
+# How the worker's writes are timed, as every SYNC_OUTPUT row says. The only
+# kind there is: a hardware-timed (sample-clocked) digital output is not
+# implemented, so no device is ever asked whether it has one.
+WORKER_TIMING = "software_worker"
+
+LineKind = Literal["pulse", "level_on", "level_off"]
+PULSE: LineKind = "pulse"
+LEVEL_ON: LineKind = "level_on"
+LEVEL_OFF: LineKind = "level_off"
+
+# ``note`` on a LineOutput that changed no line.
+NOTE_ALREADY_HIGH = "no edge: the line was already HIGH"
+NOTE_ALREADY_LOW = "no edge: the line was already LOW"
+NOTE_SET_AND_CLEARED = "no edge: set and cleared in the same word"
+NOTE_FAILED = "not written: the sync output had failed"
+NOTE_CLOSED = "not written: the sync output was closed first"
+
+# While a pulse is HIGH the worker looks for new work this often. Short, so
+# an output on another line is not held up by a pulse; only while one is up.
+_POLL_S = 0.0005
+# How long close() waits for the worker before releasing the lines under it.
+_JOIN_S = 5.0
+
+
+@dataclass(frozen=True)
+class LineCommand:
+    """One thing to do to one line. ``pulse_s`` is a pulse's width."""
+
+    kind: LineKind
+    line: str
+    pulse_s: float = 0.0
+    event: str | None = None
+
+
+@dataclass
+class LineOutput:
+    """One output as it was asked for and as it was written.
+
+    A pulse on several lines of one word is one output. ``t_rise`` and
+    ``t_fall`` are the session clock read when the write that made the edge
+    returned; ``rise_write_s`` and ``fall_write_s`` are how long that write
+    took, so the edge lies in the interval ending at the stamp. None: that
+    edge was not written (``note`` says why, when there was nothing to
+    write). Filled in by the worker; read it once ``done`` is set.
+    """
+
+    i: int
+    kind: LineKind
+    lines: tuple[str, ...]
+    events: tuple[str, ...] = ()
+    event_t: float | None = None
+    trial_index: int = -1
+    pulse_s: float | None = None
+    t_rise: float | None = None
+    t_fall: float | None = None
+    rise_write_s: float | None = None
+    fall_write_s: float | None = None
+    note: str = ""
+    done: bool = False
+
+    def payload(self) -> dict[str, Any]:
+        """The SYNC_OUTPUT row for this output."""
+        first = self.t_fall if self.kind == LEVEL_OFF else self.t_rise
+        row: dict[str, Any] = {
+            "kind": self.kind,
+            "lines": list(self.lines),
+            "events": list(self.events),
+            "event_t": self.event_t,
+            "t_rise": self.t_rise,
+            "t_fall": self.t_fall,
+            "rise_write_ms": _ms(self.rise_write_s),
+            "fall_write_ms": _ms(self.fall_write_s),
+            # From the event's own time (a flip's, for a visual event) to the
+            # first edge of its mark: what alignment must not ignore.
+            "delay_ms": _ms(first - self.event_t)
+            if first is not None and self.event_t is not None
+            else None,
+            "timing": WORKER_TIMING,
+        }
+        if self.pulse_s is not None:
+            row["pulse_ms"] = self.pulse_s * 1000.0
+        if self.note:
+            row["note"] = self.note
+        return row
+
+
+def _ms(seconds: float | None) -> float | None:
+    return None if seconds is None else round(seconds * 1000.0, 4)
+
+
+class LineWriter(Protocol):
+    """Every line of the rig, written as one word. ``write`` takes one
+    state per line, in the order the lines were opened."""
+
+    is_stand_in: bool
+
+    def write(self, states: Sequence[bool]) -> None: ...
+
+    def close(self) -> None: ...
+
+
+class SimulatedLines:
+    """Records every word instead of driving lines (``writes``, in order,
+    the all-LOW word at setup included)."""
+
+    is_stand_in = True
+
+    def __init__(self, lines: Sequence[str]) -> None:
+        self.lines = tuple(lines)
+        self.writes: list[tuple[bool, ...]] = [(False,) * len(self.lines)]
+
+    def write(self, states: Sequence[bool]) -> None:
+        self.writes.append(tuple(states))
+
+    def close(self) -> None:
+        return  # nothing was opened
+
+
+class NidaqLines:
+    """The rig's lines as ONE digital-output task, one channel per line in
+    ``lines`` order, so a word is one driver write.
+
+    Written against the nidaqmx API and tested on a fake of it only: that
+    one on-demand write changes all the lines together (and how far apart
+    lines on different ports of the device change) is for the rig to show
+    (docs/nidaq-event-lines.md, rig test).
+    """
+
+    is_stand_in = False
+
+    def __init__(self, lines: Sequence[str]) -> None:
+        try:
+            import nidaqmx
+            from nidaqmx.constants import LineGrouping
+        except ImportError as e:
+            # Loud, never a silent no-op (NidaqSync says why).
+            raise SyncError(
+                "nidaqmx is not installed — install alhazen's [nidaq] extra on the rig, or "
+                "use sync backend 'simulated' / 'none'"
+            ) from e
+        self.lines = tuple(lines)
+        self._task: Any = None
+        line = ""
+        try:
+            # Held before it is configured, so close() can release it
+            # whatever fails below (NidaqSync says why).
+            self._task = nidaqmx.Task()
+            for line in self.lines:
+                self._task.do_channels.add_do_chan(line, line_grouping=LineGrouping.CHAN_PER_LINE)
+            # Started once: an on-demand write to a task that is not running
+            # starts and stops it around every write.
+            self._task.start()
+            # Low at setup (NidaqSync's rule: a line left high looks like a
+            # spurious mark to the recording system).
+            self._task.write([False] * len(self.lines))
+        except nidaqmx.DaqError as e:
+            self.close()
+            raise SyncError(f"sync line setup failed ({line or 'task'}): {e}") from e
+
+    def write(self, states: Sequence[bool]) -> None:
+        import nidaqmx
+
+        try:
+            self._task.write([bool(state) for state in states])
+        except nidaqmx.DaqError as e:
+            raise SyncError(f"sync write to {', '.join(self.lines)} failed: {e}") from e
+
+    def close(self) -> None:
+        """Zero the lines, then release the task. Never raises (NidaqSync.close)."""
+        import nidaqmx
+
+        task, self._task = self._task, None
+        if task is None:
+            return
+        try:
+            task.write([False] * len(self.lines))
+        except nidaqmx.DaqError as e:
+            log.error("sync: could not zero the lines before closing: %s", e)
+        try:
+            task.close()
+        except nidaqmx.DaqError as e:
+            log.error("sync: could not close the DAQ task of the sync lines: %s", e)
+
+
+@dataclass
+class _Batch:
+    """What was submitted together: one word."""
+
+    commands: tuple[LineCommand, ...]
+    outputs: list[LineOutput]
+    # For each command, the output it belongs to.
+    owner: list[LineOutput] = field(default_factory=list)
+
+
+@dataclass
+class _Fall:
+    due: float  # time.perf_counter()
+    indices: tuple[int, ...]
+    output: LineOutput
+
+
+_STOP = object()
+
+
+class LineSync:
+    """The rig's sync lines behind an ordered output worker.
+
+    ``submit`` takes the commands of one instant and returns at once; the
+    worker writes them as one word, in the order batches were submitted. A
+    pulse falls ``pulse_s`` after the write that raised it returned, and its
+    line then stays LOW for at least one more pulse width before it rises
+    again, so two pulses asked for too close together on one line are two
+    pulses in the recording, the second late: a batch waits for a line it
+    needs, and the batches behind it wait with it. Lines that are free are
+    not held up by a pulse on another line.
+
+    A write that raises ends the output: nothing more is written, what was
+    queued is marked not written, and ``raise_if_failed`` raises it as a
+    SyncError on whichever thread asks.
+    """
+
+    def __init__(self, cfg: SyncHwConfig, writer: LineWriter, clock: Clock | None = None) -> None:
+        self._writer = writer
+        self.is_stand_in = writer.is_stand_in
+        self.lines = tuple(cfg.lines)
+        self.timing = WORKER_TIMING
+        self._index = {line: i for i, line in enumerate(self.lines)}
+        self._pulse_s = cfg.pulse_ms / 1000.0
+        # The session's clock, so a stamp and a flip's time can be compared.
+        self._clock: Clock = clock if clock is not None else MonotonicClock()
+        self._state = [False] * len(self.lines)
+        self._falls: list[_Fall] = []
+        # Per line: not before this (perf_counter) may it rise again.
+        self._low_until = [0.0] * len(self.lines)
+        self._queue: queue.Queue[Any] = queue.Queue()
+        self._waiting: deque[_Batch] = deque()
+        self._done: deque[LineOutput] = deque()
+        self._error: BaseException | None = None
+        self._n_outputs = 0
+        self.n_writes = 0
+        self._closed = False
+        # Idle: nothing queued, nothing waiting, no pulse up. Under _lock
+        # with every submit, so drain() cannot miss one.
+        self._lock = threading.Lock()
+        self._idle = threading.Event()
+        self._idle.set()
+        self._worker = threading.Thread(target=self._run, name="sync-lines", daemon=True)
+        self._worker.start()
+        log.info(
+            "sync: %d line(s) on an output worker, software-timed (%s)",
+            len(self.lines),
+            ", ".join(self.lines),
+        )
+
+    # -- the caller's side ------------------------------------------------
+
+    def use_clock(self, clock: Clock) -> None:
+        """Stamp with ``clock`` from now on (the session's, once it exists)."""
+        self._clock = clock
+
+    def pulse(self, line: str) -> None:
+        """One pulse of the rig's width on ``line``; returns at once."""
+        self.submit([LineCommand(PULSE, line, self._pulse_s)])
+
+    def submit(
+        self,
+        commands: Iterable[LineCommand],
+        *,
+        event_t: float | None = None,
+        trial_index: int = -1,
+    ) -> list[LineOutput]:
+        """Queue ``commands`` as one word and return their outputs, to be
+        read once the worker has set ``done`` on them (or after ``drain``).
+
+        Pulses of one width in one word are one output on several lines; a
+        level set or cleared is its own.
+        """
+        self.raise_if_failed()
+        if self._closed:
+            raise SyncError("a sync output after the sync lines were closed")
+        batch = _Batch(tuple(commands), [])
+        if not batch.commands:
+            return []
+        pulses: dict[float, LineOutput] = {}
+        for command in batch.commands:
+            if command.line not in self._index:
+                raise SyncError(
+                    f"no sync line {command.line!r} was configured; configured lines: "
+                    f"{list(self.lines)}"
+                )
+            if command.kind == PULSE and not command.pulse_s > 0:
+                raise SyncError(f"a pulse on {command.line} needs a width > 0")
+            output = pulses.get(command.pulse_s) if command.kind == PULSE else None
+            if output is None:
+                output = LineOutput(
+                    self._n_outputs,
+                    command.kind,
+                    (),
+                    event_t=event_t,
+                    trial_index=trial_index,
+                    pulse_s=command.pulse_s if command.kind == PULSE else None,
+                )
+                self._n_outputs += 1
+                batch.outputs.append(output)
+                if command.kind == PULSE:
+                    pulses[command.pulse_s] = output
+            if command.line not in output.lines:
+                output.lines += (command.line,)
+            if command.event is not None and command.event not in output.events:
+                output.events += (command.event,)
+            batch.owner.append(output)
+        with self._lock:
+            self._idle.clear()
+            self._queue.put(batch)
+        return batch.outputs
+
+    def take_done(self) -> list[LineOutput]:
+        """The outputs finished since the last call, oldest first."""
+        taken = []
+        while True:
+            try:
+                taken.append(self._done.popleft())
+            except IndexError:
+                return taken
+
+    def drain(self, timeout: float | None = None) -> bool:
+        """Wait until everything submitted is written and every pulse has
+        fallen (a level stays up). False: still busy after ``timeout``."""
+        return self._idle.wait(timeout)
+
+    def raise_if_failed(self) -> None:
+        if self._error is not None:
+            raise SyncError(
+                f"a sync line write failed on the output worker; nothing was written after "
+                f"it: {self._error}"
+            ) from self._error
+
+    def close(self) -> None:
+        """Stop the worker, then zero and release the lines. Never raises
+        (NidaqSync.close); a failure is ``raise_if_failed``'s to report."""
+        if self._closed:
+            return
+        self._closed = True
+        with self._lock:
+            self._idle.clear()
+            self._queue.put(_STOP)
+        self._worker.join(timeout=_JOIN_S)
+        if self._worker.is_alive():
+            log.error("sync: the output worker did not stop; releasing the lines under it")
+        if self._error is not None:
+            log.error("sync: the output worker had failed: %s", self._error)
+        self._writer.close()
+
+    # -- the worker -------------------------------------------------------
+
+    def _run(self) -> None:
+        while True:
+            item = self._next()
+            if item is _STOP:
+                self._abandon(NOTE_CLOSED)
+                self._idle.set()
+                return
+            if item is not None:
+                self._waiting.append(item)
+            if self._error is None:
+                try:
+                    while self._step():
+                        pass
+                except BaseException as e:  # noqa: BLE001 - raised on the session thread
+                    self._error = e
+                    log.error("sync: a line write failed on the output worker: %s", e)
+            if self._error is not None:
+                self._abandon(NOTE_FAILED)
+            with self._lock:
+                if self._queue.empty() and not self._waiting and not self._falls:
+                    self._idle.set()
+
+    def _next(self) -> Any:
+        """The next batch, or None when something timed is due first."""
+        if not self._falls and not self._waiting:
+            return self._queue.get()
+        try:
+            return self._queue.get_nowait()
+        except queue.Empty:
+            pass
+        wake = min(
+            [fall.due for fall in self._falls]
+            + ([self._free_at(self._waiting[0])] if self._waiting else [])
+        )
+        remaining = wake - time.perf_counter()
+        if remaining > 0:
+            # sleep, not a timed queue.get: a lock's timeout is the coarsest
+            # timer some platforms have, and this sets a pulse's width.
+            time.sleep(min(remaining, _POLL_S))
+        return None
+
+    def _free_at(self, batch: _Batch) -> float:
+        """When every line ``batch`` pulses is LOW and has been long enough."""
+        at = 0.0
+        for command in batch.commands:
+            if command.kind != PULSE:
+                continue
+            index = self._index[command.line]
+            at = max(at, self._low_until[index])
+            for fall in self._falls:
+                if index in fall.indices:
+                    # Falls, then stays low one more width (set at the fall).
+                    at = max(at, fall.due + (fall.output.pulse_s or 0.0))
+        return at
+
+    def _step(self) -> bool:
+        """Write one word if one is due: the pulses that are over, and the
+        next batch when its lines are free. Returns whether it wrote."""
+        now = time.perf_counter()
+        due = [fall for fall in self._falls if fall.due <= now]
+        batch = (
+            self._waiting[0] if self._waiting and self._free_at(self._waiting[0]) <= now else None
+        )
+        if not due and batch is None:
+            return False
+        state = list(self._state)
+        for fall in due:
+            for index in fall.indices:
+                state[index] = False
+        if batch is not None:
+            for command in batch.commands:
+                state[self._index[command.line]] = command.kind != LEVEL_OFF
+        if state != self._state:
+            t0 = self._clock.now()
+            self._writer.write(state)
+            t1 = self._clock.now()
+            self.n_writes += 1
+        else:
+            t0 = t1 = self._clock.now()
+        after = time.perf_counter()
+        for fall in due:
+            self._falls.remove(fall)
+            fall.output.t_fall, fall.output.fall_write_s = t1, t1 - t0
+            for index in fall.indices:
+                self._low_until[index] = after + (fall.output.pulse_s or 0.0)
+            self._finish(fall.output)
+        if batch is not None:
+            self._waiting.popleft()
+            self._stamp(batch, state, t0, t1, after)
+        self._state = state
+        return True
+
+    def _stamp(self, batch: _Batch, state: list[bool], t0: float, t1: float, after: float) -> None:
+        """Record what the word that carried ``batch`` did for each output."""
+        last: dict[int, LineOutput] = {}
+        for command, output in zip(batch.commands, batch.owner, strict=True):
+            if command.kind != PULSE:
+                last[self._index[command.line]] = output
+        for output in batch.outputs:
+            if output.kind == PULSE:
+                output.t_rise, output.rise_write_s = t1, t1 - t0
+                indices = tuple(self._index[line] for line in output.lines)
+                self._falls.append(_Fall(after + (output.pulse_s or 0.0), indices, output))
+                continue  # finished when it falls
+            index = self._index[output.lines[0]]
+            was, now = self._state[index], state[index]
+            if last[index] is not output:
+                # A later command of this word had the last say on the line.
+                output.note = NOTE_SET_AND_CLEARED if output.kind == LEVEL_ON else NOTE_ALREADY_LOW
+                if output.kind == LEVEL_ON and was:
+                    output.note = NOTE_ALREADY_HIGH
+            elif was == now:
+                output.note = NOTE_ALREADY_HIGH if now else NOTE_ALREADY_LOW
+            elif output.kind == LEVEL_ON:
+                output.t_rise, output.rise_write_s = t1, t1 - t0
+            else:
+                output.t_fall, output.fall_write_s = t1, t1 - t0
+            self._finish(output)
+
+    def _finish(self, output: LineOutput) -> None:
+        output.done = True
+        self._done.append(output)
+
+    def _abandon(self, note: str) -> None:
+        """Mark everything not yet written as not written. Pulses that are
+        up are left for close() to zero: their fall was not written here."""
+        while True:
+            try:
+                item = self._queue.get_nowait()
+            except queue.Empty:
+                break
+            if item is not _STOP:
+                self._waiting.append(item)
+        for batch in self._waiting:
+            for output in batch.outputs:
+                output.note = note
+                self._finish(output)
+        self._waiting.clear()
+        for fall in self._falls:
+            fall.output.note = note
+            self._finish(fall.output)
+        self._falls.clear()
+
+
+def line_commands(cfg: SyncHwConfig) -> dict[str, tuple[LineCommand, ...]]:
+    """What each event does to the lines: the levels it clears, then the
+    level it sets or the pulse it fires."""
+    commands: dict[str, list[LineCommand]] = {}
+    for level in cfg.event_levels.values():
+        for clearing in level.clear_on:
+            commands.setdefault(clearing, []).append(
+                LineCommand(LEVEL_OFF, level.line, event=clearing)
+            )
+    for event, level in cfg.event_levels.items():
+        commands.setdefault(event, []).append(LineCommand(LEVEL_ON, level.line, event=event))
+    for event, line in cfg.event_lines.items():
+        commands.setdefault(event, []).append(
+            LineCommand(PULSE, line, cfg.pulse_ms_of(event) / 1000.0, event=event)
+        )
+    return {event: tuple(todo) for event, todo in commands.items()}
+
+
+_TRIAL_END = "TRIAL_END"
+# How long TRIAL_END waits for the trial's outputs. Past it they are
+# recorded with a later event instead.
+_TRIAL_END_DRAIN_S = 1.0
+
+
+class LineSyncSubscriber:
+    """Bus subscriber and flip marker (core.engine.FlipMarker) for worker
+    output: hands each event's line commands to :class:`LineSync` and puts
+    what the worker wrote on the record.
+
+    The events of one flip are emitted one after another, all stamped with
+    the flip's time; they are held until the flip's events are all out
+    (``flip_done``) and submitted as one word. An event with no flip of its
+    own is submitted as it is emitted. Neither waits for a write.
+
+    Every finished output becomes a SYNC_OUTPUT event through ``emit`` (the
+    bus), on the session thread, the next time this is called: ``t`` is the
+    session clock as the row is made, and the edges' own times are in the
+    payload. At TRIAL_END it waits for the trial's outputs to finish, so
+    they are recorded with their trial; that is the one place it waits. A
+    failed write is raised here (invariant 6), on the event or flip after
+    it, at TRIAL_END and by ``flush`` at teardown.
+    """
+
+    def __init__(
+        self,
+        sync: LineSync,
+        cfg: SyncHwConfig,
+        *,
+        clock: Clock,
+        emit: Callable[[Event], None] | None = None,
+    ) -> None:
+        self._sync = sync
+        self._commands = line_commands(cfg)
+        self._clock = clock
+        self._emit = emit
+        self._flip_t: float | None = None
+        self._held: list[Event] = []
+        self.n_outputs = 0
+        self.n_not_written = 0
+
+    def __call__(self, event: Event) -> None:
+        if event.name == SYNC_OUTPUT_EVENT:
+            return
+        self._sync.raise_if_failed()
+        if event.name in self._commands:
+            if self._flip_t is not None and event.t == self._flip_t:
+                self._held.append(event)
+            else:
+                self._submit([event])
+        if event.name == _TRIAL_END:
+            # The trial is over and the screen is blank: wait here for what
+            # the trial queued (a pulse width at most, usually), so every
+            # output of a trial is on the record before its TRIAL_END and
+            # before the run's tables are written. No frame is waiting.
+            self._sync.drain(_TRIAL_END_DRAIN_S)
+            self._sync.raise_if_failed()
+        self.report()
+
+    def before_flip(self, flip: object) -> None:
+        return
+
+    def after_flip(self, t: float) -> tuple[()]:
+        self._sync.raise_if_failed()
+        self._flip_t = t
+        return ()
+
+    def flip_done(self) -> None:
+        self._flip_t = None
+        held, self._held = self._held, []
+        if held:
+            self._submit(held)
+        self._sync.raise_if_failed()
+        self.report()
+
+    def report(self) -> None:
+        """Emit a SYNC_OUTPUT for every output finished since the last call."""
+        for output in self._sync.take_done():
+            if output.kind == LEVEL_OFF and output.note == NOTE_ALREADY_LOW:
+                continue  # a clearing event with nothing to clear: no mark
+            self.n_outputs += 1
+            if output.t_rise is None and output.t_fall is None:
+                self.n_not_written += 1
+            if self._emit is not None:
+                self._emit(
+                    Event(
+                        name=SYNC_OUTPUT_EVENT,
+                        t=self._clock.now(),
+                        trial_index=output.trial_index,
+                        payload=output.payload(),
+                    )
+                )
+
+    def flush(self, timeout: float = 10.0) -> None:
+        """At teardown, before the lines are closed: wait for what is
+        queued, record it, and raise a write that failed."""
+        self.flip_done()
+        drained = self._sync.drain(timeout)
+        self.report()
+        self._sync.raise_if_failed()
+        if not drained:
+            raise SyncError(f"sync outputs were still being written {timeout:g} s after the end")
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "output": "worker",
+            "timing": self._sync.timing,
+            "lines": list(self._sync.lines),
+            "outputs": self.n_outputs,
+            "not_written": self.n_not_written,
+            "writes": self._sync.n_writes,
+        }
+
+    def _submit(self, events: list[Event]) -> None:
+        commands = [command for event in events for command in self._commands[event.name]]
+        self._sync.submit(commands, event_t=events[0].t, trial_index=events[0].trial_index)
+
+
+def make_sync(cfg: SyncHwConfig, clock: Clock | None = None) -> SyncOutput:
     """Construct the sync output a rig config names.
 
     ``none`` really is none: a no-op that accepts any line. A rig may keep its
     ``event_lines`` map and disable sync for a session with no recording
     attached, and that config has to run.
+
+    ``clock`` is what a worker output stamps its writes with (the session's).
     """
+    if cfg.backend == "none":
+        return NullSync()
+    if cfg.output == "worker":
+        lines = list(cfg.lines)
+        writer: LineWriter = NidaqLines(lines) if cfg.backend == "nidaq" else SimulatedLines(lines)
+        return LineSync(cfg, writer, clock)
     if cfg.backend == "nidaq":
         return NidaqSync(cfg)
     if cfg.backend == "datapixx":
         return DatapixxSync(cfg)
-    if cfg.backend == "none":
-        return NullSync()
     return SimulatedSync(cfg.event_lines)
