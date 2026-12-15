@@ -38,6 +38,7 @@ from alhazen.devices.eyetracker.eye_naming import (
     set_eyes_line,
     unknown_eyes_notice,
 )
+from alhazen.devices.eyetracker.eyelink import EyeLinkEyeModeError, EyeLinkTracker
 from alhazen.devices.eyetracker.procedures import PROCEDURE_TRIAL_INDEX
 from alhazen.devices.eyetracker.trackpixx_setup import unset_species_notice
 from alhazen.devices.recording import make_recording
@@ -346,11 +347,25 @@ def _check_eyetracker(
             {"host_file": f.name, "destination": str(f.destination) if f.destination else None}
             for f in getattr(tracker, "unrecovered_host_files", [])
         ]
+    monocular_eyelink = tracker if isinstance(tracker, EyeLinkTracker) and cfg.monocular else None
+    eye_mode_detail = ""
+    dropout: dict[str, Any] | None = None
     released: str | None = None
     try:
-        # With the link up, the one thing a connect cannot show: that a
-        # recording which dies mid-trial is noticed.
+        commands = monocular_eyelink.apply_eye_mode() if monocular_eyelink is not None else ()
         dropout = _dropout_evidence(tracker, cfg, screen, clock, sleep)
+        if monocular_eyelink is not None:
+            eye = monocular_eyelink.recording_eye_available
+            evidence["eye_mode"] = {"commands": list(commands), "eye_available": eye}
+            reported = f"eyeAvailable() = {eye}" if eye is not None else "no eyeAvailable() reply"
+            eye_mode_detail = f"; sent {', '.join(commands)}; {reported}"
+    except EyeLinkEyeModeError as e:
+        evidence["eye_mode"] = {
+            "attempted_commands": list(e.attempted_commands),
+            "eye_available": None,
+            "error": str(e),
+        }
+        eye_mode_detail = f"; attempted {', '.join(e.attempted_commands)}; {e}"
     finally:
         # Released whatever the test did — even on an exception that is a
         # bug here and keeps its traceback — because nothing may be left
@@ -360,12 +375,13 @@ def _check_eyetracker(
             tracker.shutdown(None)
         except AlhazenError as e:
             released = str(e)
-    evidence["dropout"] = dropout
+    if dropout is not None:
+        evidence["dropout"] = dropout
     if released is not None:
         return CheckResult(
             "eyetracker",
             False,
-            f"the tracker could not be released cleanly: {released}",
+            f"the tracker could not be released cleanly: {released}{eye_mode_detail}",
             {**evidence, "error": released},
         )
     # Named by what the experimenter would have to go and check: an EyeLink
@@ -378,7 +394,9 @@ def _check_eyetracker(
     # checkouts, not something to read out loud at the rig: it goes in the
     # record. Whether a dropout is noticed is said on the line, because a
     # tracker whose dropouts go unnoticed is one to fix before the session.
-    responded = f"{cfg.backend}{where} responded"
+    responded = f"{cfg.backend}{where} responded{eye_mode_detail}"
+    if dropout is None:
+        return CheckResult("eyetracker", False, responded, evidence)
     if not dropout["tested"]:
         return CheckResult("eyetracker", True, responded, evidence)
     if not dropout["ok"]:

@@ -213,6 +213,64 @@ class TestTheDropoutTest:
         # Nothing left recording or connected behind the check.
         (host,) = sdk.hosts
         assert not host.recording and host.closed
+        assert not any(c.startswith(("binocular_enabled", "active_eye")) for c in host.commands)
+        assert "eye_mode" not in result.evidence
+
+    @pytest.mark.parametrize("host_behavior", ["switches", "refuses", "ignores"])
+    def test_a_monocular_eyelink_checks_the_requested_eye(
+        self, tmp_path, monkeypatch, host_behavior
+    ):
+        clock, run = self.check(tmp_path, monocular=True, eye="left")
+        sdk = install_fake_pylink(monkeypatch, clock)
+        make_host = sdk.module.EyeLink
+        send_command = FakeEyeLinkHost.sendCommand
+
+        def start_on_right(host_ip):
+            host = make_host(host_ip)
+            host.eye = sdk.module.RIGHT_EYE
+            if host_behavior == "refuses":
+                host.refused_commands.add("active_eye")
+            return host
+
+        def send(host, command):
+            code = send_command(host, command)
+            if command == "active_eye = LEFT" and host_behavior == "switches":
+                host.eye = sdk.module.LEFT_EYE
+            return code
+
+        monkeypatch.setattr(sdk.module, "EyeLink", start_on_right)
+        monkeypatch.setattr(FakeEyeLinkHost, "sendCommand", send)
+        result = run()
+        (host,) = sdk.hosts
+        commands = ["binocular_enabled = NO", "active_eye = LEFT"]
+        assert [c for c in host.commands if c.startswith(("binocular_enabled", "active_eye"))] == (
+            commands
+        )
+        assert host.closed and not host.recording
+        line = format_result(result)
+        written = build_record("rig.yaml", [result], pulse=False).to_dict()
+        eye_mode = written["devices"]["eyetracker"]["evidence"]["eye_mode"]
+        assert written["ok"] == (host_behavior == "switches")
+        if host_behavior == "refuses":
+            assert line.startswith("FAIL eyetracker:")
+            assert "EyeLink refused 'active_eye = LEFT'" in line
+            assert eye_mode["attempted_commands"] == commands
+            assert eye_mode["eye_available"] is None
+            assert host.recordings_started == 0
+        else:
+            assert host.calls.index(commands[1]) < host.calls.index("record")
+            assert "sent binocular_enabled = NO, active_eye = LEFT" in line
+            assert eye_mode["commands"] == commands
+            if host_behavior == "switches":
+                assert line.startswith("OK   eyetracker:")
+                assert "eyeAvailable() = 0" in line
+                assert eye_mode["eye_available"] == sdk.module.LEFT_EYE
+                assert result.evidence["dropout"]["ok"]
+            else:
+                assert line.startswith("FAIL eyetracker:")
+                assert "eyeAvailable() = 1" in line
+                assert "recording the right eye" in line
+                assert eye_mode["eye_available"] == sdk.module.RIGHT_EYE
 
     def test_detection_that_does_not_work_fails_the_check(self, tmp_path, monkeypatch):
         # A Host PC whose stop the SDK call does not produce: samples keep

@@ -85,6 +85,13 @@ week's, not to replace looking.
   printed (it's inside the display chassis). `mouse_sim` always reports OK
   with no hardware behind it.
 
+  For a monocular EyeLink, check-rig sends `binocular_enabled = NO` and
+  `active_eye = LEFT` or `RIGHT` before opening the test recording. The line
+  and the record's `eye_mode` evidence show the commands and what the
+  recording reported via `eyeAvailable()`. A refused command or an eye that
+  doesn't match the rig fails the check. No eye mode commands are sent for
+  a binocular EyeLink.
+
   On a real tracker the line also carries the **dropout test**: check-rig
   records for a second, stops the recording through the SDK behind the
   session's back, and times the session's own check noticing it — `a stop

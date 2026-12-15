@@ -208,6 +208,14 @@ class EyeLinkCommandError(TrackerError):
     """The Host PC did not take a command: the command, and what came back."""
 
 
+class EyeLinkEyeModeError(EyeLinkCommandError):
+    """An eye mode command failed, with the commands attempted so far."""
+
+    def __init__(self, message: str, attempted_commands: tuple[str, ...]) -> None:
+        super().__init__(message)
+        self.attempted_commands = attempted_commands
+
+
 class EyeLinkDataFileError(TrackerError):
     """The Host PC did not open, close or hand over its EDF."""
 
@@ -366,6 +374,7 @@ class EyeLinkTracker:
         self._tracker: Any = None  # pylink.EyeLink connection, once connected
         self._pylink: Any = None  # the lazily-imported module itself
         self._eye_index = 0  # 0=left, 1=right; re-resolved every trial
+        self._recording_eye_available: int | None = None
         self._recording = False
         # The newest link sample's own timestamp (tracker ms) and the session
         # time it was first read at. get_gaze() is called once per display
@@ -761,7 +770,7 @@ class EyeLinkTracker:
         )
         self._command(f"automatic_calibration_pacing = {pacing}", required=False)
         # One eye or the Host PC's choice (eyetracker.monocular).
-        self._apply_eye_mode()
+        self.apply_eye_mode()
 
         if self._display is None:
             raise TrackerError(
@@ -793,7 +802,7 @@ class EyeLinkTracker:
         if not self._cfg.calibration_target.is_default:
             log.info("EyeLink calibration target: %s", self._targets.style)
 
-    def _apply_eye_mode(self) -> None:
+    def apply_eye_mode(self) -> tuple[str, ...]:
         """On a monocular rig, tell the Host PC to track only ``eyetracker.eye``.
 
         Two Host PC commands, sent over the link while the tracker is offline:
@@ -807,19 +816,22 @@ class EyeLinkTracker:
         recording must report that eye (eyeAvailable()).
 
         A binocular rig (the default) sends nothing: the Host PC's own setting
-        decides, exactly as before.
+        decides, exactly as before. Return the commands sent; raise
+        EyeLinkEyeModeError if a command fails.
         """
         if not self._cfg.monocular:
-            return
+            return ()
         eye = self._cfg.eye.upper()
-        for command in ("binocular_enabled = NO", f"active_eye = {eye}"):
+        commands = ("binocular_enabled = NO", f"active_eye = {eye}")
+        for index, command in enumerate(commands):
             try:
                 error = self._tracker.sendCommand(command)
             except RuntimeError as e:
-                raise EyeLinkCommandError(
+                raise EyeLinkEyeModeError(
                     f"EyeLink did not take {command!r} over the link ({e}); the rig is "
                     f"monocular ({self._cfg.eye} eye). Check the link to the Host PC at "
-                    f"{self._cfg.host_ip}."
+                    f"{self._cfg.host_ip}.",
+                    commands[: index + 1],
                 ) from e
             # pylink returns 0 for a command it sent; anything else is the
             # link refusing it. None (an SDK that returns nothing) is no error.
@@ -831,11 +843,13 @@ class EyeLinkTracker:
                 reply = None
             if error or reply is not None:
                 code = error if error else reply
-                raise EyeLinkCommandError(
+                raise EyeLinkEyeModeError(
                     f"EyeLink refused {command!r} (code {code}); the rig is monocular "
-                    f"({self._cfg.eye} eye). Check the Host PC accepts monocular tracking."
+                    f"({self._cfg.eye} eye). Check the Host PC accepts monocular tracking.",
+                    commands[: index + 1],
                 )
         log.info("EyeLink set to MONOCULAR, %s eye (binocular_enabled = NO, active_eye)", eye)
+        return commands
 
     def set_calibration_rng(self, rng: np.random.Generator) -> None:
         """Optional capability (protocol.py): the random generator a random
@@ -1048,7 +1062,7 @@ class EyeLinkTracker:
             # The calibration opens on the rig's eye mode, whatever an
             # earlier one was switched to.
             self._tracker.setOfflineMode()
-            self._apply_eye_mode()
+            self.apply_eye_mode()
             reader.begin()
             self._report_drive(force=True)
             self._tracker.doTrackerSetup()
@@ -1388,6 +1402,11 @@ class EyeLinkTracker:
     # Per trial
     # ------------------------------------------------------------------
 
+    @property
+    def recording_eye_available(self) -> int | None:
+        """The last start_trial()'s eyeAvailable() reply, even if rejected."""
+        return self._recording_eye_available
+
     def start_trial(self, trial_index: int, status: str) -> None:
         """Open this trial's recording segment and resolve which eye to read.
 
@@ -1399,6 +1418,7 @@ class EyeLinkTracker:
         almost always the same fault.
         """
         tracker = self._tracker
+        self._recording_eye_available = None
         # What the previous segment died of, if it did: kept for the error
         # message below, since a successful start clears it.
         previous = self._dropout
@@ -1446,6 +1466,7 @@ class EyeLinkTracker:
             # rather than assumed — reading a stale eye returns no data at
             # all, which looks exactly like a subject who never fixates.
             eye_used = tracker.eyeAvailable()
+            self._recording_eye_available = eye_used
             left_eye = _eye_code(self._pylink, "LEFT_EYE")
             right_eye = _eye_code(self._pylink, "RIGHT_EYE")
             binocular = _eye_code(self._pylink, "BINOCULAR")
