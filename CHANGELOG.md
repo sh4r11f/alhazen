@@ -26,9 +26,46 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
-## Unreleased
+## 3.20.0 - 2026-12-15
 
 ### Added
+
+- Optional rig features: NI-DAQ event lines and digital reward output,
+  recording verification for SpikeGLX, and non-blocking UDP feedback.
+  These are software-tested facilities, not a qualification of any particular
+  rig, wiring, pump or recording chain.
+- New experiment with AI checks a completed simulated session. For a finite
+  task with fixed conditions the plan states, before any file is written,
+  what one whole session must record: completed trials per condition and,
+  when the request fixes the simulated observer's answers, the response.
+  The platform runs that session in its sandbox, reads the trial records the
+  run wrote and compares them; a session stopped at its time limit is
+  never a pass, and a process that exits 0 with the wrong records fails. A
+  mismatch goes back to the model with the expected-versus-recorded table
+  (it may read the session's trials, log or events first), each revision is
+  followed by a fresh run, and after two unsuccessful repairs the draft
+  stops with the mismatch and nothing is saved; the refusal carries that
+  last comparison as `error.session`. The New experiment with AI dialog
+  shows the table (condition, expected trials, completed, responses, pass
+  or fail) on the result, and the unresolved mismatch on a refusal. The
+  result's `checks.session` holds the table, or says the check was unsupported (no
+  fixed conditions stated) or unavailable (no sandbox). The session has what is left
+  of the check's total time (330 s), not the crash check's 90 s. One still
+  stopped at that limit while it was running trials (the last one ended no
+  more than 5 s, or three typical trials, before the stop), with every
+  recorded trial as expected and too many trials to fit, is reported
+  as `too_long` (seconds per trial, projected length, limit): no repair is
+  asked for, the draft is saved as with an unavailable check, and it is not
+  called a pass. A timeout with a wrong response, an unexpected condition
+  or an attempt that was not completed remains a mismatch, and so does a
+  session that stalled after correct trials ("no trial finished in the
+  last N s before the time limit") or whose trial times cannot be read or trusted (the check runs its
+  sessions with `TZ=UTC` and reads the log's times as UTC). It checks execution
+  and recording, not what was drawn. The crash check, forks and ordinary
+  simulations are unchanged. "Completed session" in
+  docs/experiment-platform/accounts-and-ai.md.
+
+
 
 - Device status: the Rig section of Session setup and a *Devices* row in
   Live session and the standalone monitor draw the devices the session
@@ -59,13 +96,12 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   pages (`GET /api/data/compare`) and writes nothing
   ([docs/workspace.md](docs/workspace.md#compare-two-sessions)).
 
-- Camera setup in the live monitor's Camera panel, shared by the EyeLink
-  1000 CL and the TRACKPixx3: the image large, with eye, tracking mode,
-  pupil fit, illuminator, thresholds, size, search limits, overlay and
-  advanced entries in fixed places beside it and the last result of each
-  procedure under it. Unavailable controls stay grey with the reason,
-  measured values are readouts, and unread values are shown as unknown
-  ([docs/camera_setup.md](docs/camera_setup.md)).
+- Shared camera setup for EyeLink 1000 CL and TRACKPixx3. The EyeLink
+  panel shows available actions, the thresholds reported by the Host,
+  a single stream status and expandable results. The camera opens first by
+  default. Resume starts targets. Validate starts a separate validation
+  using the selected advance mode. Set `calibration_opens_camera: false`
+  or `validation_on_command: false` to restore either previous behavior.
 - `/api/tracker` accepts named camera actions beside the numeric settings.
   The session rechecks the phase, setup generation and eye before acting,
   runs a request id once, and reports confirmed, sent but not verified, not
@@ -80,8 +116,8 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 - EyeLink: the Host PC's documented camera-setup keys as named actions and
   a click on the image, handed over at pylink's existing key and mouse
   polls while the calibration has its camera section open and the Host PC
-  reports its setup screen. The Camera setup panel is the only route to the
-  camera: *Show camera* during a calibration puts it aside and opens the
+  reports its setup screen. During target collection,
+  *Show camera* sets the current walk aside and opens the
   image, and the camera buttons among the procedure controls are gone. An
   action clicked while targets are shown, a fit is accepted, in a
   validation or after the calibration is refused, and a key still waiting
@@ -91,8 +127,7 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 - `eyetracker.camera_bench_actions` (default false): lets a rig press the
   camera actions not yet verified on hardware, which then always report
   sent, not verified. The EyeLink image, next view and threshold keys the
-  calibration already sent need no flag. None of the EyeLink actions, TRACKPixx3 search-limit
-  writes or mode reads has been run on hardware.
+  calibration already sent need no flag. Bench-only actions still require hardware verification.
 
 
 ### Changed
@@ -107,19 +142,22 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Fixed
 
+
+- The reference the drafting model reads indexed a condition as
+  `setup.condition["side"]`, which raises `TypeError`; it now reads
+  `setup.condition.params["side"]`.
+
 - Live monitor: the page keeps still. The Trial view's picture is sized
   from the window alone, so it no longer changes size at each Resume, and
   the procedure guide, the buttons, the session's answers and the strips
   under the picture each have room of a fixed height and scroll inside it.
-  The camera image stands in a 4:3 frame 400 to 520 px wide instead of
-  filling the card, whole at any source size, with **Expand** for a larger
-  one; the camera controls have the rest of the width in 15 px type. Back,
+  The preview reserves room for the controls on desktop. The compact
+  4:3 camera frame supports **Expand**; the camera controls have the rest of the width in 15 px type. Back,
   Reuse calibration and Accept calibration have their own row of buttons
   ([docs/live_monitor.md](docs/live_monitor.md#a-page-that-keeps-still)).
 
 - **Calibrate on an EyeLink runs alhazen's calibration, in one click, with
-  the EyeLink as its backend.** Not run against an EyeLink: held against a
-  simulated tracker, with the checks left for a rig in
+  the EyeLink as its backend.** See the rig checks in
   [docs/eye-tracker.md](docs/eye-tracker.md#eyelink-hardware-checks).
     - A Resume the tracker did not act on (no steady eye in its image) was
       acknowledged as accepting the target, and one clicked before a target
@@ -134,8 +172,8 @@ it to the new version. `scripts/release_check.py` enforces all of that.
       the subject's window, then waited for keys at the tracker's own
       computer. Now alhazen enters the tracker's calibration itself, draws
       each target, and after the last one accepts the fit and leaves; its
-      own validation follows once, as on a TRACKPixx3, and decides whether
-      trials start. Nothing is typed at the tracker's computer.
+      own validation waits for **Validate** by default and checks
+      whether trials can start. Nothing is typed at the tracker's computer.
     - The controls are the ones every tracker has: Resume (SPACE) takes a
       target, Back (BACKSPACE) goes back one, Pause (P or ESC) abandons, on
       the live monitor and at the keyboard. `calibration_advance: auto`
@@ -203,43 +241,6 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   listing's history came from the wall clock alone, so a refresh in the same
   millisecond as the one before, or after the clock was set back, could
   leave a bundle id answering with the earlier documentation.
-
-- New experiment with AI checks a completed simulated session. For a finite
-  task with fixed conditions the plan states, before any file is written,
-  what one whole session must record: completed trials per condition and,
-  when the request fixes the simulated observer's answers, the response.
-  The platform runs that session in its sandbox, reads the trial records the
-  run wrote and compares them; a session stopped at its time limit is
-  never a pass, and a process that exits 0 with the wrong records fails. A
-  mismatch goes back to the model with the expected-versus-recorded table
-  (it may read the session's trials, log or events first), each revision is
-  followed by a fresh run, and after two unsuccessful repairs the draft
-  stops with the mismatch and nothing is saved; the refusal carries that
-  last comparison as `error.session`. The New experiment with AI dialog
-  shows the table (condition, expected trials, completed, responses, pass
-  or fail) on the result, and the unresolved mismatch on a refusal. The
-  result's `checks.session` holds the table, or says the check was unsupported (no
-  fixed conditions stated) or unavailable (no sandbox). The session has what is left
-  of the check's total time (330 s), not the crash check's 90 s. One still
-  stopped at that limit while it was running trials (the last one ended no
-  more than 5 s, or three typical trials, before the stop), with every
-  recorded trial as expected and too many trials to fit, is reported
-  as `too_long` (seconds per trial, projected length, limit): no repair is
-  asked for, the draft is saved as with an unavailable check, and it is not
-  called a pass. A timeout with a wrong response, an unexpected condition
-  or an attempt that was not completed remains a mismatch, and so does a
-  session that stalled after correct trials ("no trial finished in the
-  last N s before the time limit") or whose trial times cannot be read or trusted (the check runs its
-  sessions with `TZ=UTC` and reads the log's times as UTC). It checks execution
-  and recording, not what was drawn. The crash check, forks and ordinary
-  simulations are unchanged. "Completed session" in
-  docs/experiment-platform/accounts-and-ai.md.
-
-### Fixed
-
-- The reference the drafting model reads indexed a condition as
-  `setup.condition["side"]`, which raises `TypeError`; it now reads
-  `setup.condition.params["side"]`.
 
 ## 3.19.1 - 2026-12-10
 
