@@ -332,3 +332,50 @@ body.r4 { font-size: 15.5px; }
 @media (max-width: 900px) {
   .r4 .liveside { position: static; }
 }
+
+/* ---- The ring round the brand mark: something is being read (body.is-loading, workspace_boot.js) ----
+ * A thin arc that turns round the mark; where motion is reduced it stays whole and breathes instead. With the
+ * sidebar folded to its rail the mark is not shown, and the ring goes round the sidebar's own key. */
+.r4 .markbox { position: relative; flex: none; display: grid; place-items: center; width: 30px; height: 30px; }
+.r4 .brandring { position: absolute; inset: -6px; width: 42px; height: 42px; pointer-events: none; opacity: 0; transition: opacity .18s ease; }
+.r4 .brandring circle { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linecap: round; stroke-dasharray: 34 84; transform-origin: 50% 50%; vector-effect: non-scaling-stroke; }
+.r4.is-loading .brandring { opacity: 1; }
+.r4.is-loading .brandring circle { animation: brandring-turn .9s linear infinite; }
+.r4.side-folded.is-loading #side-toggle { position: relative; }
+.r4.side-folded.is-loading #side-toggle::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 1.5px solid transparent; border-top-color: var(--accent); animation: brandring-turn .9s linear infinite; pointer-events: none; }
+@keyframes brandring-turn { to { transform: rotate(360deg); } }
+@keyframes brandring-breathe { 0%, 100% { opacity: .3; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .r4.is-loading .brandring circle { stroke-dasharray: none; animation: brandring-breathe 2.4s ease-in-out infinite !important; }
+  .r4.side-folded.is-loading #side-toggle::after { border-color: var(--accent); animation: brandring-breathe 2.4s ease-in-out infinite !important; }
+}
+/* While another experiment opens, the page that was there stays in its place, quiet, under the same sidebar and breadcrumb. */
+.r4 main { transition: opacity .18s ease; }
+.r4.is-opening main { opacity: .38; pointer-events: none; user-select: none; }
+/* What the page says when it cannot start at all (no token, the workspace not read). */
+.r4 main > .boot { max-width: 70ch; padding-top: 8px; }
+.r4 main > .boot.bad { color: var(--bad-ink); }
+
+/* ---- Overview: the registered experiments, a tile each ---- */
+.r4 .xhead { align-items: center; justify-content: space-between; margin-bottom: 16px; }
+.r4 .xgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 14px; }
+.r4 .xtile { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 16px 18px; border-radius: 16px; background: var(--surface); box-shadow: var(--sh-panel); color: var(--ink); text-decoration: none; }
+.r4 .xtile:hover { background: var(--key); box-shadow: var(--sh-key); }
+.r4 .xt-head { display: flex; align-items: flex-start; gap: 10px; }
+.r4 .xt-title { flex: 1; min-width: 0; font-size: 17px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.r4 .xt-title .expline { display: flex; flex-wrap: wrap; gap: 2px 8px; min-width: 0; margin-top: 2px; font-size: 13px; font-weight: 400; color: var(--muted); }
+.r4 .xt-title .expsub { min-width: 0; overflow-wrap: anywhere; }
+.r4 .xt-tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: none; max-width: 55%; }
+.r4 .xt-facts { display: grid; gap: 4px; margin: 0; font-size: 14px; }
+.r4 .xt-facts > div { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; }
+.r4 .xt-facts dt { color: var(--muted); }
+.r4 .xt-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.r4 .xt-why { font-size: 14px; color: var(--bad-ink); overflow-wrap: anywhere; }
+.r4 .xarch { margin-top: 22px; }
+.r4 .xarch > summary { width: fit-content; cursor: pointer; min-height: 36px; padding: 0 4px; border-radius: 8px; display: flex; align-items: center; gap: 8px; font-weight: 500; color: var(--ink-2); list-style: none; }
+.r4 .xarch > summary::-webkit-details-marker { display: none; }
+.r4 .xarch > summary::before { content: "+"; font: 500 16px/1 var(--mono); width: 14px; text-align: center; }
+.r4 .xarch[open] > summary::before { content: "−"; }
+.r4 .xarch[open] > summary { margin-bottom: 10px; }
+.r4 .xarch .xtile { background: var(--surface-2); }
+.r4.side-folded .treenote { display: none; }

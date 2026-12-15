@@ -16,11 +16,18 @@
    * whenever Boot.load() has read part of it anew ---- */
   const Boot = window.Boot;
   const NOPROJ = {id: '', name: '', title: 'No experiment', slug: '', path: '', measurements: [], parameter_sets: [], default_parameter_set: null, scripts: [], tasks: [], ladders: [], rigs: [], capabilities: [], calibration_targets: {images: [], defaults: {}}, meta: {}, available: false};
-  const proj = (K.proj = fx.experiments.projects.find((p) => p.id === Boot.project) || NOPROJ);
-  K.projects = fx.experiments.projects;
+  /* The open experiment: one object for as long as the page lives, filled again (in place) when another
+   * experiment is opened (K.reopen), because the page's modules keep a reference to it. */
+  const proj = (K.proj = {});
+  const fillProj = () => { for (const k of Object.keys(proj)) delete proj[k]; Object.assign(proj, fx.experiments.projects.find((p) => p.id === Boot.project) || NOPROJ); };
+  fillProj();
+  /* Every registered experiment, as last read. */
+  Object.defineProperty(K, 'projects', {get: () => fx.experiments.projects || [], enumerable: true});
   K.machine = (fx.rig_configs.machine && fx.rig_configs.machine.label) || fx.system.machine || 'this computer';
   /* The experiment's short name: the breadcrumb chip and the launch summary. */
   K.short = proj.title;
+  /* What other modules put back to its start when another experiment is opened (K.reopen). */
+  K.onOpen = [];
   /* Experiments that share a title are told apart by their folder (and its parent when the folders share a name too). */
   const segs = (x) => String(x.path || '').split(/[\\/]/).filter(Boolean);
   K.expFolder = (x) => { const twins = K.projects.filter((y) => y.id !== x.id && y.title === x.title), mine = segs(x), last = mine[mine.length - 1] || x.slug || x.name || '';
@@ -29,16 +36,21 @@
   K.expTip = (x) => `${x.title} · ${x.path || K.expFolder(x)}`;
   /* The title as a label: with the folder as a second line when another experiment has the same title. */
   K.expLabel = (x) => { const ver = x.version ? `<span class="expver mono">v${esc(x.version)}</span>` : '', dir = K.expTwin(x) ? `<span class="expsub mono">${esc(K.expFolder(x))}</span>` : ''; return `${esc(x.title)}${ver || dir ? `<span class="expline">${ver}${dir}</span>` : ''}`; };
-  K.modes = [
+  const MODES = [
     {id: 'run', label: 'Run experiment', desc: 'Collect a real session using the selected rig and its data directory.', real: true},
     {id: 'test', label: 'Test session', desc: 'Rehearse with a person, using fewer trials and rehearsal data.'},
     {id: 'simulate', label: 'Simulate', desc: 'Run the complete session with a simulated participant.'},
     {id: 'demo', label: 'Demo', desc: 'View the stimulus on the rig’s display. Screenshots you save appear here.'},
     {id: 'movie', label: 'Record movies', desc: 'Render stimulus clips without opening a display.'},
   ];
+  K.modes = [];
   /* The experiment's own scripts (its preview script and any other) are modes too. */
-  for (const sc of proj.scripts || []) K.modes.push({id: sc.id, label: sc.label || sc.id, desc: sc.description || 'The project’s own script, without a session.', script: true});
-  if ((proj.ladders || []).length && proj.trains) K.modes.push({id: 'training', label: 'Training', desc: 'Run one stage of a training ladder; the stage names its task and parameters.'});
+  const fillModes = () => {
+    K.modes.length = 0; K.modes.push(...MODES);
+    for (const sc of proj.scripts || []) K.modes.push({id: sc.id, label: sc.label || sc.id, desc: sc.description || 'The project’s own script, without a session.', script: true});
+    if ((proj.ladders || []).length && proj.trains) K.modes.push({id: 'training', label: 'Training', desc: 'Run one stage of a training ladder; the stage names its task and parameters.'});    if ((proj.measurements || []).length) K.modes.push({id: 'measure', label: 'Measure rig', desc: 'Check the physical display, response keys and eye tracker.'});
+  };
+  fillModes();
   K.mode = (id) => K.modes.find((m) => m.id === id) || {id, label: id, desc: ''};
   K.details = {}; /* launch id -> GET /api/runs/<id>, read when a record opens */
   K.sessions = []; K.subjects = []; K.experimenters = []; K.rigs = [];
@@ -55,7 +67,7 @@
     return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36); };
   K.build = () => {
     /* The experiment as last read: pages hold this one object, so what was saved is what they draw next. */
-    const fresh = fx.experiments.projects.find((p) => p.id === proj.id); if (fresh && fresh !== proj) Object.assign(proj, fresh);
+    const fresh = proj.id ? fx.experiments.projects.find((p) => p.id === proj.id) : null; if (fresh) Object.assign(proj, fresh);
     const dataRows = Object.fromEntries((fx.sessions.sessions || []).filter((s) => s.launch).map((s) => [s.launch, s]));
     const row = (l, d) => {
       const det = K.details[l.id] || (l.status === 'failed' && K.need ? K.need(`/api/runs/${l.id}`) : null) || {};
@@ -188,6 +200,22 @@
     if (s.experimenter && !K.activeExperimenters().some((x) => x.name === s.experimenter)) { s.experimenter = d.experimenter; moved = true; }
     if (moved) store.set('setup.' + proj.id, s); };
   K.fitSetup();
+  /* Another experiment was opened in place (Boot.switch): everything here that was the old one's is put back to
+   * its start and built from the new one's parts, then each module's own (K.onOpen). The choices of Session setup
+   * are kept per experiment for the tab, as they are over a reload. */
+  K.reopen = () => {
+    fillProj(); K.short = proj.title; fillModes();
+    for (const k of Object.keys(K.details)) delete K.details[k];
+    known.clear();
+    K.tempRig = K.tempTarget = K.tempParams = K.tempParamsOf = null;
+    if (K.noteDrafts) for (const k of Object.keys(K.noteDrafts)) delete K.noteDrafts[k];
+    /* The model is built before the form's choices are read: the old experiment's are not fitted to the new one. */
+    const fit = K.fitSetup; K.fitSetup = null; K.build();
+    K.setup = Object.assign({}, defaults(), store.get('setup.' + proj.id, {}));
+    K.fitSetup = fit; fit();
+    for (const fn of K.onOpen) fn();
+  };
+  Boot.onOpen.push(K.reopen);
   K.setSetup = (k, v) => { K.setup[k] = v; store.set('setup.' + proj.id, K.setup); K.refresh(); };
   K.resetSetup = () => { K.setup = Object.assign({}, defaults()); store.set('setup.' + proj.id, K.setup); };
   K.summary = () => {

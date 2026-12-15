@@ -22,7 +22,6 @@
   const fx = window.FX, K = window.K, B = window.B, Live = window.Live, esc = K.esc, proj = K.proj;
   const S4 = (window.S4 = {});
   const f = B.f, say = B.say, key = B.key;
-  if (proj.measurements.length && !K.modes.some((m) => m.id === 'measure')) K.modes.push({id: 'measure', label: 'Measure rig', desc: 'Check the physical display, response keys and eye tracker.'});
   /* The run this page shows: the one in progress, else the one started from it. */
   const cur = () => K.sessions.find((x) => x.launch === run.id) || null;
   const refused = () => { const s = cur(); return s && s.failure && s.failure.kind === 'refused' ? s : null; };
@@ -38,11 +37,14 @@
     gear: svg('<circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M4.7 15.3l1.6-1.6M13.7 6.3l1.6-1.6"/>'),
     plus: svg('<path d="M10 4.5v11M4.5 10h11"/>'),
     side: svg('<rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M7.5 3.5v13"/>'),
+    overview: svg('<rect x="3" y="3.5" width="5.5" height="5.5" rx="1.2"/><rect x="11.5" y="3.5" width="5.5" height="5.5" rx="1.2"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="1.2"/><rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1.2"/>'),
     exp: svg('<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h3l1.5 2h6.5A1.5 1.5 0 0 1 17 8.500v6a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.500z"/>'),
     play: '<svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M6 3.8l10 6.2-10 6.2z"/></svg>',
     stop: '<svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor" aria-hidden="true" focusable="false"><rect x="5" y="5" width="10" height="10" rx="1.5"/></svg>',
   };
   const MARK = '<svg class="brandmark" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><path class="mark-ink" d="M7.83 56.61L11.81 49.72L11.98 49.52L12.21 49.35L12.38 49.28L12.64 49.24L20.6 49.24L16.62 42.35L16.55 42.2L16.51 42.01L16.5 41.82L16.53 41.64L16.62 41.39L26.31 24.61L26.49 24.39L26.73 24.23L26.92 24.16L27.12 24.13L27.41 24.16L27.6 24.23L27.77 24.33L27.92 24.47L28.02 24.61L37.41 40.87L44.77 40.87L27.17 10.39L4.15 50.24ZM55.59 57.61L59.27 51.24L13.24 51.24L9.57 57.61ZM26.59 40.87L30.85 33.5L27.17 27.13L19.23 40.87Z"/><path class="mark-face" d="M22.91 49.24L59.27 49.24L36.26 9.39L28.9 9.39L47.38 41.39L47.45 41.55L47.49 41.75L47.5 41.95L47.46 42.14L47.34 42.41L47.14 42.64L46.89 42.79L46.7 42.85L46.52 42.87L19.23 42.87Z"/></svg>';
+  /* The ring round the mark: it turns while something is read (body.is-loading, workspace_boot.js). */
+  const RING = '<svg class="brandring" viewBox="0 0 40 40" aria-hidden="true" focusable="false"><circle cx="20" cy="20" r="18.75"/></svg>';
 
   /* ---- Routes: every state is in the hash; the theme is in the query string ---- */
   let cfg = {}, ctx = {parts: ['run'], q: new URLSearchParams(), p0: 'run', state: 'ready'};
@@ -53,7 +55,9 @@
   const onRun = (p0) => p0 === RP() || (!!cfg.menu && p0 === 'live');
   const rec = (s) => `#/${HP()}/${s.id}`;
   const parse = () => { const raw = (location.hash || '#/').slice(1) || '/'; const [path, qs] = raw.split('?'); return {path, parts: path.split('/').filter(Boolean), q: new URLSearchParams(qs || '')}; };
-  S4.href = (path, params = {}) => { const q = new URLSearchParams(); for (const [k, v] of Object.entries(params)) if (v != null && v !== '' && v !== false) q.set(k, v === true ? '1' : v); const s = q.toString(); return '#' + path + (s ? '?' + s : ''); };
+  S4.href = (path, params = {}) => { const q = new URLSearchParams(); for (const [k, v] of Object.entries(params)) if (v != null && v !== '' && v !== false) q.set(k, v === true ? '1' : v); /* The open experiment is part of every address but Overview's (Boot.target). */
+    if (window.Boot.project && path !== '/overview' && !q.has('project')) q.set('project', window.Boot.project);
+    const s = q.toString(); return '#' + path + (s ? '?' + s : ''); };
   /* The Run page's address with some parameters changed (null removes one). */
   S4.runHref = (changes = {}, subPath) => {
     const cur = onRun(ctx.p0) ? Object.fromEntries(ctx.q) : {};
@@ -384,6 +388,33 @@
       account: ['Account', () => panel('Account', B.account())],
     },
   };
+  /* ---- Overview: every registered experiment as a tile; the page the dashboard opens on ----
+   * What a tile says of the experiment itself is in FX.experiments; its sessions, its data and the rig config it
+   * last ran on come in one answer for all of them (GET /api/manage/overview), read when the page is shown and
+   * again when a run starts or ends. Until it arrives, and while it is read again, the tiles show what is known. */
+  const OVERVIEW = '/api/manage/overview';
+  let overviewKnown = null;
+  const overviewRows = () => { const a = K.need(OVERVIEW); if (a && !a.error) overviewKnown = a; return {rows: Object.fromEntries(((overviewKnown || {}).projects || []).map((r) => [r.id, r])), error: a && a.error ? a.error : '', reading: a === undefined}; };
+  const tile = (x, o, reading) => {
+    const live = window.Boot.running() === x.id || !!(o && o.running);
+    const why = (o && o.problem) || x.title_error || '';
+    const tags = `${live ? '<span class="tag run">Running</span>' : ''}${why ? '<span class="tag bad">Not readable</span>' : !x.available && !x.archived ? '<span class="tag">Environment not ready</span>' : ''}`;
+    const fact = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
+    const sessions = !o ? (reading ? '…' : '–') : o.sessions ? `${o.sessions}, last ${esc(K.date(o.last_session))}` : o.launches ? `None saved, last launch ${esc(K.date(o.last_session))}` : 'None yet';
+    const data = !o ? (reading ? '…' : '–') : o.has_results ? 'Data and results' : o.has_data ? 'Data, no results yet' : 'No data yet';
+    const mr = x.machine_rig || {}, rig = o && o.rig ? `${esc(o.rig)} <span class="muted">last used</span>` : mr.name ? `${esc(mr.name)} <span class="muted">this machine’s default</span>` : 'None set';
+    return `<a class="xtile" href="${openHref(x)}" title="${esc(K.expTip(x))}"><span class="xt-head"><span class="xt-title">${K.expLabel(x)}</span>${tags ? `<span class="xt-tags">${tags}</span>` : ''}</span>
+      <dl class="xt-facts">${x.alhazen_version ? fact('Alhazen', `<span class="mono">${esc(x.alhazen_version)}</span>`) : ''}${fact('Sessions', sessions)}${fact('Data', data)}${fact('Rig config', rig)}</dl>
+      ${why ? `<span class="xt-why">${esc(K.errLine(why))}</span>` : ''}</a>`;
+  };
+  pages.overview = () => {
+    const {rows, error, reading} = overviewRows(), open = K.projects.filter((x) => !x.archived), archived = K.projects.filter((x) => x.archived);
+    const grid = (list) => `<div class="xgrid">${list.map((x) => tile(x, rows[x.id], reading)).join('')}</div>`;
+    return `<div class="phead xhead"><h1>Overview</h1>${key('Register an experiment…', 'r4-register')}</div>
+      ${error ? `<p class="note"><span class="lamp warn" aria-hidden="true"></span><span>The sessions and data of the experiments could not be read: ${esc(K.errLine(error))}</span></p>` : ''}
+      ${open.length ? grid(open) : `<div class="empty"><h3>${archived.length ? 'Every experiment is archived' : 'No experiment yet'}</h3><p class="muted">Register the folder that holds an experiment’s run.py.</p>${key('Register an experiment…', 'r4-register')}</div>`}
+      ${archived.length ? `<details class="xarch"><summary>Archived</summary>${grid(archived)}</details>` : ''}`;
+  };
   const NAV = [['general', 'General'], ['run', 'Run'], ['data', 'Data'], ['history', 'History']];
   const MENU = [['setup', 'Session setup', 'run'], ['live', 'Live session', 'live'], ['sessions', 'Sessions', 'history'], ['results', 'Results', 'results'], null, ['general', 'General', 'general'], ['data', 'Data', 'data']];
   IC.live = svg('<path d="M2.5 10h3.2l2-5 3.2 10 2.2-5h4.4"/>');
@@ -407,7 +438,7 @@
   function shell() {
     document.body.classList.add('r4');
     document.getElementById('app').innerHTML = `<aside class="side" id="side" aria-label="Workspace">
-      <div class="side-head"><a class="brand" href="#/settings/experiments" aria-label="Alhazen home">${MARK}<span class="brand-name">Alhazen<small>Experiment workspace</small></span></a>
+      <div class="side-head"><a class="brand" href="#/overview" aria-label="Alhazen home: Overview"><span class="markbox">${MARK}${RING}</span><span class="brand-name">Alhazen<small>Experiment workspace</small></span></a>
         <button type="button" class="icon flat" id="side-toggle" data-act="r4-side" aria-controls="side">${IC.side}</button></div>
       <a class="runchip display" id="runchip" hidden></a>
       <div class="nav-head"><span class="label lbl">Experiments</span><button type="button" class="icon flat" data-act="open" data-name="r4-register" aria-label="Register an experiment" title="Register an experiment">${IC.plus}</button></div>
@@ -418,14 +449,21 @@
         <span class="spacer"></span>${key('Ask AI', 'ai')}${key('Shut down', 'shutdown')}</header>
         <main id="main"></main></div>`;
   }
+  /* The address of the page that is drawn: where a refused opening comes back to. */
+  let shownHash = '';
+  /* An experiment's own address: a link to it opens it in place, at Session setup. */
+  const openHref = (x) => `#/${RP()}?project=${encodeURIComponent(x.id)}`;
   function chrome(p0, parts) {
     const here = (id) => (id === p0 ? ' aria-current="page"' : '');
     const live = '<span class="lamp live" aria-hidden="true"></span><span class="sr">, a session is running</span>';
     const links = cfg.menu
       ? MENU.map((m) => (m ? `<a href="#/${m[0]}" title="${m[1]}"${here(m[0] === 'live' && p0 === 'monitor' ? 'monitor' : m[0])}>${IC[m[2]]}<span class="lbl">${m[1]}</span>${m[0] === 'live' && run.state === 'running' ? live : ''}</a>` : '<hr>')).join('')
       : NAV.map(([id, t]) => `<a href="#/${id}" title="${t}"${here(id === 'run' && p0 === 'monitor' ? 'monitor' : id)}>${IC[id]}<span class="lbl">${t}</span></a>`).join('');
-    const shownProjects = K.projects.filter((x) => !x.archived || x.id === proj.id);
-    document.getElementById('tree').innerHTML = shownProjects.length ? shownProjects.map((x) => (x.id === proj.id ? `<a class="exp" href="#/${RP()}" title="${esc(K.expTip(x))}" aria-expanded="true">${IC.exp}<span class="lbl">${K.expLabel(x)}</span></a><div class="pages">${links}</div>` : `<a class="exp" href="#/${RP()}" data-act="do" data-do="open-project" data-arg="${esc(x.id)}" title="${esc(K.expTip(x))}">${IC.exp}<span class="lbl">${K.expLabel(x)}</span></a>`)).join('') : '<p class="muted treenote">No experiment yet. Register one with the + above.</p>';
+    /* On Overview no experiment is selected: its pages are not listed, and a line says how to reach them. */
+    const sel = p0 === 'overview' ? '' : proj.id, shownProjects = K.projects.filter((x) => !x.archived || x.id === sel);
+    const over = `<a class="ovlink" href="#/overview" title="Overview"${here('overview')}>${IC.overview}<span class="lbl">Overview</span></a>`;
+    const hint = p0 === 'overview' && shownProjects.length ? '<p class="muted treenote lbl">Open an experiment to see its pages.</p>' : '';
+    document.getElementById('tree').innerHTML = over + (shownProjects.length ? shownProjects.map((x) => (x.id === sel ? `<a class="exp" href="#/${RP()}" title="${esc(K.expTip(x))}" aria-expanded="true">${IC.exp}<span class="lbl">${K.expLabel(x)}</span></a><div class="pages">${links}</div>` : `<a class="exp" href="${openHref(x)}" title="${esc(K.expTip(x))}">${IC.exp}<span class="lbl">${K.expLabel(x)}</span></a>`)).join('') + hint : '<p class="muted treenote">No experiment yet. Register one with the + above.</p>');
     document.getElementById(cfg.ui ? 'menu-settings' : 'setpop').innerHTML = `${Object.entries(pages.settings).map(([id, [t]]) => `<a href="#/settings/${id}"${p0 === 'settings' && parts[1] === id ? ' aria-current="page"' : ''}>${t}</a>`).join('')}<span class="label">Theme</span>
       <div class="themeseg" role="group" aria-label="Colour theme">${[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([v, t]) => `<button type="button" data-act="r4-theme" data-arg="${v}" aria-pressed="${themeChoice === v}">${t}</button>`).join('')}</div>`;
     const chip = document.getElementById('runchip');
@@ -469,17 +507,29 @@
   /* The dashboard's state, read again: on its own every two seconds, and after a start or a stop. */
   let seen = '', running = fx.experiments.active || '';
   async function refreshRuns(force) {
+    const open = window.Boot.project;
     try { await window.Boot.load(['experiments']); } catch { return; }
     const act = fx.experiments.active || '', mark = act + '|' + (fx.experiments.runs || []).map((r) => r.id + r.status).join(',');
     if (!force && mark === seen) return; seen = mark;
     const was = running; running = act;
-    await window.Boot.load(['sessions', 'data_roots']); K.drop('/api/runs/'); K.drop('/api/data/'); K.build();
+    await window.Boot.load(['sessions', 'data_roots']);
+    /* Another experiment was opened meanwhile: what was read is not its own, and it has been built from its own parts. */
+    if (open !== window.Boot.project) return;
+    K.drop('/api/runs/'); K.drop('/api/data/'); K.drop(OVERVIEW); K.build();
     /* A run of this experiment has ended: the form's session number moves on, as it would after a reload (unless it was changed meanwhile). */
     const ended = was && was !== act ? K.sessions.find((x) => x.launch === was) : null;
     if (ended) { const next = window.Gate.nextSession(S().sessionNo, ended.ses); if (next !== String(S().sessionNo)) { K.setup.sessionNo = next; K.store.set('setup.' + proj.id, K.setup); } }
     rerender(true);
   }
   S4.refreshRuns = refreshRuns;
+  /* Another experiment was opened in place: the run this page showed, its estimate and what Results had chosen were the old one's. */
+  K.onOpen.push(() => {
+    Object.assign(run, {state: 'ready', id: '', key: '', href: '', at: 0, fresh: false, confirm: false, starting: false, stopping: false, error: '', stopAsked: false});
+    restored = false; seen = ''; running = fx.experiments.active || '';
+    clearTimeout(est.timer); Object.assign(est, {key: '', answer: null, error: '', pending: false, timer: 0});
+    window.Compare.pick({field: '', row: ''});
+    if (cfg.ui) cfg.ui.close();
+  });
   function onDone() { refreshRuns(true); }
   function live() {
     const s = cur(), total = () => (est.answer && est.answer.counts && est.answer.counts.trials) || 0;
@@ -498,8 +548,26 @@
     document.querySelectorAll('[data-r4-clock]').forEach((n) => { if (n.textContent !== t) n.textContent = t; });
   }
   function route(path, parts, q) {
-    /* No route: open Run in place, so the first Tab still reaches the skip link. */
-    if (!parts.length) { try { history.replaceState(null, '', '#/' + RP()); } catch { /* file:// in some browsers */ } parts = [RP()]; path = '/' + RP(); }
+    /* The address says which experiment is open (Boot.target): no route is Overview, or Live session of the
+     * experiment a session is running in; a route without an experiment is the open one's, and is rewritten
+     * in place so Back, Forward and a reload come back here. */
+    const Boot = window.Boot, to = Boot.target();
+    /* Another experiment was asked for while a session runs in this one: the page stays as it is, its monitor too. */
+    if (to.blocked && shownHash) {
+      try { history.replaceState(null, '', location.pathname + location.search + shownHash); } catch { /* file:// in some browsers */ }
+      K.toast(`A session is running in ${(K.projects.find((x) => x.id === to.project) || proj).title}. Stop it before opening another experiment.`); return;
+    }
+    if (to.hash !== location.hash) { try { history.replaceState(null, '', location.pathname + location.search + to.hash); } catch { /* file:// in some browsers */ } const p = parse(); parts = p.parts; path = '/' + parts.join('/'); q = p.q; }
+    q.delete('project');
+    if (to.blocked) K.toast(`A session is running in ${(K.projects.find((x) => x.id === to.project) || proj).title}. Stop it before opening another experiment.`);
+    /* Another experiment: it is read and opened in place, then this route is drawn. Until then the page stays as
+     * it is, dimmed (body.is-opening), under the same sidebar and breadcrumb. */
+    if (to.project !== (Boot.opening == null ? Boot.project : Boot.opening)) {
+      const opened = Boot.switch(to.project);
+      if (Boot.opening != null) opened.then((ok) => { if (ok) window.dispatchEvent(new HashChangeEvent('hashchange')); });
+    }
+    if (Boot.opening != null) return;
+    shownHash = location.hash;
     const p0 = parts[0], open = cfg.ui ? cfg.ui.take(q) : null;
     /* The Session menu has no Run or History: their old addresses go to the new pages. */
     if (cfg.menu && (p0 === 'run' || p0 === 'history')) { location.replace('#/' + [p0 === 'run' ? 'setup' : 'sessions'].concat(parts.slice(1)).join('/') + (q.toString() ? '?' + q : '')); return; }
@@ -511,7 +579,8 @@
     let html;
     /* A page that fails as a whole says so in its place; the sidebar, the breadcrumb and the other pages go on. */
     const draw = () => {
-    if (p0 === 'settings') { const [t, fn] = pages.settings[parts[1]] || pages.settings.experiments; crumb([t]); html = `<h1>${t}</h1>${t === 'Rigs' ? B.machineIntro() : ''}${fn()}`; }
+    if (p0 === 'overview') { if (K._nav && !K._bg) K.drop(OVERVIEW); crumb(['Overview']); html = pages.overview(); }
+    else if (p0 === 'settings') { const [t, fn] = pages.settings[parts[1]] || pages.settings.experiments; crumb([t]); html = `<h1>${t}</h1>${t === 'Rigs' ? B.machineIntro() : ''}${fn()}`; }
     else if (p0 === HP() && parts[1]) { const s = K.session(parts[1]); crumb([exp, ['#/' + HP(), HN()], esc(s ? s.name : parts[1])]); html = phead() + (s ? pages.record(s) : `<div class="empty"><h3>No such session</h3><p class="muted">This experiment has no session “${esc(parts[1])}”.</p><a class="key" href="#/${HP()}">All in ${HN()}</a></div>`); }
     else if (p0 === 'monitor') { crumb([exp, cfg.menu ? ['#/live', 'Live session'] : ['#/run', 'Run'], 'Live monitor']); html = phead() + pages.monitor(); }
     else if (p0 === RP()) { crumb([exp, cfg.menu ? 'Session setup' : 'Run']); html = phead() + cfg.run(ctx); }
@@ -611,6 +680,9 @@
     for (const k of ['form', 'output', 'recent', 'launch']) { const fn = S4[k]; S4[k] = (...a) => Safe.part(`Session ${k}`, fn, ...a); }
     for (const k of ['run', 'live']) { const fn = c[k]; if (fn) c[k] = (...a) => Safe.part(`Page ${k}`, fn.bind(c), ...a); }
     cfg = c; shell(); applySide();
+    window.Boot.pages = {home: RP(), live: cfg.menu ? 'live' : 'run'};
+    /* A run being started is not left for another experiment either. */
+    window.Boot.hold = () => run.starting;
     setInterval(tick, 250);
     setInterval(() => { if (!document.hidden) refreshRuns(false); }, 2000);
     K.rerender = rerender;

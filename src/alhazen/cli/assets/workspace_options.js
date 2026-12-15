@@ -23,9 +23,17 @@
     ['rsync', 'rsync over SSH', 'Faster for large first uploads; rides an SSH connection you open in a terminal.'],
     ['local', 'A folder here', 'A mounted share or a backup disk on this machine.']]};
   O.movieScale = {src: 'cli/assets/workspace.html:641', options: [['0.25', '¼ resolution'], ['0.5', '½ resolution'], ['1', 'Full resolution']]};
-  O.events = {src: 'fixture session_rig.json (events)', options: fx.session_rig.events.map((e) => [e, e])};
-  O.images = {src: 'the experiment (calibration_targets.images)', options: ((proj.calibration_targets || {}).images || []).map((n) => [n, n.replace('_', ' ')])};
-  O.folders = {src: 'fixtures data_roots.json, experiments.json', options: [['data', 'data', 'Inside the experiment folder'], ...fx.data_roots.roots.concat(fx.data_roots.missing).map((r) => [r.path, r.path, `${r.name} · ${r.kind}`])]};
+  O.events = {src: 'fixture session_rig.json (events)', options: []};
+  O.images = {src: 'the experiment (calibration_targets.images)', options: []};
+  O.folders = {src: 'fixtures data_roots.json, experiments.json', options: []};
+  /* The open experiment's own lists: the same arrays, filled again when another experiment is opened. */
+  const ownLists = () => {
+    const fill = (o, items) => { o.options.length = 0; o.options.push(...items); };
+    fill(O.events, (fx.session_rig.events || []).map((e) => [e, e]));
+    fill(O.images, ((proj.calibration_targets || {}).images || []).map((n) => [n, n.replace('_', ' ')]));
+    fill(O.folders, [['data', 'data', 'Inside the experiment folder'], ...(fx.data_roots.roots || []).concat(fx.data_roots.missing || []).map((r) => [r.path, r.path, `${r.name} · ${r.kind}`])]);
+  };
+  ownLists(); K.onOpen.push(ownLists);
 
   /* ---- What the backend's schema says wins ----
    * A field's default, its range and the values of its list come from the model's JSON schema

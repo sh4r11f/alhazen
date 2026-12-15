@@ -399,6 +399,8 @@
   /* How many pooled rows are drawn at once; sorting and the row filter reach the rest. */
   const POOL_ROWS = 500;
   const pool = {checked: new Set(), kind: 'trials', table: null, sort: {column: -1, direction: 1}, filter: '', numeric: {}, busy: '', error: ''};
+  /* Another experiment's sessions are not this one's: nothing checked or pooled is kept. */
+  K.onOpen.push(() => { pool.checked.clear(); Object.assign(pool, {kind: 'trials', table: null, sort: {column: -1, direction: 1}, filter: '', numeric: {}, busy: '', error: ''}); });
   /* A cell as a number: empty is none, True and False are 1 and 0, anything that is not a plain decimal is not a number. */
   const parseCell = (text) => { const v = String(text ?? '').trim(); if (v === '') return null; if (v === 'True' || v === 'true') return 1; if (v === 'False' || v === 'false') return 0; return /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(v) ? Number(v) : NaN; };
   /* A column sorts as numbers when every cell that holds something is one, and at least one does. */

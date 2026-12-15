@@ -83,7 +83,7 @@
     'check-folder': async (el, c) => { const v = c.values || {}; const a = await api(`/api/manage/folder?path=${encodeURIComponent(v.folder || '')}&python=${encodeURIComponent(v.python || '')}`); c.keep = true; c.msg = a.error || a.problem || a.message || (a.ok === false ? 'This folder cannot be registered.' : `Found ${a.title || a.name || 'an experiment'}${a.alhazen_version ? ` · alhazen ${a.alhazen_version}` : ''}.`); },
     register: async (el, c) => { const p = await api('/api/manage/register', {path: c.values.folder, python: c.values.python || ''}); await Boot.load(['experiments']); if (p && p.id) Boot.open(p.id); },
     'project-save': async (el, c) => { await api('/api/projects', {path: proj.path, python: c.values.python || ''}); await again('experiments', 'system'); },
-    unregister: async () => { await api('/api/projects/remove', {id: pid()}); Boot.open(''); },
+    unregister: async () => { await api('/api/projects/remove', {id: pid()}); await Boot.load(['experiments']); Boot.open(''); },
     archive: async () => { await api('/api/manage/archive', {project: pid(), archived: true}); await again('experiments'); },
     restore: async (el) => { await api('/api/manage/archive', {project: el.dataset.arg || pid(), archived: false}); await again('experiments'); },
     'meta-save': async (el) => { const box = el.closest('form, .stack, section') || document, g = (n) => (box.querySelector(`[name="${n}"]`) || {}).value || ''; await api('/api/manage/meta', {project: pid(), fields: {description: g('exp-desc'), notes: g('exp-notes')}}); /* Saved: what is in the boxes is no longer an unsaved edit. */ box.querySelectorAll('textarea').forEach((t) => { t.defaultValue = t.value; }); await again('experiments'); },

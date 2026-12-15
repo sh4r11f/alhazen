@@ -322,6 +322,13 @@
   };
   L.toggle = () => { if (L.done) return false; L.playing = !L.playing; draw(); return L.playing; };
   L.stop = () => { gen++; clearInterval(timer); timer = 0; L.playing = false; L.run = null; };
+  /* Another experiment was opened: nothing of the old one's run, its monitor or its saved page is kept. */
+  K.onOpen.push(() => {
+    L.stop(); reset(); busy = false; saved = null; room = null; finals.clear(); drawnViewer = null;
+    clearTimeout(mon.wait);
+    mon = {src: '', origin: '', hello: false, legacy: false, heights: {}, section: 'all', sections: [], bar: '', wait: 0};
+    Object.assign(L, {t: 0, done: false, total: 0, duration: 0, detail: null, report: null, view: null, phase: null, problem: '', onDone: null, media: null, streams: null});
+  });
   /* A finished launch: its kept report and its console, read once. */
   L.final = async (root, opts = {}) => {
     const same = opts.run === L.run && L.done;

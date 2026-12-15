@@ -561,3 +561,56 @@ class TestHistory:
         assert status == 200
         assert history["launches"] == [] and history["sessions"] == []
         assert history["missing"]  # the rig's data folder does not exist yet
+
+
+class TestOverview:
+    """GET /api/manage/overview: every registered experiment in one answer."""
+
+    def test_an_experiment_without_sessions(self, http, workspace):
+        call, _ = http
+        status, overview = call("/api/manage/overview")
+        assert status == 200
+        (row,) = overview["projects"]
+        assert row == {
+            "id": pid(workspace),
+            "sessions": 0,
+            "last_session": None,
+            "launches": 0,
+            "has_data": False,
+            "has_results": False,
+            "rig": None,
+            "running": False,
+            "problem": None,
+        }
+
+    def test_counts_the_sessions_and_names_the_last_rig(self, http, workspace):
+        call, _ = http
+        run = finish(workspace, workspace.start(request_for(workspace, mode="simulate")))
+        assert run["status"] == "completed", run["log"]
+        # Two session folders the way alhazen files them, one with its report.
+        data = Path(workspace.project(pid(workspace))["path"]) / "data-rehearsal" / "v0.1.0"
+        for subject in ("003", "004"):
+            (data / f"sub-{subject}" / "ses-001" / "run-01_task-demo").mkdir(parents=True)
+        (data / "sub-004" / "ses-001" / "run-01_task-demo" / "report.yaml").write_text("{}")
+        _, history = call(f"/api/manage/history?project={pid(workspace)}")
+        (row,) = call("/api/manage/overview")[1]["projects"]
+        assert row["sessions"] == len(history["sessions"]) == 2
+        assert row["launches"] == 1 and row["has_data"] is True and row["has_results"] is True
+        assert row["last_session"] >= run["started"]
+        assert row["rig"] == history["launches"][0]["rig"]
+        assert row["running"] is False and row["problem"] is None
+
+    def test_an_experiment_that_cannot_be_read_is_listed_with_why(
+        self, http, workspace, monkeypatch
+    ):
+        call, _ = http
+
+        def refuse(key):
+            raise OSError("the folder is gone")
+
+        monkeypatch.setattr(workspace, "describe", refuse)
+        status, overview = call("/api/manage/overview")
+        assert status == 200
+        (row,) = overview["projects"]
+        assert row["id"] == pid(workspace) and row["problem"] == "the folder is gone"
+        assert row["sessions"] == 0 and row["has_data"] is False

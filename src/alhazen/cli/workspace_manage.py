@@ -25,6 +25,7 @@ import hashlib
 import json
 import re
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +48,7 @@ from alhazen.cli.workspace_data import (
 from alhazen.config.loader import validate_rig
 from alhazen.config.rigs import FILE_PREFIX, NAME_PATTERN, file_rig_name, rig_mapping
 from alhazen.data.atomic import replace_atomically
+from alhazen.data.paths import find_runs
 from alhazen.errors import AlhazenError
 
 # A workspace launch's own files the History page reads as text, by name.
@@ -422,6 +424,55 @@ class Management:
             "problems": problems,
         }
 
+    def overview(self) -> dict[str, Any]:
+        """Every registered experiment in a line each, for the Overview page:
+        how many sessions its data folders hold, when the last one was, which
+        rig config its last launch ran on, and why it cannot be read when it
+        cannot. One request for all of them, and nothing heavy for any: the
+        session folders are counted and their dates taken from the folders
+        themselves, no record inside them is opened. An experiment that
+        cannot be read is still listed, with its ``problem``."""
+        with self.workspace.lock:
+            ids = [p["id"] for p in self.workspace.projects]
+            runs = [dict(r) for r in self.workspace.runs.values()]
+            active = self.workspace.active
+        runs.sort(key=lambda r: r["started"], reverse=True)
+        rows = []
+        for project_id in ids:
+            mine = [r for r in runs if r["project"] == project_id]
+            row: dict[str, Any] = {
+                "id": project_id,
+                "sessions": 0,
+                "last_session": mine[0]["started"] if mine else None,
+                "launches": len(mine),
+                "has_data": False,
+                "has_results": False,
+                "rig": (mine[0].get("rig_name") or mine[0].get("rig")) if mine else None,
+                "running": any(r["id"] == active for r in mine),
+                "problem": None,
+            }
+            try:
+                existing, _, _ = data_roots(self.workspace.describe(project_id))
+                newest = 0.0
+                for root in existing:
+                    for found in find_runs(root.path):
+                        row["sessions"] += 1
+                        newest = max(newest, found.path.stat().st_mtime)
+                        if not row["has_results"]:
+                            # A report, or the figures a finished run saves.
+                            figures = found.path / "figures"
+                            row["has_results"] = (found.path / "report.yaml").is_file() or (
+                                figures.is_dir() and any(figures.iterdir())
+                            )
+                row["has_data"] = row["sessions"] > 0
+                if newest:
+                    stamp = datetime.fromtimestamp(newest, timezone.utc).isoformat()
+                    row["last_session"] = max(stamp, row["last_session"] or "")
+            except (OSError, ValueError, AlhazenError) as exc:
+                row["problem"] = str(exc)
+            rows.append(row)
+        return {"projects": rows}
+
     def launch_text(self, project_id: str, run_id: str, name: str) -> dict[str, Any]:
         """One of a launch's own files as text (LAUNCH_TEXTS): whole when
         small, the console's tail otherwise. The page shows it as text."""
@@ -475,6 +526,8 @@ class Management:
             return self.rig_file(arg("project"), arg("path"))
         if route == "history":
             return self.history(arg("project"))
+        if route == "overview":
+            return self.overview()
         if route == "folder":
             return self.workspace.check_folder(arg("path"), arg("python"))
         if route == "launch-text":

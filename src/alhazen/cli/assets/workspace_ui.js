@@ -325,8 +325,9 @@
     if (!host) { leave(); return; } if (inDialog) host.before(bar); else host.prepend(bar);
     bar.querySelector('[data-leave=stay]').focus(); };
   const passing = () => Date.now() - pass < 1500;
-  /* The page an address names, without what it selects on that page. */
-  const pageOf = (hash) => hash.split('?')[0];
+  /* The page an address names, without what it selects on that page.
+   * Another experiment's page of the same name is another page. */
+  const pageOf = (hash) => { const [path, qs] = hash.split('?'); const id = new URLSearchParams(qs || '').get('project'); return path + (id ? '?project=' + id : ''); };
   /* A link to another page, pressed over unsaved edits: asked before the address changes; "Discard and leave" presses it again. */
   window.addEventListener('click', (e) => {
     const a = e.target.closest && e.target.closest('a[href^="#/"]'); if (!a || passing() || e.defaultPrevented || !(dirtyPage() || Object.keys(drafts()).length) || pageOf(a.getAttribute('href')) === pageOf(location.hash)) return;

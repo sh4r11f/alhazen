@@ -7,6 +7,7 @@
  * caught (window.Safe.failures) or thrown.
  *
  *   const page = await loadWorkspace({answer: (path, body) => value, hash: '#/setup'});
+ *   (hash: null opens the launcher's own address, #token=…, which names no page)
  *   await page.go('#/results');  await page.open('rig-settings');
  *   page.main()  page.launch()  page.dialog()  page.problems()
  */
@@ -41,13 +42,14 @@ process.on('unhandledRejection', (e) => { if (current) current.push(e); else thr
 class Storage { constructor() { this.m = new Map(); } getItem(k) { return this.m.has(k) ? this.m.get(k) : null; } setItem(k, v) { this.m.set(k, String(v)); } removeItem(k) { this.m.delete(k); } clear() { this.m.clear(); } key(i) { return [...this.m.keys()][i] ?? null; } get length() { return this.m.size; } }
 
 export async function loadWorkspace({answer, hash = '#/setup', project = ''} = {}) {
-  const document = new Document('<a class="skip" href="#main">Skip to content</a><div id="app" class="app"><p class="boot" id="boot" role="status">Loading the workspace…</p></div>');
-  const thrown = [], consoleErrors = [], refused = [], listeners = {}, timers = new Map(); let timerId = 0, pending = 0;
+  /* The page's own body (workspace.html), without its script tag: the frame the page opens in. */
+  const document = new Document(/<body[^>]*>([\s\S]*?)<script /.exec(read('workspace.html'))[1].replace(/<!--[\s\S]*?-->/g, ''));
+  const thrown = [], consoleErrors = [], refused = [], asked = [], listeners = {}, timers = new Map(); let timerId = 0, pending = 0, reloads = 0;
   const location = {pathname: '/', search: '', origin: 'http://127.0.0.1', host: '127.0.0.1', protocol: 'http:',
-    _hash: '#token=test-token',
+    _hash: hash === null ? '#token=test-token' : hash,
     get hash() { return this._hash; }, set hash(v) { const old = this.href; this._hash = v ? (v[0] === '#' ? v : '#' + v) : ''; fire('hashchange', {oldURL: old, newURL: this.href}); },
     get href() { return `${this.origin}${this.pathname}${this.search}${this._hash}`; },
-    replace(u) { this.hash = u.slice(u.indexOf('#')); }, reload() {}, assign(u) { this.hash = u.slice(u.indexOf('#')); }, toString() { return this.href; }};
+    replace(u) { this.hash = u.slice(u.indexOf('#')); }, reload() { reloads++; }, assign(u) { this.hash = u.slice(u.indexOf('#')); }, toString() { return this.href; }};
   const setUrl = (u) => { if (u == null) return; const s = String(u), i = s.indexOf('#'); location._hash = i < 0 ? '' : s.slice(i); const q = s.indexOf('?'); if (q >= 0 && (i < 0 || q < i)) location.search = s.slice(q, i < 0 ? undefined : i); };
   const history = {state: null, length: 1, pushState: (s, t, u) => setUrl(u), replaceState: (s, t, u) => setUrl(u), back() {}, forward() {}, go() {}};
   function fire(type, ev = {}) { const e = Object.assign({type, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() { e.stopped = true; }}, ev); for (const f of [...(listeners[type] || [])]) { if (e.stopped) break; guard(() => f(e)); } }
@@ -55,6 +57,7 @@ export async function loadWorkspace({answer, hash = '#/setup', project = ''} = {
   const track = (p) => { pending++; const done = () => { pending--; }; p.then(done, done); return p; };
   const fetch = (path, init = {}) => track(Promise.resolve().then(() => {
     const body = init.body === undefined ? undefined : JSON.parse(init.body);
+    asked.push(path);
     try { const data = answer(path, body); return {ok: true, status: 200, json: async () => data, text: async () => JSON.stringify(data), blob: async () => ({})}; }
     catch (e) { refused.push(path); return {ok: false, status: e.status || 400, json: async () => ({error: e.message}), text: async () => e.message}; }
   }));
@@ -76,6 +79,8 @@ export async function loadWorkspace({answer, hash = '#/setup', project = ''} = {
   };
   window.window = window; window.self = window; window.globalThis = window; window.top = window;
   if (project) window.localStorage.setItem('alhazen-workspace-project', project);
+  /* An address of the page's own is opened in a tab that already holds the token; `hash: null` opens the launcher's address (#token=…). */
+  if (hash !== null) window.sessionStorage.setItem('alhazen-workspace-token', 'test-token');
   current = thrown;
   const context = vm.createContext(window);
   const run = (name) => vm.runInContext(read(name), context, {filename: name});
@@ -97,6 +102,8 @@ export async function loadWorkspace({answer, hash = '#/setup', project = ''} = {
     window, document, thrown, consoleErrors, settle,
     /* The addresses that were answered with an error: a browser logs each as a console error. */
     refused,
+    /* Every address the page asked for, in order, and how often it loaded itself again. */
+    asked, get reloads() { return reloads; }, get hash() { return location.hash; }, get Boot() { return window.Boot; },
     get K() { return window.K; }, get S4() { return window.S4; }, get Live() { return window.Live; }, get B() { return window.B; }, get U() { return window.U5; }, get Safe() { return window.Safe; },
     async go(h) { location.hash = h; await settle(); return page; },
     async open(name, arg = '', view = '') { guard(() => window.U5.open(name, arg, view)); await settle(); return page; },
