@@ -78,6 +78,10 @@ drives. `cli` adapts `modes`; the ruler that `--mode measure` and
 Platform: catalogue, refresh and its hosts; docs/experiment-platform/design.md, and
 documentation.md for its source-bound documents)
 sits directly under `cli` and imports nothing that runs or presents an experiment.
+Its New experiment with AI runs a drafted project only as a sandboxed child process
+(`ai/isolated.py`); the completed-session check (`ai/sessions.py`) reads the trial
+records that process wrote and compares them with an expectation fixed before the run
+(docs/experiment-platform/accounts-and-ai.md).
 
 The experiment workspace (`alhazen dashboard`) lives in `cli/workspace.py`
 and `cli/dashboard.py`, above the execution layers. It discovers downstream

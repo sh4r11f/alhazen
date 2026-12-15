@@ -204,6 +204,43 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   millisecond as the one before, or after the clock was set back, could
   leave a bundle id answering with the earlier documentation.
 
+- New experiment with AI checks a completed simulated session. For a finite
+  task with fixed conditions the plan states, before any file is written,
+  what one whole session must record: completed trials per condition and,
+  when the request fixes the simulated observer's answers, the response.
+  The platform runs that session in its sandbox, reads the trial records the
+  run wrote and compares them; a session stopped at its time limit is
+  never a pass, and a process that exits 0 with the wrong records fails. A
+  mismatch goes back to the model with the expected-versus-recorded table
+  (it may read the session's trials, log or events first), each revision is
+  followed by a fresh run, and after two unsuccessful repairs the draft
+  stops with the mismatch and nothing is saved; the refusal carries that
+  last comparison as `error.session`. The New experiment with AI dialog
+  shows the table (condition, expected trials, completed, responses, pass
+  or fail) on the result, and the unresolved mismatch on a refusal. The
+  result's `checks.session` holds the table, or says the check was unsupported (no
+  fixed conditions stated) or unavailable (no sandbox). The session has what is left
+  of the check's total time (330 s), not the crash check's 90 s. One still
+  stopped at that limit while it was running trials (the last one ended no
+  more than 5 s, or three typical trials, before the stop), with every
+  recorded trial as expected and too many trials to fit, is reported
+  as `too_long` (seconds per trial, projected length, limit): no repair is
+  asked for, the draft is saved as with an unavailable check, and it is not
+  called a pass. A timeout with a wrong response, an unexpected condition
+  or an attempt that was not completed remains a mismatch, and so does a
+  session that stalled after correct trials ("no trial finished in the
+  last N s before the time limit") or whose trial times cannot be read or trusted (the check runs its
+  sessions with `TZ=UTC` and reads the log's times as UTC). It checks execution
+  and recording, not what was drawn. The crash check, forks and ordinary
+  simulations are unchanged. "Completed session" in
+  docs/experiment-platform/accounts-and-ai.md.
+
+### Fixed
+
+- The reference the drafting model reads indexed a condition as
+  `setup.condition["side"]`, which raises `TypeError`; it now reads
+  `setup.condition.params["side"]`.
+
 ## 3.19.1 - 2026-12-10
 
 - An EyeLink trial starts with PyLink 2.2.596. On an EyeLink CL (Host
