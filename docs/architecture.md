@@ -1742,7 +1742,7 @@ scored. Its answer must be a `bool` (numpy's included): anything else — the
 count — raises `TypeError` naming the scorer, instead of being read as
 truthy on every trial.
 
-**Trial order.** Four options of `SchedulerConfig`, each off by default so
+**Trial order.** These options of `SchedulerConfig` are opt-in so
 that a seed gives the order it always gave:
 
 - `retry: random_later` (queue-based kinds). A trial that did not complete
@@ -1754,6 +1754,10 @@ that a seed gives the order it always gave:
   conditions is shuffled on its own, so every condition is served once
   before any comes again. Off, the whole plan is one shuffle and a
   condition's repeats can bunch early or late.
+- `item_keys` with `min_item_distance` (sequence and constant stimuli).
+  Shared item IDs must be spaced apart in served trials, including
+  across repeats, retries and blocks. See [item scheduling](item-scheduling.md)
+  for the spacing semantics, record columns, and balanced partner helper.
 - `balance_other_factors: true` (staircase and QUEST+). An adaptive kind
   takes its parameter from its own block and reads the task's conditions
   only for the levels it interleaves over; the task's other factors (which

@@ -194,6 +194,9 @@ def lost_to_fault(outcome_name: str, record: Mapping[str, Any]) -> str | None:
 # not in TRIAL_RECORD_COLUMNS (every name there is on some row of any
 # session).
 SCHEDULER_RECORD_COLUMNS: tuple[str, ...] = (
+    "item_distance",
+    "item_distance_shortfall",
+    "item_retry_best_effort",
     # Up-down staircase: which completed trial of its staircase this will be,
     # the reversals so far, the direction of the last step (-1 harder, 1
     # easier, 0 none yet), and the current runs of successes and failures.

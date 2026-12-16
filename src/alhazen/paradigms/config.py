@@ -18,7 +18,13 @@ from collections.abc import Callable
 from typing import Any, Literal
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
 from alhazen.config.models import Model
 from alhazen.config.sections import section
@@ -30,6 +36,7 @@ from alhazen.paradigms.blocks import BlockPlan
 from alhazen.paradigms.constant import ConstantStimuli
 from alhazen.paradigms.correction import CorrectionTrials
 from alhazen.paradigms.factors import BalancedFactors
+from alhazen.paradigms.item_order import condition_keys
 from alhazen.paradigms.questplus import (
     LAPSE_GRIDS,
     InterleaveOrder,
@@ -244,6 +251,8 @@ class SchedulerConfig(Model):
     # sequence / constant / adjustment: shuffle each repeat of the conditions
     # on its own, so every condition is served once before any comes again.
     balance_over_time: bool = False
+    item_keys: str | tuple[str, ...] | None = None
+    min_item_distance: int = 0
     # staircase / questplus: serve the task's other condition factors beside
     # the value the method chooses, each combination once per shuffled pass
     # (within each interleaved level). Off, the task's other factors are not
@@ -260,6 +269,14 @@ class SchedulerConfig(Model):
     correction_trials: CorrectionConfig | None = None
     blocks: BlockConfig | None = None
 
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if self.min_item_distance == 0:
+            data.pop("item_keys", None)
+            data.pop("min_item_distance", None)
+        return data
+
     @model_validator(mode="after")
     def _has_its_own_block(self) -> SchedulerConfig:
         if self.kind == "staircase" and self.staircase is None:
@@ -270,6 +287,19 @@ class SchedulerConfig(Model):
             raise ValueError("n_per_condition must be >= 1")
         if self.retry_min_distance < 0:
             raise ValueError("retry_min_distance must be 0 or more")
+        if self.min_item_distance < 0:
+            raise ValueError("min_item_distance must be 0 or more")
+        if (self.item_keys is None) != (self.min_item_distance == 0):
+            raise ValueError("item_keys and a positive min_item_distance must be set together")
+        if self.item_keys is not None:
+            condition_keys(self.item_keys)
+            if self.kind not in ("sequence", "constant"):
+                raise ValueError("min_item_distance requires kind 'sequence' or 'constant'")
+            if self.correction_trials is not None:
+                raise ValueError(
+                    "min_item_distance is incompatible with correction_trials, "
+                    "which repeat immediately"
+                )
         adaptive = self.kind in ("staircase", "questplus")
         if adaptive and self.retry != "end":
             raise ValueError(
@@ -344,7 +374,12 @@ def make_scheduler(
     go to the BlockPlan, which leaves the breaks for the session to take and
     says whether each one ends with a validation of the eye tracker.
     """
-    source = _make_planned(cfg, conditions, rng, score, task_name)
+    try:
+        source = _make_planned(cfg, conditions, rng, score, task_name)
+    except ValueError as error:
+        if not cfg.min_item_distance:
+            raise
+        raise ConfigError(f"paradigm {cfg.kind}: {error}") from error
     if cfg.correction_trials is None:
         return source
     # Outermost, so a correction trial is counted by nothing underneath:
@@ -550,6 +585,8 @@ def _make_inner(
         "retry_min_distance": cfg.retry_min_distance,
         "balanced": cfg.balance_over_time,
     }
+    if cfg.min_item_distance:
+        queue.update(item_keys=cfg.item_keys, min_item_distance=cfg.min_item_distance)
     if cfg.kind == "sequence":
         return SimpleSequence(
             conditions or [Condition({})],

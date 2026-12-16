@@ -15,12 +15,13 @@ sits beside it in this package.
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any, Literal, Protocol
 
 import numpy as np
 
 from alhazen.core.engine import TrialResult
+from alhazen.paradigms.item_order import ItemKeys, Items, item_reader, retry_position, spaced_order
 
 
 class Condition:
@@ -61,6 +62,8 @@ class TrialSource(Protocol):
     # of the trial it last served (which attempt at a planned trial this is,
     # an adaptive estimate before the trial). Optional, like ``remaining``:
     # the runner looks it up with getattr.
+    # A source with item spacing also exposes min_item_distance; the
+    # runner writes this planned minimum in session.json when it is positive.
     #
     # A source may also define ``plan_key()``: a hashable identity of the
     # PLANNED trial it last served, the same for every attempt at it and
@@ -102,6 +105,18 @@ class SimpleSequence:
     over the session's time. Without it the whole plan is shuffled as one
     list, and a condition's repeats can bunch early or late.
 
+    With ``min_item_distance > 0``, ``item_keys`` names condition keys
+    containing item IDs or is a callable returning the items in a condition.
+    Adjacent served trials are distance 1. A valid ordinary shuffle is kept.
+    Otherwise randomized greedy restarts and backtracking sample legal
+    choices weighted by their multiplicity and remaining item slack, under
+    a shared work budget. A round-based fallback for equal-count singleton
+    plans near the bound is reported by ``item_order_fallback``.
+    This is not a uniform sampler over all valid plans.
+    With ``shuffle=False`` the supplied order is checked as-is.
+    Retries move no earlier than their usual insertion point. If no allowed
+    slot remains, they maximize the gap to the closest overlapping trial.
+
     ``row_state()`` is the scheduler's columns for the trial last served:
     ``plan_trial``, the planned trial's number (its place in the plan as
     first ordered, from 1; a retry keeps it wherever it is served), and
@@ -120,6 +135,8 @@ class SimpleSequence:
         retry: RetryPlacement = "end",
         retry_min_distance: int = 2,
         balanced: bool = False,
+        item_keys: ItemKeys | None = None,
+        min_item_distance: int = 0,
     ) -> None:
         if n_repeats < 1:
             raise ValueError("n_repeats must be >= 1")
@@ -131,7 +148,32 @@ class SimpleSequence:
             raise ValueError("retry='random_later' requires the injected scheduler rng")
         if shuffle and rng is None:
             raise ValueError("shuffle=True requires the injected scheduler rng")
-        if balanced:
+        if min_item_distance < 0:
+            raise ValueError("min_item_distance must be 0 or more")
+        if (item_keys is None) != (min_item_distance == 0):
+            raise ValueError("item_keys and a positive min_item_distance must be set together")
+        self._min_item_distance = min_item_distance
+        self._item_order_fallback = False
+        self._read_items = None if item_keys is None else item_reader(item_keys)
+        self._item_sets: dict[Condition, Items] = {}
+        self._item_segments: list[tuple[list[Condition], np.random.Generator | None]] = []
+        self._item_clock = _ItemClock()
+        self._distance: int | None = None
+        self._best_effort_retries: set[int] = set()
+        self._served_best_effort = False
+        self._future: Callable[[], Iterable[Items]] = tuple
+        if self._read_items is not None:
+            self._item_sets = {condition: self._read_items(condition) for condition in conditions}
+            groups = (
+                [list(conditions) for _ in range(n_repeats)]
+                if balanced
+                else [[c for c in conditions for _ in range(n_repeats)]]
+            )
+            self._item_segments = [(group, rng if shuffle else None) for group in groups]
+            planned, self._item_order_fallback = spaced_order(
+                self._item_segments, self._items, min_item_distance
+            )
+        elif balanced:
             # One repeat after another, each in its own order.
             planned = []
             for _ in range(n_repeats):
@@ -164,12 +206,38 @@ class SimpleSequence:
         self._served: tuple[Condition, int, int] | None = None
         self._n_planned = len(planned)
 
+    @property
+    def min_item_distance(self) -> int:
+        return self._min_item_distance
+
+    @property
+    def item_order_fallback(self) -> bool:
+        return self._item_order_fallback
+
+    def _items(self, condition: Condition) -> Items:
+        used = self._item_sets.get(condition)
+        if used is None:
+            assert self._read_items is not None
+            return self._read_items(condition)
+        return used
+
+    def _queued_items(self) -> Iterable[Items]:
+        return (self._items(c) for c, _, _ in self._queue)
+
+    def _set_order(self, planned: list[Condition]) -> None:
+        self._queue = deque((c, 1, n) for n, c in enumerate(planned, start=1))
+
     def next(self) -> Condition | None:
         # Empty means every planned trial has COMPLETED, not merely been
         # attempted: a non-completed one went back on the queue in record().
         if not self._queue:
             return None
         self._served = self._queue.popleft()
+        if self.min_item_distance:
+            self._distance = self._item_clock.serve(self._items(self._served[0]))
+            number = self._served[2]
+            self._served_best_effort = number in self._best_effort_retries
+            self._best_effort_retries.discard(number)
         return self._served[0]
 
     def record(self, condition: Condition, result: TrialResult) -> None:
@@ -183,7 +251,8 @@ class SimpleSequence:
             # own, since which one it was cannot be told.
             self._n_planned += 1
             entry = (condition, 2, self._n_planned)
-        if self._retry == "end":
+        end = len(self._queue)
+        if self._retry == "end" and not self.min_item_distance:
             # Never retried immediately: an immediate retry shows the
             # identical condition twice in a row, which a subject can learn
             # to exploit ("fail this one and it comes straight back").
@@ -191,15 +260,39 @@ class SimpleSequence:
             return
         # A position among what is left, at least retry_min_distance trials
         # away when that many are left.
-        assert self._rng is not None
-        low = min(self._retry_min_distance, len(self._queue))
-        self._queue.insert(int(self._rng.integers(low, len(self._queue) + 1)), entry)
+        position = end
+        if self._retry == "random_later":
+            assert self._rng is not None
+            position = int(self._rng.integers(min(self._retry_min_distance, end), end + 1))
+        if self.min_item_distance:
+            used = self._items(condition)
+            position, best_effort = retry_position(
+                used,
+                self._item_clock.distance(used) or end + self.min_item_distance,
+                self._queued_items(),
+                self._future(),
+                position,
+                end,
+                self.min_item_distance,
+            )
+            if best_effort:
+                self._best_effort_retries.add(entry[2])
+        self._queue.insert(position, entry)
 
     def row_state(self) -> dict[str, Any]:
         """The scheduler's columns for the trial last served."""
         if self._served is None:
             return {}
-        return {"plan_trial": self._served[2], "plan_attempt": self._served[1]}
+        row: dict[str, Any] = {"plan_trial": self._served[2], "plan_attempt": self._served[1]}
+        if self.min_item_distance:
+            row.update(
+                item_distance=self._distance,
+                item_distance_shortfall=(
+                    self._distance is not None and self._distance < self.min_item_distance
+                ),
+                item_retry_best_effort=self._served_best_effort,
+            )
+        return row
 
     def plan_key(self) -> Any:
         """The planned trial last served (``TrialSource``)."""
@@ -212,6 +305,22 @@ class SimpleSequence:
 
     def summary(self) -> None:
         return None
+
+
+class _ItemClock:
+    def __init__(self) -> None:
+        self.index = 1
+        self._last: dict[str, int] = {}
+
+    def distance(self, used: Items) -> int | None:
+        latest = max((self._last.get(item, 0) for item in used), default=0)
+        return self.index - latest if latest else None
+
+    def serve(self, used: Items) -> int | None:
+        distance = self.distance(used)
+        self._last.update(dict.fromkeys(used, self.index))
+        self.index += 1
+        return distance
 
 
 def _success_from_outcome(result: TrialResult) -> bool:

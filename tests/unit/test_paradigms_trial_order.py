@@ -417,6 +417,11 @@ class TestWhatASchedulerSaysAboutEachTrial:
         ):
             _, states = serve(make_scheduler(cfg, [], np.random.default_rng(0)))
             written |= set(states[0])
+        source = SimpleSequence(
+            [Condition({"item": "item-a"})], shuffle=False, item_keys="item", min_item_distance=1
+        )
+        _, states = serve(source)
+        written |= set(states[0])
         assert written - {"plan_trial", "plan_attempt"} == set(SCHEDULER_RECORD_COLUMNS)
 
     def test_blocks_pass_the_state_on(self):

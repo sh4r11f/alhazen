@@ -729,12 +729,28 @@ class SessionRunner:
             check_participant(
                 self._cfg.rig.data_root, self._cfg.info.subject, self._cfg.info.initials
             )
-            write_run_identity(self._cfg, self._paths, self._identity, self._experiment_dir)
+            min_item_distance = getattr(self._source, "min_item_distance", 0)
+            item_order_fallback = bool(
+                min_item_distance and getattr(self._source, "item_order_fallback", False)
+            )
+            write_run_identity(
+                self._cfg,
+                self._paths,
+                self._identity,
+                self._experiment_dir,
+                min_item_distance=min_item_distance,
+                item_order_fallback=item_order_fallback,
+            )
             snapshot_written = True
             # The log before the registry, so a participants.tsv that cannot
             # be written ends with a "session end: FAILED" line in this run's
             # own log rather than only on a terminal.
             file_handler = self._attach_file_logging()
+            if item_order_fallback:
+                log.warning(
+                    "item spacing used the structured round-based fallback (min_item_distance=%d)",
+                    min_item_distance,
+                )
             # What the session's image sets are on this display, in this
             # run's own log (stimuli/imageset.py); nothing for a session
             # that declares none.
@@ -947,6 +963,17 @@ class SessionRunner:
                 except QuitRequested:
                     log.info("session terminated by experimenter on trial %d", self._trial_index)
                     self._stop_reason = f"operator quit during trial {self._trial_index}"
+                    if min_item_distance:
+                        ctx.record.update(
+                            outcome=ABORTED.name, completed=False, abort_reason="quit_by_user"
+                        )
+                        self._source.record(
+                            condition, TrialResult(outcome=ABORTED, record=ctx.record)
+                        )
+                        self._recorder.add_trial(ctx.record)
+                        self._log_trial(attempt, ctx.record, ABORTED, requeued=True)
+                        if self._trial_state is not None:
+                            self._trial_state.end()
                     break
                 finally:
                     if self._journal is not None:
@@ -963,7 +990,7 @@ class SessionRunner:
                     # between-trials work (the feed stops taking values).
                     self._trial_state.end()
                 outcome = result.outcome
-                self._log_trial(attempt, result.record, outcome)
+                self._log_trial(attempt, result.record, outcome, requeued=bool(min_item_distance))
                 self._note_recording_status()
                 # The system fault this trial was lost to — the display
                 # dropped frames, or the eye tracker stopped before its outcome
@@ -980,7 +1007,7 @@ class SessionRunner:
                 # decides whether it goes back (a paused trial's condition
                 # must not silently vanish from the plan). The RECORDER holds
                 # measurements — a paused trial produced none, so it writes
-                # no row (its events are already in the events table).
+                # no row unless the scheduler records item gaps for all attempts.
                 self._source.record(condition, result)
 
                 # Reward before recording, so record["rewarded"] states what
@@ -1048,7 +1075,10 @@ class SessionRunner:
                     self._publish_trial_result(record)
                     self._publish_live_monitor("running")
                 else:
-                    # No row, but the attempt's events and frames are kept.
+                    # A constrained plan records every served attempt's gap,
+                    # even when a pause prevented it from collecting data.
+                    if min_item_distance:
+                        self._recorder.add_trial(record)
                     self._commit_journal()
 
                 # Training hears about the trial after the row is written,
@@ -1254,7 +1284,9 @@ class SessionRunner:
             parts.append(f"{name} {backend if backend is not None else 'none'}")
         return ", ".join(parts)
 
-    def _log_trial(self, attempt: int, record: dict[str, Any], outcome: Outcome) -> None:
+    def _log_trial(
+        self, attempt: int, record: dict[str, Any], outcome: Outcome, *, requeued: bool = False
+    ) -> None:
         """One line per trial: the backbone a session log is read by."""
         detail = ""
         if record.get("abort_reason"):
@@ -1271,7 +1303,11 @@ class SessionRunner:
             self._trial_index,
             attempt,
             outcome.name,
-            "" if outcome.completed else " — not completed, condition re-served",
+            ""
+            if outcome.completed
+            else " — not completed, condition queued for retry"
+            if requeued
+            else " — not completed, condition re-served",
             detail,
         )
 

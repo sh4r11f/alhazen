@@ -97,7 +97,7 @@ def shrink_params(
 
     What it reduces, and only this:
 
-    - every ``SchedulerConfig.n_per_condition``, to ``n_per_condition``;
+    - every unconstrained ``SchedulerConfig.n_per_condition``, to ``n_per_condition``;
     - a staircase's ``n_trials`` and ``n_reversals``, and a QUEST+ block's
       ``n_trials``, to ``max_adaptive_trials`` — an adaptive run's length is
       not a repetition count, so the first rule does not reach it.
@@ -109,6 +109,8 @@ def shrink_params(
     constrain its own block count in ways this cannot know — one of the two
     experiments alhazen was built for requires the block count to be a
     multiple of its motion levels, and would refuse a reduced one.
+    Counts in an item-spaced plan also stay fixed: a smaller multiset can
+    have no valid order even when the complete plan has one.
 
     Nothing is lowered past what it already is: asking for 3 repetitions of a
     design that specifies 1 must not turn a rehearsal into a longer session
@@ -137,8 +139,9 @@ def shrink_params(
         reductions.append(Reduction(f"{path}.{field}", current, ceiling))
 
     for path in _scheduler_paths(params):
-        lower(path, "n_per_condition", n_per_condition)
         scheduler = _dig(data, path)
+        if not scheduler.get("min_item_distance"):
+            lower(path, "n_per_condition", n_per_condition)
         if scheduler.get("staircase") is not None:
             lower(f"{path}.staircase", "n_trials", max_adaptive_trials)
             lower(f"{path}.staircase", "n_reversals", max_adaptive_trials)

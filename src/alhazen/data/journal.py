@@ -10,7 +10,7 @@ Line kinds, each with a ``type``:
 
 - ``header`` — the first line: ``schema_version`` and what a recovery needs
   that only the running session knew (``reward``, ``ul_per_pulse``).
-- ``trial`` — one completed trials row: ``i`` (its position in trials.csv)
+- ``trial`` — one trials.csv row: ``i`` (its position in trials.csv)
   and ``row``.
 - ``event`` — one bus event: ``i`` (its position in events.csv) and ``row``.
 - ``frames`` — one trial's batch of frame intervals: ``i`` (the position of
@@ -109,6 +109,8 @@ def ordered_trial_columns(rows: list[dict[str, Any]]) -> list[str]:
     present: set[str] = set()
     for row in rows:
         present.update(k for k, v in row.items() if v is not None)
+        if "item_retry_best_effort" in row and "item_distance" in row:
+            present.add("item_distance")
     leading = [c for c in _LEADING if c in present]
     trailing = sorted(c for c in present if c.startswith("t_"))
     middle = sorted(present - set(leading) - set(trailing))

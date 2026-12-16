@@ -237,6 +237,10 @@ explains each.
     options:
       members: [BlockPlan]
 
+::: alhazen.paradigms
+    options:
+      members: [balanced_partners]
+
 ## Training curricula
 
 ::: alhazen.training.stages

@@ -12,6 +12,7 @@ from alhazen.paradigms.blocks import BlockPlan
 from alhazen.paradigms.config import BlockConfig, QuestConfig, SchedulerConfig, StaircaseConfig
 from alhazen.paradigms.config import make_scheduler as make_scheduler
 from alhazen.paradigms.constant import ConstantStimuli
+from alhazen.paradigms.partners import balanced_partners
 from alhazen.paradigms.questplus import QuestPlus
 from alhazen.paradigms.questplus import QuestPlusEstimator as QuestPlusEstimator
 from alhazen.paradigms.questplus import weibull as weibull
@@ -35,4 +36,5 @@ __all__ = [
     "StaircaseConfig",
     "TrialSource",
     "UpDownStaircase",
+    "balanced_partners",
 ]

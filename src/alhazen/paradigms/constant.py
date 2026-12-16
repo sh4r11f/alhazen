@@ -22,6 +22,7 @@ import pandas as pd
 
 from alhazen.core.engine import TrialResult
 from alhazen.paradigms.base import Condition, RetryPlacement, SimpleSequence
+from alhazen.paradigms.item_order import ItemKeys
 
 
 class ConstantStimuli:
@@ -32,6 +33,8 @@ class ConstantStimuli:
     cell is served once before any is served again and the cells stay
     balanced over the session's time. ``retry`` and ``retry_min_distance``
     say where a non-completed attempt goes back (``SimpleSequence``).
+    ``item_keys`` and ``min_item_distance`` opt into the same item-spacing
+    search and retry rule as ``SimpleSequence``.
     """
 
     def __init__(
@@ -44,6 +47,8 @@ class ConstantStimuli:
         retry: RetryPlacement = "end",
         retry_min_distance: int = 2,
         balanced: bool = False,
+        item_keys: ItemKeys | None = None,
+        min_item_distance: int = 0,
     ) -> None:
         if n_per_condition < 1:
             # An empty plan would make the very first next() return None, and
@@ -85,6 +90,8 @@ class ConstantStimuli:
                 retry=retry,
                 retry_min_distance=retry_min_distance,
                 balanced=True,
+                item_keys=item_keys,
+                min_item_distance=min_item_distance,
             )
         else:
             self._queue = SimpleSequence(
@@ -94,10 +101,20 @@ class ConstantStimuli:
                 shuffle=shuffle,
                 retry=retry,
                 retry_min_distance=retry_min_distance,
+                item_keys=item_keys,
+                min_item_distance=min_item_distance,
             )
         self._completed: Counter = Counter()
         self._attempts: Counter = Counter()
         self._cells = cells
+
+    @property
+    def min_item_distance(self) -> int:
+        return self._queue.min_item_distance
+
+    @property
+    def item_order_fallback(self) -> bool:
+        return self._queue.item_order_fallback
 
     def next(self) -> Condition | None:
         # None means every condition has had its full count of *completed*

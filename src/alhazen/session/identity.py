@@ -861,6 +861,9 @@ def write_run_identity(
     paths: SessionPaths,
     identity: RunIdentity,
     experiment_dir: Path | None = None,
+    *,
+    min_item_distance: int = 0,
+    item_order_fallback: bool = False,
 ) -> None:
     """Write rig.yaml, rig-source.yaml, rig-merged.yaml, params.yaml,
     session.json and config_snapshot.yaml — all of those the session has, or
@@ -899,6 +902,9 @@ def write_run_identity(
         # the snapshot cannot disagree about a timestamp or a git tree.
         provenance = build_provenance(experiment_dir, identity.experiment)
         card = session_card(cfg, paths, identity, provenance)
+        if min_item_distance > 0:
+            card["min_item_distance"] = min_item_distance
+            card["item_order_fallback"] = item_order_fallback
         # The interpreter's installed packages, and what else of the software
         # a reader needs to rebuild it (data/environment.py). New keys and a
         # new file, without a schema bump: a reader of schema 1 ignores both.

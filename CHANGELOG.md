@@ -89,6 +89,12 @@ it to the new version. `scripts/release_check.py` enforces all of that.
     `presentation` and `role`; runs under `simulate`, `demo` and `movie`.
 
 
+- Opt-in [item spacing](docs/item-scheduling.md) for sequence and constant-stimuli
+  schedules, with realized gaps on served attempts and a balanced partner helper.
+  Planning uses a bounded search and distinguishes proven infeasibility from
+  exhausting the search budget. A randomized sampler avoids fixed item rounds
+  by default and records when it falls back to rounds near the count bound.
+
 ## 3.22.0 - 2026-12-15
 
 ### Added

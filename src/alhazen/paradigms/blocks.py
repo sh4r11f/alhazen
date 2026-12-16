@@ -38,13 +38,18 @@ knows where blocks end and nothing about eye trackers.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
+from functools import partial
+from itertools import chain, islice
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from alhazen.core.engine import TrialResult
-from alhazen.paradigms.base import Condition, TrialSource
+from alhazen.paradigms.base import Condition, SimpleSequence, TrialSource, _ItemClock
+from alhazen.paradigms.constant import ConstantStimuli
+from alhazen.paradigms.item_order import Items, spaced_order
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +61,10 @@ class BlockPlan:
     practice block, then the real thing); passing one source runs it across
     every block. ``trials_per_block`` bounds a block by completed trials;
     without it, a block ends when its source is exhausted.
+
+    Constrained queues must all have the same item minimum. Their orders
+    are planned together and they share a history of served attempts, so a
+    block boundary (including a rest) does not reset item spacing.
 
     When a block's source is queue-based (a fixed plan, re-queueing what did
     not complete), the bound must not be smaller than that source's plan.
@@ -153,6 +162,36 @@ class BlockPlan:
         # so record() can give the inner scheduler back its own object. The
         # runner serves strictly one trial at a time, so one pair is enough.
         self._served: tuple[Condition, Condition] | None = None
+        distances = {getattr(source, "min_item_distance", 0) for source in self._sources}
+        self._min_item_distance = max(distances)
+        self._item_order_fallback = False
+        if self._min_item_distance:
+            if len(distances) != 1:
+                raise ValueError("BlockPlan sources must agree on min_item_distance")
+            queues: list[SimpleSequence] = []
+            for source in self._sources:
+                queue = source._queue if isinstance(source, ConstantStimuli) else source
+                if not isinstance(queue, SimpleSequence) or queue._served is not None:
+                    raise ValueError(
+                        "item spacing needs unserved sequence or constant block sources"
+                    )
+                if queues and queue is queues[-1]:
+                    continue
+                if queue in queues:
+                    raise ValueError("an item-spaced queue cannot serve nonconsecutive blocks")
+                queues.append(queue)
+            if len(queues) > 1:
+                self._item_order_fallback = _join_item_queues(queues, self._min_item_distance)
+            elif queues:
+                self._item_order_fallback = queues[0].item_order_fallback
+
+    @property
+    def min_item_distance(self) -> int:
+        return self._min_item_distance
+
+    @property
+    def item_order_fallback(self) -> bool:
+        return self._item_order_fallback
 
     def next(self) -> Condition | None:
         while self._block < len(self._sources):
@@ -264,6 +303,27 @@ class BlockPlan:
             for index, count in enumerate(completed[: len(self._sources)])
         ]
         return pd.DataFrame(rows)
+
+
+def _join_item_queues(queues: list[SimpleSequence], distance: int) -> bool:
+    segments = [
+        ([(queue, c) for c in group], rng)
+        for queue in queues
+        for group, rng in queue._item_segments
+    ]
+    plan, fallback = spaced_order(segments, lambda entry: entry[0]._items(entry[1]), distance)
+    ordered = iter(plan)
+    clock = _ItemClock()
+
+    def view_from(index: int) -> Iterable[Items]:
+        return chain.from_iterable(queue._queued_items() for queue in islice(queues, index, None))
+
+    for i, queue in enumerate(queues):
+        queue._set_order([next(ordered)[1] for _ in range(queue.remaining())])
+        queue._item_order_fallback = fallback
+        queue._item_clock = clock
+        queue._future = partial(view_from, i + 1)
+    return fallback
 
 
 def _refuse_a_bound_below_a_plan(sources: list[TrialSource], bound: int) -> None:
