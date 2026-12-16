@@ -67,6 +67,10 @@ class Task:
     # failing minutes into the session with a subject waiting. And a request
     # from a task that did not declare it is a loud error, not a no-op.
     mid_trial_reward: ClassVar[bool] = False
+    # True for a task that draws at the session's recording site
+    # (``setup.site``; task/site.py): a session without one is refused when
+    # it is built, before anything is written, saying how to give one.
+    requires_site: ClassVar[bool] = False
     # False for a task that must not play the rig's analog event pulses
     # (devices.analog_events) although the rig has them on and the task has
     # the events they name: the output is then not opened for its sessions.
@@ -134,6 +138,11 @@ class Task:
                     f"task {cls.__name__} declares 'name' but not '{attribute}'; a task "
                     f"must declare name, events, outcomes and params_model"
                 )
+        if not isinstance(cls.requires_site, bool):
+            raise TypeError(
+                f"task {cls.__name__} declares requires_site = {cls.requires_site!r}; "
+                f"it must be True or False"
+            )
         if not isinstance(cls.mid_trial_reward, bool):
             # Only a real bool: `"no"` is truthy, so a string would switch
             # mid-trial reward on while reading as if it switched it off.

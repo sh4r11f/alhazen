@@ -31,6 +31,10 @@ before a launch, what an older one will not record.
   the dashboard (alhazen.modes.measure_answers), and a measurement catalog that
   says which inputs are readings taken during the run (``results``), so the
   dashboard offers the others as parameters (``--measure-input``).
+- ``session-site``: ``--site-rf-center``, ``--site-rf-size``, ``--site-area``,
+  ``--site-note`` (and ``--site-rfmap``, ``--site-last`` for a terminal): the
+  session's recording site, recorded in session.json and the snapshot and
+  read by the task as ``setup.site`` (alhazen.cli.site).
 
 Names are only ever added. A module without the file is an alhazen from
 before any of them.
@@ -46,6 +50,7 @@ CAPABILITIES: frozenset[str] = frozenset(
         "measure-answers",
         "params-source",
         "rig-origin",
+        "session-site",
         "subject-demographics",
         "training-mode",
     }

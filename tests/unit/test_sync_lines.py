@@ -325,6 +325,31 @@ class TestTheWorkerWritesInOrder:
         # LOW for at least one more width between them.
         assert b.t_rise - a.t_fall >= 0.005
 
+    def test_a_fall_reached_late_does_not_swallow_the_lines_next_pulse(self, opened):
+        # The line's second pulse is already waiting when the worker is held
+        # in another line's fall for longer than the first pulse's width
+        # plus its low time. When it comes back the first fall is overdue
+        # and the second pulse looks free: written together they would
+        # change nothing, and the second pulse would be lost.
+        sync, writer = opened(worker_cfg(pulse_ms=5.0))
+        write = writer.write
+
+        def stalled(states):
+            if len(writer.words) == 2:
+                time.sleep(0.03)
+            write(states)
+
+        writer.write = stalled
+        sync.submit([LineCommand(PULSE, L1, 0.002)])
+        (a,) = sync.submit([LineCommand(PULSE, L0, 0.005)])
+        (b,) = sync.submit([LineCommand(PULSE, L0, 0.005)])
+        assert sync.drain(5.0)
+        assert [bits(w) for w in writer.words] == ["010", "110", "100", "000", "100", "000"]
+        assert a.done and b.done and not a.note and not b.note
+        # LOW for the pulse's width, counted from the write that lowered it.
+        assert b.t_rise - a.t_fall >= 0.005
+        assert b.t_fall - b.t_rise >= 0.005
+
     def test_pulses_of_two_widths_in_one_word_fall_separately(self, opened):
         sync, writer = opened()
         short, long_ = sync.submit([LineCommand(PULSE, L0, 0.002), LineCommand(PULSE, L1, 0.03)])

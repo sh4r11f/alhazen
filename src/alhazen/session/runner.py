@@ -812,6 +812,8 @@ class SessionRunner:
                     given.age if given.age is not None else "not recorded",
                     given.sex if given.sex is not None else "not recorded",
                 )
+            if self._identity.site is not None:
+                log.info("site: %s", self._identity.site.describe())
             if self._subject_kind is not None:
                 log.info("subject kind: %s", self._subject_kind)
             log.info("devices: %s", self._devices_line())
@@ -1355,6 +1357,7 @@ class SessionRunner:
             display=self._display,
             rng=self._task_rng,
             refresh_rate_hz=self._refresh_rate_hz,
+            site=self._identity.site,
             trial_index=self._trial_index,
             attempt=attempt,
             condition=condition,

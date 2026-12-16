@@ -30,6 +30,7 @@ import pandas as pd
 import yaml
 from pydantic import ValidationError
 
+from alhazen.analysis import presentations as presentations_mod
 from alhazen.analysis import streams as streams_mod
 from alhazen.analysis import sync as sync_mod
 from alhazen.analysis.io import spikeglx
@@ -956,6 +957,10 @@ class VerificationReport:
     written_utc: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat(timespec="seconds")
     )
+    # Recovery by order (analysis/presentations.py): None unless it was asked
+    # for, and then the report gains a ``presentations`` key and section.
+    presentations: presentations_mod.PresentationRecovery | None = None
+    base: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -968,6 +973,16 @@ class VerificationReport:
         return self.verdict
 
     def to_dict(self) -> dict[str, Any]:
+        return {
+            **self._to_dict(),
+            **(
+                {"presentations": self.presentations.to_dict()}
+                if self.presentations is not None
+                else {}
+            ),
+        }
+
+    def _to_dict(self) -> dict[str, Any]:
         return {
             "schema": "alhazen.verify-recording/1",
             "written_utc": self.written_utc,
@@ -1068,6 +1083,9 @@ class VerificationReport:
                 )
             lines.append("")
 
+        if self.presentations is not None:
+            lines.extend(self.presentations.render_markdown())
+
         lines.append("## Limits")
         if self.limits is None or not self.limits.has_any:
             lines.append("No limits set.")
@@ -1092,14 +1110,25 @@ class VerificationReport:
         return "\n".join(lines)
 
     def save(self, out_dir: Path | str) -> tuple[Path, Path]:
-        """Write ``report.json`` and ``report.md`` into ``out_dir``."""
+        """Write ``report.json`` and ``report.md`` into ``out_dir``, and with
+        recovery by order the per-presentation sample table beside them
+        (``save_presentations``)."""
         target = Path(out_dir)
         target.mkdir(parents=True, exist_ok=True)
         json_path = target / "report.json"
         md_path = target / "report.md"
         json_path.write_text(json.dumps(self.to_dict(), indent=2) + "\n", encoding="utf-8")
         md_path.write_text(self.render_markdown(), encoding="utf-8")
+        self.save_presentations(target)
         return json_path, md_path
+
+    def save_presentations(self, out_dir: Path | str) -> Path | None:
+        """Write ``<base>_presentation_samples.csv``: the rows of every trial
+        that reconciled, and none of a trial that did not. None when recovery
+        by order was not asked for."""
+        if self.presentations is None:
+            return None
+        return self.presentations.write_table(out_dir, self.base or "session")
 
 
 def verify_recording(
@@ -1111,8 +1140,15 @@ def verify_recording(
     tolerance_s: float = sync_mod.DEFAULT_TOLERANCE_S,
     limits: VerificationLimits | None = None,
     verify_manifest: bool = True,
+    presentations: presentations_mod.PresentationOptions | None = None,
 ) -> VerificationReport:
-    """Verify every mapped event of an alhazen session against a SpikeGLX run."""
+    """Verify every mapped event of an alhazen session against a SpikeGLX run.
+
+    ``presentations`` also recovers which item each onset and offset edge
+    was, by order against the session's presentation table
+    (analysis/presentations.py); a trial that does not reconcile is a
+    mismatch here and the verdict is FAIL.
+    """
     run = (
         run_or_dir
         if isinstance(run_or_dir, RunData)
@@ -1309,6 +1345,69 @@ def verify_recording(
     )
     latency = _compute_latency(recovered)
 
+    presented: presentations_mod.PresentationRecovery | None = None
+    if presentations is not None:
+        diode = (
+            presentations_mod.photodiode_edges(
+                ni_bin, ni_meta_path, presentations.photodiode_channel
+            )
+            if presentations.photodiode_channel is not None
+            else None
+        )
+        presented = presentations_mod.recover_presentations_from_edges(
+            run,
+            scanned=scanned,
+            fit=fit,
+            ni_rate_hz=ni_rate_hz,
+            recorded=recorded,
+            options=presentations,
+            stream_maps=stream_maps,
+            stream_rates_hz=stream_rates_hz,
+            photodiode_edges_s=diode,
+            tolerance_s=tolerance_s,
+        )
+        for trial in presented.failed:
+            for fault in trial.faults:
+                mismatches.append(
+                    EventMismatch(
+                        kind="presentation",
+                        event=presentations.onset_event,
+                        bit=presented.onset_bit,
+                        trial=trial.trial_index,
+                        detail=(
+                            f"trial {trial.trial_index} attempt {trial.attempt}: "
+                            f"[{fault.rule}] {fault.detail}; no identity emitted for this trial"
+                        ),
+                    )
+                )
+        if presented.stray_onset_samples:
+            mismatches.append(
+                EventMismatch(
+                    kind="presentation",
+                    event=presentations.onset_event,
+                    bit=presented.onset_bit,
+                    ni_sample=presented.stray_onset_samples[0],
+                    detail=(
+                        f"{len(presented.stray_onset_samples)} onset edge(s) on bit "
+                        f"{presented.onset_bit} lie outside every trial and were assigned to "
+                        f"no presentation"
+                    ),
+                )
+            )
+        if presented.stray_offset_samples:
+            mismatches.append(
+                EventMismatch(
+                    kind="presentation",
+                    event=presentations.offset_event,
+                    ni_sample=presented.stray_offset_samples[0],
+                    detail=(
+                        f"{len(presented.stray_offset_samples)} offset edge(s) of "
+                        f"{presentations.offset_event} lie outside every trial and were "
+                        f"assigned to no presentation"
+                    ),
+                )
+            )
+
     limit_violations: list[str] = []
     if limits is not None and limits.has_any:
         limit_violations = limits.check_metrics(
@@ -1343,7 +1442,42 @@ def verify_recording(
         limit_violations=tuple(limit_violations),
         recovered=recovered,
         identity_status=identity_status,
+        presentations=presented,
+        base=run.base,
     )
+
+
+def recover_presentations(
+    run_or_dir: RunData | Path | str,
+    spikeglx_run_dir: Path | str,
+    *,
+    options: presentations_mod.PresentationOptions | None = None,
+    sync_bits: dict[str, int] | None = None,
+    min_width_samples: int = DEFAULT_MIN_WIDTH_SAMPLES,
+    tolerance_s: float = sync_mod.DEFAULT_TOLERANCE_S,
+    verify_manifest: bool = True,
+) -> presentations_mod.PresentationRecovery:
+    """Recording samples per presentation, recovered by order.
+
+    Returns the recovery whatever it found: ``rows`` (``frame()``) holds the
+    trials that reconciled and ``failed`` says, per trial, why the others
+    were withheld. Raises only when there is nothing to recover against: the
+    wrong recording, or no host-to-NI clock fit.
+    """
+    report = verify_recording(
+        run_or_dir,
+        spikeglx_run_dir,
+        sync_bits=sync_bits,
+        min_width_samples=min_width_samples,
+        tolerance_s=tolerance_s,
+        limits=None,
+        verify_manifest=verify_manifest,
+        presentations=options or presentations_mod.PresentationOptions(),
+    )
+    if report.presentations is None:
+        _raise_for_mismatch(report.mismatches[0])
+    assert report.presentations is not None
+    return report.presentations
 
 
 # --------------------------------------------------------- sync bench verifier

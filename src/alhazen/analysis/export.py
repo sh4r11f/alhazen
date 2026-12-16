@@ -330,6 +330,7 @@ def _clean_card(
         "rig",
         "params_file",
         "command",
+        "site",
         "files",
         "journal",
         "journal_error",
@@ -354,6 +355,8 @@ def _clean_card(
         "sex": subject.get("sex"),
     }
     out["experimenter"] = None
+    if "site" in card:
+        out["site"] = _clean_site(card["site"], options)
     out["duration_s"] = _duration_s(card)
     if options.keep_dates:
         for key in ("date", "created", "started", "ended"):
@@ -366,6 +369,30 @@ def _clean_card(
         "schema_version": EXPORT_SCHEMA_VERSION,
     }
     return out
+
+
+def _clean_site(site: Any, options: ExportOptions) -> dict[str, Any] | None:
+    """A session's recording site for sharing: the receptive field's centre
+    and size, the area, and where the centre came from. The note is left
+    out (free text an operator typed), and an RF-map file is named by its
+    checksum only, never by its path."""
+    record = _mapping(site)
+    if not record:
+        return None
+    source = record.get("source")
+    if isinstance(source, dict):
+        source = {
+            "rfmap": PATH_REMOVED,
+            "sha256": source.get("sha256"),
+            "channel": source.get("channel"),
+        }
+    return {
+        "rf_center_dva": record.get("rf_center_dva"),
+        "rf_size_dva": record.get("rf_size_dva"),
+        "area": _scrub(record.get("area") or "", keep_dates=options.keep_dates),
+        "note": None,
+        "source": source,
+    }
 
 
 def _clean_snapshot(
@@ -397,6 +424,8 @@ def _clean_snapshot(
     for key in ("schema_version", "experiment_version"):
         if key in snapshot:
             cleaned[key] = snapshot[key]
+    if "site" in snapshot:
+        cleaned["site"] = _clean_site(snapshot["site"], options)
     return cleaned
 
 

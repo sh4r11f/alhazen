@@ -94,6 +94,46 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   Planning uses a bounded search and distinguishes proven infeasibility from
   exhausting the search budget. A randomized sampler avoids fixed item rounds
   by default and records when it falls back to rounds near the count bound.
+- **Which item each recorded pulse was.** `alhazen verify-recording
+  --presentations` (and `alhazen.analysis.verify_recording.recover_presentations`)
+  assigns every recorded onset and offset edge to a row of the session's
+  `<base>_presentations.csv` and writes `<base>_presentation_samples.csv`:
+  the NI and imec sample and time of each presentation. Trials are anchored
+  by the trial marker. A trial with a missing, extra or merged pulse, a count
+  mismatch, an interval or duration that disagrees with the session clock
+  beyond the stated tolerance, or a code word that disagrees with the table
+  is reported and emits no row. `--photodiode-channel` adds the photodiode
+  onset and its difference from the event edge.
+  See [docs/spikeglx-verification.md](docs/spikeglx-verification.md).
+- **A strobed code word** on spare digital lines (`sync.code_word`, worker
+  output only): the `code` of `STIM_ON` on named lines, low bit first, with
+  an optional strobe, in the same write as the event's pulse, with a minimum
+  width and a hold-off, refusing a code that does not fit. `verify-recording`
+  decodes it against the presentation table. The DATAPixx visual trigger is
+  unchanged. See [docs/nidaq-event-lines.md](docs/nidaq-event-lines.md).
+- **A session's recording site**: receptive-field centre and size, area,
+  note and source. Given at launch (`--site-rf-center`, `--site-rf-size`,
+  `--site-area`, `--site-note`, `--site-rfmap`, `--site-last`; the Run
+  page's Recording site fields), read by a task as `setup.site`, required by
+  a task with `requires_site = True`, placed with
+  `alhazen.task.site.place_site`. The subject's last site is shown and
+  applied only on confirmation. Saved in `session.json`, the config
+  snapshot and the launch record, shown in History, included in exports.
+  See [docs/recording-site.md](docs/recording-site.md).
+
+### Fixed
+
+- **The line worker no longer loses a pulse when it reaches a fall late.**
+  With `sync.output: worker`, a pulse waiting for its line was judged free
+  from the time the line's fall was *due*. A worker held up for longer than
+  the pulse's width plus its low time (a slow write, a busy machine) then
+  wrote the fall and the next rise as one word that changed nothing: the
+  second pulse never appeared, and its record said it had. A waiting pulse
+  now always follows the write that lowers its line, by the full low time.
+
+None of the three has run on a rig; each docs page lists the checks that
+remain. A session that uses none of them writes the same files as 3.22.0.
+
 
 ## 3.22.0 - 2026-12-15
 

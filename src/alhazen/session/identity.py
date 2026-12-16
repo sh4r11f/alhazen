@@ -83,6 +83,7 @@ from alhazen.config.reward_calibration import (
     ul_per_pulse_on,
 )
 from alhazen.config.rigs import rig_mapping
+from alhazen.config.site import Site
 from alhazen.config.snapshot import build_provenance, write_snapshot
 from alhazen.data.atomic import replace_atomically
 from alhazen.data.environment import environment_record, try_packages_lock
@@ -259,6 +260,9 @@ class RunIdentity:
     # every device that was in fact a stand-in (``devices`` below), or None
     # when no device was one: the card's ``simulated`` is then null.
     simulated: dict[str, Any] | None = None
+    # The session's recording site (alhazen.config.site.Site), or None when
+    # none was given: the card and the snapshot then have no ``site`` key.
+    site: Site | None = None
     # What each device of the session was ({display: {backend, role, source,
     # implementation}, eyetracker: ..., ...}; alhazen.devices.stand_ins), or
     # None for a RunIdentity built by hand: the card's ``devices`` is then
@@ -910,6 +914,12 @@ def write_run_identity(
         # new file, without a schema bump: a reader of schema 1 ignores both.
         # An inventory that cannot be taken is recorded as such, not raised.
         lock, lock_not_read = try_packages_lock()
+        # The recording site ({rf_center_dva, rf_size_dva, area, note,
+        # source}), only for a session that was given one: a card without
+        # the key is a session without a site, written as it was before the
+        # key existed.
+        if identity.site is not None:
+            card["site"] = identity.site.as_json()
         card["environment"] = environment_record(lock, experiment_dir, not_read=lock_not_read)
         if lock is not None:
             ours(paths.packages_lock_path).write_bytes(lock)
@@ -918,7 +928,11 @@ def write_run_identity(
             json.dumps(card, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
         write_snapshot(
-            cfg, ours(paths.snapshot_path), provenance=provenance, command=identity.command
+            cfg,
+            ours(paths.snapshot_path),
+            provenance=provenance,
+            command=identity.command,
+            site=identity.site.as_json() if identity.site is not None else None,
         )
     except BaseException:
         # BaseException: a Ctrl-C landing here must not leave half a record

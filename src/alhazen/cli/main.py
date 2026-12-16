@@ -32,6 +32,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from alhazen.cli.console_break import interrupt_on_console_break
+from alhazen.cli.site import add_site_arguments, settle_site
 from alhazen.config.calibration_presets import load_preset
 from alhazen.config.experiment import experiment_title
 from alhazen.config.loader import load_rig
@@ -56,6 +57,7 @@ from alhazen.modes import Mode, flag_refusal, real_data_refusal
 from alhazen.modes.simulation import ALL, GAZE_SOURCES, SIMULATABLE, SimulateChoice
 from alhazen.session.checks import check_rig, format_result
 from alhazen.session.identity import STOPPED_BY_ENV, Experimenter, SubjectDemographics
+from alhazen.task.site import require_site
 from alhazen.testing.sorter import FAULTS
 from alhazen.version import get_version
 
@@ -876,6 +878,8 @@ def add_mode_arguments(parser: argparse.ArgumentParser) -> None:
         help="the subject's sex: female, male, other or prefer_not_to_say, recorded in "
         "session.json (optional)",
     )
+    # The recording site (--site-*; alhazen.cli.site), optional everywhere.
+    add_site_arguments(parser)
     parser.add_argument("--seed", type=int, default=None, help="session seed")
     parser.add_argument("--windowed", action="store_true", help="bordered window, for dev")
     # The two flags that override the machine rather than the experiment.
@@ -2137,6 +2141,29 @@ def _trial_session(args: argparse.Namespace, rig: Any, task: Any, params: Any, m
         return 2
     subject, session = args.sub, args.ses
 
+    # The recording site (--site-*), settled before anything is built: what
+    # was typed, or this subject's last one when --site-last confirms it. The
+    # last site is printed either way and never applied without that flag.
+    try:
+        site, site_line = settle_site(args, rig.data_root, subject)
+    except ValueError as exc:
+        print(f"INVALID: {exc}", file=sys.stderr)
+        return 2
+    if site_line is not None:
+        print(site_line)
+    # A task that draws at the site, and none given: refused here, first,
+    # in the words that say how to give one (the builder holds the same rule
+    # for a session built in code).
+    if site is None and getattr(task, "requires_site", False):
+        try:
+            require_site(None, task.name)
+        except ConfigError as e:
+            print(f"CANNOT RUN: {e}", file=sys.stderr)
+            return 1
+    # Passed to the builder only when given, so a session without a site is
+    # built exactly as before.
+    site_kwargs: dict[str, Any] = {"site": site} if site is not None else {}
+
     curriculum = None
     if args.curriculum:
         from alhazen.config.loader import load_model
@@ -2209,6 +2236,9 @@ def _trial_session(args: argparse.Namespace, rig: Any, task: Any, params: Any, m
             # The training-ladder stage (--stage), resolved by _run_session;
             # passed only when there is one.
             **({"training": args.training} if getattr(args, "training", None) is not None else {}),
+            # The recording site, for session.json, the snapshot and the
+            # task (setup.site); passed only when given.
+            **site_kwargs,
             # Where the rig came from (--rig-origin), for session.json;
             # passed only when given.
             **(

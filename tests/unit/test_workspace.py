@@ -856,6 +856,18 @@ class TestCommandContract:
             )
             command = workspace._command(request, workspace.directory / "job")
             emitted.update(token for token in command if token.startswith("--"))
+        # The recording site: emitted for a session by a project whose alhazen
+        # takes one (tests/unit/test_session_site.py).
+        monkeypatch.setitem(project, "capabilities", ["session-site"])
+        request = request_for(
+            workspace,
+            mode="test",
+            subject="s01",
+            initials="HD",
+            site={"rf_center_dva": [-3, 2], "rf_size_dva": 4, "area": "V4", "note": "day 2"},
+        )
+        command = workspace._command(request, workspace.directory / "job")
+        emitted.update(token for token in command if token.startswith("--"))
         # The training flags: emitted for a Training launch by a project whose
         # run.py registers a ladder (tests/unit/test_workspace_training.py).
         emitted.update({"--ladder", "--stage"})

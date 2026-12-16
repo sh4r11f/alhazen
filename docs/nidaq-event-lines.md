@@ -96,6 +96,9 @@ devices:
   stays LOW for one more pulse width before it may rise again. Two pulses
   asked for too close together on one line are therefore two pulses in the
   recording, the second one late (and the outputs queued behind it wait).
+  The low time counts from the write that lowered the line, so a worker
+  that reaches a fall late still writes the fall first and the next rise a
+  full width after it.
   Lines that are free are not held up.
 - **Timing is software.** The choice is recorded (`timing:
   software_worker` in every `SYNC_OUTPUT` row and in the log at open).
@@ -163,6 +166,96 @@ the trial's outputs (a pulse width at most, with the screen already blank),
 so a trial's rows precede its `TRIAL_END`. An output asked for between
 trials after the last `TRIAL_END` of a run is written to the lines but may
 miss the events table.
+
+## Which item: a strobed code word (opt-in)
+
+An event line carries an event's *name*, so every `STIM_ON` of a session is
+the same pulse in the recording. Which item each one was is recovered offline
+by order from the session's presentation table
+([`verify-recording --presentations`](spikeglx-verification.md#which-item-recovery-by-order)),
+and that needs no line beyond the event's own. A rig with spare lines can
+also write the item's code beside the pulse, so the recording itself says
+which item it was and the two can be checked against each other.
+
+```yaml
+sync:
+  backend: nidaq
+  output: worker
+  pulse_ms: 2.0
+  lines:                       # every line, with its recorded bit
+    Dev1/port0/line0: 0
+    Dev1/port0/line1: 1
+    Dev1/port0/line2: 2
+    Dev1/port0/line3: 3
+    Dev1/port0/line4: 4
+    Dev1/port0/line5: 5
+  event_lines:
+    STIM_ON: Dev1/port0/line0
+    STIM_OFF: Dev1/port0/line1
+  code_word:
+    lines:                     # the word, least significant bit first
+      - Dev1/port0/line2
+      - Dev1/port0/line3
+      - Dev1/port0/line4
+    strobe: Dev1/port0/line5   # optional
+    events:
+      STIM_ON: code            # the payload key written with this event
+    pulse_ms: 5.0              # optional; default: sync.pulse_ms
+    holdoff_ms: 5.0            # optional; default: the word's pulse width
+```
+
+What it does:
+
+- **What is written.** The integer under the named payload key of the named
+  event (`code` of `STIM_ON`: positive, unique to the item within the
+  session, 0 for "no item"). Bit *k* of the value is the *k*-th line of
+  `code_word.lines`. A set bit is a HIGH pulse; a clear bit stays LOW.
+- **One write.** The word's lines, the strobe and the event's own pulse are
+  raised by the same driver write that the worker makes for that flip, so
+  the frame loop does not wait for it. On one NI port the lines change
+  together; across ports, or on a device that updates lines one at a time,
+  they may not, and the bench check below is what tells you.
+- **Strobe.** The strobe line rises with every word, the word 0 included,
+  and falls with it. Without one, the event's own line is what says when to
+  read, so an event that writes a word must then have a line in
+  `event_lines` (refused at config load otherwise).
+- **Minimum width.** Every line of a word is HIGH for at least
+  `code_word.pulse_ms`. As for any pulse, the hold is a software sleep and
+  overshoots.
+- **Hold-off.** After a word falls, *every* code line and the strobe stay
+  LOW for at least `holdoff_ms` before the next word rises, whichever lines
+  that word uses. Two words can therefore never overlap into their union. A
+  word asked for sooner waits (its `delay_ms` shows it), and with it the
+  event pulse of the same flip.
+- **Overflow.** `n` code lines carry 0 to 2ⁿ−1. A value outside that, or
+  one that is not a whole number, raises `SyncError` on the session thread
+  before anything is written, the event's own pulse included: a truncated
+  word would name another item. An event whose payload has no such key
+  writes 0 and says so on the record (`word_note`).
+- **One word per flip.** Two events of one flip that ask for different
+  words are refused.
+- **Recorded bits.** The decoder reads each code line and the strobe on the
+  bit `sync.lines` states for it, as it does for event lines. A code line
+  with a `null` bit is written but cannot be decoded, and the report says so.
+
+Refused at config load: a word without `output: worker`; a code or strobe
+line missing from `sync.lines`; a line that is both a code line and an
+event's line; the strobe among the code lines; no strobe and an event with
+no line; `SYNC_OUTPUT` as the event.
+
+The word's output is its own `SYNC_OUTPUT` row, beside the event pulse's,
+with three more keys: `word` (the value written), `holdoff_ms`, and
+`word_note` when the payload had no code.
+
+The session builder checks `code_word.events` against the task's event
+schema, like `event_lines`.
+
+**DATAPixx.** The visual trigger (`sync.visual_trigger`) is unchanged: its
+word still carries event bits and the trial number, not a payload value.
+Adding one was not small: the trigger schedules its word before the flip,
+from the names of the events queued on it, and the engine's pre-flip hook
+does not carry their payloads. On a DATAPixx rig, items are recovered by
+order.
 
 ## Timing, and what it does not tell you
 
@@ -235,3 +328,32 @@ Not done. On the rig, with the recorder sampling the lines:
    the photodiode for onset.
 10. **Failure.** Unplug the device mid-session. Pass: the session stops
     with a sync error and does not continue unmarked.
+
+### Code word
+
+Not done; nothing here has run on a device. The encoder is tested on a
+recording writer and on a fake `nidaqmx` module only. On the rig, with
+`sync.code_word` configured and the recorder sampling every line:
+
+10. **Bit order and bits.** Emit codes 1, 2, 4, … (one line each). Pass:
+    code 2ᵏ raises only the *k*-th code line, on the bit `sync.lines`
+    states, and the strobe.
+11. **Simultaneity.** Emit the largest code. Pass: all code lines, the
+    strobe and the event line rise within one recorder sample of each other,
+    and fall likewise. If they do not (lines on different ports), read the
+    word a fixed number of samples after the strobe, and note the skew:
+    `verify-recording` pairs a code line with an onset within 2 samples.
+12. **Width.** Pass: every line of a word is HIGH for at least
+    `code_word.pulse_ms` and at least 3 recorder samples.
+13. **Hold-off.** Emit two different codes on consecutive frames at the
+    rig's refresh rate. Pass: two separate words, every code line LOW
+    between them for at least `holdoff_ms`, and the second word's `delay_ms`
+    noted. If `pulse_ms + holdoff_ms` exceeds the shortest onset-to-onset
+    interval of the task, shorten them.
+14. **Overflow.** Ask for a code one above the largest. Pass: the session
+    stops with the `SyncError`, and no line moved.
+15. **Against the table.** Run a short session of a task with several items
+    per trial and `alhazen verify-recording --presentations`. Pass: every
+    word agrees with the presentation table.
+16. **Frame timing with the word on.** As check 8, with `code_word`
+    configured.

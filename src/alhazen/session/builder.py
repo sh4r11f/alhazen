@@ -50,6 +50,7 @@ from alhazen.config.reward_calibration import (
     spacing_match,
     ul_per_pulse_on,
 )
+from alhazen.config.site import Site
 from alhazen.core.clock import Clock, MonotonicClock
 from alhazen.core.commands import CommandSource, KeyboardCommands, MergedCommands, NullCommands
 from alhazen.core.engine import FlipMarker, TrialEngine
@@ -154,6 +155,7 @@ from alhazen.stimuli.photodiode import make_photodiode
 from alhazen.task.live import LiveAnalysis, LiveWiring
 from alhazen.task.plan import BuildTrial
 from alhazen.task.reward_policy import RewardPolicy
+from alhazen.task.site import require_site
 from alhazen.task.subject_kind import SubjectKind, opens_reward_line, subject_kind_of
 from alhazen.task.task import Task, task_instructions
 from alhazen.training.stages import Curriculum
@@ -547,6 +549,7 @@ def build_session(
     training_stage: dict[str, Any] | None = None,
     simulated: dict[str, Any] | None = None,
     rig_origin: dict[str, Any] | None = None,
+    site: Site | None = None,
     substituted: Collection[str] = (),
     rehearsal: bool = False,
     gamma_beside: str | Path | None = None,
@@ -761,6 +764,11 @@ def build_session(
                     )
                 task.reward = reward_policy  # type: ignore[misc]
     mid_trial_reward = task.mid_trial_reward if task is not None else False
+    # A task that draws at the recording site (Task.requires_site) and a
+    # session without one: refused here, before a device is opened or a
+    # folder made.
+    if task is not None and getattr(task, "requires_site", False):
+        require_site(site, task.name)
     analog_pulses_wanted = getattr(task, "analog_event_pulses", True) is not False
     missing = [
         name
@@ -998,6 +1006,7 @@ def build_session(
         simulated=simulated_record(device_ids, simulated),
         devices=devices_record(device_ids),
         rig_origin=dict(rig_origin) if rig_origin is not None else None,
+        site=site,
     )
 
     # A database from before 2.0's schema is moved aside now (kept, renamed
@@ -1268,6 +1277,12 @@ def build_session(
                     level.clear_on,
                     event_schema,
                     f"the rig's sync.event_levels.{level_event}.clear_on",
+                )
+            if sync_cfg.code_word is not None:
+                validate_event_names(
+                    list(sync_cfg.code_word.events),
+                    event_schema,
+                    "the rig's sync.code_word.events",
                 )
             if sync_cfg.visual_trigger is not None:
                 trigger_events = sync_cfg.visual_trigger.event_bits

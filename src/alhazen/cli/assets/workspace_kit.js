@@ -78,7 +78,7 @@
         seconds: Math.max(0, Math.round((b - a) / 1000)), trials: d && d.trials != null ? d.trials : 0, noTable: !!d && d.trials == null, upload: d && d.upload && d.upload.status === 'verified' ? d.upload : null, uploadState: d ? d.upload : null, hasData: !!d,
         rig: l.rig_name || l.rig || '', experimenter: l.experimenter ? l.experimenter.name || String(l.experimenter) : (d && d.experimenter && d.experimenter.name) || '', seed: l.seed, paramSet: l.parameter_set,
         failure: det.failure || l.failure || (l.status === 'failed' ? {kind: 'failed', heading: 'The session failed', reason: ''} : null), log: det.log || '', command: det.command || l.command || [], dataId: d ? d.id : null,
-        root: d ? d.root : null, page: d ? d.page : null, rootKind: d ? d.root_kind : null, rootPath: d ? d.root_path : null, age: l.identity?.subject?.age, sex: l.identity?.subject?.sex,
+        site: (d && d.site) || l.site || null, root: d ? d.root : null, page: d ? d.page : null, rootKind: d ? d.root_kind : null, rootPath: d ? d.root_path : null, age: l.identity?.subject?.age, sex: l.identity?.subject?.sex,
         name: K.sessionName(l, d), data: d || null, raw: l,
       };
     };
@@ -216,6 +216,24 @@
     for (const fn of K.onOpen) fn();
   };
   Boot.onOpen.push(K.reopen);
+  /* The recording site of the next session (Run page). Never stored and never filled from an earlier session
+   * on its own: the last site of the subject is shown beside the fields and applied only by its Use key. */
+  const noSite = () => ({x: '', y: '', size: '', area: '', note: ''});
+  K.site = noSite();
+  /* Which site fields the operator has been in, and whether a start was asked with a site that is not one: a field's
+   * error is drawn only then. The Start key and its reason follow every keystroke. */
+  K.siteTouched = new Set(); K.siteTried = false;
+  /* A site field was left (change, focusout). Its value is already in from typing, so only its error is drawn: a
+   * whole refresh here redraws the launch row between the press and the release of a click on Start run, and the
+   * click is lost. A value not seen yet (set without typing) is taken in with a whole refresh. */
+  K.siteLeft = (el) => { const name = el.dataset.site, fresh = K.site[name] !== el.value;
+    K.site[name] = el.value; K.siteTouched.add(name);
+    if (fresh || !K.drawSiteErrors) K.refresh(); else K.drawSiteErrors(); };
+  K.clearSite = () => { Object.assign(K.site, noSite()); K.siteTouched.clear(); K.siteTried = false; };
+  K.onOpen.push(K.clearSite);
+  K.siteLine = (v) => (v ? `(${v.rf_center_dva[0]}, ${v.rf_center_dva[1]}) dva, diameter ${v.rf_size_dva} dva${v.area ? `, ${v.area}` : ''}` : '');
+  /* The newest session of this subject that recorded a site (K.sessions is newest first). */
+  K.lastSite = (subject) => (subject ? K.sessions.find((x) => x.site && String(x.subject).replace(/^sub-/, '') === String(subject)) || null : null);
   K.setSetup = (k, v) => { K.setup[k] = v; store.set('setup.' + proj.id, K.setup); K.refresh(); };
   K.resetSetup = () => { K.setup = Object.assign({}, defaults()); store.set('setup.' + proj.id, K.setup); };
   K.summary = () => {
@@ -354,9 +372,13 @@
   document.addEventListener('change', (e) => {
     const el = e.target;
     if (el.dataset.bind) K.setSetup(el.dataset.bind, el.type === 'checkbox' ? el.checked : el.value);
+    if (el.dataset.site) K.siteLeft(el);
     if (el.closest('[data-filters]')) K.applyFilters(el.closest('[data-filters]'));
   });
-  document.addEventListener('input', (e) => { if (e.target.closest('[data-filters]')) K.applyFilters(e.target.closest('[data-filters]')); });
+  document.addEventListener('input', (e) => { const el = e.target;
+    if (el.dataset && el.dataset.site) { K.site[el.dataset.site] = el.value; K.refresh(); }
+    if (el.closest('[data-filters]')) K.applyFilters(el.closest('[data-filters]')); });
+  document.addEventListener('focusout', (e) => { const el = e.target; if (el && el.dataset && el.dataset.site) K.siteLeft(el); });
   document.addEventListener('submit', (e) => { e.preventDefault(); });
 
   /* Filterable lists: controls in [data-filters="listId"], rows carry data-* */

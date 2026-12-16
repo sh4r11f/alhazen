@@ -540,12 +540,20 @@ _JOIN_S = 5.0
 
 @dataclass(frozen=True)
 class LineCommand:
-    """One thing to do to one line. ``pulse_s`` is a pulse's width."""
+    """One thing to do to one line. ``pulse_s`` is a pulse's width.
+
+    ``word`` marks a line of a code word (``sync.code_word``) and is the
+    word's value: such pulses are their own output, apart from an event
+    pulse of the same width, and their batch waits for every line of the
+    word to be free. ``word_note`` rides to the record with it.
+    """
 
     kind: LineKind
     line: str
     pulse_s: float = 0.0
     event: str | None = None
+    word: int | None = None
+    word_note: str = ""
 
 
 @dataclass
@@ -573,6 +581,11 @@ class LineOutput:
     fall_write_s: float | None = None
     note: str = ""
     done: bool = False
+    # A code word (sync.code_word): its value, and how long its lines stay
+    # LOW after it. None for every other output.
+    word: int | None = None
+    word_note: str = ""
+    holdoff_s: float | None = None
 
     def payload(self) -> dict[str, Any]:
         """The SYNC_OUTPUT row for this output."""
@@ -595,6 +608,11 @@ class LineOutput:
         }
         if self.pulse_s is not None:
             row["pulse_ms"] = self.pulse_s * 1000.0
+        if self.word is not None:
+            row["word"] = self.word
+            row["holdoff_ms"] = _ms(self.holdoff_s)
+            if self.word_note:
+                row["word_note"] = self.word_note
         if self.note:
             row["note"] = self.note
         return row
@@ -602,6 +620,14 @@ class LineOutput:
 
 def _ms(seconds: float | None) -> float | None:
     return None if seconds is None else round(seconds * 1000.0, 4)
+
+
+def _low_s(output: LineOutput) -> float:
+    """How long a pulse's lines stay LOW after it fell: its own width, or a
+    code word's hold-off."""
+    if output.holdoff_s is not None:
+        return output.holdoff_s
+    return output.pulse_s or 0.0
 
 
 class LineWriter(Protocol):
@@ -742,6 +768,14 @@ class LineSync:
         self.timing = WORKER_TIMING
         self._index = {line: i for i, line in enumerate(self.lines)}
         self._pulse_s = cfg.pulse_ms / 1000.0
+        # The code word's lines (sync.code_word), strobe included: a batch
+        # that writes a word waits for all of them, and they stay LOW for
+        # the hold-off after one.
+        word = cfg.code_word
+        self._word_indices = (
+            tuple(self._index[line] for line in word.all_lines()) if word is not None else ()
+        )
+        self._word_holdoff_s = cfg.code_word_holdoff_ms() / 1000.0
         # The session's clock, so a stamp and a flip's time can be compared.
         self._clock: Clock = clock if clock is not None else MonotonicClock()
         self._state = [False] * len(self.lines)
@@ -797,7 +831,13 @@ class LineSync:
         batch = _Batch(tuple(commands), [])
         if not batch.commands:
             return []
-        pulses: dict[float, LineOutput] = {}
+        pulses: dict[tuple[float, bool], LineOutput] = {}
+        words = {command.word for command in batch.commands if command.word is not None}
+        if len(words) > 1:
+            raise SyncError(
+                f"two code words ({', '.join(map(str, sorted(words)))}) were asked for in one "
+                f"write: the code lines carry one word at a time"
+            )
         for command in batch.commands:
             if command.line not in self._index:
                 raise SyncError(
@@ -806,7 +846,12 @@ class LineSync:
                 )
             if command.kind == PULSE and not command.pulse_s > 0:
                 raise SyncError(f"a pulse on {command.line} needs a width > 0")
-            output = pulses.get(command.pulse_s) if command.kind == PULSE else None
+            if command.word is not None and (
+                command.kind != PULSE or self._index[command.line] not in self._word_indices
+            ):
+                raise SyncError(f"{command.line} is not a pulsed line of sync.code_word")
+            key = (command.pulse_s, command.word is not None)
+            output = pulses.get(key) if command.kind == PULSE else None
             if output is None:
                 output = LineOutput(
                     self._n_outputs,
@@ -815,11 +860,14 @@ class LineSync:
                     event_t=event_t,
                     trial_index=trial_index,
                     pulse_s=command.pulse_s if command.kind == PULSE else None,
+                    word=command.word,
+                    word_note=command.word_note,
+                    holdoff_s=self._word_holdoff_s if command.word is not None else None,
                 )
                 self._n_outputs += 1
                 batch.outputs.append(output)
                 if command.kind == PULSE:
-                    pulses[command.pulse_s] = output
+                    pulses[key] = output
             if command.line not in output.lines:
                 output.lines += (command.line,)
             if command.event is not None and command.event not in output.events:
@@ -910,28 +958,44 @@ class LineSync:
             time.sleep(min(remaining, _POLL_S))
         return None
 
+    def _pulsed(self, batch: _Batch) -> set[int]:
+        """The lines ``batch`` needs LOW before it is written."""
+        needed = {self._index[c.line] for c in batch.commands if c.kind == PULSE}
+        if any(command.word is not None for command in batch.commands):
+            # A word is read across all its lines at once: none of them may
+            # still be up, or inside its hold-off, from the word before.
+            needed.update(self._word_indices)
+        return needed
+
     def _free_at(self, batch: _Batch) -> float:
         """When every line ``batch`` pulses is LOW and has been long enough."""
         at = 0.0
-        for command in batch.commands:
-            if command.kind != PULSE:
-                continue
-            index = self._index[command.line]
+        for index in self._pulsed(batch):
             at = max(at, self._low_until[index])
             for fall in self._falls:
                 if index in fall.indices:
-                    # Falls, then stays low one more width (set at the fall).
-                    at = max(at, fall.due + (fall.output.pulse_s or 0.0))
+                    # Falls, then stays low one more width, or a word's
+                    # hold-off (set at the fall).
+                    at = max(at, fall.due + _low_s(fall.output))
         return at
+
+    def _still_up(self, batch: _Batch) -> bool:
+        """Whether a line ``batch`` pulses has a fall not yet written. Its
+        low time counts from that write, not from when it was due: a worker
+        that reaches a fall late (a slow write before it) would otherwise
+        find the next pulse of the line free in the same word, write
+        nothing, and lose the pulse."""
+        needed = self._pulsed(batch)
+        return any(index in fall.indices for fall in self._falls for index in needed)
 
     def _step(self) -> bool:
         """Write one word if one is due: the pulses that are over, and the
         next batch when its lines are free. Returns whether it wrote."""
         now = time.perf_counter()
         due = [fall for fall in self._falls if fall.due <= now]
-        batch = (
-            self._waiting[0] if self._waiting and self._free_at(self._waiting[0]) <= now else None
-        )
+        batch = self._waiting[0] if self._waiting else None
+        if batch is not None and (self._still_up(batch) or self._free_at(batch) > now):
+            batch = None
         if not due and batch is None:
             return False
         state = list(self._state)
@@ -952,8 +1016,9 @@ class LineSync:
         for fall in due:
             self._falls.remove(fall)
             fall.output.t_fall, fall.output.fall_write_s = t1, t1 - t0
-            for index in fall.indices:
-                self._low_until[index] = after + (fall.output.pulse_s or 0.0)
+            held = fall.indices if fall.output.word is None else self._word_indices
+            for index in held:
+                self._low_until[index] = max(self._low_until[index], after + _low_s(fall.output))
             self._finish(fall.output)
         if batch is not None:
             self._waiting.popleft()
@@ -1031,6 +1096,42 @@ def line_commands(cfg: SyncHwConfig) -> dict[str, tuple[LineCommand, ...]]:
     return {event: tuple(todo) for event, todo in commands.items()}
 
 
+NOTE_NO_CODE = "the event's payload has no {key}: 0 written"
+
+
+def word_commands(cfg: SyncHwConfig, event: Event) -> tuple[LineCommand, ...]:
+    """The code word ``event`` writes (``sync.code_word``): a pulse on the
+    line of every set bit and on the strobe; none for an event that writes
+    no word.
+
+    The value is the payload key the rig names (``code`` of ``STIM_ON``). A
+    missing key writes 0, "no item", and says so on the record. A value that
+    is not a whole number, or does not fit the lines, raises SyncError here,
+    on the session thread, before anything is written: a truncated word
+    would name another item.
+    """
+    word = cfg.code_word
+    if word is None or event.name not in word.events:
+        return ()
+    key = word.events[event.name]
+    note = ""
+    value = event.payload.get(key) if event.payload else None
+    if value is None:
+        value, note = 0, NOTE_NO_CODE.format(key=key)
+    try:
+        code = word.check_code(value, f"{event.name}'s {key}")
+    except ValueError as e:
+        raise SyncError(f"{e}. Nothing was written for it") from e
+    width_s = cfg.code_word_pulse_ms() / 1000.0
+    up = [line for position, line in enumerate(word.lines) if code >> position & 1]
+    if word.strobe is not None:
+        up.append(word.strobe)
+    return tuple(
+        LineCommand(PULSE, line, width_s, event=event.name, word=code, word_note=note)
+        for line in up
+    )
+
+
 _TRIAL_END = "TRIAL_END"
 # How long TRIAL_END waits for the trial's outputs. Past it they are
 # recorded with a later event instead.
@@ -1065,7 +1166,11 @@ class LineSyncSubscriber:
         emit: Callable[[Event], None] | None = None,
     ) -> None:
         self._sync = sync
+        self._cfg = cfg
         self._commands = line_commands(cfg)
+        self._word_events = (
+            frozenset(cfg.code_word.events) if cfg.code_word is not None else frozenset()
+        )
         self._clock = clock
         self._emit = emit
         self._flip_t: float | None = None
@@ -1077,7 +1182,7 @@ class LineSyncSubscriber:
         if event.name == SYNC_OUTPUT_EVENT:
             return
         self._sync.raise_if_failed()
-        if event.name in self._commands:
+        if event.name in self._commands or event.name in self._word_events:
             if self._flip_t is not None and event.t == self._flip_t:
                 self._held.append(event)
             else:
@@ -1146,7 +1251,10 @@ class LineSyncSubscriber:
         }
 
     def _submit(self, events: list[Event]) -> None:
-        commands = [command for event in events for command in self._commands[event.name]]
+        commands = [command for event in events for command in self._commands.get(event.name, ())]
+        # The word in the same write as its event's own mark.
+        for event in events:
+            commands.extend(word_commands(self._cfg, event))
         self._sync.submit(commands, event_t=events[0].t, trial_index=events[0].trial_index)
 
 

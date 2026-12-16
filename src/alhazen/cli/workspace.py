@@ -95,6 +95,7 @@ from alhazen.config.rigs import (
     rig_mapping,
     shared_rig_files,
 )
+from alhazen.config.site import Site
 from alhazen.data.atomic import replace_atomically
 from alhazen.data.participants import check_participant
 from alhazen.devices.stand_ins import device_identities, stand_in_refusal
@@ -355,6 +356,36 @@ def records_demographics(project: dict[str, Any]) -> bool | None:
     if capabilities is None:
         return None
     return "subject-demographics" in capabilities
+
+
+def takes_site(project: dict[str, Any]) -> bool | None:
+    """Whether the project's alhazen takes a session's recording site
+    (``--site-*``, the "session-site" capability): True, False, or None when
+    its registration predates the question."""
+    capabilities = project.get("capabilities")
+    if capabilities is None:
+        return None
+    return "session-site" in capabilities
+
+
+def launch_site(project: dict[str, Any], request: Launch) -> Site | None:
+    """The recording site a launch names, checked, or None for none. Refused
+    for a launch that runs no trials, and for a project whose alhazen would
+    drop it: a site the session does not record is not a site it ran at."""
+    if request.site is None:
+        return None
+    if request.mode not in {m.value for m in Mode} or not Mode(request.mode).runs_trials:
+        raise ValueError("A recording site is for a mode that runs trials")
+    if not takes_site(project):
+        raise ValueError(
+            f"{project.get('name') or 'This experiment'}’s alhazen "
+            f"({project.get('alhazen_version') or 'version unknown'}) does not take a "
+            f"recording site. Update its alhazen, or clear the Site fields"
+        )
+    try:
+        return Site.from_json({**request.site, "source": "operator"})
+    except ValueError as exc:
+        raise ValueError(f"The recording site is not valid: {exc}") from exc
 
 
 def takes_rig_origin(project: dict[str, Any]) -> bool:
@@ -1314,6 +1345,10 @@ class Launch(BaseModel):
     # subject and initials, no experimenter).
     subject_record: str | None = None
     experimenter: str | None = None
+    # The session's recording site, from the Run page's Site fields:
+    # {rf_center_dva: [x, y], rf_size_dva, area, note} (alhazen.config.site),
+    # sent as --site-* to a project whose alhazen takes one. None: no site.
+    site: dict[str, Any] | None = None
     # How the live monitor's gaze traces and eye camera start (LiveStreams),
     # from the Run page's Live monitor switches; None from a client without
     # them, and the rig's own setting then holds.
@@ -1367,6 +1402,12 @@ MODE_FLAGS = frozenset(
         # records them (records_demographics).
         "--age",
         "--sex",
+        # Sent with the Run page's recording site, to a project whose
+        # alhazen takes one (takes_site).
+        "--site-rf-center",
+        "--site-rf-size",
+        "--site-area",
+        "--site-note",
         "--measure",
         "--measure-status",
         # Measure rig's parameters given in advance and its prompts answered on
@@ -1587,8 +1628,13 @@ def _mode_command(
     params_source: str | None = None,
     live_streams: LiveStreams | None = None,
     rig_origin: Path | None = None,
+    site: Site | None = None,
 ) -> list[str]:
     """run.py's arguments for one of the modes: the launcher's flags, then the extras.
+
+    ``site`` is the session's recording site (``launch_site``), sent as
+    ``--site-rf-center X Y --site-rf-size D`` with its area and note when it
+    has them; None sends nothing.
 
     ``rig_origin`` is the run folder's rig-origin.json for a session on this
     machine's rig, sent as ``--rig-origin``; None sends nothing (a rig named
@@ -1679,6 +1725,14 @@ def _mode_command(
                 command += ["--age", demographics["age"]]
             if demographics.get("sex") is not None:
                 command += ["--sex", demographics["sex"]]
+        if site is not None:
+            x, y = site.rf_center_dva
+            command += ["--site-rf-center", repr(float(x)), repr(float(y))]
+            command += ["--site-rf-size", repr(float(site.rf_size_dva))]
+            if site.area:
+                command += ["--site-area", site.area]
+            if site.note:
+                command += ["--site-note", site.note]
     if mode in {Mode.TEST, Mode.SIMULATE}:
         command += ["--trials-per-condition", str(request.trials)]
     for flag in ("headless", "mouse", "windowed"):
@@ -2391,6 +2445,8 @@ class Workspace:
             "records_experimenter": records_experimenter(project),
             # And the subject's age and sex (records_demographics), likewise.
             "records_demographics": records_demographics(project),
+            # Whether its alhazen takes a session's recording site (takes_site).
+            "takes_site": takes_site(project),
             # Whether the Run page's Live monitor switches can be sent
             # (takes_live_streams).
             "live_streams": takes_live_streams(project),
@@ -2734,6 +2790,7 @@ class Workspace:
                 training=training,
                 live_streams=self._live_streams(project, request),
                 rig_origin=self._rig_origin_path(project, launch_rig, run_dir),
+                site=launch_site(project, request),
             )
         if request.mode in {m.value for m in Mode}:
             # With a task chosen from the menu, `--task` is the form's too and
@@ -2765,6 +2822,7 @@ class Workspace:
                 params_source=self._params_source(project, request),
                 live_streams=self._live_streams(project, request),
                 rig_origin=self._rig_origin_path(project, launch_rig, run_dir),
+                site=launch_site(project, request),
             )
         # A standalone script reads --rig with its own argparse and hands it
         # to load_rig, which takes a file: a shared rig goes as the file the
@@ -4098,6 +4156,8 @@ class Workspace:
                 task = self._task_for(project, request)
                 self._check_parameter_set(project, request, task)
             merged = launch_rig.merged
+            named_site = launch_site(project, request)
+            site_record = {"site": named_site.as_json()} if named_site is not None else {}
             # What run.json and launch.json say was launched: "machine" for
             # this machine's rig, else the named rig as the client sent it.
             launched_rig = Path(request.rig).as_posix() if request.rig else MACHINE_SPEC
@@ -4139,6 +4199,8 @@ class Workspace:
                 # Where the subject's age and sex are recorded, likewise:
                 # "session.json", "workspace", or None when neither is known.
                 "demographics_recorded_in": demographics_in,
+                # The recording site the launch named, only when it named one.
+                **site_record,
             }
             with (run_dir / "launch.json").open("x", encoding="utf-8") as stream:
                 json.dump(launch, stream, indent=2, ensure_ascii=False)
@@ -4244,6 +4306,8 @@ class Workspace:
                 "identity": identity,
                 "experimenter_recorded_in": recorded_in,
                 "demographics_recorded_in": demographics_in,
+                # The recording site the launch named, only when it named one.
+                **site_record,
                 # The seed the launch passed, None when it passed none: the
                 # session then draws its own, and _keep_drawn_seed fills it in
                 # from the console. Read off the command, which is what the

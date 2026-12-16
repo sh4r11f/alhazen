@@ -105,6 +105,10 @@ body.r4 { font-size: 15.5px; }
 .r4 .lrow .lamp { align-self: center; }
 .r4 .lrow .reading { color: var(--display-muted); overflow-wrap: anywhere; }
 .r4 .taskline { font-size: 14.5px; color: var(--muted); }
+.r4 .lastsite { overflow-wrap: anywhere; min-width: 0; }
+.r4 .lastsite .nb { white-space: nowrap; }
+.r4 .siteerr { font-size: 14.5px; color: var(--bad-ink); margin: 6px 0 0; }
+.r4 .site input[aria-invalid="true"] { border-color: var(--bad); }
 .r4 .mlist { display: grid; gap: 2px; max-height: 220px; overflow: auto; }
 @container (min-width: 460px) {
   .r4 .who-row { grid-template-columns: minmax(0, 1.5fr) 84px minmax(0, 1.3fr); }

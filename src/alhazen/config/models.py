@@ -20,7 +20,14 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from alhazen.config.sections import section
 from alhazen.errors import ConfigError
@@ -2040,6 +2047,66 @@ class SyncLevelConfig(Model):
         return self
 
 
+class SyncCodeWordConfig(Model):
+    """A strobed code word on spare digital lines (``sync.code_word``;
+    worker output only; docs/nidaq-event-lines.md).
+
+    ``events`` maps an event to the payload key whose integer is written
+    (``{STIM_ON: code}``). ``lines`` are the word's lines, least significant
+    bit first; ``strobe`` is an optional line raised with every word, zero
+    included, that tells a decoder when to read. The word, the strobe and
+    the event's own pulse are one write. Every line of a word is HIGH for
+    ``pulse_ms`` (the rig's ``sync.pulse_ms`` when not given) and all of them
+    then stay LOW for ``holdoff_ms`` (one pulse width when not given) before
+    the next word, so two words cannot overlap in a recording.
+    """
+
+    lines: list[str]
+    strobe: str | None = None
+    events: dict[str, str]
+    pulse_ms: float | None = None
+    holdoff_ms: float | None = None
+
+    @model_validator(mode="after")
+    def _valid(self) -> SyncCodeWordConfig:
+        if not self.lines:
+            raise ValueError("sync.code_word.lines names no line")
+        if len(set(self.lines)) != len(self.lines):
+            raise ValueError("sync.code_word.lines names a line twice")
+        if self.strobe is not None and self.strobe in self.lines:
+            raise ValueError(f"sync.code_word.strobe ({self.strobe}) is also one of its code lines")
+        if not self.events:
+            raise ValueError("sync.code_word.events names no event (for example STIM_ON: code)")
+        if any(not key.strip() for key in self.events.values()):
+            raise ValueError("sync.code_word.events: a payload key cannot be empty")
+        if self.pulse_ms is not None and not self.pulse_ms > 0:
+            raise ValueError("sync.code_word.pulse_ms must be > 0")
+        if self.holdoff_ms is not None and not self.holdoff_ms > 0:
+            raise ValueError("sync.code_word.holdoff_ms must be > 0")
+        return self
+
+    @property
+    def max_code(self) -> int:
+        """The largest code the lines can carry."""
+        return (1 << len(self.lines)) - 1
+
+    def all_lines(self) -> list[str]:
+        """The code lines, then the strobe when there is one."""
+        return [*self.lines, *([self.strobe] if self.strobe is not None else [])]
+
+    def check_code(self, value: object, what: str = "the code") -> int:
+        """``value`` as a code these lines can carry, or a ValueError saying
+        why not. A bool is not a code."""
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"{what} must be a whole number, got {value!r}")
+        if not 0 <= value <= self.max_code:
+            raise ValueError(
+                f"{what} {value} does not fit sync.code_word's {len(self.lines)} line(s): "
+                f"they carry 0 to {self.max_code}"
+            )
+        return value
+
+
 class SyncHwConfig(Model):
     """TTL sync outputs: ``nidaq`` pulses real digital lines for an external
     recording system, ``simulated`` records them, ``none`` disables sync.
@@ -2081,6 +2148,18 @@ class SyncHwConfig(Model):
     # to, for offline alignment only (analysis/sync.py); nothing in a session
     # reads it. Empty, the default: the output's own number is assumed.
     recorded_bits: dict[str, int] = {}
+    # Worker output only. None, the default: no code word. Its lines'
+    # recorded bits are the ones ``lines`` states.
+    code_word: SyncCodeWordConfig | None = None
+
+    @model_serializer(mode="wrap")
+    def _without_absent_code_word(self, handler: Any) -> dict[str, Any]:
+        # A rig without a code word is written exactly as before the key
+        # existed: its snapshot and rig.yaml do not gain a null.
+        data: dict[str, Any] = handler(self)
+        if self.code_word is None:
+            data.pop("code_word", None)
+        return data
 
     @model_validator(mode="after")
     def _valid(self) -> SyncHwConfig:
@@ -2148,6 +2227,7 @@ class SyncHwConfig(Model):
                     ("lines", self.lines),
                     ("event_levels", self.event_levels),
                     ("event_pulse_ms", self.event_pulse_ms),
+                    ("code_word", self.code_word),
                 )
                 if value
             ]
@@ -2231,6 +2311,7 @@ class SyncHwConfig(Model):
             )
         if any(not width > 0 for width in self.event_pulse_ms.values()):
             raise ValueError("sync.event_pulse_ms: a pulse width must be > 0")
+        self._valid_code_word()
         # recorded_bits is what offline alignment reads, per event; lines is
         # what the rig says is wired. They must say the same thing.
         for event, line in sorted(used.items()):
@@ -2248,6 +2329,49 @@ class SyncHwConfig(Model):
                     f"recorded output needs its bit there, and an event that shares a "
                     f"recorded line with another cannot be told apart in the recording"
                 )
+
+    def _valid_code_word(self) -> None:
+        word = self.code_word
+        if word is None:
+            return
+        absent = sorted(line for line in word.all_lines() if line not in self.lines)
+        if absent:
+            raise ValueError(
+                f"sync.code_word uses {', '.join(absent)}, not in sync.lines "
+                f"({', '.join(self.lines)})"
+            )
+        marks = set(self.event_lines.values()) | {lv.line for lv in self.event_levels.values()}
+        shared = sorted(set(word.all_lines()) & marks)
+        if shared:
+            raise ValueError(
+                f"{', '.join(shared)} is both a sync.code_word line and an event's line: a "
+                f"word and an event mark on one line cannot be told apart"
+            )
+        if SYNC_OUTPUT_EVENT in word.events:
+            raise ValueError(
+                f"{SYNC_OUTPUT_EVENT} is the record of an output and cannot carry a code word"
+            )
+        if word.strobe is None:
+            blind = sorted(event for event in word.events if event not in self.event_lines)
+            if blind:
+                raise ValueError(
+                    f"sync.code_word writes a word with {', '.join(blind)}, which pulses no "
+                    f"line, and there is no strobe: nothing would say when to read the "
+                    f"word. Give sync.code_word.strobe, or the event a line in "
+                    f"sync.event_lines"
+                )
+
+    def code_word_pulse_ms(self) -> float:
+        """How long a code word's lines are HIGH."""
+        word = self.code_word
+        return self.pulse_ms if word is None or word.pulse_ms is None else word.pulse_ms
+
+    def code_word_holdoff_ms(self) -> float:
+        """How long every code line stays LOW after a word before the next."""
+        word = self.code_word
+        if word is not None and word.holdoff_ms is not None:
+            return word.holdoff_ms
+        return self.code_word_pulse_ms()
 
     def pulse_ms_of(self, event: str) -> float:
         """The pulse width of ``event``: its own, else the rig's."""

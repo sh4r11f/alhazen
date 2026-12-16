@@ -47,6 +47,7 @@ from alhazen.cli.workspace_data import (
 )
 from alhazen.config.loader import validate_rig
 from alhazen.config.rigs import FILE_PREFIX, NAME_PATTERN, file_rig_name, rig_mapping
+from alhazen.config.site import Site
 from alhazen.data.atomic import replace_atomically
 from alhazen.data.paths import find_runs
 from alhazen.errors import AlhazenError
@@ -365,6 +366,8 @@ class Management:
                     "root_kind": root.kind,
                     "experimenter": _session_experimenter(card),
                     "demographics": _session_demographics(card),
+                    # The recording site the session's card records, or None.
+                    "site": _session_site(card),
                     "page": next((n for n in SAVED_PAGES if (folder / n).is_file()), None),
                     "has_log": any(folder.glob("*session.log")),
                     # The newest upload receipt, summed up; None: never uploaded.
@@ -409,6 +412,7 @@ class Management:
                     "experimenter": (identity or {}).get("experimenter"),
                     "experimenter_recorded_in": run.get("experimenter_recorded_in"),
                     "demographics_recorded_in": run.get("demographics_recorded_in"),
+                    "site": run.get("site"),
                     "files": [name for name in LAUNCH_TEXTS if (directory / name).is_file()],
                     "session_folder": (
                         {"root": session["root"], "run": session["id"]} if session else None
@@ -571,6 +575,18 @@ def _session_card(folder: Path) -> dict[str, Any] | None:
     except (OSError, ValueError):
         return None
     return value if isinstance(value, dict) else None
+
+
+def _session_site(value: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The recording site a session.json card records, as written; None for
+    a session without one, and for a record that is not a site."""
+    site = value.get("site") if value is not None else None
+    if site is None:
+        return None
+    try:
+        return Site.from_json(site).as_json()
+    except ValueError:
+        return None
 
 
 def _session_demographics(value: dict[str, Any] | None) -> dict[str, Any]:

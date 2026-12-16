@@ -124,6 +124,8 @@
       if (!(Number(s.sessionNo) >= 1) || (cfg.ui && !Number.isInteger(Number(s.sessionNo)))) return `Session must be ${cfg.ui ? 'a whole number, ' : ''}1 or more. Fix it in stage 2, Subject & session.`;
       if (!s.usubject && (['run', 'test'].includes(m) || (m === 'training' && !s.rehearse)) && K.subjects.some((x) => x.code === s.subject) && !K.experimenters.some((x) => x.name === s.experimenter)) return 'Choose the experimenter who runs this session, in stage 2, Subject & session.';
       if (s.usubject && ['run', 'test'].includes(m) && !s.uinitials) return `${K.mode(m).label} needs the initials of sub-${s.usubject}. Type them in stage 2, Subject & session.`;
+      const site = S4.site(); if (site && site.error) return site.error;
+      if (site && proj.takes_site !== true) return `${proj.title}’s alhazen${proj.alhazen_version ? ` (${proj.alhazen_version})` : ''} does not take a recording site. Update it, or clear the Site fields in stage 2.`;
     }
     if (['test', 'simulate'].includes(m) && (!(Number(s.trials) >= 1) || (cfg.ui && !Number.isInteger(Number(s.trials))))) return `Trials per condition must be ${cfg.ui ? 'a whole number, ' : ''}1 or more. Fix it in stage 3, Run options.`;
     if (m === 'measure' && !(s.measurements || []).length) return 'Tick at least one measurement to run.';
@@ -184,6 +186,22 @@
     if (usesParams(m) && K.tempParams && K.tempParamsOf === S().paramSet) d.parameters = K.tempParams;
     return d;
   };
+  /* The Run page's recording site: null when every field is empty, {error} when it is not a site, else what the launch sends. */
+  S4.site = () => { const v = K.site, num = (t) => (String(t).trim() === '' ? NaN : Number(t));
+    if (![v.x, v.y, v.size, v.area, v.note].some((t) => String(t).trim())) return null;
+    const x = num(v.x), y = num(v.y), size = num(v.size);
+    const wrong = [!Number.isFinite(x) && 'x', !Number.isFinite(y) && 'y', !(size > 0) && 'size'].filter(Boolean);
+    if (wrong.length) return {wrong, error: 'A recording site needs its RF centre (x and y) and a diameter above 0, in degrees. Fill them, or clear the Site fields, in stage 2.'};
+    return {rf_center_dva: [x, y], rf_size_dva: size, area: String(v.area).trim(), note: String(v.note).trim()}; };
+  /* Whose last site is shown: the subject the launch would name. */
+  S4.siteSubject = () => { const s = S(); return s.usubject || s.subject || ''; };
+  K.acts['r4-site-last'] = () => { const last = K.lastSite(S4.siteSubject()); if (!last) return; const v = last.site;
+    Object.assign(K.site, {x: String(v.rf_center_dva[0]), y: String(v.rf_center_dva[1]), size: String(v.rf_size_dva), area: v.area || '', note: v.note || ''});
+    document.querySelectorAll('[data-site]').forEach((n) => { n.value = K.site[n.dataset.site]; }); K.refresh(); };
+  K.acts['r4-site-clear'] = () => { K.clearSite(); document.querySelectorAll('[data-site]').forEach((n) => { n.value = ''; }); K.refresh(); };
+  /* The site fields to mark, with what each needs: the wrong ones the operator has been in, or all of them once a start was asked. */
+  S4.siteErrors = () => { const set = S4.site(), needs = {x: 'RF centre x needs a number, in degrees.', y: 'RF centre y needs a number, in degrees.', size: 'RF diameter needs a number above 0, in degrees.'};
+    return ((set && set.wrong) || []).filter((k) => K.siteTried || K.siteTouched.has(k)).map((k) => ({field: k, text: needs[k]})); };
   S4.request = (m = S().mode) => {
     const s = S(), d = S4.draft(m), script = isScript(m), rec = !s.usubject && usesWho(m) ? K.subjects.find((x) => x.code === s.subject) : null, who = K.experimenters.find((x) => x.name === s.experimenter);
     Object.assign(d, {subject: usesWho(m) && !rec ? s.usubject || '' : '', initials: usesWho(m) && !rec ? s.uinitials || '' : '', session: Number(s.sessionNo) || 1,
@@ -193,6 +211,7 @@
     if (usesWho(m) && who && rec) d.experimenter = who.id;
     if (usesWho(m) && !rec && s.uage) d.age = s.uage;
     if (usesWho(m) && !rec && s.usubject && s.usex) d.sex = s.usex;
+    const site = usesWho(m) ? S4.site() : null; if (site && !site.error) d.site = site;
     if (['run', 'test', 'simulate', 'measure', 'training'].includes(m) && proj.live_streams) d.live_streams = {gaze_traces: !!s.gazeTraces, camera: !!s.camera};
     return d;
   };
@@ -226,7 +245,15 @@
         ${f('Subject ID', `<input data-bind="usubject" name="usubject" autocomplete="off" spellcheck="false" placeholder="e.g. s01…" value="${esc(s.usubject)}">`)}
         ${f('Initials', `<input data-bind="uinitials" name="uinitials" autocomplete="off" spellcheck="false" maxlength="5" placeholder="e.g. HD…" value="${esc(s.uinitials)}">`)}
         ${f('Age (years)', `<input data-bind="uage" name="uage" inputmode="decimal" autocomplete="off" maxlength="5" placeholder="optional…" value="${esc(s.uage)}">`)}
-        ${f('Sex', `<select data-bind="usex" name="usex">${K.opts(cfg.ui && window.O5 ? [['', 'Not recorded'], ...window.O5.sexes.options.map((o) => o.slice(0, 2))] : SEXES, s.usex)}</select>`)}</div></details>`, 'mode=run|test|simulate|training'));
+        ${f('Sex', `<select data-bind="usex" name="usex">${K.opts(cfg.ui && window.O5 ? [['', 'Not recorded'], ...window.O5.sexes.options.map((o) => o.slice(0, 2))] : SEXES, s.usex)}</select>`)}</div></details>
+      <details class="fold site"${S4.site() ? ' open' : ''}><summary>Recording site</summary><div class="frow">
+        ${f('RF centre x (dva)', `<input class="num" data-site="x" name="site-x" inputmode="decimal" autocomplete="off" value="${esc(K.site.x)}">`)}
+        ${f('RF centre y (dva)', `<input class="num" data-site="y" name="site-y" inputmode="decimal" autocomplete="off" value="${esc(K.site.y)}">`)}
+        ${f('RF diameter (dva)', `<input class="num" data-site="size" name="site-size" inputmode="decimal" autocomplete="off" value="${esc(K.site.size)}">`)}
+        ${f('Area', `<input data-site="area" name="site-area" autocomplete="off" maxlength="80" value="${esc(K.site.area)}">`)}
+        ${f('Note', `<input data-site="note" name="site-note" autocomplete="off" maxlength="500" value="${esc(K.site.note)}">`)}</div>
+      <p class="siteerr" data-r4="siteerr" id="site-err" role="alert" hidden></p>
+      <p class="taskline lastsite" data-r4="lastsite"></p></details>`, 'mode=run|test|simulate|training'));
     const options = part('Session setup, options', () => stage('options', 'Run options', `<div class="frow" data-when="mode=run|test|simulate|demo|movie">
         ${f('Random seed', `<input class="num" type="number" min="0" step="1" inputmode="numeric" data-bind="seed" name="seed" autocomplete="off" data-seed value="${esc(s.seed)}">`)}<p class="fhint" data-seed-help></p>
         <div data-when="mode=test|simulate">${f('Trials per condition', `<input class="num" type="number" min="1" data-bind="trials" name="trials" autocomplete="off" value="${esc(s.trials)}">`)}</div></div>
@@ -619,15 +646,25 @@
       const ps = (proj.parameter_sets || []).find((p) => p.label === s.paramSet) || (proj.parameter_sets || [])[0];
       document.querySelectorAll('[data-r4=taskline]').forEach((n) => { n.innerHTML = !ps ? 'This experiment declares no task parameters.' : K.tempParams ? `Runs with <span class="mono">${esc(ps.params)}</span>, changed for this run.` : ps.task ? `Runs the task <span class="mono">${esc(ps.task)}</span> with <span class="mono">${esc(ps.params)}</span>.` : `Runs with <span class="mono">${esc(ps.params)}</span>.`; });
     },
+    function lastSite() { const who = S4.siteSubject(), last = K.lastSite(who), set = S4.site(), nb = (t) => `<span class="nb">${esc(t)}</span>`;
+      /* Each token stays whole (sub-m1:, diameter 4 dva, ses 12); the line breaks between them. */
+      const v = last && last.site, tokens = last ? ['Last site for', `sub-${who}:`, `(${v.rf_center_dva[0]}, ${v.rf_center_dva[1]}) dva,`, `diameter ${v.rf_size_dva} dva${v.area ? ',' : ''}`].map(nb).concat(v.area ? [esc(v.area)] : [], last.ses ? [nb(`· ses ${last.ses}`)] : []) : [];
+      /* Redrawn only when it changes: leaving a field refreshes the page between the press and the release of a click
+       * on Use or Clear, and a key replaced in between would never be clicked. */
+      document.querySelectorAll('[data-r4=lastsite]').forEach((n) => { const html = (last ? `${tokens.join(' ')} <button type="button" class="key small" data-act="r4-site-last">Use</button>` : who ? `No site recorded for ${nb(`sub-${who}`)}.` : '') + (set ? ' <button type="button" class="key small" data-act="r4-site-clear">Clear</button>' : ''); if (n._drawn !== html) { n._drawn = html; n.innerHTML = html; } }); },
+    /* Also K.siteLeft's whole redraw: leaving a field changes which errors show and nothing else on the page. */
+    K.drawSiteErrors = function siteErrors() { const errs = S4.siteErrors(), bad = new Set(errs.map((e) => e.field));
+      document.querySelectorAll('[data-site]').forEach((n) => { if (bad.has(n.dataset.site)) { n.setAttribute('aria-invalid', 'true'); n.setAttribute('aria-describedby', 'site-err'); } else { n.removeAttribute('aria-invalid'); n.removeAttribute('aria-describedby'); } });
+      document.querySelectorAll('[data-r4=siteerr]').forEach((n) => { n.hidden = !errs.length; n.textContent = errs.map((e) => e.text).join(' '); }); },
     function subjectFacts() { const s = S();
       const who = K.subjects.find((x) => x.code === s.subject);
       document.querySelectorAll('[data-r4=facts]').forEach((n) => { n.hidden = !!s.usubject; n.textContent = S4.subjectFacts(who, s); });
     });
 
   async function start(m) {
-    if (S4.blocker(m) || run.starting) return;
+    if (S4.blocker(m) || run.starting) { const set = S4.site(); if (set && set.error && !K.siteTried) { K.siteTried = true; K.refresh(); } return; }
     run.starting = true; run.error = ''; run.stopAsked = false; renderLaunch();
-    try { const r = await window.Boot.api('/api/runs', S4.request(m)); run.id = r.id; run.fresh = true; K.tempRig = K.tempTarget = K.tempParams = null; }
+    try { const r = await window.Boot.api('/api/runs', S4.request(m)); run.id = r.id; run.fresh = true; K.tempRig = K.tempTarget = K.tempParams = null; K.acts['r4-site-clear'](); }
     catch (e) { run.error = e.message; }
     run.starting = false;
     await refreshRuns(true);

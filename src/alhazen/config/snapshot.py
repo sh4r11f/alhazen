@@ -27,6 +27,7 @@ from collections.abc import Sequence
 from datetime import datetime, timezone
 from importlib import metadata
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -225,8 +226,13 @@ def write_snapshot(
     experiment: Experiment | None = None,
     provenance: dict[str, str] | None = None,
     command: Sequence[str] | None = None,
+    site: dict[str, Any] | None = None,
 ) -> dict[str, str]:
     """Write the snapshot and return the provenance it recorded.
+
+    ``site`` is the session's recording site as recorded
+    (``alhazen.config.site.Site.as_json``), written as a fourth key,
+    ``site``, only when the session was given one.
 
     ``command`` is the command line the session was started with, the
     program then its arguments (session/identity.py, `recorded_command`),
@@ -252,6 +258,7 @@ def write_snapshot(
         "config": cfg.model_dump(mode="json"),
         "provenance": provenance,
         "command": list(command) if command is not None else None,
+        **({"site": site} if site is not None else {}),
     }
     path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
     return provenance

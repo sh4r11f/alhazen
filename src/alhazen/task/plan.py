@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 
 from alhazen.config.models import SessionConfig
+from alhazen.config.site import Site
 from alhazen.core.trial import CircleRegion
 from alhazen.display.backend import DisplayBackend
 from alhazen.display.schematic import Shape, check_shapes
@@ -52,6 +53,9 @@ class TrialSetup:
     trial_index: int
     attempt: int
     condition: Condition
+    # The session's recording site (alhazen.config.site; task/site.py), or
+    # None for a session that was given none.
+    site: Site | None = None
 
 
 @dataclass

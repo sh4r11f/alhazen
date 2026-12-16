@@ -141,6 +141,14 @@ explains each.
     options:
       members: [TrialSetup, TrialPlan, BuildTrial]
 
+::: alhazen.task.site
+    options:
+      members: [SitePlacement, place_site, require_site]
+
+::: alhazen.config.site
+    options:
+      members: [Site, SiteSource]
+
 ::: alhazen.task.choices
     options:
       members: [Choice, Frame, StreamItem, Readout, trial_result, match_choice,
@@ -470,6 +478,11 @@ is for: [data layout](data.md).
 ::: alhazen.analysis.sync
     options:
       members: [AlignmentFit, event_bit_map, align_run, fit_alignment]
+
+::: alhazen.analysis.presentations
+    options:
+      members: [PresentationOptions, PresentationRecovery, TrialReconciliation,
+        PresentationFault]
 
 ::: alhazen.analysis.results
     options:

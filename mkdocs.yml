@@ -55,6 +55,7 @@ nav:
   - Eye tracker procedures: eye-tracker.md
   - Camera setup: camera_setup.md
   - Pre-session checkout: pre-session-checkout.md
+  - Recording site: recording-site.md
   - How-to:
       - Add a stimulus, phase or paradigm: how-to.md
   - Scenes: scenes.md
