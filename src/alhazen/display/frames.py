@@ -550,7 +550,7 @@ class FrameTimeline:
         self.n_frames = n_frames
         self._keyframes: list[Keyframe] = []
         self._visible: dict[str, list[tuple[int, bool]]] = {}
-        self._events: dict[int, list[str]] = {}
+        self._events: dict[int, list[tuple[str, dict[str, Any] | None]]] = {}
 
     # -- building ------------------------------------------------------
 
@@ -586,9 +586,12 @@ class FrameTimeline:
         spans.append((end, False))
         return self
 
-    def event(self, frame: int, name: str) -> FrameTimeline:
-        """Queue an event on a specific frame's flip."""
-        self._events.setdefault(self._check(frame), []).append(name)
+    def event(self, frame: int, name: str, payload: dict[str, Any] | None = None) -> FrameTimeline:
+        """Queue an event on a specific frame's flip, with an optional
+        payload (the item a presentation shows, say), which is emitted with
+        it."""
+        entry = (name, dict(payload) if payload is not None else None)
+        self._events.setdefault(self._check(frame), []).append(entry)
         return self
 
     def _check(self, frame: int) -> int:
@@ -627,7 +630,16 @@ class FrameTimeline:
         return drawn
 
     def events_at(self, frame: int) -> list[str]:
-        return list(self._events.get(frame, ()))
+        return [name for name, _payload in self._events.get(frame, ())]
+
+    def event_payloads_at(self, frame: int) -> list[tuple[str, dict[str, Any] | None]]:
+        """``(name, payload)`` for each event on this frame's flip, in the
+        order they were queued; the payload is None for an event given
+        none."""
+        return [
+            (name, dict(payload) if payload is not None else None)
+            for name, payload in self._events.get(frame, ())
+        ]
 
 
 def _interpolate(start: Any, end: Any, fraction: float) -> Any:

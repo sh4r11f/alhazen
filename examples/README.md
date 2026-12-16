@@ -21,3 +21,14 @@ experimenter controls remain active, so Ctrl+C still ends a run cleanly.
 The monitor geometry and refresh rate in each real-display rig YAML are
 examples. Set them to the actual display before treating timing or visual
 angle as experimental measurements.
+
+## Image sequence
+
+`image_sequence/` shows three pictures of a prepared image set per trial
+(`docs/image-stimuli.md`). It is started through the modes:
+
+```bash
+python examples/image_sequence/run.py --task image-sequence --mode simulate --headless
+python examples/image_sequence/run.py --task image-sequence --mode movie --out movies
+python examples/image_sequence/run.py --task image-sequence --mode demo --rig examples/image_sequence/rig-psychopy.yaml
+```

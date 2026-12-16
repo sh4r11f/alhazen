@@ -20,6 +20,10 @@ src/alhazen/
 │                   #   ruler.py (the bar `calibrate ruler` and measure mode draw)
 ├── stimuli/        # Stimulus protocol, NullStimulus, FixationPoint, PhotodiodePatch,
 │                   #   preview.py (an experiment's declared stimuli as PNGs: alhazen preview)
+│                   #   image.py (ImageStimulus: a set's bitmaps as textures made before the
+│                   #   first trial), imageset.py (the set's manifest and loader), imageprep.py
+│                   #   (preparation: mean and RMS contrast, no clipping), generators.py
+│                   #   (Gabor, Walsh patterns); see image-stimuli.md
 ├── scenes/         # illusion-studio scenes: expressions, loader, headless renderer
 ├── devices/        # EyeTracker (eyelink/viewpixx/mouse_sim/scripted), RewardDispenser,
 │                   #   SyncOutput, SubjectKeyboard, SpikeSource (spikeglx/simulated);
@@ -1331,6 +1335,9 @@ What this means for a trial's row:
 plays: keyframes, linear ramps, visibility spans and events, all indexed by
 frame. Frames rather than milliseconds because a display can only change on a
 flip — "50 ms after onset" is a wish, "frame 3" is what happens.
+An event may carry a payload (`timeline.event(frame, "STIM_ON", {"item": ...})`),
+which is emitted with it on that frame's flip: how a sequence of pictures
+says which item each presentation showed ([Image stimuli](image-stimuli.md)).
 
 ### 5.3 Reward policy is data
 
@@ -3069,6 +3076,7 @@ implementation is a tool whose OK means nothing.
 | `alhazen rigs` | which rigs can `--rig` name from here, whose is each, and what does each extend? |
 | `alhazen rig init` / `rig list` / `rig show` | add a rig config to this machine (the dashboard's sessions run on one of them), list them, or show one ([Rigs §10](rigs.md#10-in-the-dashboard-this-machines-rig-configs)) |
 | `alhazen preview --rig --out` | draw every stimulus the experiment declares (`[tool.alhazen] stimuli`) as PNGs at the rig's pixel scale, with an index; no task and no parameter file, because neither changes what the experiment shows. The workspace's Preview images runs it |
+| `alhazen stimuli prepare <sources> --out <set-dir>` / `stimuli check <set-dir> [--rig]` | prepare local pictures into an image set with a target mean and RMS contrast and no clipping; measure a set's files again, print the table and the spread, fail on an item outside tolerance, and with `--rig` say whether the set's statistics are luminance on that rig ([Image stimuli](image-stimuli.md)) |
 | `alhazen check-rig --rig` | is this rig actually wired? Constructs the real backends; `--pulse` fires the pump and the sync lines |
 | `alhazen sim-sorter` | publish the sorted-spike wire contract, so `check-rig` can be rehearsed with no sorter and no probe; `--fault` publishes a named non-conformance instead |
 | `alhazen calibrate ruler\|gamma` | draw a bar of a known angular size on the rig's own display and say what it should measure; fit and store a gamma curve from photometer readings |

@@ -330,6 +330,22 @@ see docs/design/training-mode.md.
     options:
       members: [StimulusImage, declared_stimuli, write_preview]
 
+::: alhazen.stimuli.image
+    options:
+      members: [ImageStimulus, SimulatedImageStimulus, make_image, PaintedDisc, timeline_frames]
+
+::: alhazen.stimuli.imageset
+    options:
+      members: [ImageSet, PreparationSettings, load_image_set, item_codes, session_item_codes]
+
+::: alhazen.stimuli.imageprep
+    options:
+      members: [SourceImage, prepare_image, prepare_image_set, check_image_set]
+
+::: alhazen.stimuli.generators
+    options:
+      members: [gabor, walsh_pattern]
+
 ## Scenes
 
 ::: alhazen.scenes.loader

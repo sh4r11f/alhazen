@@ -67,6 +67,20 @@ class TestPlayback:
         assert timeline.events_at(3) == []
         assert timeline.events_at(7) == ["STIM_OFF"]
 
+    def test_an_event_may_carry_a_payload(self):
+        payload = {"item": "a", "code": 1}
+        timeline = FrameTimeline(4).event(1, "STIM_ON", payload).event(1, "MARK")
+        assert timeline.events_at(1) == ["STIM_ON", "MARK"]
+        assert timeline.event_payloads_at(1) == [
+            ("STIM_ON", {"item": "a", "code": 1}),
+            ("MARK", None),
+        ]
+        assert timeline.event_payloads_at(0) == []
+        # The timeline keeps its own copy, and hands out copies.
+        payload["code"] = 9
+        timeline.event_payloads_at(1)[0][1]["code"] = 7
+        assert timeline.event_payloads_at(1)[0][1] == {"item": "a", "code": 1}
+
     def test_playback_is_deterministic(self):
         first = [self.timeline().settings_at(frame) for frame in range(10)]
         second = [self.timeline().settings_at(frame) for frame in range(10)]

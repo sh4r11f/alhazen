@@ -148,6 +148,10 @@ def main(argv: list[str] | None = None) -> int:
     from alhazen.cli.machine_rig_cli import add_parser as add_rig_parser
 
     add_rig_parser(sub)
+    # `alhazen stimuli prepare|check`: image sets (alhazen.cli.stimuli_cli).
+    from alhazen.cli.stimuli_cli import add_parser as add_stimuli_parser
+
+    add_stimuli_parser(sub)
     calibrate = sub.add_parser("calibrate", help="check a monitor's geometry and gamma")
     calibrate_sub = calibrate.add_subparsers(dest="calibration")
     ruler = calibrate_sub.add_parser(
@@ -2488,6 +2492,12 @@ def _machine_rig(args: argparse.Namespace) -> int:
     return run(args)
 
 
+def _stimuli(args: argparse.Namespace) -> int:
+    from alhazen.cli.stimuli_cli import run
+
+    return run(args)
+
+
 def _platform(args: argparse.Namespace) -> int:
     from alhazen.experiment_platform.cli import run
 
@@ -2508,6 +2518,7 @@ _COMMANDS: dict[str, Handler] = {
     "rigs": _rigs,
     "rig": lambda args, parser: _machine_rig(args),
     "machine": lambda args, parser: _machine(args),
+    "stimuli": lambda args, parser: _stimuli(args),
     "preview": _stoppable(_preview),
     "new": _new,
     "run": lambda args, parser: _run_session(_with_explicit_flags(args)),

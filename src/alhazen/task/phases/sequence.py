@@ -93,10 +93,10 @@ class FrameSequence:
         for key, attr, value in self._timeline.settings_at(self._frame):
             setattr(ctx.stimuli[key], attr, value)
         draw_stimuli(ctx, self._timeline.visible_at(self._frame))
-        for name in self._timeline.events_at(self._frame):
+        for name, payload in self._timeline.event_payloads_at(self._frame):
             # Queued, not emitted: the event belongs to the flip that shows
             # this frame, which has not happened yet.
-            ctx.emit_on_flip(name)
+            ctx.emit_on_flip(name, payload)
 
         self._frame += 1
         if self._frame >= self._timeline.n_frames:

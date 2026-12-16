@@ -1,0 +1,9 @@
+fix_size_dva: 0.3
+fix_window_dva: 3.0
+image_size_dva: 3.82
+stimulus_frames: 30
+blank_frames: 15
+acquire_timeout: {ms: 2000}
+iti: {ms: 500}
+paradigm:
+  n_per_condition: 2

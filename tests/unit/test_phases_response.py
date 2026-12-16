@@ -326,6 +326,18 @@ class TestFrameSequence:
         assert stim_on.t == pytest.approx(3 * FRAME_S)
         assert result.record["sequence_frames"] == 5
 
+    def test_an_events_payload_is_emitted_with_it_on_its_flip(self):
+        payload = {"item": "a", "code": 1, "presentation": 1, "role": "test"}
+        timeline = FrameTimeline(3).event(1, "STIM_ON", payload).event(2, "STIM_OFF")
+        harness, _result = run(
+            [FrameSequence(timeline), _EndPhase()], [NOTHING], declared=("STIM_ON", "STIM_OFF")
+        )
+        events = {e.name: e for e in harness.collector.events}
+        assert events["STIM_ON"].payload == payload
+        assert events["STIM_ON"].t == pytest.approx(2 * FRAME_S)
+        # An event given no payload is emitted as it always was.
+        assert events["STIM_OFF"].payload == {}
+
     def test_only_shown_stimuli_are_drawn(self):
         target = FakeStimulus("target")
         run([self.timeline_phase(), _EndPhase()], [NOTHING], stimuli={"target": target})

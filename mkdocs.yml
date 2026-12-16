@@ -57,6 +57,7 @@ nav:
   - How-to:
       - Add a stimulus, phase or paradigm: how-to.md
   - Scenes: scenes.md
+  - Image stimuli: image-stimuli.md
   - Experiment database: database.md
   - Live monitor: live_monitor.md
   - Figures: plotting.md

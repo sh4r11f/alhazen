@@ -149,6 +149,7 @@ from alhazen.session.startup_calibration import (
     asks_for_calibration,
     ledger_entry,
 )
+from alhazen.stimuli.imageset import image_sets_record
 from alhazen.stimuli.photodiode import make_photodiode
 from alhazen.task.live import LiveAnalysis, LiveWiring
 from alhazen.task.plan import BuildTrial
@@ -1184,6 +1185,17 @@ def build_session(
                 getattr(display, "precision", None) or OutputPrecision(), declared
             )
 
+        # The image sets the task says it shows (Task.image_sets; none by
+        # default, and then nothing is added): name, version, manifest
+        # checksum, the items with their session codes, and whether the
+        # sets' statistics are luminance through this window's gamma. On a
+        # rig with no stored gamma they are not, which is logged here and
+        # written to session.json (display.image_sets).
+        declare_sets = getattr(task, "image_sets", None)
+        declared_sets = list(declare_sets()) if callable(declare_sets) else []
+        if declared_sets:
+            display_record["image_sets"] = image_sets_record(declared_sets, display_record["gamma"])
+
         # Frame math runs on the MEASURED rate; a measured rate that disagrees
         # with the rig config's nominal one is a loud error (config.models).
         # The short check first, then the longer measurement whose period the
@@ -1845,6 +1857,7 @@ def build_session(
             iti_s=iti.seconds(refresh_hz) if iti is not None else 0.0,
             display_timing=display_timing,
             display_record=display_record,
+            image_sets=declared_sets,
             hardware_record=hardware_record,
             device_identities=device_ids,
             # A params field typed loosely (a mapping) is read as an

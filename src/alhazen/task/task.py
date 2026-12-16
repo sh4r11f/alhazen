@@ -186,6 +186,21 @@ class Task:
         """
         return ()
 
+    def image_sets(self) -> Sequence[Any]:
+        """The prepared image sets this task shows, as
+        ``alhazen.stimuli.ImageSet`` objects (``load_image_set``). Empty,
+        the default, declares nothing and nothing is recorded.
+
+        Declared, the session's record gets ``display.image_sets`` in
+        session.json before trial 1: each set's name, version and manifest
+        checksum, its items with their session codes (the 1-based positions
+        of the sorted item ids), the gamma in effect, and whether the sets'
+        statistics are luminance on this display. On a rig with no stored
+        gamma they are not, and the record and the log say so
+        (docs/image-stimuli.md).
+        """
+        return ()
+
     # ------------------------------------------------------------------
     # What an entry point asks a task for before the task exists: where its
     # params come from. Classmethods, because the answer decides the params

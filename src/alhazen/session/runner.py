@@ -139,6 +139,7 @@ from alhazen.session.recorder import DataRecorder, GazeInputLog
 from alhazen.session.reward_payer import RewardPayer
 from alhazen.session.startup_calibration import StartupCalibration
 from alhazen.session.streaks import DropoutStreak, FailureStreak, StreakMonitor
+from alhazen.stimuli.imageset import log_image_sets, with_image_stimuli
 from alhazen.task.choices import SACCADE, choice_labels, trial_result
 from alhazen.task.live import LiveAnalysis
 
@@ -300,6 +301,7 @@ class SessionRunner:
         iti_timed_from: str = "trial_end",
         display_timing: dict[str, Any] | None = None,
         display_record: dict[str, Any] | None = None,
+        image_sets: Sequence[Any] = (),
         hardware_record: dict[str, Any] | None = None,
         device_identities: Mapping[str, DeviceIdentity] | None = None,
         score: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
@@ -424,6 +426,9 @@ class SessionRunner:
             )
         self._display_timing = display_timing
         self._display_record = display_record
+        # The task's declared image sets (Task.image_sets; none by default),
+        # kept to record at the end how image stimuli used them.
+        self._image_sets = tuple(image_sets)
         self._hardware_record = hardware_record
         # What each device of this session is (devices/stand_ins.py), for the
         # operator's device view; None from a caller that builds a runner
@@ -730,6 +735,10 @@ class SessionRunner:
             # be written ends with a "session end: FAILED" line in this run's
             # own log rather than only on a terminal.
             file_handler = self._attach_file_logging()
+            # What the session's image sets are on this display, in this
+            # run's own log (stimuli/imageset.py); nothing for a session
+            # that declares none.
+            log_image_sets((self._display_record or {}).get("image_sets"))
             # From here on the run is recoverable: the journal is open and
             # session.json says "running" until teardown says how it ended.
             self._start_journal()
@@ -2734,6 +2743,16 @@ class SessionRunner:
             fields: dict[str, Any] = {"ended": utc_now(), "status_reason": reason}
             if journal_error is not None:
                 fields["journal_error"] = journal_error
+            if self._image_sets and self._display_record:
+                # The geometries of the image stimuli built from the
+                # session's sets and their draw calls, known only now
+                # (stimuli/imageset.py with_image_stimuli).
+                fields["display"] = {
+                    **self._display_record,
+                    "image_sets": with_image_stimuli(
+                        self._display_record["image_sets"], self._image_sets
+                    ),
+                }
             record_run_status(self._paths.session_json_path, status, **fields)
 
         return record

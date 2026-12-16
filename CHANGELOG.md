@@ -26,6 +26,69 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## Unreleased
+
+### Added
+
+- **Image stimuli and prepared image sets** (`alhazen.stimuli`,
+  [docs/image-stimuli.md](docs/image-stimuli.md)). Not run on a rig: tested
+  on the simulated display and on a PsychoPy window with a software
+  renderer; the docs page lists the rig checks that remain.
+  - `ImageStimulus` (`make_image`): one of a set's bitmaps on screen. Every
+    item is read, verified and made into a texture at construction, before
+    the first trial; `stim.item = "<id>"` (so
+    `FrameTimeline.at(frame, key, "item", id)`) selects one with no file
+    read, decode or texture upload in the frame loop. Size is the longer
+    side in dva (`Screen.size2px`, or the files' own size), position in
+    centred dva; an image that would leave the screen is refused and an
+    upscale beyond `max_upscale` (default 2) is warned about. Geometry and
+    memory are decided from the files' headers before anything is decoded: a
+    set over `max_bytes` (default 512 MiB, an estimate covering the textures
+    and the loading of one item) or a single picture over `max_source_px`
+    is refused with the numbers, and items are then loaded one at a time
+    with only the drawn-size array kept. A prepared set drawn at another
+    size than its files' is resampled, which changes its statistics: that
+    is warned about (`resample="warn"`, the default), refused
+    (`"refuse"`) or only recorded (`"allow"`). Construction time and memory
+    are reported.
+  - On the simulated display the stand-in (`SimulatedImageStimulus`)
+    records draws and item changes, and `timeline_frames` composites a
+    `FrameTimeline`'s frames from the set's own pixels, so a movie shows
+    the real pictures.
+  - Image sets: `imageset.yaml` beside `images/`, with per-item `id`,
+    `file`, `sha256`, `class`, `source`, `licence`, `notes` and measured
+    statistics. `load_image_set` checks every file's checksum (streamed) and
+    header without decoding a picture, and refuses a file that changed;
+    `ImageSet.read` decodes one picture from bytes it has hashed again.
+  - Preparation: `prepare_image`, `prepare_image_set`, and
+    `alhazen stimuli prepare <source-dir-or-list> --out <set-dir>`:
+    greyscale or colour, fitted onto a square canvas, optional circular
+    aperture with a raised-cosine edge, target mean and RMS contrast over
+    the pixels inside the aperture in display-linear units. An item that
+    cannot reach the targets without clipping is reported with its numbers
+    and rejected (nothing is written), or by `--on-clip lower-contrast`
+    given the largest contrast that fits, recorded. `alhazen stimuli check
+    <set-dir> [--rig <rig.yaml>]` prints the table and the spread, fails on
+    an item outside tolerance, and says whether the set is luminance on the
+    rig.
+  - Generators: `gabor` and `walsh_pattern` (`alhazen.stimuli.generators`).
+  - `Task.image_sets()`: a task that declares its sets gets
+    `display.image_sets` in session.json (name, version, manifest checksum,
+    items with codes from `session_item_codes`, the gamma in effect). On a
+    rig with no stored gamma the record and the session log say the set's
+    statistics are not luminance. At the session's end the record gains
+    `image_stimuli` (the geometry each image stimulus was constructed with,
+    how many were constructed and their draw calls; not evidence of a flip)
+    and `statistics_apply`, which is `as_prepared` only when every stimulus
+    that drew used one file pixel per screen pixel.
+  - `FrameTimeline.event(frame, name, payload)`: an event may carry a
+    payload, which `FrameSequence` emits with it
+    (`FrameTimeline.event_payloads_at`). Events without one are unchanged.
+  - `examples/image_sequence/`: fixation, then three pictures with blanks
+    between, with `STIM_ON`/`STIM_OFF` carrying `item`, `code`,
+    `presentation` and `role`; runs under `simulate`, `demo` and `movie`.
+
+
 ## 3.22.0 - 2026-12-15
 
 ### Added
