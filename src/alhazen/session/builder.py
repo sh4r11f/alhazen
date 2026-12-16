@@ -63,8 +63,15 @@ from alhazen.core.trial import (
     InputFrame,
 )
 from alhazen.data import naming
+from alhazen.data.exposure import (
+    ExposureLedger,
+    ExposureView,
+    exposure_refusal,
+    record_run_exposure,
+)
 from alhazen.data.participants import check_participant
 from alhazen.data.paths import SessionPaths, rehearsal_root
+from alhazen.data.presentations import ItemSet, PresentationTable, flagged_path
 from alhazen.devices.analog_events import (
     AnalogEventSubscriber,
     make_analog_events,
@@ -128,6 +135,7 @@ from alhazen.session.identity import (
     SubjectDemographics,
     complete_rig,
     merged_rig,
+    record_item_codes,
     record_recording,
     record_spikes,
     record_visual_trigger,
@@ -150,7 +158,7 @@ from alhazen.session.startup_calibration import (
     asks_for_calibration,
     ledger_entry,
 )
-from alhazen.stimuli.imageset import image_sets_record
+from alhazen.stimuli.imageset import image_sets_record, session_item_set
 from alhazen.stimuli.photodiode import make_photodiode
 from alhazen.task.live import LiveAnalysis, LiveWiring
 from alhazen.task.plan import BuildTrial
@@ -234,6 +242,107 @@ def make_input_provider(
 
 # The engine's per-frame input hook: (trial_index, frame_index, flip time, inputs).
 FrameInputHook = Callable[[int, int, float, InputFrame], None]
+
+
+def session_presentation_items(task: Any) -> ItemSet | None:
+    """The item set of a session whose task declares presentation events.
+
+    One identity for a session's items: a task that declares image sets
+    (``Task.image_sets``) gets its item set from them, so the codes of the
+    presentation table are the codes ``display.image_sets`` records and the
+    image events carry (``stimuli.imageset.session_item_codes``, which
+    refuses an id two sets share). A task may also declare ``item_set``
+    itself; with image sets it must then list the same ids, because the
+    codes are positions among the sorted ids.
+    """
+    declared: ItemSet | None = task.item_set()
+    declare_sets = getattr(task, "image_sets", None)
+    image_sets = list(declare_sets()) if callable(declare_sets) else []
+    if not image_sets:
+        return declared
+    from_sets = session_item_set(image_sets)
+    if declared is None:
+        return from_sets
+    # The image sets are what was verified: their ids, their files'
+    # checksums and their names are the session's, and the ledger files
+    # the items under them. An item_set beside them may only agree.
+    if declared.codes != from_sets.codes:
+        differ = sorted(set(declared.codes) ^ set(from_sets.codes))
+        raise ConfigError(
+            f"task {task.name!r} declares an item set and image sets with different item ids "
+            f"({differ[:5]}): a session has one item-to-code mapping, so they list the same "
+            "items (or leave item_set undeclared and it is taken from the image sets)"
+        )
+    wrong = sorted(
+        item
+        for item, checksum in declared.checksums.items()
+        if checksum != from_sets.checksums[item]
+    )
+    if wrong:
+        raise ConfigError(
+            f"task {task.name!r}: item_set gives {wrong[:5]} another checksum than the "
+            "manifest of the image set it declares; the manifest's is the file's"
+        )
+    moved = sorted(
+        item for item in from_sets.items if declared.set_of(item) != from_sets.set_of(item)
+    )
+    if moved:
+        raise ConfigError(
+            f"task {task.name!r}: item_set puts {moved[:5]} in set "
+            f"{declared.set_of(moved[0])!r}, and the image set that holds "
+            f"{'it' if len(moved) == 1 else 'them'} is {from_sets.set_of(moved[0])!r}; the "
+            "exposure ledger counts an item under its image set's name"
+        )
+    return from_sets
+
+
+def _presentation_steps(
+    paths: SessionPaths, recorder: DataRecorder, *, write_ledger: bool
+) -> tuple[tuple[str, Callable[[], None]], ...]:
+    """The teardown steps of a session whose task declares presentation
+    events, run after the tables are written: the item codes the events
+    carried into session.json, then — for real data only — the run's
+    presentation table into the subject's exposure ledger."""
+
+    def codes() -> None:
+        written = recorder.presentations_written_to
+        record_item_codes(
+            paths.session_json_path,
+            recorder.presentation_codes,
+            faults=recorder.presentation_faults,
+            table=written.name if written is not None and written.exists() else None,
+        )
+
+    def ledger() -> None:
+        # A session that never became a run has nothing to record.
+        if not paths.session_json_path.exists():
+            return
+        faults = recorder.presentation_faults
+        if faults:
+            # A table that contradicts the session's item identity is not
+            # counted: which image a row was is exactly what is in doubt.
+            log.error(
+                "exposure ledger: NOT recorded. The presentation table has %d fault(s), the "
+                "first: %s. It was written as %s; see docs/data.md (a flagged run)",
+                len(faults),
+                faults[0],
+                flagged_path(paths.presentations_path).name,
+            )
+            return
+        if not paths.presentations_path.exists():
+            return
+        done = record_run_exposure(paths.run_dir)
+        log.info(
+            "exposure ledger: %s %s (%d presentations)",
+            done.session_id,
+            "recorded" if done.recorded else "was already recorded",
+            done.n_presentations,
+        )
+
+    steps: list[tuple[str, Callable[[], None]]] = [("presentations.codes", codes)]
+    if write_ledger:
+        steps.append(("exposure.record", ledger))
+    return tuple(steps)
 
 
 def _also_feeding(note: FrameInputHook, feed: GazeFeed | GazeInputLog) -> FrameInputHook:
@@ -553,6 +662,7 @@ def build_session(
     substituted: Collection[str] = (),
     rehearsal: bool = False,
     gamma_beside: str | Path | None = None,
+    exposure_root: str | Path | None = None,
 ) -> SessionRunner:
     """Wire one runnable session.
 
@@ -677,6 +787,11 @@ def build_session(
     so that pairing is refused before a run directory is created.
     """
     rig_cfg = rig if isinstance(rig, RigConfig) else load_rig(rig)
+    # Where the subject's exposure ledger is: the rig's own data root, as it
+    # was before a rehearsal moved this session's data aside, unless the
+    # caller says (the modes do, having moved the root already). Read only
+    # for a task that declares presentation events.
+    ledger_root = Path(exposure_root) if exposure_root is not None else Path(rig_cfg.data_root)
     if rehearsal:
         # Declared a rehearsal by the caller: filed apart from the rig's data.
         rig_cfg = rig_cfg.model_copy(update={"data_root": rehearsal_root(rig_cfg.data_root)})
@@ -992,9 +1107,56 @@ def build_session(
     )
     if refusal is not None:
         raise ConfigError(refusal)
+    simulated_devices = simulated_record(device_ids, simulated)
+    presentation_spec = task.presentations if task is not None else None
+    exposure: ExposureView | None = None
+    presentations_record: dict[str, Any] | None = None
+    if task is not None and presentation_spec is not None:
+        item_set = session_presentation_items(task)
+        set_name = item_set.name if item_set is not None else ""
+        # The ledger is written for real data only: a run or training
+        # session, no stand-in device, not a rehearsal (data/exposure.py).
+        # Every other session reads it. A ledger from a newer alhazen is
+        # refused here, with nobody in the chair.
+        exposure_ledger = ExposureLedger(ledger_root)
+        exposure_ledger.check_schema()
+        ledger_refusal = exposure_refusal({"mode": mode, "simulated": simulated_devices})
+        if ledger_refusal is None and rehearsal:
+            ledger_refusal = "it is a rehearsal: the exposure ledger records only real data"
+        # Each item is looked up as itself: its own set and, where the
+        # set gives one, its file's checksum (data/exposure.py ExposureView).
+        exposure = exposure_ledger.view(
+            subject,
+            set_name,
+            sets=item_set.sets if item_set is not None else None,
+            checksums=item_set.checksums if item_set is not None else None,
+        )
+        if ledger_refusal is None and not exposure.available:
+            # The session that starts the ledger: nothing seen before it.
+            exposure = ExposureView(subject=subject, image_set=set_name, available=True)
+        task.exposure = exposure
+        presentations_record = {
+            "onset": presentation_spec.onset,
+            "offset": presentation_spec.offset,
+            "image_set": set_name,
+            # Whether the task declared its items: the codes below are then
+            # the session's mapping, which every row is held to.
+            "declared": item_set is not None,
+            "codes": item_set.codes if item_set is not None else {},
+            "checksums": dict(item_set.checksums) if item_set is not None else {},
+            # Only a session of several sets says which set an item is in.
+            **({"sets": dict(item_set.sets)} if item_set is not None and item_set.sets else {}),
+            "ledger": {
+                "root": str(ledger_root),
+                "read": exposure.available,
+                "write": ledger_refusal is None,
+                "reason": ledger_refusal,
+            },
+        }
     identity = RunIdentity(
         experiment=experiment,
         mode=mode,
+        presentations=presentations_record,
         rig_file=rig_file,
         params_file=source_file(given_sources.get("task"), "params"),
         rig_merged=merged_rig(rig_file),
@@ -1003,7 +1165,7 @@ def build_session(
         experimenter=experimenter,
         demographics=demographics,
         training=dict(training_stage) if training_stage is not None else None,
-        simulated=simulated_record(device_ids, simulated),
+        simulated=simulated_devices,
         devices=devices_record(device_ids),
         rig_origin=dict(rig_origin) if rig_origin is not None else None,
         site=site,
@@ -1519,6 +1681,13 @@ def build_session(
             simulated=simulated_record(device_ids, simulated),
             devices=devices_record(device_ids),
         )
+        if presentations_record is not None and presentations_record["ledger"]["write"]:
+            # Asked again of the devices as they were built: one that turned
+            # out a stand-in makes this a rehearsal, which records nothing.
+            late_refusal = exposure_refusal({"mode": mode, "simulated": identity.simulated})
+            if late_refusal is not None:
+                presentations_record["ledger"].update(write=False, reason=late_refusal)
+                identity = dataclasses.replace(identity, presentations=presentations_record)
         eyetracker: EyeTrackerMonitor | None = None
         if tracker is not None:
             # Connected above, before the reward and sync lines.
@@ -1676,7 +1845,28 @@ def build_session(
                 record_visual_trigger(paths.session_json_path, trigger.summary())
 
             visual_trigger_summary = (("visual_trigger.summary", write_visual_trigger_summary),)
-        recorder = DataRecorder(paths.trials_path, paths.events_path)
+        if presentation_spec is not None:
+            recorder = DataRecorder(
+                paths.trials_path,
+                paths.events_path,
+                presentations=PresentationTable(
+                    presentation_spec,
+                    px_to_deg=screen.px2deg,
+                    frame_period_s=1.0 / refresh_hz,
+                    before=(
+                        exposure.counts() if exposure is not None and exposure.available else None
+                    ),
+                    declared=(
+                        presentations_record["codes"]
+                        if presentations_record is not None and presentations_record["declared"]
+                        else None
+                    ),
+                ),
+                presentations_path=paths.presentations_path,
+                tracked=tracker is not None,
+            )
+        else:
+            recorder = DataRecorder(paths.trials_path, paths.events_path)
         bus.subscribe(recorder.on_event)
         # The beep that goes with trial feedback. A subscriber like the sync
         # lines, because the phase that shows feedback touches no hardware;
@@ -1827,6 +2017,11 @@ def build_session(
             reward_requests=queued_reward,
         )
 
+        presentation_steps: tuple[tuple[str, Callable[[], None]], ...] = ()
+        if presentations_record is not None:
+            presentation_steps = _presentation_steps(
+                paths, recorder, write_ledger=presentations_record["ledger"]["write"]
+            )
         streams = spawn_streams(resolved_seed)
         source = make_source(task_params, streams["scheduler"])
         # Params that ask for the eye tracker to be validated after every
@@ -1920,6 +2115,7 @@ def build_session(
             before_release=(
                 *((("tracker_messages.close", messages.close),) if messages is not None else ()),
                 *visual_trigger_summary,
+                *presentation_steps,
                 # While the lines are still open: what is queued is written
                 # and recorded, and a write that failed is raised.
                 *((("sync.flush", line_sync.flush),) if line_sync is not None else ()),
@@ -1947,6 +2143,7 @@ def build_session(
             ),
             frame_inputs=frame_inputs,
             gaze_inputs=gaze_inputs,
+            exposure=exposure,
             instructions=(
                 f"{instructions}\n\nAUTOMATED DEMO — starting automatically..."
                 if instructions and auto_start

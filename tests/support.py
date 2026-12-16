@@ -305,6 +305,8 @@ class SessionHarness:
         task_params: dict[str, Any] | None = None,
         merge_live_monitor: bool = False,
         quit_confirmation: Any = None,
+        presentations: Any = None,
+        exposure_before: dict[str, int] | None = None,
     ) -> None:
         """``merge_live_monitor`` wires the live monitor's buttons into the
         running trials as build_session does: an OperatorCommands over
@@ -373,7 +375,26 @@ class SessionHarness:
             self.bus.subscribe(TrackerMessageSubscriber(tracker))
         if sync is not None:
             self.bus.subscribe(make_sync_subscriber(sync, event_lines or {}))
-        self.recorder = DataRecorder(self.paths.trials_path, self.paths.events_path)
+        if presentations is not None:
+            # A task that declares presentation events (a PresentationEvents),
+            # wired as build_session wires it; ``exposure_before`` stands in
+            # for the counts read from the subject's exposure ledger.
+            from alhazen.data.presentations import PresentationTable
+
+            self.recorder = DataRecorder(
+                self.paths.trials_path,
+                self.paths.events_path,
+                presentations=PresentationTable(
+                    presentations,
+                    px_to_deg=SCREEN.px2deg,
+                    before=exposure_before,
+                    frame_period_s=FRAME_S,
+                ),
+                presentations_path=self.paths.presentations_path,
+                tracked=tracker is not None,
+            )
+        else:
+            self.recorder = DataRecorder(self.paths.trials_path, self.paths.events_path)
         self.bus.subscribe(self.recorder.on_event)
         self.collector = EventCollector()
         self.bus.subscribe(self.collector)
@@ -420,7 +441,16 @@ class SessionHarness:
         # routing of the manual reward (ahead of the queue through a
         # QueuedReward, straight to the device otherwise).
         manual_hook = make_manual_reward(session_reward, RewardPulses())
+        # Each frame's gaze, on its way to the journal and the presentation
+        # table, as build_session wires it: only for a session that asked
+        # for the table, so every other harness is what it was.
+        gaze_inputs = None
+        if presentations is not None and tracker is not None and self.eyetracker is not None:
+            from alhazen.session.recorder import GazeInputLog
+
+            gaze_inputs = GazeInputLog(self.eyetracker.correction)
         self.engine = TrialEngine(
+            on_frame_input=gaze_inputs.note if gaze_inputs is not None else None,
             display=self.display,
             clock=self.clock,
             bus=self.bus,
@@ -508,5 +538,6 @@ class SessionHarness:
             identity=identity if identity is not None else RunIdentity(experiment=TEST_EXPERIMENT),
             operator_commands=self.operator,
             quit_confirmation=quit_confirmation,
+            **({"gaze_inputs": gaze_inputs} if gaze_inputs is not None else {}),
             **(runner_kwargs or {}),
         )

@@ -39,6 +39,14 @@ Line kinds, each with a ``type``:
   where it says ``read``. No CSV
   is exported from these: the journal is where they are kept
   (``read_journal(...).gaze``).
+- ``presentations`` — one trial's rows of the presentation table, on a
+  session whose task declares presentation events (data/presentations.py):
+  ``i`` (the position of the first in presentations.csv) and ``rows``, each
+  a mapping of that table's columns. Added without a schema bump: a reader
+  from before it skips the kind, like any it does not know.
+- ``presentation_faults`` — what the session found wrong with presentation
+  events as it tabled them: ``i`` (how many it had found before) and
+  ``faults``, sentences. Absent from a run with none. Added the same way.
 
 Positions rather than file order, because a reward event is written the
 moment it is recorded while the trial's other events wait for the trial to
@@ -243,6 +251,23 @@ class RunJournal:
             [{"type": "gaze", "i": start, "records": [[_cell(v) for v in r] for r in records]}]
         )
 
+    def presentations(self, start: int, rows: Sequence[Mapping[str, Any]]) -> None:
+        """One trial's presentation rows (data/presentations.py)."""
+        if not rows:
+            return
+        self._append([{"type": "presentations", "i": start, "rows": [_row(row) for row in rows]}])
+
+    def presentation_faults(self, start: int, faults: Sequence[str]) -> None:
+        """What the session found wrong with presentation events, as
+        sentences (data/presentations.py); ``start`` is how many it had
+        found before these. A line of its own, so a fault of a trial that
+        made no row (an offset that is nobody's) is kept too."""
+        if not faults:
+            return
+        self._append(
+            [{"type": "presentation_faults", "i": start, "faults": [str(f) for f in faults]}]
+        )
+
     def commit(self) -> None:
         """Force everything written so far onto the disk. Between trials."""
         self._append([], sync=True)
@@ -299,6 +324,12 @@ class JournalContents:
     # Per-frame gaze inputs, each in GAZE_COLUMNS order; empty for a run
     # with no tracker and for one recorded before they were journalled.
     gaze: list[list[Any]] = field(default_factory=list)
+    # The presentation table's rows; empty for a run whose task declared no
+    # presentation events.
+    presentations: list[dict[str, Any]] = field(default_factory=list)
+    # What the session found wrong with those rows as it tabled them
+    # (data/presentations.py PresentationCheck), in order.
+    presentation_faults: list[str] = field(default_factory=list)
     # Lines that could not be read: a last line cut short by the crash is the
     # expected one, and says so.
     problems: list[str] = field(default_factory=list)
@@ -326,6 +357,8 @@ def read_journal(path: Path) -> JournalContents:
     events: dict[int, dict[str, Any]] = {}
     frames: dict[int, list[list[Any]]] = {}
     gaze: dict[int, list[list[Any]]] = {}
+    presentations: dict[int, list[dict[str, Any]]] = {}
+    faults: dict[int, list[str]] = {}
     raw = path.read_bytes().split(b"\n")
     last = max((n for n, line in enumerate(raw) if line.strip()), default=-1)
     for number, data in enumerate(raw[: last + 1], start=1):
@@ -352,6 +385,10 @@ def read_journal(path: Path) -> JournalContents:
                     int(line["i"]),
                     [[*r, *([None] * (len(GAZE_COLUMNS) - len(r)))] for r in line["records"]],
                 )
+            elif kind == "presentations":
+                presentations.setdefault(int(line["i"]), [dict(r) for r in line["rows"]])
+            elif kind == "presentation_faults":
+                faults.setdefault(int(line["i"]), [str(f) for f in line["faults"]])
             # Any other kind is one a later version added: not this reader's.
         except (ValueError, KeyError, TypeError) as error:
             where = "the last line" if number == last + 1 else f"line {number}"
@@ -371,4 +408,8 @@ def read_journal(path: Path) -> JournalContents:
         contents.frames.extend(frames[start])
     for start in sorted(gaze):
         contents.gaze.extend(gaze[start])
+    for start in sorted(presentations):
+        contents.presentations.extend(presentations[start])
+    for start in sorted(faults):
+        contents.presentation_faults.extend(faults[start])
     return contents

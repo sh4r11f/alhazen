@@ -28,6 +28,7 @@ import pandas as pd
 import yaml
 
 from alhazen.data.manifest import verify_manifest
+from alhazen.data.presentations import FLAGGED_SUFFIX, PRESENTATIONS_SUFFIX
 from alhazen.errors import DataError
 
 log = logging.getLogger(__name__)
@@ -44,6 +45,27 @@ class RunData:
     frames: pd.DataFrame
     snapshot: dict[str, Any]
     manifest_problems: list[str] = field(default_factory=list)
+    # One row per stimulus item that reached the screen
+    # (``<base>_presentations.csv``, docs/data.md); an empty frame for a run
+    # whose task declared no presentation events. Joins to ``trials`` on
+    # ``trial_index`` and ``attempt`` (``presentations_with_trials``).
+    presentations: pd.DataFrame = field(default_factory=pd.DataFrame)
+    # True for a flagged run: its rows contradicted the session's item
+    # identity, the file is ``<base>_presentations_flagged.csv`` and
+    # ``presentations`` is empty. ``load_presentations(run_dir,
+    # flagged=True)`` reads the rows, for whoever is finding out why.
+    presentations_flagged: bool = False
+
+    def presentations_with_trials(self, how: str = "left") -> pd.DataFrame:
+        """Each presentation beside its trial's row, joined on
+        ``trial_index`` and ``attempt``.
+
+        ``how="left"`` (the default) keeps every presentation: one whose
+        trial left no trials row (a paused trial) has that trial's columns
+        empty. A trials column the presentation table also has is suffixed
+        ``_trial``.
+        """
+        return join_presentations(self.presentations, self.trials, how=how)
 
     # -- the bits every later step asks for ----------------------------
 
@@ -153,8 +175,73 @@ def load_run(run_dir: Path | str, verify: bool = True) -> RunData:
         trials=_read_csv(run_dir / f"{base}_trials.csv"),
         events=_read_csv(run_dir / f"{base}_events.csv"),
         frames=_read_csv(run_dir / f"{base}_frames.csv"),
+        presentations=load_presentations(run_dir),
+        presentations_flagged=any(run_dir.glob(f"*{FLAGGED_SUFFIX}"))
+        and not any(run_dir.glob(f"*{PRESENTATIONS_SUFFIX}")),
         snapshot=yaml.safe_load(snapshot_path.read_text(encoding="utf-8")) or {},
         manifest_problems=problems,
+    )
+
+
+PRESENTATION_KEYS = ("trial_index", "attempt")
+
+
+def load_presentations(run_dir: Path | str, *, flagged: bool = False) -> pd.DataFrame:
+    """A run's presentation table as a DataFrame, typed for joining.
+
+    Empty (no columns) for a run with no ``*_presentations.csv``: its task
+    declared no presentation events, which is every run before the table
+    existed. ``trial_index`` and ``attempt`` are integers (nullable: a trial
+    that crashed before its attempt was known has none), ``item`` and
+    ``role`` text, ``trial_completed`` boolean; an empty cell is NA.
+
+    A flagged run (``*_presentations_flagged.csv``: rows that contradicted
+    the session's item identity, listed in session.json's
+    ``presentations.faults``) also reads as empty, with a warning.
+    ``flagged=True`` reads the flagged rows instead, as they were acquired.
+    """
+    found = sorted(Path(run_dir).glob(f"*{FLAGGED_SUFFIX if flagged else PRESENTATIONS_SUFFIX}"))
+    if not found:
+        if not flagged and any(Path(run_dir).glob(f"*{FLAGGED_SUFFIX}")):
+            log.warning(
+                "%s: the presentation table is flagged and was not read: its rows contradict "
+                "the session's item identity (session.json presentations.faults)",
+                run_dir,
+            )
+        return pd.DataFrame()
+    table = pd.read_csv(
+        found[0], dtype={"item": "string", "role": "string", "trial_outcome": "string"}
+    )
+    for name in (*PRESENTATION_KEYS, "presentation", "code", "onset_frame", "offset_frame"):
+        if name in table:
+            table[name] = table[name].astype("Int64")
+    for name in ("n_frames", "n_dropped", "gaze_n_missing", "lag_presentations"):
+        if name in table:
+            table[name] = table[name].astype("Int64")
+    for name in ("n_before_session", "n_in_session"):
+        if name in table:
+            table[name] = table[name].astype("Int64")
+    if "trial_completed" in table:
+        table["trial_completed"] = table["trial_completed"].astype("boolean")
+    return table
+
+
+def join_presentations(
+    presentations: pd.DataFrame, trials: pd.DataFrame, how: Any = "left"
+) -> pd.DataFrame:
+    """``presentations`` merged with ``trials`` on ``trial_index`` and
+    ``attempt`` (see ``RunData.presentations_with_trials``)."""
+    if presentations.empty or trials.empty or not set(PRESENTATION_KEYS) <= set(trials):
+        return presentations.copy()
+    right = trials.copy()
+    for name in PRESENTATION_KEYS:
+        right[name] = right[name].astype("Int64")
+    return presentations.merge(
+        right,
+        on=list(PRESENTATION_KEYS),
+        how=how,
+        suffixes=("", "_trial"),
+        validate="many_to_one",
     )
 
 

@@ -171,7 +171,17 @@ ADDRESS_REMOVED = "<address removed>"
 TIME_REMOVED = "<time removed>"
 
 # The tables a run writes, by the ending of their file names.
-_TABLES = ("trials.csv", "events.csv", "frames.csv", "paradigm.csv")
+# ``presentations_flagged.csv`` is a table whose rows contradicted the
+# session's item identity (docs/data.md): shared under its own name, never
+# as the presentation table, and left out of the BIDS layout.
+_TABLES = (
+    "trials.csv",
+    "events.csv",
+    "frames.csv",
+    "paradigm.csv",
+    "presentations.csv",
+    "presentations_flagged.csv",
+)
 _TEXT_SUFFIXES = frozenset({".csv", ".tsv", ".json", ".jsonl", ".yaml", ".yml", ".md", ".txt", ""})
 # The eye tracker's native recording, and the files the viewpixx backend
 # writes beside it. Copied only on request, and never read.
@@ -334,6 +344,7 @@ def _clean_card(
         "files",
         "journal",
         "journal_error",
+        "presentations",
     }
     for key in sorted(set(card) - known):
         if key not in report.dropped_card_keys:
@@ -354,6 +365,14 @@ def _clean_card(
         "age_range": coarse_age(subject.get("age"), options.age_bin_years, options.age_top),
         "sex": subject.get("sex"),
     }
+    declared = card.get("presentations")
+    if isinstance(declared, dict):
+        # The declaration and the item-to-code mapping; never where the
+        # subject's exposure ledger is, which is a path on the rig.
+        out["presentations"] = _scrub(
+            {key: value for key, value in declared.items() if key != "ledger"},
+            keep_dates=options.keep_dates,
+        )
     out["experimenter"] = None
     if "site" in card:
         out["site"] = _clean_site(card["site"], options)
@@ -1215,8 +1234,12 @@ def _write_bids(
         encoding="utf-8",
     )
     (root / "README").write_text(_BIDS_README, encoding="utf-8")
-    # The export's own report is not a BIDS file.
-    (root / ".bidsignore").write_text(f"{REPORT_NAME}\n", encoding="utf-8")
+    # The export's own report is not a BIDS file. Nor are the presentation
+    # tables of a run that has one: BIDS has no suffix for them.
+    ignored = [REPORT_NAME]
+    if any(any(run_dir.glob("*_presentations.csv")) for _, _, _, run_dir in cards):
+        ignored += ["*_presentations.tsv", "*_presentations.json"]
+    (root / ".bidsignore").write_text("".join(f"{name}\n" for name in ignored), encoding="utf-8")
     _write_tsv(root / "participants.tsv", participants)
     (root / "participants.json").write_text(
         json.dumps(
@@ -1261,6 +1284,20 @@ def _write_bids(
                 + "\n",
                 encoding="utf-8",
             )
+        shown = next(iter(sorted(run_dir.glob("*_presentations.csv"))), None)
+        if shown is not None:
+            columns = _csv_to_tsv(shown, _under(beh, f"{stem}_presentations.tsv"))
+            _under(beh, f"{stem}_presentations.json").write_text(
+                json.dumps(
+                    {
+                        name: {"Description": _PRESENTATION_DESCRIPTIONS.get(name, "")}
+                        for name in columns
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
         events = next(iter(sorted(run_dir.glob("*_events.csv"))), None)
         if events is not None:
             _events_to_tsv(events, _under(beh, f"{stem}_events.tsv"))
@@ -1284,6 +1321,32 @@ def _write_bids(
                 + "\n",
                 encoding="utf-8",
             )
+
+
+_PRESENTATION_DESCRIPTIONS = {
+    "trial_index": "The trial the item was shown in",
+    "attempt": "How many times the trial's condition had been served, this one included",
+    "presentation": "Position of the item within the trial, from 1",
+    "item": "The item's id within its stimulus set",
+    "code": "The item's integer code in this session (0: no item)",
+    "role": "What the item was in the trial, in the task's words",
+    "onset_s": "Session clock at the flip that showed the item (a software time), s",
+    "offset_s": "Session clock at the flip that removed it; n/a if none was stamped, s",
+    "onset_frame": "The trial's flip (from 0) that showed the item",
+    "offset_frame": "The trial's flip that removed it",
+    "n_frames": "Frame intervals while the item was up",
+    "n_dropped": "Of those, the intervals the frame log marks as dropped",
+    "gaze_x_dva": "Mean horizontal gaze of the valid samples while it was up, degrees",
+    "gaze_y_dva": "Mean vertical gaze of the valid samples while it was up, degrees",
+    "gaze_max_dev_dva": "Largest distance of a valid sample from the fixation position, degrees",
+    "gaze_n_missing": "Frames while it was up whose gaze input held no sample",
+    "lag_s": "Time since this item's previous offset in the session, s",
+    "lag_presentations": "Presentations since this item's previous offset in the session",
+    "n_before_session": "The subject's presentations of the item before this session",
+    "n_in_session": "Presentations of the item earlier in this session",
+    "trial_outcome": "The trial's outcome",
+    "trial_completed": "Whether the trial completed",
+}
 
 
 def _tsv_cell(value: str) -> str:

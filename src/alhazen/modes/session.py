@@ -717,6 +717,10 @@ def build_mode_session(
         data_root = rig.data_root
     else:
         data_root = rehearsal_root(rig.data_root)
+    # The subject's exposure ledger stays at the rig's own data root however
+    # this session's data is filed (data/exposure.py): a rehearsal or a
+    # training stage reads the same counts a run does.
+    exposure_root = rig.data_root
     if data_root != rig.data_root:
         rig = rig.model_copy(update={"data_root": data_root})
     run_number = (
@@ -736,6 +740,9 @@ def build_mode_session(
         stage_record["simulated"] = {"devices": choice.names(), "gaze": choice.gaze}
     if substituted:
         stage_record["substituted"] = substituted
+    # Only for a task that declares presentation events, for the same reason.
+    if getattr(task, "presentations", None) is not None:
+        stage_record["exposure_root"] = exposure_root
     runner = build_session(
         rig=rig,
         subject=subject,

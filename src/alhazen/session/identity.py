@@ -273,6 +273,11 @@ class RunIdentity:
     # and hash, what this session changed, where its event lines came from.
     # None for a session started any other way.
     rig_origin: dict[str, Any] | None = None
+    # For a task that declares presentation events: {onset, offset,
+    # image_set, codes, checksums, ledger} (session/builder.py). None for
+    # any other task: the card then has no ``presentations`` key and lists
+    # no presentations file.
+    presentations: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         # The two rig records come as a pair: rig.yaml (the complete rig)
@@ -667,6 +672,58 @@ def record_visual_trigger(path: Path, summary: dict[str, int]) -> None:
     replace_atomically(path, json.dumps(card, indent=2, ensure_ascii=False) + "\n")
 
 
+# How many faults session.json lists; ``n_faults`` is how many there were.
+MAX_LISTED_FAULTS = 50
+
+
+def record_item_codes(
+    path: Path,
+    codes: dict[str, int],
+    *,
+    faults: Sequence[str] = (),
+    table: str | None = None,
+) -> None:
+    """Complete session.json's ``presentations`` once the table is written.
+
+    ``codes`` are the item codes the session's onset events carried: for a
+    task that declared no item set they become ``presentations.codes``; a
+    declared mapping is never added to or changed.
+
+    ``faults`` is what the session found wrong with the rows
+    (data/presentations.py PresentationCheck). ``presentations.valid`` says
+    whether there was nothing; with faults the card lists them
+    (``faults``, at most ``MAX_LISTED_FAULTS``, and ``n_faults``) and
+    ``files`` names the table as ``presentations_flagged`` (``table``, the
+    file's name) instead of ``presentations``. Nothing is written when the
+    card is absent or has no ``presentations``.
+    """
+    if not path.exists():
+        return
+    card = json.loads(path.read_text(encoding="utf-8"))
+    record = card.get("presentations")
+    if not isinstance(record, dict):
+        return
+    known = dict(record.get("codes") or {})
+    if not record.get("declared"):
+        added = {item: code for item, code in codes.items() if item not in known}
+        record["codes"] = dict(sorted({**known, **added}.items()))
+    record["valid"] = not faults
+    files = card.setdefault("files", {})
+    if faults:
+        record["n_faults"] = len(faults)
+        record["faults"] = [str(fault) for fault in faults[:MAX_LISTED_FAULTS]]
+        files.pop("presentations", None)
+        if table is not None:
+            files["presentations_flagged"] = table
+    else:
+        record.pop("n_faults", None)
+        record.pop("faults", None)
+        files.pop("presentations_flagged", None)
+        if table is not None:
+            files["presentations"] = table
+    replace_atomically(path, json.dumps(card, indent=2, ensure_ascii=False) + "\n")
+
+
 def record_tracker_settings(path: Path, record: dict[str, Any]) -> None:
     """Set session.json's ``eyetracker``: what the rig asked of the eye
     tracker and what the device reports (devices/eyetracker/settings.py).
@@ -743,7 +800,7 @@ def session_card(
     def relative(path: Path) -> str:
         return path.relative_to(paths.run_dir).as_posix()
 
-    return {
+    card: dict[str, Any] = {
         "schema_version": SESSION_JSON_SCHEMA_VERSION,
         "experiment": {
             "name": experiment.name,
@@ -858,6 +915,15 @@ def session_card(
             "log": relative(paths.log_path),
         },
     }
+    if identity.presentations is not None:
+        # Only for a task that declares presentation events, so every other
+        # session's card is what it was. ``codes`` is the item-to-code
+        # mapping (data.presentations.assign_item_codes), completed at
+        # teardown with any item the events carried (record_item_codes).
+        # New keys without a schema bump: a reader of schema 1 ignores them.
+        card["presentations"] = dict(identity.presentations)
+        card["files"]["presentations"] = relative(paths.presentations_path)
+    return card
 
 
 def write_run_identity(

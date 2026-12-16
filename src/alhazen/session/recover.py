@@ -7,6 +7,9 @@ a session.json that still says ``running``. ``recover_run`` rebuilds the
 three tables from the journal, exactly as teardown would have written them
 from the same records, totals the reward events into session.json's
 ``reward.delivered``, marks the run ``recovered`` and writes its manifest.
+A run whose task declared presentation events gets its presentations.csv
+back too, from the rows the session journalled trial by trial, and — real
+data only — is recorded in the subject's exposure ledger (data/exposure.py).
 
     from alhazen.session.recover import recover_run
     recover_run("data/.../ses-01/run-01")
@@ -24,11 +27,13 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+import sqlite3
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from alhazen.data.atomic import replace_atomically
+from alhazen.data.exposure import ExposureError, ExposureRefused, record_run_exposure
 from alhazen.data.journal import (
     JOURNAL_SUFFIX,
     events_csv_text,
@@ -38,9 +43,18 @@ from alhazen.data.journal import (
     trials_csv_text,
 )
 from alhazen.data.manifest import write_manifest
+from alhazen.data.presentations import (
+    PRESENTATIONS_SUFFIX,
+    PresentationEvents,
+    check_presentation_events,
+    check_presentation_rows,
+    flagged_path,
+    presentations_csv_text,
+    same_fault,
+)
 from alhazen.errors import DataError
 from alhazen.live_monitor.juice import juice_totals
-from alhazen.session.identity import record_run_status, utc_now
+from alhazen.session.identity import record_item_codes, record_run_status, utc_now
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +71,15 @@ class RecoveredRun:
     reward: dict[str, Any] | None
     # Journal lines that could not be read (a last line cut short by the crash).
     problems: list[str]
+    # Rows of the rebuilt presentation table; None for a run whose task
+    # declared no presentation events.
+    n_presentations: int | None = None
+    # What became of the run in the subject's exposure ledger: "recorded",
+    # "already recorded", or why it was not; None when there was no table.
+    exposure: str | None = None
+    # What is wrong with the rebuilt presentation table; not empty for a
+    # flagged run, whose table is *_presentations_flagged.csv.
+    presentation_faults: list[str] = field(default_factory=list)
 
 
 def recover_run(run_dir: Path | str, *, force: bool = False) -> RecoveredRun:
@@ -99,6 +122,39 @@ def recover_run(run_dir: Path | str, *, force: bool = False) -> RecoveredRun:
     replace_atomically(run_dir / f"{base}_trials.csv", trials_csv_text(contents.trials), newline="")
     replace_atomically(run_dir / f"{base}_events.csv", events_csv_text(contents.events), newline="")
     replace_atomically(run_dir / f"{base}_frames.csv", frames_csv_text(contents.frames), newline="")
+    # Only for a run whose task declared presentation events: the rows are
+    # the ones the session tabled trial by trial, written as teardown would.
+    tabled = isinstance(card.get("presentations"), dict) or bool(contents.presentations)
+    faults: list[str] = []
+    table_path = run_dir / f"{base}{PRESENTATIONS_SUFFIX}"
+    if tabled:
+        # What the session found wrong as it ran, and the rows held again
+        # to the session's mapping: a table with a fault is written under
+        # the flagged name, as its teardown would have, and is not counted.
+        declared = card.get("presentations") if isinstance(card.get("presentations"), dict) else {}
+        mapping = declared.get("codes") if declared.get("declared") else None
+        faults = list(contents.presentation_faults)
+        said = {same_fault(fault) for fault in faults}
+        # The rows, and the events they were made from: an offset that is
+        # nobody's makes no row, and a session can die before it journals
+        # what it found.
+        found = check_presentation_rows(contents.presentations, mapping)
+        if declared.get("onset") and declared.get("offset"):
+            found += check_presentation_events(
+                contents.events,
+                PresentationEvents(onset=declared["onset"], offset=declared["offset"]),
+                mapping,
+            )
+        for fault in found:
+            if same_fault(fault) not in said:
+                said.add(same_fault(fault))
+                faults.append(fault)
+        if faults:
+            table_path, other = flagged_path(table_path), table_path
+        else:
+            other = flagged_path(table_path)
+        other.unlink(missing_ok=True)
+        replace_atomically(table_path, presentations_csv_text(contents.presentations), newline="")
 
     reward: dict[str, Any] | None = None
     fields: dict[str, Any] = {
@@ -119,12 +175,32 @@ def recover_run(run_dir: Path | str, *, force: bool = False) -> RecoveredRun:
         card.setdefault("reward", {})["delivered"] = reward
         fields["reward"] = card["reward"]
     record_run_status(card_path, "recovered", **fields)
+    if tabled:
+        codes: dict[str, int] = {}
+        for row in contents.presentations:
+            if row.get("item") and isinstance(row.get("code"), int):
+                codes.setdefault(str(row["item"]), row["code"])
+        record_item_codes(card_path, codes, faults=faults, table=table_path.name)
+        for fault in faults:
+            log.error("presentation table: %s", fault)
     experiment = card.get("experiment")
     write_manifest(
         run_dir,
         run_dir / "manifest.yaml",
         experiment_version=experiment.get("version") if isinstance(experiment, dict) else None,
     )
+    exposure: str | None = None
+    if tabled:
+        # Real data goes into the subject's exposure ledger now, as its
+        # teardown would have put it; recording is idempotent per session.
+        try:
+            done = record_run_exposure(run_dir)
+            exposure = "recorded" if done.recorded else "already recorded"
+        except ExposureRefused as refused:
+            exposure = f"not recorded: {refused}"
+        except (ExposureError, OSError, sqlite3.Error) as error:
+            exposure = f"NOT RECORDED, and it should have been: {error}"
+            log.warning("exposure ledger: %s", exposure)
     for problem in contents.problems:
         log.warning("%s", problem)
     log.info(
@@ -141,4 +217,7 @@ def recover_run(run_dir: Path | str, *, force: bool = False) -> RecoveredRun:
         n_frames=len(contents.frames),
         reward=reward,
         problems=contents.problems,
+        n_presentations=len(contents.presentations) if tabled else None,
+        presentation_faults=faults,
+        exposure=exposure,
     )

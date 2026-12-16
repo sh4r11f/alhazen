@@ -21,6 +21,7 @@ from alhazen.stimuli.imageset import (
     item_codes,
     load_image_set,
     session_item_codes,
+    session_item_set,
 )
 from alhazen.stimuli.photodiode import PhotodiodePatch as PhotodiodePatch
 from alhazen.stimuli.photodiode import make_photodiode as make_photodiode
@@ -49,6 +50,7 @@ __all__ = [
     "prepare_image",
     "prepare_image_set",
     "session_item_codes",
+    "session_item_set",
     "timeline_frames",
     "walsh_pattern",
 ]

@@ -41,6 +41,7 @@ import hashlib
 import json
 import re
 import secrets
+import sqlite3
 import threading
 import time
 from dataclasses import dataclass, field
@@ -56,7 +57,7 @@ from alhazen.config.rigs import SHARED_PREFIX, file_rig_name, rig_mapping
 from alhazen.data import naming
 from alhazen.data.atomic import replace_atomically
 from alhazen.data.paths import RunFolder, find_runs
-from alhazen.errors import AlhazenError
+from alhazen.errors import AlhazenError, DataError
 from alhazen.modes.rehearsal import rehearsal_root
 
 # At most this many table rows go to the browser per request, pooled runs
@@ -96,7 +97,9 @@ NOTES_SUFFIX = ".notes.md"
 MAX_NOTES_CHARS = 20_000
 FIGURE_NOTE = re.compile(r"figures/[A-Za-z0-9_.-]+\.txt")
 # The tables a run folder holds: `<base>_<kind>.csv` (data.paths.SessionPaths).
-TABLE_KINDS = ("trials", "events", "frames", "paradigm")
+# ``presentations`` only for a run whose task declared presentation events
+# (data/presentations.py); a run without the file simply does not list it.
+TABLE_KINDS = ("trials", "events", "frames", "paradigm", "presentations")
 # The saved live monitor page, as alhazen.live_monitor.runtime.SAVED_PAGE
 # names it since 2.0, then its pre-2.0 name. Spelled here rather than
 # imported: importing the monitor's runtime would pull its server and
@@ -619,6 +622,46 @@ class DataView:
             path.unlink(missing_ok=True)
         return self.notes(project_id, root_id, run_id)
 
+    # -- the exposure ledger ---------------------------------------------------
+
+    def exposure(
+        self, project_id: str, root_id: str, subject: str, image_set: str = ""
+    ) -> dict[str, Any]:
+        """``GET /api/data/exposure``: what a subject has been shown, the
+        rows ``alhazen exposure <subject> [--set <name>]`` prints.
+
+        Read from the ledger of the real data root the chosen folder
+        belongs to: a rehearsal or training folder has none of its own, and
+        answers with the counts its sessions were given. Read only; a folder
+        with no ledger answers with no rows and ``exists`` false.
+        """
+        from alhazen.data.exposure import ExposureLedger, read_exposure
+
+        if not subject:
+            raise ValueError("Choose a subject")
+        root = self._root(project_id, root_id)
+        existing, missing, _ = data_roots(self.workspace.describe(project_id))
+        home = root.path
+        if root.kind != "real":
+            # The real root whose rigs this folder's rigs are.
+            for real in (*existing, *missing):
+                if real.kind == "real" and set(real.rigs) & set(root.rigs):
+                    home = real.path
+                    break
+        try:
+            rows = read_exposure(home, subject, image_set or None)
+        except (DataError, sqlite3.Error) as exc:
+            raise ValueError(str(exc)) from exc
+        return {
+            "root": root.as_json(),
+            "ledger": str(ExposureLedger(home).path),
+            "exists": ExposureLedger(home).exists(),
+            "subject": subject,
+            "set": image_set or None,
+            "items": rows,
+            "n_presentations": sum(row["n_presentations"] for row in rows),
+        }
+
     # -- tables ------------------------------------------------------------
 
     def table(self, project_id: str, root_id: str, run_ids: list[str], kind: str) -> dict[str, Any]:
@@ -808,6 +851,8 @@ class DataView:
             # refused by the handler.
             runs = [r for r in arg("runs").split(",") if r]
             return self.table(arg("project"), arg("root"), runs, arg("kind"))
+        if route == "exposure":
+            return self.exposure(arg("project"), arg("root"), arg("subject"), arg("set"))
         if route == "final":
             return self.final(arg("project"), arg("root"), arg("run"))
         if route == "compare":

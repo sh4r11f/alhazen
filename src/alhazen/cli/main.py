@@ -341,6 +341,10 @@ def main(argv: list[str] | None = None) -> int:
 
     register_verify_recording(sub)
 
+    from alhazen.cli.exposure import register_exposure
+
+    register_exposure(sub, RIG_HELP)
+
     check = sub.add_parser("check-rig", help="smoke-test a rig's devices before a session")
     check.add_argument("--rig", required=True, help=RIG_HELP)
     check.add_argument(
@@ -742,6 +746,15 @@ def _recover(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             f"reward: {found.reward['deliveries']} deliveries, {found.reward['pulses']} pulses, "
             f"{found.reward['failed']} failed"
         )
+    if found.n_presentations is not None:
+        print(f"presentations: {found.n_presentations} rows; exposure ledger: {found.exposure}")
+        if found.presentation_faults:
+            print(
+                f"presentations FLAGGED: {len(found.presentation_faults)} fault(s); the table "
+                "was written as *_presentations_flagged.csv and is not counted (docs/data.md)"
+            )
+            for fault in found.presentation_faults[:10]:
+                print(f"  {fault}")
     for problem in found.problems:
         print(f"note: {problem}")
     return 0
@@ -2540,6 +2553,20 @@ def _verify_recording(args: argparse.Namespace, parser: argparse.ArgumentParser)
     return run_verify_recording(args, parser)
 
 
+def _exposure(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """Print a subject's exposure ledger, or record one run in it."""
+    from alhazen.cli.exposure import run_exposure
+
+    def rig_data_root(name: str) -> Path:
+        return Path(load_rig(resolve_rig(name, _experiment_root()).path).data_root)
+
+    try:
+        return run_exposure(args, parser, rig_data_root)
+    except ConfigError as e:
+        print(f"EXPOSURE: {e}", file=sys.stderr)
+        return 1
+
+
 _COMMANDS: dict[str, Handler] = {
     "dashboard": _dashboard,
     "platform": lambda args, parser: _platform(args),
@@ -2558,6 +2585,7 @@ _COMMANDS: dict[str, Handler] = {
     "verify-recording": _verify_recording,
     "figures": _figures,
     "recover": _recover,
+    "exposure": _exposure,
     "export": _export,
     "check-rig": _stoppable(_check_rig),
     "sim-sorter": lambda args, parser: _sim_sorter(args),

@@ -348,7 +348,7 @@ see docs/design/training-mode.md.
 
 ::: alhazen.stimuli.imageset
     options:
-      members: [ImageSet, PreparationSettings, load_image_set, item_codes, session_item_codes]
+      members: [ImageSet, PreparationSettings, load_image_set, item_codes, session_item_codes, session_item_set]
 
 ::: alhazen.stimuli.imageprep
     options:
@@ -438,6 +438,14 @@ is for: [data layout](data.md).
 ::: alhazen.data.manifest
     options:
       members: [write_manifest, add_to_manifest, verify_manifest]
+
+::: alhazen.data.presentations
+    options:
+      members: [PresentationEvents, ItemSet, assign_item_codes, PRESENTATION_COLUMNS]
+
+::: alhazen.data.exposure
+    options:
+      members: [ExposureView, ExposureLedger, record_run_exposure, read_exposure]
 
 ## Analysis
 

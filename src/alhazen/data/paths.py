@@ -160,6 +160,13 @@ class SessionPaths:
         return self.run_dir / f"{self.base}_frames.csv"
 
     @property
+    def presentations_path(self) -> Path:
+        """One row per stimulus item that reached the screen
+        (data/presentations.py). Written only by a session whose task
+        declares presentation events."""
+        return self.run_dir / f"{self.base}_presentations.csv"
+
+    @property
     def journal_path(self) -> Path:
         """The append-only record written while the session runs, from which
         the three tables above are rebuilt if the session never reaches its

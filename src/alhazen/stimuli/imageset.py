@@ -49,6 +49,8 @@ import yaml
 from pydantic import ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from alhazen.config.models import Model
+from alhazen.data.presentations import ITEM_ID, ItemSet, assign_item_codes
+from alhazen.data.presentations import NO_ITEM_CODE as NO_ITEM_CODE
 from alhazen.errors import ConfigError
 
 log = logging.getLogger(__name__)
@@ -58,8 +60,8 @@ IMAGES_DIR = "images"
 MANIFEST_SCHEMA_VERSION = 1
 
 # An item's id, as the shared presentation contract defines it.
-ITEM_ID_PATTERN = re.compile(r"[A-Za-z0-9_.:/-]+")
-NO_ITEM_CODE = 0
+# (data/presentations.py owns the contract; these are its names here.)
+ITEM_ID_PATTERN = ITEM_ID
 
 # The luminance of linear RGB under Rec. 709 primaries. A nominal choice for
 # colour sets: the weights that are true of a rig are its three guns'
@@ -257,12 +259,13 @@ def item_codes(ids: Iterable[str]) -> dict[str, int]:
     depends on the set of ids and never on the order they were listed in.
     An id given twice is one item. 0 is "no item" and is never assigned.
 
-    This is the shared presentation contract's assignment. For the codes of
+    This is the shared presentation contract's assignment, and the same
+    function: it calls ``alhazen.data.presentations.assign_item_codes``, the
+    one place the codes are assigned. For the codes of
     a session that declares image sets, use :func:`session_item_codes`,
     which is what session.json records.
     """
-    unique = sorted({check_item_id(item_id) for item_id in ids})
-    return {item_id: index for index, item_id in enumerate(unique, start=1)}
+    return assign_item_codes(check_item_id(item_id) for item_id in ids)
 
 
 def session_item_codes(sets: Sequence[ImageSet]) -> dict[str, int]:
@@ -289,6 +292,24 @@ def session_item_codes(sets: Sequence[ImageSet]) -> dict[str, int]:
                 )
             owners[item_id] = entry.name
     return item_codes(owners)
+
+
+def session_item_set(sets: Sequence[ImageSet]) -> ItemSet:
+    """The declared image sets as the presentation table's item set
+    (``data.presentations.ItemSet``): every set's ids, each item's file
+    checksum from its manifest, and the set each item belongs to. Its codes
+    are :func:`session_item_codes`'s, so an id two sets share is refused
+    here too. With one set the item set carries its name; with several it
+    has no single name and every item names its own."""
+    session_item_codes(sets)
+    items = [item for entry in sets for item in entry.manifest.items]
+    owner = {item.id: entry.name for entry in sets for item in entry.manifest.items}
+    return ItemSet(
+        sets[0].name if len(sets) == 1 else "",
+        tuple(item.id for item in items),
+        checksums={item.id: item.sha256 for item in items},
+        sets=owner if len(sets) > 1 else {},
+    )
 
 
 def decode_png(raw: bytes, what: str) -> np.ndarray:

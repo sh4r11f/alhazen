@@ -29,6 +29,8 @@ from pydantic import BaseModel
 from alhazen.config.models import Model
 from alhazen.core.events import EventSchema
 from alhazen.core.trial import OutcomeSet
+from alhazen.data.exposure import ExposureView
+from alhazen.data.presentations import ItemSet, PresentationEvents
 from alhazen.errors import ConfigError
 from alhazen.live_monitor.spec import LiveMonitorSpec
 from alhazen.paradigms.base import Condition, TrialSource
@@ -76,6 +78,17 @@ class Task:
     # the events they name: the output is then not opened for its sessions.
     analog_event_pulses: ClassVar[bool] = True
     live_monitor: ClassVar[LiveMonitorSpec | None] = None
+    # Which two of ``events`` are a stimulus item's onset and offset
+    # (data/presentations.py). Declared, the session writes
+    # ``<base>_presentations.csv`` — one row per item that reached the
+    # screen — and, for real data, the subject's exposure ledger. None, the
+    # default, and the session writes neither.
+    presentations: ClassVar[PresentationEvents | None] = None
+    # What the subject had seen before this session (data/exposure.py): set
+    # on the instance by the session builder before ``make_source`` is
+    # called, for a task that declares ``presentations``. None until then,
+    # and for every other task. ``TrialSetup.exposure`` is the same object.
+    exposure: ExposureView | None = None
 
     # The params field a default make_source reads its scheduler from. A task
     # that schedules its own trials never needs one.
@@ -150,6 +163,19 @@ class Task:
                 f"task {cls.__name__} declares mid_trial_reward = {cls.mid_trial_reward!r}; "
                 f"it must be True or False"
             )
+        declared = cls.presentations
+        if declared is not None:
+            if not isinstance(declared, PresentationEvents):
+                raise TypeError(
+                    f"task {cls.__name__} declares presentations = {declared!r}; it must be "
+                    f"a PresentationEvents(onset=..., offset=...) or None"
+                )
+            unknown = [n for n in (declared.onset, declared.offset) if n not in cls.events.declared]
+            if unknown:
+                raise TypeError(
+                    f"task {cls.__name__} declares presentation event(s) {unknown} that its "
+                    f"EventSchema does not: {sorted(cls.events.declared)}"
+                )
         if not cls.name.islower() or not all(c.isalnum() or c == "-" for c in cls.name):
             raise ValueError(
                 f"task name {cls.name!r} must be lowercase alphanumeric/hyphen — it becomes "
@@ -435,6 +461,23 @@ class Task:
             f"movie_clips(setup) returning a list of alhazen.modes.movie.MovieClip "
             f"to use --mode movie."
         )
+
+    def item_set(self) -> ItemSet | None:
+        """The items this session can show, for a task that declares
+        ``presentations``: the set's name, the item ids and, where known,
+        each file's checksum (``data.presentations.ItemSet``).
+
+        Declared, the item codes (``ItemSet.codes``, the one assignment
+        every part of alhazen uses) are saved in session.json before trial
+        1, and the exposure ledger counts the items under the set's name.
+        None, the default: a task that declares ``image_sets`` gets its item
+        set from them (their ids, file checksums and names, so the codes are
+        the ones ``display.image_sets`` records); otherwise the mapping
+        saved is the one the session's onset events carried, and the ledger
+        files the items under no set name. Declared together with
+        ``image_sets``, it must list the same ids.
+        """
+        return None
 
     def simulation(self, seed: int) -> Any:
         """The stand-ins for a subject in ``--mode simulate``, or None.

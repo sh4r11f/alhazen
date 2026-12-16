@@ -197,6 +197,15 @@ runs over every declared set's ids together, refuses an id two sets share,
 and is both what `session.json` records and what a task puts in its events'
 payloads.
 
+Both call `alhazen.data.presentations.assign_item_codes`, the one place codes
+are assigned. A task that also declares presentation events
+(`presentations = PresentationEvents(...)`, [data](data.md)) needs no
+`item_set()`: the session takes it from the declared image sets
+(`session_item_set(sets)`), so `<base>_presentations.csv` and
+`presentations.codes` carry the codes of `display.image_sets`, and the
+exposure ledger counts each item under its set's name and file checksum.
+`examples/image_sequence` does this.
+
 ## What a pixel value means
 
 All statistics are in **display-linear units**: 0 is the bottom of the

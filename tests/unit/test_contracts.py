@@ -137,6 +137,7 @@ class TestRunLayout:
             "events": paths.events_path.name,
             "frames": paths.frames_path.name,
             "paradigm": paths.paradigm_path.name,
+            "presentations": paths.presentations_path.name,
             "snapshot": paths.snapshot_path.name,
             "manifest": paths.manifest_path.name,
             "log": paths.log_path.name,

@@ -87,6 +87,47 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   - `examples/image_sequence/`: fixation, then three pictures with blanks
     between, with `STIM_ON`/`STIM_OFF` carrying `item`, `code`,
     `presentation` and `role`; runs under `simulate`, `demo` and `movie`.
+- **The presentation table** (opt-in). A task that declares which of its
+  events are a presentation's onset and offset
+  (`presentations = PresentationEvents(onset="STIM_ON", offset="STIM_OFF")`)
+  gets `<base>_presentations.csv`: one row per stimulus item that reached the
+  screen, interrupted trials included, with frame counts, missed refreshes,
+  gaze summaries, lags and counts. Built by the session, journalled per trial
+  and rebuilt by `alhazen recover`; listed in `session.json` with the
+  item-to-code mapping (`alhazen.data.presentations.assign_item_codes`); read
+  by `load_run(...).presentations`; in the pseudonymized and BIDS exports.
+  A task that declares image sets gets its item set from them: one mapping
+  for `display.image_sets`, the image events and the table
+  (`alhazen.stimuli.item_codes` now calls `assign_item_codes`), an id two
+  sets share stays refused, and `examples/image_sequence` declares its
+  presentation events.
+- **The exposure ledger** (`<data_root>/exposure/`): per subject and item,
+  the presentations, time on screen, dates and sessions. Written once per
+  session by real `run` and `training` sessions only; readable by a task
+  before trial 1 (`setup.exposure.count(item)`), by
+  `alhazen exposure <subject> [--set <name>]` and by the dashboard's data API
+  (`/api/data/exposure`).
+- **Rows are held to one item identity.** Each presentation row is checked
+  as its trial is tabled: against the declared item-to-code mapping, or, for
+  a task that declares no items, for one code per item and one item per
+  code; a position is a positive whole number used once; an offset event
+  belongs to a presentation the trial showed, comes after its onset and
+  repeats its item and code. A run with a fault is flagged, not stopped: everything acquired is
+  written as sent, the rows go to `<base>_presentations_flagged.csv`,
+  `session.json` says `presentations.valid: false` with the faults, and the
+  exposure ledger is not updated by the session, by `alhazen recover` or by
+  `alhazen exposure --record`.
+- **An exposure count is of an image.** A session looks each item up under
+  its own image set, id and file checksum, so an id reused in another set,
+  or other bytes under the same set and id, are not counted in
+  `n_before_session` or `setup.exposure`. Presentations whose checksum is
+  unknown on one side are `unverified`: not counted, and not novel.
+  `ExposureLedger.id_totals` adds an id up across sets and checksums, for
+  reporting only.
+
+A task that declares no presentations writes the same files as on 3.22.0.
+Not run on hardware: [docs/data.md](docs/data.md) §9 lists the rig checks
+that remain.
 
 
 - Opt-in [item spacing](docs/item-scheduling.md) for sequence and constant-stimuli

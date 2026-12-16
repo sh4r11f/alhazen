@@ -818,3 +818,70 @@ class TestRoutes:
         policy = call("/")[1]["Content-Security-Policy"]
         assert "style-src 'self'" in policy and "script-src 'self'" in policy
         assert "unsafe-inline" not in policy
+
+
+class TestPresentationsAndExposure:
+    """A run with a presentation table, and the subject's exposure ledger."""
+
+    RUN = "v1.2.0/sub-01/ses-001/run-01_task-demo"
+    BASE = "sub-01_ses-001_run-01_task-demo_20260929"
+
+    @pytest.fixture
+    def shown(self, project):
+        from alhazen.data.exposure import ExposureLedger
+        from alhazen.data.presentations import presentations_csv_text
+
+        rows = [
+            {"trial_index": 1, "attempt": 1, "presentation": 1, "item": "a", "onset_s": 1.0,
+             "offset_s": 1.5},
+            {"trial_index": 1, "attempt": 1, "presentation": 2, "item": "b", "onset_s": 2.0,
+             "offset_s": 2.5},
+        ]  # fmt: skip
+        (project / "data" / self.RUN / f"{self.BASE}_presentations.csv").write_text(
+            presentations_csv_text(rows), encoding="utf-8", newline=""
+        )
+        ledger = ExposureLedger(project / "data")
+        for session, image_set in (("one", "faces"), ("two", "houses")):
+            ledger.record_session(
+                session, subject="01", date="20260929", image_set=image_set, presentations=rows
+            )
+        return ledger
+
+    def test_the_new_file_breaks_no_view_of_the_folder(self, view, workspace, shown):
+        key, roots = ids(view, workspace)
+        # The ledger's folder beside the subjects is not a run.
+        listed = [run["id"] for run in view.runs(key, roots["data"])["runs"]]
+        assert self.RUN in listed and not any("exposure" in run for run in listed)
+        detail = view.run(key, roots["data"], self.RUN)
+        assert f"{self.BASE}_presentations.csv" in [f["name"] for f in detail["files"]]
+        assert "presentations" in [t["kind"] for t in detail["tables"]]
+        assert view.table(key, roots["data"], [self.RUN], "trials")["total"] == 2
+
+    def test_the_table_is_served_like_the_others(self, view, workspace, shown):
+        key, roots = ids(view, workspace)
+        table = view.table(key, roots["data"], [self.RUN], "presentations")
+        assert table["columns"][:4] == ["trial_index", "attempt", "presentation", "item"]
+        assert table["total"] == 2 and table["rows"][1][3] == "b"
+
+    def test_the_api_gives_the_numbers_the_command_prints(self, view, workspace, shown):
+        key, roots = ids(view, workspace)
+        query = {"project": [key], "root": [roots["data"]], "subject": ["01"]}
+        answer = view.get("exposure", query)
+        assert answer["exists"] and answer["subject"] == "01" and answer["set"] is None
+        assert answer["n_presentations"] == 4
+        assert answer["items"] == shown.totals("01")
+        one_set = view.get("exposure", {**query, "set": ["houses"]})
+        assert [row["image_set"] for row in one_set["items"]] == ["houses", "houses"]
+        # A rehearsal folder has no ledger of its own: it reads the real one.
+        rehearsal = view.get("exposure", {**query, "root": [roots["data-rehearsal"]]})
+        assert rehearsal["items"] == answer["items"]
+        assert not (shown.directory.parent.parent / "data-rehearsal" / "exposure").exists()
+
+    def test_a_subject_or_folder_with_nothing_answers_with_no_rows(self, view, workspace):
+        key, roots = ids(view, workspace)
+        answer = view.get(
+            "exposure", {"project": [key], "root": [roots["data"]], "subject": ["01"]}
+        )
+        assert (answer["exists"], answer["items"], answer["n_presentations"]) == (False, [], 0)
+        with pytest.raises(ValueError, match="subject"):
+            view.get("exposure", {"project": [key], "root": [roots["data"]]})

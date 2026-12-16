@@ -53,6 +53,8 @@ src/alhazen/
 ├── data/           # naming, SessionPaths and find_runs, manifest, participants registry, percents
 │                   #   (a measured fraction written beside its threshold, §10.2),
 │                   #   atomic (replace a file whole)
+│                   #   presentations.py (the presentation table's rows and item codes) and
+│                   #   exposure.py (the per-subject exposure ledger); docs/data.md §9
 ├── live_monitor/   # isolated local HTTP process, panel statistics, and the browser page
 ├── testing/        # PUBLIC fakes: FakeClock/FakeDisplay/FakeStimulus/Scripted*/EventCollector
 │                  # and SortedSpikePublisher, the sorter that lives outside this repo

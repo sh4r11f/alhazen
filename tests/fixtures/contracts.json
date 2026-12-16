@@ -41,6 +41,7 @@
     "events": "{base}_events.csv",
     "frames": "{base}_frames.csv",
     "paradigm": "{base}_paradigm.csv",
+    "presentations": "{base}_presentations.csv",
     "snapshot": "config_snapshot.yaml",
     "manifest": "manifest.yaml",
     "log": "session.log",

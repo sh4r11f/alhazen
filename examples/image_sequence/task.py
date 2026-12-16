@@ -16,6 +16,10 @@ What this example shows of the image-stimulus API:
 - the task declares its image set (``image_sets``), so session.json records
   the set, the items' codes and whether its statistics are luminance on this
   display;
+- the task declares those two events as its presentation events
+  (``presentations``), so the session writes ``_presentations.csv``, one row
+  per picture that reached the screen, with the same codes: the item set is
+  the declared image set, and nothing more is declared;
 - the same timeline is what ``--mode movie`` composites and ``--mode demo``
   pages through, so all three show the same pictures.
 """
@@ -38,6 +42,7 @@ from alhazen import (
     outcomes,
 )
 from alhazen.core.events import EventSchema
+from alhazen.data.presentations import PresentationEvents
 from alhazen.display.frames import FrameTimeline
 from alhazen.paradigms.config import SchedulerConfig
 from alhazen.stimuli import (
@@ -83,6 +88,8 @@ class ImageSequenceTask(Task):
         FIX_BREAK=dict(completed=False),
         NO_FIXATION=dict(completed=False),
     )
+    # The session tables one row per picture from these two events.
+    presentations = PresentationEvents(onset="STIM_ON", offset="STIM_OFF")
     params_model = ImageSequenceParams
 
     def __init__(self, params: Any = None) -> None:

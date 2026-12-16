@@ -17,6 +17,7 @@ import numpy as np
 from alhazen.config.models import SessionConfig
 from alhazen.config.site import Site
 from alhazen.core.trial import CircleRegion
+from alhazen.data.exposure import ExposureView
 from alhazen.display.backend import DisplayBackend
 from alhazen.display.schematic import Shape, check_shapes
 from alhazen.display.screen import Screen
@@ -56,6 +57,10 @@ class TrialSetup:
     # The session's recording site (alhazen.config.site; task/site.py), or
     # None for a session that was given none.
     site: Site | None = None
+    # What the subject had seen before this session began
+    # (``exposure.count(item)``, ``exposure.counts()``; data/exposure.py),
+    # for a task that declares presentation events. None for any other.
+    exposure: ExposureView | None = None
 
 
 @dataclass

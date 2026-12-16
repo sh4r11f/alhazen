@@ -93,6 +93,7 @@ the experimenter's own, given on the command line; alhazen does not count it.
 | `<base>_trials.csv` | teardown (atomically) | One row per trial that produced a measurement; every row carries `experiment_version`. | Analysing behavior. |
 | `<base>_events.csv` | teardown (atomically) | Every event, stamped with the flip that showed it. | Timing, alignment. |
 | `<base>_frames.csv` | teardown (atomically) | Every frame interval, and which were dropped. | Display quality. |
+| `<base>_presentations.csv` | teardown (atomically) | One row per stimulus item that reached the screen, whatever the trial's outcome. Only for a task that declares presentation events (§9). | Repetition and familiarity analyses. |
 | `<base>_journal.jsonl` | throughout: after every trial, and at every reward event | The same trial rows, events and frame intervals as the three tables above, one JSON object per line under a schema-version line, forced onto the disk between trials. On a session with an eye tracker it also holds every frame's gaze input (`gaze` lines: flip time, sample time, whether there was a sample, the position the phases were given and the drift correction in force), which no table exports; see [the eye-tracker page](eye-tracker.md#saccade-latency-from-the-recorded-samples). The tables stay the canonical export; the journal is what they are rebuilt from when a session never reaches its teardown (below). | A session crashed, was killed or lost power. |
 | `<base>_data-quality.json` | teardown | Every eye-tracker validation of the session: accuracy in nominal and physical degrees, and precision and data loss per target, with the sample stream they came from. Only when a validation ran. See [the eye-tracker page](eye-tracker.md#validation-and-drift-correction). | Reporting data quality. |
 | `<base>_paradigm.csv` | teardown | A scheduler's end-of-session state (an adaptive fit, per-cell counts), when it has one. | Adaptive designs. |
@@ -214,6 +215,10 @@ while its trials table exists: its tables hold more than its journal. The analys
 reader (`alhazen.analysis.io.session.load_run`) refuses a folder with a
 journal and no trials table, and names this command.
 
+A run of a task that declares presentation events also gets its
+`<base>_presentations.csv` back, from the `presentations` lines of the
+journal, and is then recorded in the exposure ledger if it was real data (§9).
+
 `session.json` `status` is one of `running`, `complete` (the scheduler reached
 its finish), `stopped` (an operator quit, or an interrupt: the dashboard's
 Stop run or Ctrl+C; `status_reason` says which and where, for example
@@ -281,6 +286,7 @@ schema versions in [versioning](versioning.md) §3); a reader gates on it.
 | `rig.name`, `rig.source` | For a rig chosen by name, the name and where it was found; null for a rig given as a path. |
 | `rig.file`, `params_file` | Where the originals were, on the machine that ran the session; null when that layer came from no file. |
 | `command` | The command line the session was started with, as a list: the program, then the arguments exactly as the parser received them. A `run.py` inside the experiment's folder is written relative to it (`run.py`); `alhazen run` is written as `alhazen`, `run`, …; a program outside the experiment is kept as it was started. The arguments are never rewritten, so a `--params` path is the one that was passed — for a launch from the [experiment workspace](workspace.md), the edited parameters it saved for that launch. Null for a session built in code (`build_session` directly). The snapshot's top-level `command` holds the same list. Added in 2.1.0; a card without it is older. |
+| `presentations` | Only for a task that declares presentation events (§9): the `onset` and `offset` event names, the `image_set` name, `codes` (item id to the integer code the events carry), `checksums` (item id to file checksum, where the task gave one or its image set's manifest has it), `sets` (item id to set name, only for a session of several image sets) and `ledger` (the data root whose exposure ledger the session read, whether it could `read` and would `write` it, and the `reason` when not). Added after 3.22.0 without a schema bump; `files.presentations` names the table. A card without the key is a task that declares none, or older. |
 | `files` | Paths relative to the run folder, with forward slashes, so the card still reads right after the folder is moved. A file that was not written (no rig or params file, or a rig that extends nothing and so has no `rig_merged`) is null. `rig_source` was added after 2.16, without a schema bump; an older card has no such key, and its `rig` is the file as written. |
 
 ## 4. The experiment's version
@@ -606,3 +612,297 @@ share/bids/
 this lab's neural recordings that no planned publication has yet asked for.
 The BIDS layout, or the pseudonymized folders, are the hand-over until one
 does.
+
+## 9. Presentations and the exposure ledger
+
+A *presentation* is one stimulus item on screen from one flip (its onset) to
+a later flip (its offset), inside a trial. A trial can hold several. A task
+that says which of its events mark the two gets a table with one row per
+presentation, and the subject's count of every item across sessions. A task
+that says nothing gets neither: its run folder, journal and `session.json`
+are what they were in 3.22.0.
+
+### Declaring presentations
+
+```python
+from alhazen import EventSchema, Task
+from alhazen.data.presentations import ItemSet, PresentationEvents
+
+class Faces(Task):
+    events = EventSchema(("STIM_ON", "STIM_OFF"))
+    presentations = PresentationEvents(onset="STIM_ON", offset="STIM_OFF")
+
+    def item_set(self):
+        # The items this session can show. The codes come from here.
+        return ItemSet("faces-v1", ("faces/f01", "faces/f02"), checksums={})
+
+    def build_trial(self, setup):
+        seen = setup.exposure.count("faces/f01")   # before this session
+        novel = setup.exposure.novel(["faces/f01", "faces/f02"])
+        ...
+```
+
+A phase queues the events with `ctx.emit_on_flip(name, payload)`, so each is
+stamped with the flip that showed or removed the item. The onset payload is
+`item` (the id, `[A-Za-z0-9_.:/-]+`), `code`, `presentation` (1-based position
+in the trial) and `role` (a free string such as `adapter` or `test`); the
+offset payload is `presentation`. An offset with no `presentation` closes the
+earliest presentation still open.
+
+**Item codes.** `alhazen.data.presentations.assign_item_codes(items)` is the
+one function that assigns them: the sorted ids of the declared set, numbered
+from 1 (0 means "no item"). `ItemSet.codes` calls it, and the mapping is
+saved as `presentations.codes` in `session.json`. A task with no `item_set()`
+has the codes its events carried saved instead.
+
+**With image sets.** A task that declares `image_sets()`
+([image stimuli](image-stimuli.md)) declares its items with them: its item
+set is taken from the sets (`alhazen.stimuli.session_item_set`), with each
+item's file checksum from the manifest and the set's name. A session has
+one mapping. `item_codes` and `session_item_codes` of `alhazen.stimuli` call
+`assign_item_codes`, so `display.image_sets.codes`, `presentations.codes`,
+the `code` of the image events and the table's `code` column are the same
+numbers. An id that two declared sets share is refused when the session is
+built, as is an `item_set()` that lists other ids than the declared image
+sets, gives an item another checksum than its manifest, or puts an item in
+another set than the image set that holds it. An `item_set()` that agrees
+changes nothing: the checksums and set names recorded and used for the
+ledger are always the manifests'. A session of several sets has an empty `image_set` and a `sets` key
+(item id to set name) in `presentations`, and the ledger files each item
+under its own set.
+
+`PresentationEvents` also takes where the subject is asked to look, which
+`gaze_max_dev_dva` is measured from: `fixation_dva=(x, y)` in degrees from
+the screen centre (the default), or `fixation_fields=("fix_x", "fix_y")`
+naming two trial-record fields when it changes from trial to trial.
+
+### `<base>_presentations.csv`
+
+Built by the session from the declared events, the frame log and the
+per-frame gaze log; the task does not write it. One row per presentation
+that was flipped onto the screen, including those of trials that broke, were
+aborted or were recycled. Empty cells mean "not known".
+
+| Column | Meaning |
+| --- | --- |
+| `trial_index`, `attempt` | The served trial, and how many times its condition had been served, this one included. A re-served condition has attempts 1 and 2 under two trial indices. Join to `_trials.csv` on both. |
+| `presentation` | Position within the trial, 1-based. |
+| `item`, `code`, `role` | From the onset event's payload. |
+| `onset_s`, `offset_s` | Session clock at the two flips. An item still up when the trial ended takes the flip that blanked the screen (the trial's last flip). Empty when no flip removed it: the session stopped mid-trial. |
+| `onset_frame`, `offset_frame` | Flips counted from the trial's first (frame 0). |
+| `n_frames` | Flips after the onset flip up to and including the offset flip: the frame-log intervals the item was up for. |
+| `n_dropped` | Refreshes missed during those intervals, as the frame QA counts them: a flip that came two refreshes late is 2. |
+| `gaze_x_dva`, `gaze_y_dva` | Mean position of the valid gaze samples while it was up, in degrees from the screen centre (x right, y up). |
+| `gaze_max_dev_dva` | Largest distance of a valid sample from the trial's fixation position. |
+| `gaze_n_missing` | Samples while it was up that were not valid. |
+| `lag_s`, `lag_presentations` | Time from this item's previous offset in this session to this onset, and the presentations of other items in between. Empty for an item's first presentation; `lag_s` is also empty when the previous offset was never stamped. |
+| `n_before_session` | The subject's presentations of the item before this session, from the exposure ledger. Empty when there was no ledger to read. |
+| `n_in_session` | Presentations of the item in this session before this one. |
+| `trial_outcome`, `trial_completed` | The trial's outcome and whether it counts as completed. |
+
+**Which gaze samples, and what "valid" means.** The session reads one gaze
+sample per frame, before drawing it. The samples of a presentation are those
+read after its onset flip and before its offset flip (the journal's `gaze`
+lines whose flip time is after the onset and at or before the offset). A
+sample is valid under the rule the trial engine already uses for
+`InputFrame.gaze`: the tracker returned a sample for that frame. A frame
+with none (a blink, a lost eye, a tracker that returned nothing) is missing.
+Positions are the ones the task's phases were given, drift correction
+applied. On a rig with no eye tracker the four gaze columns are empty.
+
+**When it is written.** Rows are made when a trial ends and journalled with
+that trial (`presentations` lines in `<base>_journal.jsonl`); the CSV is
+written atomically at teardown and listed in `session.json` (`files`) and
+the manifest. `alhazen recover` rebuilds it from the journal. As with the
+other tables, a trial that was in progress when the process died is lost.
+
+**Rows are held to one item identity.** As each trial is tabled the session
+checks its rows, and a row that fails flags the run (next section):
+
+| Session | A row must |
+| --- | --- |
+| items declared (`item_set()` or `image_sets()`) | name a declared item, with the code `presentations.codes` gives it |
+| no items declared | give a valid id and a whole-number code above 0; an item keeps one code through the session and a code one item |
+| both | have a whole-number `presentation` above 0, used once in the served trial (`trial_index`, `attempt`, `presentation`) |
+
+Offset events are checked against the presentation they close, in every
+trial, whether or not it showed anything:
+
+| An offset event | Closes | Is a fault when |
+| --- | --- | --- |
+| with `presentation` | the onset of that position in the trial | the position is not a whole number above 0; the trial showed no such presentation; another offset already closed it; it is not after its onset |
+| without `presentation` (the older form) | the earliest presentation that began before it and has no offset yet | there is none |
+| either, carrying `item` or `code` | | they differ from its onset's |
+
+Two things are not faults. A presentation with no offset event takes the
+flip that blanked the screen at the trial's end, as described above. An
+offset may be stamped on the same flip as the next presentation's onset:
+only an offset on or before its *own* onset is refused. A payload of any
+JSON shape is checked without stopping the session; a `presentation` the
+table cannot hold (a list, say) is written to the row as its JSON text.
+
+### A flagged run
+
+A task that sends a wrong code, an undeclared item or two presentations in
+one position has a bug, and its subject has still been run. The session does
+not stop and nothing acquired is dropped or corrected:
+
+- `_events.csv`, `_trials.csv`, `_frames.csv` and the journal are written as
+  for any run, with the payloads exactly as the task sent them.
+- Each fault is logged as an error when its trial ends and journalled then
+  (`presentation_faults` lines), whether or not the trial made a row: an
+  offset in a trial that showed nothing is a fault with no row.
+- The rows are written as `<base>_presentations_flagged.csv`, same columns,
+  each row as its events carried it. There is no `<base>_presentations.csv`.
+- `session.json` has `presentations.valid: false`, `n_faults`, `faults` (the
+  first 50, as sentences naming the trial, attempt and position) and lists
+  the file as `files.presentations_flagged`. A clean run has `valid: true`.
+  A declared `presentations.codes` is never altered by what events carried.
+- The exposure ledger is not updated, by the session or later:
+  `alhazen exposure --record` refuses a flagged run, and checks the rows of
+  any table and the run's `_events.csv` against the session's mapping before
+  it counts anything, so renaming the file does not get it counted.
+- `alhazen recover` takes the journalled faults, checks the journalled rows
+  and events the same way (a session can die before it journals what it
+  found), writes the flagged file, prints the faults and records nothing in
+  the ledger.
+- `load_run(...).presentations` and `load_presentations(run_dir)` are empty
+  for a flagged run, with a warning, and `RunData.presentations_flagged` is
+  true. `load_presentations(run_dir, flagged=True)` reads the rows.
+- The pseudonymized export copies the flagged file under its own name; the
+  BIDS layout leaves it out.
+
+Which image each flagged row was can often be worked out from the task's
+code and `_events.csv`. Alhazen does not do that for you and offers no
+command that marks a flagged run valid: the subject's exposure to those
+items is then missing from the ledger, and `n_before_session` in later
+sessions is low by that much. Keep a note of it with the run.
+
+### Reading the table
+
+`load_run(run_dir).presentations` is a DataFrame (empty for
+a run without the file), `load_presentations(run_dir)` returns it alone, and
+`RunData.presentations_with_trials()` joins it to the trials table on
+`trial_index` and `attempt`. All three are in `alhazen.analysis.io.session`.
+
+### The exposure ledger
+
+What each subject has been shown, across sessions: per subject id (the ids
+of `participants.tsv`) and per item, the number of presentations, the total
+time on screen, the first and last date, and the sessions that contributed.
+
+**An item is an image, not an id.** Its key is the image set's name, the id
+and, where known, the file's checksum (from the image set's manifest, or
+from `ItemSet.checksums`). The same id in another set is another item, and
+so are other bytes under the same set and id.
+
+```
+<data_root>/exposure/
+├── exposure.sqlite3            the ledger
+├── csv/exposure.csv            totals per subject and item
+├── csv/exposure_sessions.csv   one row per session and item
+└── backups/                    a copy made before every schema upgrade
+```
+
+It sits in the data root beside `participants.tsv`, because a session knows
+its data root and not the workspace that holds the people registry. It
+follows that registry's conventions: SQLite with the schema version in
+`PRAGMA user_version` (now 1), a backup before any upgrade, a refusal to open
+a ledger written by a newer alhazen, and CSV copies rewritten after every
+change. An alhazen from before the ledger does not read the folder:
+`find_runs` only walks `sub-*` and `v*` folders.
+
+| Table | Columns |
+| --- | --- |
+| `sessions` | `session_id`, `subject`, `date`, `recorded`, `n_presentations` |
+| `exposures` | `session_id`, `subject`, `image_set`, `item`, `checksum`, `n_presentations`, `total_s` |
+
+- **What is counted.** The rows of the presentation table: everything that
+  reached the screen, interrupted trials included. A presentation with no
+  offset counts once and adds no time.
+- **Idempotent per session.** The session id is the experiment version,
+  subject, session, run, task and date (and the training ladder and stage for
+  a training run). A session already in the ledger is not recorded again;
+  nothing changes, the CSV copies included.
+- **Real data only.** A session writes the ledger only when its mode is
+  `run` or `training`, no device was a stand-in and it is not a rehearsal:
+  the rule for [real data](modes.md). `simulate`, `demo`, `test`, `movie` and
+  rehearsal sessions never write it and never create it. Every session
+  reads it, a rehearsal from the real data root beside its own, so a
+  development run sees the counts a real session would.
+- **Recovery.** `alhazen recover` records the rebuilt table if the run was
+  real data. `alhazen exposure --record <run folder>` records any run folder
+  later; recording it twice changes nothing.
+- **Before the session.** `task.exposure` (from `make_source` on) and
+  `setup.exposure` are an `ExposureView` read once before trial 1:
+  `count(item)`, `counts()`, `novel(items)`, `familiar(items, at_least=1)`
+  and `available` (false when there was no ledger). `count` also fills
+  `n_before_session`. Each item is looked up under its own key in this
+  session: its set, its id and its checksum.
+
+**What a session counts as seen.** For one of its items, the ledger's rows
+with the same set and id fall into three groups:
+
+| Ledger row's checksum | This session's checksum | Is | `count`, `n_before_session` | `novel` |
+| --- | --- | --- | --- | --- |
+| the same (both known, or both unknown) | | this item | counted | no |
+| known, and different | known | another image: `other_versions(item)` | not counted | yes |
+| unknown on one side only | | unverified: `unverified(item)` | not counted | no |
+
+Rows of another set are never looked at. The third row is the policy for an
+unknown checksum, which is what a task with a hand-written `item_set()` and
+no checksums records, and what a session of such a task knows: alhazen
+cannot tell whether those presentations were of this image, so it neither
+counts them as it (`n_before_session` stays what is certain) nor calls the
+item novel. A design that needs to treat them as seen adds
+`setup.exposure.unverified(item)` itself. Sessions that all lack checksums
+agree with each other and count as before; sessions that all take their
+items from image sets always have checksums.
+
+**Totals by id are for reporting.** `ExposureLedger.totals(subject)` (the
+CLI and the API below) lists every key on its own row, checksum included.
+`ExposureLedger.id_totals(subject, image_set=None)` adds the rows of an id
+together across checksums and, with no set, across sets. It answers "how
+often was something called this shown" and must not be used to pick novel
+or familiar items; no session code calls it.
+
+```bash
+alhazen exposure 01 --rig lab              # every item subject 01 has seen
+alhazen exposure 01 --set faces-v1 --data-root data
+```
+
+The dashboard's Data pages get the same rows from
+`GET /api/data/exposure?project=…&root=…&subject=…[&set=…]`
+(`WorkspaceData.exposure`). There is no panel for it yet.
+
+### Exports
+
+The pseudonymized export copies the table with the other tables and keeps
+`presentations` in `session.json` without its `ledger` entry (a path on the
+rig). The ledger itself is not exported: it holds every subject's id. With
+`--layout bids` the table is also written as
+`…_presentations.tsv` with a `.json` sidecar describing every column, beside
+the `beh` and `events` files; BIDS has no suffix for it, so both are listed
+in `.bidsignore`.
+
+### Not run on hardware
+
+Everything above was developed and tested without a rig: the display was the
+simulated one or a fake, gaze came from a scripted tracker, dropped frames
+from a fake clock, and "real data" sessions from a display faked where it
+meets the hardware. No monitor, eye tracker or NI-DAQ device was used. What
+remains to check on a rig:
+
+1. A real session of a declaring task: `onset_s` and `offset_s` equal the
+   flip times of the events in `_events.csv`, and a photodiode agrees with
+   them as it does for any other flip-locked event.
+2. `n_frames` and `n_dropped` against `_frames.csv` on a display that drops
+   frames, at the rig's refresh rate.
+3. Gaze columns against the tracker's own recording for a few presentations:
+   the mean position, and that blinks are counted as missing.
+4. A run killed mid-session (process kill and power cut), then
+   `alhazen recover`: the table is rebuilt and the ledger records it once.
+5. Two rigs writing to one data root on a network share: the ledger's SQLite
+   file takes both sessions.
+6. The time teardown takes to write the ledger and its CSV copies after a
+   long session with a large item set.

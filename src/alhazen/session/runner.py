@@ -76,6 +76,7 @@ from alhazen.core.trial import (
     Outcome,
     TrialContext,
 )
+from alhazen.data.exposure import ExposureView
 from alhazen.data.journal import RunJournal, sync_directory
 from alhazen.data.manifest import write_manifest
 from alhazen.data.participants import check_participant, ensure_participant
@@ -320,6 +321,7 @@ class SessionRunner:
         database: ExperimentDatabase | None = None,
         frame_inputs: FrameInputBuffer | None = None,
         gaze_inputs: GazeInputLog | None = None,
+        exposure: ExposureView | None = None,
         live_monitor: LiveMonitorController | None = None,
         live_monitor_spec: LiveMonitorSpec | None = None,
         manual_reward: Callable[[], None] | None = None,
@@ -537,6 +539,9 @@ class SessionRunner:
         # Each frame's gaze input, on its way to the journal; None on a
         # session with no tracker.
         self._gaze_inputs = gaze_inputs
+        # What the subject had seen before this session (data/exposure.py),
+        # handed to build_trial; None unless the task declares presentations.
+        self._exposure = exposure
         self._live_monitor = live_monitor
         self._live_monitor_spec = live_monitor_spec or LiveMonitorSpec()
         # --- Trial view: result, readout, phase (task/choices.py) ---------
@@ -1361,7 +1366,11 @@ class SessionRunner:
             trial_index=self._trial_index,
             attempt=attempt,
             condition=condition,
+            exposure=self._exposure,
         )
+        # For the presentation table, which rows a trial that leaves no
+        # trials row as well (session/recorder.py); a no-op otherwise.
+        self._recorder.begin_trial(self._trial_index, attempt)
         plan = self._build_trial(setup)
         self._publish_trial_view(plan, condition, attempt)
         record = {
