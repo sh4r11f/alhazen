@@ -26,7 +26,7 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
-## Unreleased
+## 3.22.0 - 2026-12-15
 
 ### Added
 
@@ -52,7 +52,7 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   `ANALOG_EVENT_OUTPUT` row (new reserved event) with its requested,
   write-start and completion times. `simulated` backend included. **Not run
   on hardware**; the bench checklist is in
-  [docs/analog-events.md](docs/analog-events.md).
+  [docs/analog-events.md](docs/analog-events.md). (#342)
 
 ## 3.21.1 - 2026-12-15
 
