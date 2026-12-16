@@ -79,6 +79,16 @@ class RewardLatchedError(RewardError):
     failure."""
 
 
+class AnalogOutputFaultError(RewardError):
+    """A reward was refused before anything was written, because the analog
+    output it shares with the analog event pulses is in a state alhazen
+    cannot vouch for: a marker's driver call has not returned, or a marker
+    task could not be closed (devices/analog_events.py, ``AoGate``).
+    Definitely not delivered, and not retried: starting it could collide
+    with the marker task on the device. Every later reward on that output
+    is refused the same way."""
+
+
 class RewardRequestError(AlhazenError):
     """A phase asked for a mid-trial reward (``ctx.request_reward``) that this
     session cannot give: the task never declared ``mid_trial_reward = True``,
@@ -92,6 +102,12 @@ class SyncError(AlhazenError):
     """A sync (TTL) line could not be opened or pulsed. Loud by design: sync
     pulses are the only thing aligning behavior to an external recording, and
     a missing pulse cannot be recovered after the session."""
+
+
+class AnalogEventError(AlhazenError):
+    """The analog event output (devices.analog_events) could not be opened,
+    or a pulse failed. Raised at session build only: once a session runs, a
+    failed pulse is logged and recorded, never raised."""
 
 
 class SpikeSourceError(AlhazenError):

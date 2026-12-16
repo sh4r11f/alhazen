@@ -26,6 +26,34 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## Unreleased
+
+### Added
+
+- **Analog event pulses** (`devices.analog_events`, opt-in, off by default):
+  short voltage pulses on one NI-DAQ analog-output channel at named task
+  events, as backup trial markers for a recording system. Each pulse is one
+  hardware-timed buffer (a 0 V sample, the pulse, five 0 V samples) played
+  by a worker; the channel is written to 0 V at start, after a stopped or
+  failed pulse, on abort and at close. An analog reward on the same device
+  shares the device's one analog-output timing engine, so the two are
+  serialized through one gate that the markers give back only once their
+  tasks are closed: a reward waits `reward_wait_ms` for a queued or playing
+  pulse, then has it stopped, and starts after it. A reward is never
+  started against a marker call still in the driver: if the markers have
+  not let go 250 ms after being told to stop, or a marker task cannot be
+  closed (a failed close is never retried: `nidaqmx`'s second close only
+  warns), the reward is refused unstarted (`AnalogOutputFaultError`), so is
+  every later one, and nothing more is written on the device, 0 V
+  included: both lines are logged as not verified. A pulse asked for before
+  a reward that did not wait for it is not played after it. Any other failed pulse is logged and recorded, never
+  raised. A task that must not play them on a rig that has them on sets
+  `analog_event_pulses = False`. Every pulse asked for is an
+  `ANALOG_EVENT_OUTPUT` row (new reserved event) with its requested,
+  write-start and completion times. `simulated` backend included. **Not run
+  on hardware**; the bench checklist is in
+  [docs/analog-events.md](docs/analog-events.md).
+
 ## 3.21.1 - 2026-12-15
 
 ### Fixed

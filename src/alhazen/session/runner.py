@@ -310,6 +310,7 @@ class SessionRunner:
         reward: RewardDispenser | None = None,
         sync: SyncOutput | None = None,
         before_release: Sequence[tuple[str, Callable[[], None]]] = (),
+        before_write: Sequence[tuple[str, Callable[[], None]]] = (),
         reward_policy: RewardPolicy | None = None,
         training: TrainingSupervisor | None = None,
         instructions: str | None = None,
@@ -507,6 +508,9 @@ class SessionRunner:
         # Named steps run at teardown while every device is still held
         # (tracker messages still queued go out before the tracker closes).
         self._before_release = tuple(before_release)
+        # Run at teardown before the run's tables are written: outputs that
+        # finish on their own thread put their last rows on the record here.
+        self._before_write = tuple(before_write)
         # The pay rule and its delivery at the end of each trial
         # (session/reward_payer.py): what each outcome earns under
         # `reward_policy`, paid through `reward`. The runner keeps `reward`
@@ -2391,6 +2395,8 @@ class SessionRunner:
         if self._last_ctx is not None:
             last_ctx = self._last_ctx
             step("reward.settle", lambda: self._engine.settle_rewards(last_ctx))
+        for name, settle in self._before_write:
+            step(name, settle)
         # The journal first, so it holds everything the tables below do even
         # if writing one of them fails.
         record_step("journal.commit", self._commit_journal)

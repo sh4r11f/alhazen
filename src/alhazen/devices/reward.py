@@ -28,6 +28,7 @@ which is never cut short.
 from __future__ import annotations
 
 import atexit
+import contextlib
 import logging
 import math
 import queue
@@ -66,7 +67,12 @@ from alhazen.devices.vpixx import (
     pixel_mode_b,
     pypixxlib_missing_message,
 )
-from alhazen.errors import RewardError, RewardLatchedError, RewardUncertainError
+from alhazen.errors import (
+    AnalogOutputFaultError,
+    RewardError,
+    RewardLatchedError,
+    RewardUncertainError,
+)
 
 log = logging.getLogger(__name__)
 
@@ -319,6 +325,13 @@ def build_gate_words(
     return [rest, *([active] * on + [rest] * off) * pulses.n_pulses, rest]
 
 
+def _holding(gate: Any, *, pays: bool = True) -> Any:
+    """The analog-output gate held for a reward (or, ``pays`` False, for a
+    0 V write), or nothing to hold. It raises AnalogOutputFaultError,
+    before the caller touches the device, when the gate cannot be had."""
+    return contextlib.nullcontext() if gate is None else gate.reward(pays=pays)
+
+
 class SimulatedReward:
     """Records deliveries instead of touching hardware — dev machines, tests,
     and any dry run that must exercise trial timing without rewarding."""
@@ -331,9 +344,13 @@ class SimulatedReward:
         # No line, so no output to time: a delivery here has no hardware
         # times, whatever clock is read around the call.
         self.last_timing: dict[str, float] | None = None
+        # As NidaqReward.ao_gate, so a simulated session orders rewards and
+        # analog event pulses as a real one does.
+        self.ao_gate: Any = None
 
     def deliver(self, pulses: RewardPulses) -> None:
-        self.deliveries.append(pulses)
+        with _holding(self.ao_gate):
+            self.deliveries.append(pulses)
         # INFO, not DEBUG: a reward is a session-meaningful thing that whoever
         # is watching the console during a dry run wants to see by default.
         log.info("simulated reward: %s", pulses)
@@ -392,8 +409,19 @@ class NidaqReward:
         # The train last written, read back from its buffer (describe_train),
         # and the level the line was last commanded to (RewardTrace.output).
         self.last_output: dict[str, Any] | None = None
+        # Set when analog event pulses share this device's analog-output
+        # timing (devices/analog_events.py, AoGate): held around every use
+        # of the device here, so a train starts only after the marker's
+        # tasks are closed and no marker starts during one. A train waits
+        # at most the gate's bound; if the marker has not let go by then
+        # the train is refused unstarted (AnalogOutputFaultError).
+        self.ao_gate: Any = None
 
     def deliver(self, pulses: RewardPulses) -> None:
+        with _holding(self.ao_gate):
+            self._deliver(pulses)
+
+    def _deliver(self, pulses: RewardPulses) -> None:
         self.last_timing = None
         self.last_output = None
         if pulses.n_pulses == 0 or pulses.pulse_ms == 0:
@@ -481,7 +509,20 @@ class NidaqReward:
         if self._closed:
             return
         self._closed = True
-        self._force_zero("at close")
+        try:
+            with _holding(self.ao_gate, pays=False):
+                self._force_zero("at close")
+        except AnalogOutputFaultError as e:
+            # The device is shared with the analog event pulses and its
+            # state is not known: a write now could run into a call still
+            # in the driver, and would prove nothing about the line.
+            log.error(
+                "reward line %s: NOT written to 0 V at close (%s). Its level is not "
+                "verified and the valve line may be active: check it by hand; only a "
+                "hardware cut-off on the valve covers this",
+                self._channel(),
+                e,
+            )
 
     def _channel(self) -> str:
         return f"{self._cfg.device}/{self._cfg.channel}"

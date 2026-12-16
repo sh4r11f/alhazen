@@ -949,6 +949,15 @@ NI DAQ's `Dev1/port0/lineN`, a DATAPixx3's `DATAPIXX3/doutN`). The two other
 settings each experiment adds on a tracker — the EDF file name and a
 calibration limit — sit under it.
 
+#### Analog event pulses (optional)
+
+`devices.analog_events` plays short voltage pulses on an NI-DAQ analog
+output at named events, as backup trial markers for a recorder. It is off
+unless `enabled: true`, and it names events, so it belongs in an
+experiment's rig file like the event lines. Fields, limits, how it shares
+the device with an analog reward, and the bench checklist are in
+[Analog event pulses](analog-events.md). Not run on hardware.
+
 #### A word latched on the video sync (optional)
 
 An event line is pulsed by software after `flip()` returns, one event after

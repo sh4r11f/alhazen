@@ -67,6 +67,10 @@ class Task:
     # failing minutes into the session with a subject waiting. And a request
     # from a task that did not declare it is a loud error, not a no-op.
     mid_trial_reward: ClassVar[bool] = False
+    # False for a task that must not play the rig's analog event pulses
+    # (devices.analog_events) although the rig has them on and the task has
+    # the events they name: the output is then not opened for its sessions.
+    analog_event_pulses: ClassVar[bool] = True
     live_monitor: ClassVar[LiveMonitorSpec | None] = None
 
     # The params field a default make_source reads its scheduler from. A task

@@ -291,6 +291,25 @@ def rig_for_mode(
                 update={"sync": devices.sync.model_copy(update={"backend": "simulated"})}
             )
         if (
+            "sync" in choice.devices
+            and devices.analog_events is not None
+            and devices.analog_events.enabled
+            and devices.analog_events.backend not in _STAND_INS
+        ):
+            # No choice of their own: they mark events for the same
+            # recording the sync lines do, and stand down with them.
+            notes.append(
+                f"analog events: {devices.analog_events.backend} stands down — "
+                f"pulses are logged, not played"
+            )
+            devices = devices.model_copy(
+                update={
+                    "analog_events": devices.analog_events.model_copy(
+                        update={"backend": "simulated"}
+                    )
+                }
+            )
+        if (
             "recording" in choice.devices
             and devices.recording is not None
             and devices.recording.backend not in _STAND_INS

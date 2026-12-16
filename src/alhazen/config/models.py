@@ -2640,6 +2640,120 @@ class FeedbackConfig(Model):
         return self
 
 
+# The row the analog event output writes for every pulse it was asked for
+# (devices/analog_events.py). Never the trigger of a pulse itself.
+ANALOG_EVENT_OUTPUT_EVENT = "ANALOG_EVENT_OUTPUT"
+
+# What an NI-DAQ analog-output channel is opened for, here and by the analog
+# reward (devices/reward.py): 0 V at rest, at most 10 V.
+ANALOG_OUTPUT_MAX_V = 10.0
+_NIDAQ_AO_RE = re.compile(r"^ao\d+$")
+
+
+class AnalogPulseConfig(Model):
+    """One named pulse of ``devices.analog_events``: the experiment event
+    that asks for it and how long the channel stays at ``voltage``, as
+    ``samples`` of the channel's clock or as ``ms`` (exactly one of them;
+    ``ms`` must be a whole number of samples at ``rate_hz``)."""
+
+    event: str = Field(min_length=1)
+    samples: int | None = Field(default=None, gt=0)
+    ms: float | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def _one_length(self) -> AnalogPulseConfig:
+        if (self.samples is None) == (self.ms is None):
+            raise ValueError(
+                f"the pulse on {self.event} needs exactly one of samples and ms: a pulse "
+                f"with no length, or with two, is not played"
+            )
+        if self.ms is not None and not math.isfinite(self.ms):
+            raise ValueError(f"the pulse on {self.event} has a length that is not a number")
+        return self
+
+    def n_samples(self, rate_hz: int) -> int:
+        if self.samples is not None:
+            return self.samples
+        assert self.ms is not None
+        exact = self.ms * rate_hz / 1000.0
+        return round(exact) if abs(exact - round(exact)) < 1e-9 else 0
+
+
+class AnalogEventsConfig(Model):
+    """Short analog voltage pulses on one NI-DAQ analog-output channel, as
+    backup trial markers for a recording system (docs/analog-events.md).
+
+    Off unless ``enabled: true``. Nothing about the output has a default,
+    because the value that is right for one rig is wrong for the next:
+    ``device`` and ``channel`` (``ao<N>``) name the output as wired,
+    ``rate_hz`` is its sample clock, ``voltage`` the level of a pulse (the
+    channel rests at 0 V), and ``pulses`` names each pulse, the event that
+    asks for it and its length. Every pulse is written as one 0 V sample,
+    the pulse, and five 0 V samples.
+
+    The channel shares the device's analog-output timing with an analog
+    NI-DAQ reward on the same device, and the two never run at once: a
+    reward waits ``reward_wait_ms`` for a pulse that is queued or playing
+    (0, the default: not at all), then has it stopped, and starts once the
+    pulse's tasks are closed. A pulse asked for while a reward is playing
+    starts when the reward ends, or is not played at all once it would
+    start more than ``max_start_delay_ms``
+    late. ``simulated`` plays the same pulses on no device."""
+
+    enabled: bool = False
+    backend: Literal["nidaq", "simulated"] = "nidaq"
+    device: str = Field(min_length=1)
+    channel: str
+    rate_hz: int = Field(gt=0, le=1_000_000)
+    voltage: float
+    pulses: dict[str, AnalogPulseConfig]
+    reward_wait_ms: int = Field(default=0, ge=0, le=1000)
+    max_start_delay_ms: int = Field(default=500, ge=0, le=10_000)
+
+    @model_validator(mode="after")
+    def _valid(self) -> AnalogEventsConfig:
+        if "/" in self.device or any(c.isspace() for c in self.device):
+            raise ValueError(
+                f"analog_events.device is the NI-DAQ device name alone (as in 'Dev1'), "
+                f"not {self.device!r}: the channel is named separately"
+            )
+        if not _NIDAQ_AO_RE.match(self.channel):
+            raise ValueError(
+                f"analog_events.channel must be an analog output, ao<N>, not {self.channel!r}"
+            )
+        if not (math.isfinite(self.voltage) and 0.0 < self.voltage <= ANALOG_OUTPUT_MAX_V):
+            raise ValueError(
+                f"analog_events.voltage {self.voltage:g} V is outside what the channel is "
+                f"opened for: above 0 V (its resting level), at most {ANALOG_OUTPUT_MAX_V:g} V"
+            )
+        if not self.pulses:
+            raise ValueError("analog_events.pulses names no pulse: there is nothing to play")
+        seen: dict[str, str] = {}
+        for name, pulse in self.pulses.items():
+            if pulse.event in (ANALOG_EVENT_OUTPUT_EVENT, SYNC_OUTPUT_EVENT):
+                raise ValueError(
+                    f"analog_events.pulses.{name}: {pulse.event} is the record of an output "
+                    f"and cannot ask for a pulse"
+                )
+            if pulse.event in seen:
+                raise ValueError(
+                    f"analog_events.pulses.{name} and {seen[pulse.event]} are both asked for "
+                    f"by {pulse.event}: one event plays one pulse"
+                )
+            seen[pulse.event] = name
+            if pulse.n_samples(self.rate_hz) < 1:
+                raise ValueError(
+                    f"analog_events.pulses.{name}: {pulse.ms:g} ms is not a whole number of "
+                    f"samples at {self.rate_hz} Hz; give the length in samples, or in ms "
+                    f"the clock can play"
+                )
+        return self
+
+    def pulse_samples(self) -> dict[str, int]:
+        """Pulse name -> samples at ``voltage``."""
+        return {name: pulse.n_samples(self.rate_hz) for name, pulse in self.pulses.items()}
+
+
 class DevicesConfig(Model):
     """Which device classes this rig has. ``None`` means "absent on this
     rig" — a display-only rig (a laptop, a psychophysics booth with no
@@ -2653,6 +2767,29 @@ class DevicesConfig(Model):
     feedback: FeedbackConfig | None = None
     # None = the window's key queue, as before (ResponseConfig).
     response: ResponseConfig | None = None
+    # None, or enabled: false = no analog event pulses (AnalogEventsConfig).
+    analog_events: AnalogEventsConfig | None = None
+
+    @model_validator(mode="after")
+    def _analog_events_off_the_reward_channel(self) -> DevicesConfig:
+        """The marker channel is never the reward channel: a marker pulse
+        there would open the valve. Refused whether or not the markers are
+        enabled, so that enabling them later cannot be the mistake."""
+        events, reward = self.analog_events, self.reward
+        if events is None or reward is None or reward.backend != "nidaq":
+            return self
+        if reward.output == "digital" or reward.device is None or reward.channel is None:
+            return self
+        if (
+            events.device.lower() == reward.device.lower()
+            and events.channel.lower() == reward.channel.lower()
+        ):
+            raise ValueError(
+                f"analog_events and reward both name {reward.device}/{reward.channel}: a "
+                f"marker pulse on the reward channel would open the valve. Give the markers "
+                f"their own analog output"
+            )
+        return self
 
     @model_validator(mode="after")
     def _datapixx_port_has_one_owner(self) -> DevicesConfig:

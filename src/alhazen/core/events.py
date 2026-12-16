@@ -64,6 +64,11 @@ RESERVED_EVENTS = frozenset(
         # of its rise and fall. Emitted after the write, so its own ``t`` is
         # when the row was made, not when the line changed.
         "SYNC_OUTPUT",
+        # What the analog event output did with a pulse it was asked for
+        # (devices/analog_events.py): one row per request, played or not,
+        # with its status and the session-clock times of the request, the
+        # write and its end. Its own ``t`` is when the row was made.
+        "ANALOG_EVENT_OUTPUT",
         # A curriculum moved the subject between stages. Reserved rather than
         # experiment-declared because the framework emits it, and because an
         # analysis of training data needs one name for it across every task.

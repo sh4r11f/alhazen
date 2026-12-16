@@ -64,6 +64,11 @@ from alhazen.core.trial import (
 from alhazen.data import naming
 from alhazen.data.participants import check_participant
 from alhazen.data.paths import SessionPaths, rehearsal_root
+from alhazen.devices.analog_events import (
+    AnalogEventSubscriber,
+    make_analog_events,
+    share_analog_output,
+)
 from alhazen.devices.eyetracker import EyeTracker, TrackerMessageSubscriber, make_tracker
 from alhazen.devices.eyetracker.messages import MessageMap
 from alhazen.devices.eyetracker.procedures import GazeCorrection
@@ -755,6 +760,7 @@ def build_session(
                     )
                 task.reward = reward_policy  # type: ignore[misc]
     mid_trial_reward = task.mid_trial_reward if task is not None else False
+    analog_pulses_wanted = getattr(task, "analog_event_pulses", True) is not False
     missing = [
         name
         for name, value in (
@@ -1232,6 +1238,13 @@ def build_session(
 
         # Config that names events can only be checked against the *experiment's*
         # vocabulary, which is why this happens here and not in the models.
+        analog_cfg = rig_cfg.devices.analog_events
+        if analog_cfg is not None and analog_cfg.enabled and analog_pulses_wanted:
+            validate_event_names(
+                [pulse.event for pulse in analog_cfg.pulses.values()],
+                event_schema,
+                "the rig's analog_events.pulses",
+            )
         sync_cfg = rig_cfg.devices.sync
         if sync_cfg is not None:
             validate_event_names(sync_cfg.event_lines, event_schema, "the rig's sync.event_lines")
@@ -1377,6 +1390,23 @@ def build_session(
             sync = make_sync(devices.sync)
         if sync is not None:
             on_failure.callback(_release_on_abort, "close the sync output", sync.close)
+        # Analog event pulses (devices.analog_events; off unless enabled).
+        # An analog reward on the same device takes their gate, so the two
+        # never run at once (AoGate); one that shares the device and cannot
+        # take it refuses the session here, before either output is used.
+        # A task can decline them (Task.analog_event_pulses): nothing is
+        # opened, played or recorded for its sessions.
+        analog_events = make_analog_events(devices.analog_events) if analog_pulses_wanted else None
+        if not analog_pulses_wanted and devices.analog_events is not None:
+            log.info(
+                "analog events: task %r does not play them; the output stays closed", task_name
+            )
+        if analog_events is not None:
+            on_failure.callback(
+                _release_on_abort, "close the analog event output", analog_events.close
+            )
+            if reward is not None:
+                share_analog_output(analog_events, reward, devices.reward)
         # The external recorder this run belongs to. Its pointer file is
         # written by the runner right after the snapshot, before trial 1, not
         # here: a file written now would outlive a build refused a moment
@@ -1593,6 +1623,11 @@ def build_session(
             flip_markers.append(line_sync)
         elif sync is not None and sync_cfg is not None:
             bus.subscribe(make_sync_subscriber(sync, sync_cfg.event_lines))
+        analog_marks: AnalogEventSubscriber | None = None
+        if analog_events is not None:
+            analog_events.use_clock(clock)
+            analog_marks = AnalogEventSubscriber(analog_events, clock=clock, emit=bus.emit)
+            bus.subscribe(analog_marks)
         visual_trigger: VisualTrigger | None = None
         if sync is not None and sync_cfg is not None and sync_cfg.visual_trigger is not None:
             visual_trigger = VisualTrigger(
@@ -1849,12 +1884,27 @@ def build_session(
             tracker=tracker,
             reward=reward,
             sync=sync,
+            # The last trial's pulses are recorded before the tables are
+            # written (nothing in a trial waits for a pulse's row).
+            before_write=(
+                (("analog_events.settle", analog_marks.settle),) if analog_marks is not None else ()
+            ),
             before_release=(
                 *((("tracker_messages.close", messages.close),) if messages is not None else ()),
                 *visual_trigger_summary,
                 # While the lines are still open: what is queued is written
                 # and recorded, and a write that failed is raised.
                 *((("sync.flush", line_sync.flush),) if line_sync is not None else ()),
+                # What is queued is played and recorded, then the channel
+                # is written to 0 V and released. Neither step raises.
+                *(
+                    (
+                        ("analog_events.flush", analog_marks.flush),
+                        ("analog_events.close", analog_events.close),
+                    )
+                    if analog_marks is not None and analog_events is not None
+                    else ()
+                ),
                 *recording_summary,
                 *spikes_summary,
             ),
