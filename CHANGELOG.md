@@ -26,7 +26,7 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
-## Unreleased
+## 3.21.1 - 2026-12-15
 
 ### Fixed
 
@@ -43,7 +43,7 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   position, a discarded or abandoned walk and a mode exit pay nothing. A
   failed reward ends the calibration and stops the session, as on a
   TRACKPixx3. Limits are in
-  [docs/eye-tracker.md](docs/eye-tracker.md#validation-and-drift-correction).
+  [docs/eye-tracker.md](docs/eye-tracker.md#validation-and-drift-correction). (#341)
 
 ## 3.21.0 - 2026-12-15
 
