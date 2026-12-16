@@ -507,8 +507,63 @@ Monkey tasks can set [`reward.on_calibration_target`](how-to.md#run-a-task-for-h
 to pay immediately after each TRACKPixx3 calibration target is sampled and
 after each Alhazen validation target whose error is within the worst-target limit.
 The validation reward is decided target by target, even if another target
-fails. A redo can earn the first reward for its target. EyeLink Host PC
-calibration and validation are outside this per-target reward path.
+fails. A redo can earn the first reward for its target.
+
+**EyeLink calibration targets are paid on inferred acceptance.** PyLink has
+no call or callback that says the Host PC accepted one target. Its custom
+display is told to draw and erase (`draw_cal_target`, `erase_cal_target`,
+`clear_cal_display`), `getTargetPositionAndState()` gives the target's
+position and visibility, and `getCalibrationResult()` /
+`getCalibrationMessage()` give one result for the whole calibration (SR
+Research, *PyLink API*: `EyeLinkCustomDisplay`, `EyeLink`; the loop that
+calls them is `target_mode_display` in `eyelink_core`, read in PyLink
+2.2.596.0). So alhazen counts a calibration target as taken, once in a walk
+and by its order of first appearance (from 1), only when:
+
+| What the Host PC did | Counted |
+|---|---|
+| showed a position it had not shown in this walk | the target that was up before it |
+| gave a good result for the whole calibration: code 0, or no code (`NO_REPLY`, 1000) and a new text `calibration_result: 0` | the last target, when it is the only one not counted and every position was shown |
+| gave no new result, and the fit was made: every target shown and taken down, the fit accepted with ENTER, the tracker out of its calibration, PyLink's setup returned without an error, and no failure code or text | the last target, on the same condition, if not counted already |
+
+Each is paid at PyLink's next key poll, while the next target is up, through
+the session's reward policy, as `REWARD` with `procedure: calibration` and
+`target_index`. The last is paid before the tracker leaves its calibration
+when its result is new, and otherwise as soon as the setup has returned,
+once either way. The third row is what alhazen already records a
+calibration on ([what counts as calibrated](#calibrating-an-eyelink)); it is
+there because an EyeLink 1000 CL 4.594 gives no code and leaves the same
+`calibration_result: 0` after every good fit, so a recalibration has no new
+result to read. Nothing else is read as a
+target taken: a target erased or the display cleared, SPACE or Resume sent,
+a beep, time passing, a position shown again (BACKSPACE, a repeated first
+point), the walk being paused, discarded or put aside for the camera, the
+tracker leaving its calibration. A display cleared between two targets, a
+failure or abort code, or a text `calibration_result: <n>` with n not 0
+leaves the target in question unpaid.
+
+Limits:
+
+- It is an inference from the Host PC's progress, not its confirmation of a
+  fixation. A Host PC that moved to a new point without taking the one
+  before would be paid for. This has been tested against a stand-in for
+  the Host PC, not yet on a rig.
+- With no new result to read (a recalibration on a CL 4.594, or no code and
+  no text at all) the last target rests on alhazen's own account of the
+  walk, not on anything the tracker said of it, and is paid after the
+  tracker has left its calibration rather than before.
+- A walk that did not end in an accepted fit (abandoned, discarded, the
+  tracker leaving early, the link lost), an abort or failure code, or a new
+  text `calibration_result: <n>` with n not 0, pays no last target.
+- The last target is paid on the result, before the session's validation:
+  a fit the validation later rejects has paid for its targets.
+- A reward that fails or is refused ends the calibration (the tracker is
+  taken out of it), pays no further target, is not tried again, and stops
+  the session as it does on a TRACKPixx3 (`REWARD_FAILED` /
+  `REWARD_CANCELLED`).
+
+EyeLink Host PC validation is outside this per-target reward path; alhazen's
+own validation pays as above.
 
 A validation that does not pass is a **warning**, not a stop. The pause menu
 comes back headed, in amber, with how it fell short (*VALIDATION ABOVE THE 1°

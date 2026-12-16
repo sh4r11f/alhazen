@@ -294,6 +294,7 @@ def make_calibration_graphics(
     on_poll: Callable[[], None] | None = None,
     on_target: Callable[[tuple[float, float] | None], None] | None = None,
     drive_keys: Callable[[list[str]], list[str]] | None = None,
+    on_clear: Callable[[], None] | None = None,
     camera_input: Any | None = None,
 ) -> Any:
     """Build the object pylink calibrates through, for this window.
@@ -330,6 +331,10 @@ def make_calibration_graphics(
     position in centered px) and every time one is taken down (None): by an
     erase, a cleared display, the setup or the camera image closing.
 
+    ``on_clear`` is called, after ``on_target(None)``, when the whole
+    calibration display is set up, cleared or closed rather than one target
+    erased.
+
     ``drive_keys`` decides what the tracker is sent at every
     ``get_input_key()``: it is given the keys pressed at this computer (by
     PsychoPy's names) and returns the keys to send, which are returned to
@@ -357,6 +362,11 @@ def make_calibration_graphics(
     def target(position: tuple[float, float] | None) -> None:
         if on_target is not None:
             on_target(position)
+
+    def cleared() -> None:
+        target(None)
+        if on_clear is not None:
+            on_clear()
 
     class AlhazenCalibrationGraphics(pylink.EyeLinkCustomDisplay):
         """Adapter: pylink's callbacks in, this window's drawing out."""
@@ -391,19 +401,19 @@ def make_calibration_graphics(
         # image, the next target, the session).
         def setup_cal_display(self) -> None:
             poll()
-            target(None)
+            cleared()
             self._target.hide()
             self._window.flip()
 
         def clear_cal_display(self) -> None:
             poll()
-            target(None)
+            cleared()
             self._target.hide()
             self._window.flip()
 
         def exit_cal_display(self) -> None:
             poll()
-            target(None)
+            cleared()
             self._target.hide()
             self._window.flip()
 

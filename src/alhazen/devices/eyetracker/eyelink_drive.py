@@ -28,12 +28,36 @@ calibration. The tracker's result code decides when it gives one (0 good,
 as an EyeLink 1000 CL 4.594 does) is not asked again: the fit stands on
 those facts, and the session's validation measures it.
 
+**What counts as a target taken, for the per-target reward.** pylink has no
+call or callback that says the tracker accepted a fixation: it reports one
+result for the whole calibration, and its display callbacks only draw and
+erase. ``accepted`` is therefore inferred, and only from what the tracker
+cannot do without having taken a target:
+
+- it showed a position not shown before in this walk: the target that was up
+  before it is taken (the tracker moves on to a new point only then);
+- it gave a good result for the whole calibration (``confirm_fit``): the one
+  position still not counted, the last, is taken;
+- it gave no new result to read and the fit was made (the outcome is FIT,
+  and the tracker gave no failure code or text: eyelink.py ``_confirm_fit``):
+  the same, once the setup has closed. A CL 4.594 leaves the same text after
+  every good calibration, so only its first has a new result.
+
+Nothing else counts: an erase or a cleared display, a key sent, a position
+shown again (BACKSPACE, a repeat), time passing, the walk being discarded or
+left. A cleared display between two targets breaks the first inference, and
+more or fewer than one position left uncounted breaks the second: the target
+is then not counted at all. ``taken`` (below) is the older, looser count the
+walk itself runs on, a target shown and taken down again; it is not used for
+the reward.
+
 The keys are the tracker's own for each step (SR's key reference): C, SPACE,
 BACKSPACE, ENTER, ESC, and in the camera section ENTER (image), the arrows
 and A (thresholds). They reach it only as ``get_input_key()``'s return
 value.
 
-Interface: ``target``, ``step``; then ``done``, ``outcome``, ``progress``.
+Interface: ``target``, ``display_cleared``, ``step``, ``confirm_fit``,
+``take_accepted``; then ``done``, ``outcome``, ``progress``.
 """
 
 from __future__ import annotations
@@ -156,6 +180,12 @@ class CalibrationDrive:
         self.positions: list[tuple[float, float]] = []
         self.current: int | None = None
         self._taken: set[int] = set()
+        # The targets inferred taken in this walk (module docstring), those
+        # not yet handed out (one-based), and the target that was up before
+        # the screen was left empty, None once a display clear came between.
+        self._accepted: set[int] = set()
+        self._newly_accepted: list[int] = []
+        self._previous: int | None = None
         # How many times a target has come up (one shown again counts
         # again): whoever holds the experimenter's clicks tells by it which
         # were made before the target now up was there.
@@ -184,19 +214,60 @@ class CalibrationDrive:
         if position is None:
             if self.current is not None:
                 self._taken.add(self.current)
+                self._previous = self.current
                 self.current = None
             # Every position of the layout shown and none up: the walk is
             # over, unless the tracker shows one again (it may repeat one).
             if len(self._taken) >= self._n:
                 self._last_taken_at = self._clock.now()
             return
+        before = self.current if self.current is not None else self._previous
+        self._previous = None
         if position not in self.positions:
             self.positions.append(position)
+            # The tracker moved on to a point it had not shown: it took the
+            # one before. Not in RESULT, and not past the layout's count.
+            if self.state != RESULT and len(self.positions) <= self._n and before is not None:
+                self._accept(before)
         if self.current != self.positions.index(position):
             self.appearances += 1
         self.current = self.positions.index(position)
         self._taken.discard(self.current)
         self._last_taken_at = None
+
+    def display_cleared(self) -> None:
+        """The whole calibration display was set up, cleared or closed (not
+        one target erased): what comes up next does not say the target
+        before it was taken."""
+        self._previous = None
+
+    def confirm_fit(self) -> None:
+        """The tracker gave a good result for this walk's calibration. The
+        last target is taken with it, when it is the only one not counted."""
+        fit = self.outcome is not None and self.outcome.kind == FIT
+        if self.state not in (RESULT, ACCEPTING) and not fit:
+            return
+        if self.current is not None or len(self.positions) != self._n:
+            return
+        left = [i for i in range(self._n) if i not in self._accepted]
+        if len(left) == 1:
+            self._accept(left[0])
+
+    def _accept(self, index: int) -> None:
+        if index not in self._accepted:
+            self._accepted.add(index)
+            self._newly_accepted.append(index + 1)
+
+    def take_accepted(self) -> list[int]:
+        """The targets inferred taken since the last call, one-based, each
+        once in a walk, oldest first."""
+        newly, self._newly_accepted = self._newly_accepted, []
+        return newly
+
+    @property
+    def accepted(self) -> int:
+        """How many targets of this walk are inferred taken."""
+        return len(self._accepted)
 
     @property
     def taken(self) -> int:
@@ -410,6 +481,7 @@ class CalibrationDrive:
         self.positions, self.current, self._last_taken_at = [], None, None
         self._asked_at = None
         self._taken = set()
+        self._accepted, self._newly_accepted, self._previous = set(), [], None
 
     def _send(self, key: str, state: str, now: float) -> list[str]:
         if state == ENTERING:

@@ -26,6 +26,25 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## Unreleased
+
+### Fixed
+
+- **An EyeLink calibration now pays `reward.on_calibration_target`.** The
+  EyeLink backend did not offer `set_calibration_target_hook`, so a monkey
+  session with the policy on recorded no calibration `REWARD` on an accepted
+  fit. PyLink reports no per-target acceptance, so the target is inferred
+  taken, once in a walk, when the Host PC shows a position it had not shown
+  (the target before it) and, for the last, when it gives a good result for
+  the whole calibration (code 0, or `NO_REPLY` and a new text
+  `calibration_result: 0`; or, with no new result to read, as on a CL 4.594
+  calibrated again, the fit alhazen accepted and the tracker left, with no
+  failure code or text). An erase, a cleared display, SPACE, a repeated
+  position, a discarded or abandoned walk and a mode exit pay nothing. A
+  failed reward ends the calibration and stops the session, as on a
+  TRACKPixx3. Limits are in
+  [docs/eye-tracker.md](docs/eye-tracker.md#validation-and-drift-correction).
+
 ## 3.21.0 - 2026-12-15
 
 ### Changed

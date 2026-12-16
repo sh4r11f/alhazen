@@ -75,6 +75,7 @@ from alhazen.devices.eyetracker.protocol import (
     HostOutcome,
     HostShape,
     ProgressHook,
+    TargetAcceptedHook,
 )
 from alhazen.devices.eyetracker.settings import ReportedSettings
 from alhazen.display.backend import DisplayBackend
@@ -329,6 +330,11 @@ class EyeLinkTracker:
         self._in_setup = False
         self._step_failures = 0
         self._step_error: RuntimeError | None = None
+        # Told each calibration target inferred taken (protocol.py
+        # set_calibration_target_hook), and what it raised: after that no
+        # further target is reported and calibrate() raises it.
+        self._on_calibration_target: TargetAcceptedHook | None = None
+        self._target_hook_error: BaseException | None = None
         self._drive_reported_at = float("-inf")
         self._camera_reported_at = float("-inf")
         self._preview_start = 0.0
@@ -795,6 +801,7 @@ class EyeLinkTracker:
             now=clock.now,
             camera_sink=self._camera_image_arrived,
             on_target=self._drive_target,
+            on_clear=self._drive_cleared,
             drive_keys=self._drive_keys,
             camera_input=self._camera_setup,
         )
@@ -867,6 +874,14 @@ class EyeLinkTracker:
     def set_progress_hook(self, hook: ProgressHook | None) -> None:
         """Where calibrate() reports its stages; None to stop reporting."""
         self._progress = hook
+
+    def set_calibration_target_hook(self, hook: TargetAcceptedHook | None) -> None:
+        """Optional capability (protocol.py): told each calibration target
+        once in a walk, by its one-based order of first appearance, when the
+        tracker is inferred to have taken it (eyelink_drive.py: pylink has no
+        call that says so). What the hook raises ends the calibration and is
+        raised by ``calibrate()``."""
+        self._on_calibration_target = hook
 
     # ------------------------------------------------------------------
     # The camera image (optional capability, protocol.py)
@@ -1056,6 +1071,7 @@ class EyeLinkTracker:
         self._display.flip()
         error: RuntimeError | None = None
         self._step_failures, self._step_error = 0, None
+        self._target_hook_error = None
         self._untaken_warned = False
         self._in_setup = True
         try:
@@ -1075,9 +1091,53 @@ class EyeLinkTracker:
         error = error or self._step_error
         reader.poll()
         drive.finished()
-        if error is not None and self._link_is_up(self._tracker):
+        hook_error = self._target_hook_error
+        if (error is not None or hook_error is not None) and self._link_is_up(self._tracker):
             self._tracker.exitCalibration()
+        if hook_error is not None:
+            # The target hook (the session's reward) failed during the walk:
+            # the calibration was ended there, and its failure is the
+            # caller's, raised here where pylink's loop is no longer below.
+            raise hook_error
+        if error is None:
+            # A result that came as the setup closed: outside pylink's loop,
+            # so what the hook raises goes straight to the caller.
+            self._confirm_fit(drive, reader, closed=True)
+            self._report_accepted(drive)
         return self._calibration_result(drive, reader, error)
+
+    def _confirm_fit(
+        self, drive: CalibrationDrive, reader: ResultReader, closed: bool = False
+    ) -> None:
+        """Count the last target as taken (eyelink_drive.py) on the
+        tracker's good result, as soon as it gives one. A tracker that gives
+        none to read (no code, and the text its last calibration left) is
+        taken at its word once the setup has ``closed``: the drive's own
+        outcome is a fit, which is what records the calibration as made."""
+        if reader.text_failure() is not None:
+            return
+        made = (
+            closed
+            and drive.outcome is not None
+            and drive.outcome.kind == FIT
+            and reader.code in (None, reader.ok_code)
+        )
+        if reader.confirms_fit() or made:
+            drive.confirm_fit()
+
+    def _report_accepted(self, drive: CalibrationDrive) -> None:
+        """Tell the target hook each target the drive newly infers taken.
+        Raises what the hook raises; the targets after it are not told."""
+        accepted = drive.take_accepted()
+        hook = self._on_calibration_target
+        for index in accepted:
+            log.info(
+                "EyeLink calibration: target %d counted as taken (inferred from the "
+                "tracker's progress or result; pylink reports no per-target acceptance)",
+                index,
+            )
+            if hook is not None:
+                hook(index)
 
     def _drive_keys(self, pressed: list[str]) -> list[str]:
         """What the tracker is sent at one ``get_input_key()`` (calibration.py
@@ -1085,10 +1145,33 @@ class EyeLinkTracker:
         keyboard's SPACE / BACKSPACE / ESC and the live monitor's commands,
         and nothing else that was pressed. Outside one (a drift check draws
         through the same graphics) every key pressed, as before. Never
-        raises: this runs inside pylink's loop."""
+        raises: this runs inside pylink's loop.
+
+        The target hook is called from here, after the step: the key poll is
+        the one place this side runs during the walk. What it raises is not
+        raised into pylink and not dropped: it is kept, the tracker's
+        calibration is ended, no further target is reported, and
+        ``calibrate()`` raises it once ``doTrackerSetup()`` has returned."""
         drive, reader = self._drive, self._reader
         if not self._in_setup or drive is None or reader is None:
             return pressed
+        if self._target_hook_error is not None:
+            return []
+        keys = self._drive_step(drive, reader, pressed)
+        try:
+            self._report_accepted(drive)
+        except BaseException as e:  # noqa: BLE001 - kept for calibrate() to raise
+            self._target_hook_error = e
+            log.error("EyeLink calibration ended: the calibration target hook failed (%s)", e)
+            with contextlib.suppress(Exception):
+                self._tracker.exitCalibration()
+            return []
+        return keys
+
+    def _drive_step(
+        self, drive: CalibrationDrive, reader: ResultReader, pressed: list[str]
+    ) -> list[str]:
+        """One turn of the drive (``_drive_keys``). Never raises."""
         try:
             if drive.state == CAMERA:
                 reader.poll_mode()
@@ -1107,6 +1190,7 @@ class EyeLinkTracker:
                 commands += [c for c in self._command_source(offered) if c in offered]
             before = (drive.state, drive.current)
             keys = drive.step(says, commands)
+            self._confirm_fit(drive, reader)
             if drive.state == CAMERA and before[0] != CAMERA:
                 self._preview_start = self._clock.now()
                 self._preview_frames = 0
@@ -1168,6 +1252,11 @@ class EyeLinkTracker:
         self._drive.target(position)
         if self._drive.current != before:
             self._report_drive(force=True)
+
+    def _drive_cleared(self) -> None:
+        """The calibration display was set up, cleared or closed."""
+        if self._in_setup and self._drive is not None:
+            self._drive.display_cleared()
 
     def _report_drive(self, *, force: bool = False) -> None:
         """Where the calibration is, to the session's progress hook."""

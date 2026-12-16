@@ -73,7 +73,9 @@ today, and must go on doing so without growing methods it has no use for.
   live monitor can follow a procedure the render thread is busy running.
 - ``set_calibration_target_hook(hook: TargetAcceptedHook | None)``: a callable
   the backend calls after sampling a calibration point for the first time in
-  a walk. Only trackers that can confirm sampling a point offer this hook.
+  a walk. A tracker offers it when it can confirm sampling a point (the
+  TRACKPixx3), or infer it from nothing weaker than the device going on to
+  a new point or giving a good result (the EyeLink, eyelink_drive.py).
 - ``camera_capabilities(context: CameraContext) -> Sequence[Capability]`` and
   ``camera_action(request: CameraRequest) -> CameraOutcome``: what the live
   monitor's Camera setup can show and do on this tracker beyond the numeric

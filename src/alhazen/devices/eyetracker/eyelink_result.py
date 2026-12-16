@@ -30,7 +30,7 @@ as the tracker reporting a failure. That form is from the rig, not from
 SR's reference; a text of any other form decides nothing.
 
 Interface: ``begin``, ``poll``, then ``code``, ``calibrating``, ``outcome``,
-``text_failure``. No method raises: all of it runs inside pylink's loop,
+``text_failure``, ``confirms_fit``. No method raises: all of it runs inside pylink's loop,
 with a subject at the screen.
 """
 
@@ -162,6 +162,20 @@ class ResultReader:
         if match is None or int(match.group(1)) == 0:
             return None
         return self.last.message
+
+    def confirms_fit(self) -> bool:
+        """The tracker says this calibration is good: its code for it is the
+        success code, or it gives no code (NO_REPLY) and a new text
+        ``calibration_result: 0``. Used only to count the last target as
+        taken while the tracker is still in its calibration
+        (eyelink_drive.py), never to pass a fit."""
+        if self._new is not None:
+            return self._new.code == self.ok_code
+        last = self.last
+        if last is None or not self._new_text or last.code != self._no_reply:
+            return False
+        match = _RESULT_TEXT.match(last.message)
+        return match is not None and int(match.group(1)) == 0
 
     def outcome(self) -> HostOutcome:
         """The tracker's own account of this calibration, as evidence: its

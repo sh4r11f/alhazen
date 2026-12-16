@@ -270,9 +270,11 @@ mid-trial) pays; `{n_pulses: 0}` pays nothing for it.
 `on_calibration_target` sets the amount for each successfully sampled
 TRACKPixx3 calibration target and each Alhazen validation target within
 `eyetracker.accuracy_max_deg`. Each target can pay once per walk, including
-when moving back to redo a target. EyeLink sessions can pay during Alhazen's
-validation. The EyeLink Host PC reports the result of the whole calibration
-and does not provide Alhazen with individual target acceptance. Omit the
+when moving back to redo a target. An EyeLink calibration pays each target
+too, on acceptance inferred from the Host PC's progress (the Host PC reports
+only the result of the whole calibration): see
+[what is counted](eye-tracker.md#validation-and-drift-correction) and its
+limits. Omit the
 entry to leave target rewards off. `reward.scale` also applies to these pulses.
 If a curriculum stage pays only for targets after scaling, the rig needs an
 eye tracker even when the session starts in a different stage.
