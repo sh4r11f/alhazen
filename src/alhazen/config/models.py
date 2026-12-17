@@ -777,7 +777,7 @@ DEFAULT_MAX_CONSECUTIVE_DROPOUTS = 3
 # independent of each other and of the target layout (`calibration_type`),
 # which they never change. docs/eye-tracker.md, "The calibration target".
 CALIBRATION_APPEARANCES = ("standard", "images", "random_images")
-CALIBRATION_MOTIONS = ("still", "pulse")
+CALIBRATION_MOTIONS = ("still", "pulse", "ring_shrink", "ring_knock")
 # The backends that draw a calibration target at all: the two real trackers,
 # and the mouse stand-in, whose calibration walks the same targets with
 # nothing to fit (user decision, 2026-10-15) so a rehearsal shows the
@@ -839,8 +839,104 @@ class CalibrationPulseConfig(Model):
         return self
 
 
+# A ring drawn around the target (motion: ring_shrink, ring_knock). Its
+# scales are multiples of the target's still size: 1 is a ring on the
+# target's edge. The line's width is in degrees of visual angle, so it is the
+# same thickness to the subject on any monitor at any distance.
+RING_RATE_RANGE_HZ = (0.1, 5.0)
+RING_SCALE_RANGE = (1.0, 6.0)
+MIN_RING_SWING = 0.1
+RING_LINE_RANGE_DVA = (0.02, 1.0)
+RING_MOTIONS = ("ring_shrink", "ring_knock")
+
+
+def _check_ring(block: str, rate_hz: float, line_width_dva: float) -> None:
+    low, high = RING_RATE_RANGE_HZ
+    if not (math.isfinite(rate_hz) and low <= rate_hz <= high):
+        raise ValueError(
+            f"calibration_target.{block}.rate_hz {rate_hz:g} must be in {low:g}-{high:g} Hz"
+        )
+    low, high = RING_LINE_RANGE_DVA
+    if not (math.isfinite(line_width_dva) and low <= line_width_dva <= high):
+        raise ValueError(
+            f"calibration_target.{block}.line_width_dva {line_width_dva:g} must be in "
+            f"{low:g}-{high:g} degrees: a thin outline"
+        )
+
+
+def _check_ring_scale(block: str, name: str, value: float) -> None:
+    low, high = RING_SCALE_RANGE
+    if not (math.isfinite(value) and low <= value <= high):
+        raise ValueError(
+            f"calibration_target.{block}.{name} {value:g} must be in {low:g}-{high:g} "
+            "(a multiple of the target's size; 1 is the target's edge)"
+        )
+
+
+class CalibrationRingShrinkConfig(Model):
+    """A thin ring that closes in on the target, again and again.
+
+    The ring is an outline only, centred on the target, which is drawn as it
+    is when still. Its diameter at time ``t`` after the target appears is the
+    target's size times ``start_scale - (start_scale - end_scale) * frac(
+    rate_hz * t)``: it appears at ``start_scale``, shrinks at a steady speed
+    to ``end_scale`` and starts again from ``start_scale``. Time is the
+    session clock, as the pulse's. The defaults are the legacy primate
+    calibration's: from 2.5 times the target down to its edge, three times a
+    second, a line 0.1 deg wide (4 px at 40 px per degree).
+    """
+
+    start_scale: float = 2.5
+    end_scale: float = 1.0
+    rate_hz: float = 3.0
+    line_width_dva: float = 0.1
+
+    @model_validator(mode="after")
+    def _valid(self) -> CalibrationRingShrinkConfig:
+        _check_ring("ring_shrink", self.rate_hz, self.line_width_dva)
+        for name in ("start_scale", "end_scale"):
+            _check_ring_scale("ring_shrink", name, getattr(self, name))
+        if self.start_scale - self.end_scale < MIN_RING_SWING:
+            raise ValueError(
+                f"calibration_target.ring_shrink: start_scale ({self.start_scale:g}) must "
+                f"exceed end_scale ({self.end_scale:g}) by at least {MIN_RING_SWING:g}"
+            )
+        return self
+
+
+class CalibrationRingKnockConfig(Model):
+    """A thin ring that swells out from the target's edge and comes back,
+    with a knock each time it is back, until the target is fixated.
+
+    The ring's diameter at time ``t`` after the target appears is the
+    target's size times ``1 + (max_scale - 1) * (1 - cos(2*pi*rate_hz*t)) /
+    2``: on the target's edge at onset, at ``max_scale`` half a cycle later,
+    back on the edge at a whole cycle, where the knock sounds. ``knock`` off
+    keeps the ring and plays nothing; ``knock_volume`` is 0 to 1. The ring
+    and the knock stop for a target once gaze is seen on it or it is accepted
+    (docs/eye-tracker.md says which, per tracker and procedure).
+    """
+
+    max_scale: float = 2.0
+    rate_hz: float = 1.0
+    line_width_dva: float = 0.1
+    knock: bool = True
+    knock_volume: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _valid(self) -> CalibrationRingKnockConfig:
+        _check_ring("ring_knock", self.rate_hz, self.line_width_dva)
+        _check_ring_scale("ring_knock", "max_scale", self.max_scale)
+        if self.max_scale - 1.0 < MIN_RING_SWING:
+            raise ValueError(
+                f"calibration_target.ring_knock.max_scale ({self.max_scale:g}) must be at "
+                f"least {1.0 + MIN_RING_SWING:g}: the ring starts on the target's edge"
+            )
+        return self
+
+
 class CalibrationTargetConfig(Model):
-    """What a calibration target looks like and whether it pulsates.
+    """What a calibration target looks like and how it moves.
 
     ``appearance``:
 
@@ -861,8 +957,12 @@ class CalibrationTargetConfig(Model):
     ``image_size_dva`` is a picture's longer side when still; its aspect and
     transparency are kept. ``motion: pulse`` makes the target, standard or
     picture, swell and shrink about its centre (``pulse``); ``still`` keeps
-    it the size it is. Neither choice changes where the targets go, how many
-    there are, or how gaze is sampled and fitted.
+    it the size it is. ``motion: ring_shrink`` and ``ring_knock`` leave the
+    target as it is when still and draw a thin ring around it: one that
+    closes in on it again and again (``ring_shrink``), or one that swells out
+    from its edge and comes back with a knock, until the target is fixated
+    (``ring_knock``). No choice changes where the targets go, how many there
+    are, or how gaze is sampled and fitted.
     """
 
     appearance: Literal["standard", "images", "random_images"] = "standard"
@@ -870,8 +970,10 @@ class CalibrationTargetConfig(Model):
     dot_color: str = Field(default=STANDARD_TARGET_COLOR, pattern=r"^#[0-9a-fA-F]{6}$")
     images: tuple[str, ...] = ()
     image_size_dva: float = 2.5
-    motion: Literal["still", "pulse"] = "still"
+    motion: Literal["still", "pulse", "ring_shrink", "ring_knock"] = "still"
     pulse: CalibrationPulseConfig = CalibrationPulseConfig()
+    ring_shrink: CalibrationRingShrinkConfig = CalibrationRingShrinkConfig()
+    ring_knock: CalibrationRingKnockConfig = CalibrationRingKnockConfig()
 
     @model_validator(mode="after")
     def _valid(self) -> CalibrationTargetConfig:
@@ -929,6 +1031,18 @@ class CalibrationTargetConfig(Model):
                 "calibration_target: a still target ignores `pulse` — remove it, or set "
                 "`motion: pulse`"
             )
+        # A block set to its defaults says nothing (a full run snapshot
+        # carries every block); one that changes a motion not chosen is a
+        # setting that would do nothing.
+        for name, default in (
+            ("ring_shrink", CalibrationRingShrinkConfig()),
+            ("ring_knock", CalibrationRingKnockConfig()),
+        ):
+            if self.motion != name and getattr(self, name) != default:
+                raise ValueError(
+                    f"calibration_target: `{name}` is set but motion is {self.motion} — "
+                    f"remove it, or set `motion: {name}`"
+                )
         return self
 
     @property
@@ -960,6 +1074,19 @@ class CalibrationTargetConfig(Model):
             what = f"random pictures from {pool} ({self.image_size_dva:g} deg)"
         if self.motion == "still":
             return f"{what}, still"
+        if self.motion == "ring_shrink":
+            s = self.ring_shrink
+            return (
+                f"{what}, with a ring shrinking {s.start_scale:g}-{s.end_scale:g}x at "
+                f"{s.rate_hz:g} Hz"
+            )
+        if self.motion == "ring_knock":
+            k = self.ring_knock
+            knock = "a knock" if k.knock and k.knock_volume > 0 else "no knock"
+            return (
+                f"{what}, with a ring out to {k.max_scale:g}x and back at {k.rate_hz:g} Hz "
+                f"and {knock}, until fixated"
+            )
         p = self.pulse
         return f"{what}, pulsating {p.min_scale:g}-{p.max_scale:g}x at {p.rate_hz:g} Hz"
 
@@ -3049,8 +3176,11 @@ def with_calibration_target(
         values["images"] = list(images)
     if motion is not None:
         values["motion"] = motion
-        if motion == "still":
-            values.pop("pulse", None)
+        # A motion's own block goes with it: one left from the rig's motion
+        # would be refused with the new one.
+        for block in ("pulse", "ring_shrink", "ring_knock"):
+            if block != motion:
+                values.pop(block, None)
     settings = tracker.model_dump(mode="json", include=tracker.model_fields_set)
     settings["calibration_target"] = target if target is not None else values
     try:

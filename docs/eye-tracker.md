@@ -100,6 +100,8 @@ advance   MANUAL — press SPACE when the subject is fixating each target
 keys
 SPACE       accept this target (refused while no eye is in the image)
 BACKSPACE   go back one target
+S           skip this target: not accepted, not paid; it comes back after the others
+N           another picture on this target (picture targets only)
 P or ESC    stop and go back to the pause menu — here the previous calibration is kept; once the first target is up it has been cleared
 
 eyes: both tracked
@@ -334,8 +336,14 @@ Both walk targets the same way: the target appears, the first `settle_s`
 of gaze is averaged into the measurement. The window is chosen by the
 advance mode:
 
-- **manual** — SPACE when the subject is on the target; the window is the
-  0.3 s that follow. A blink inside it is dropped, not failed.
+- **manual** — SPACE when the subject is on the target. In a validation the
+  window is the 0.3 s *before* the press, and the press is taken only when
+  that window is a stable fixation (full, measured, within `stable_deg`):
+  otherwise it takes nothing, the target stays up and the progress line
+  says `ACCEPT NOT TAKEN` with the reason
+  ([Paying for targets](#paying-for-targets)). In a drift correction the
+  window is the 0.3 s that follow the press. A blink inside either is
+  dropped, not failed.
 - **auto** — the newest 0.3 s of gaze is watched; the first window in which
   every sample is within `stable_deg` (1°) of its mean is taken. A target
   with no stable fixation in `timeout_s` (10 s) is recorded as **missed** —
@@ -343,13 +351,15 @@ advance mode:
 
 SPACE accepts in either mode, BACKSPACE steps back a target, ESC abandons the
 procedure: the same three keys as the calibration walk, so the experimenter
-learns one set. On a simulated display (`--mode simulate`, tests) the walk
-advances automatically.
+learns one set. S skips the target on screen and N puts another picture on a
+picture target ([the walk's keys](#the-walks-keys-skip-and-a-new-picture)).
+On a simulated display (`--mode simulate`, tests) the walk advances
+automatically.
 
 **The target is the calibration's** (user decision, 2026-10-15):
 `eyetracker.calibration_target` — the standard disc with a hole or a
 picture, still or pulsating, at the same size and pulse — drawn by the same
-presenter the calibration uses, on every tracker. On an EyeLink and a
+presenter the calibration uses, on every tracker (a ring motion included). On an EyeLink and a
 TRACKPixx3 it is the tracker's own target, so its picture deck carries on
 from the calibration (a chosen set goes on in its order; a random one goes
 on dealing from the session seed's `calibration_target` stream, never the
@@ -503,13 +513,98 @@ failed numbers under `on_failed_validation` (mean, worst, limits, targets
 missed, abort, fault), the record RESUMED carries when a paused session
 resumes on a failed validation. No trial starts before one or the other.
 
-Monkey tasks can set [`reward.on_calibration_target`](how-to.md#run-a-task-for-humans-and-for-monkeys)
-to pay immediately after each TRACKPixx3 calibration target is sampled and
-after each Alhazen validation target whose error is within the worst-target limit.
-The validation reward is decided target by target, even if another target
-fails. A redo can earn the first reward for its target.
+### Paying for targets
 
-**EyeLink calibration targets are paid on inferred acceptance.** PyLink has
+Monkey tasks can set [`reward.on_calibration_target`](how-to.md#run-a-task-for-humans-and-for-monkeys)
+to pay for each calibration target, and each target of alhazen's
+validation. `reward.on_validation_target` gives validation targets their own
+amount; without it they pay the calibration amount. A target is paid once in
+a walk, by its number: a redo (BACKSPACE) can earn the first reward for its
+target, never a second. **A drift correction's target is not paid**: it
+shows the same target and takes the same keys, and a reward there is the
+experimenter's own (R, or the live monitor's Reward), as it was before 3.24.
+
+**An accept the experimenter gives is paid at the press.** SPACE (or ENTER)
+at the rig, or the live monitor's Resume, accepts the target and delivers its
+reward in the same moment, in a calibration and a validation, on the
+EyeLink, the TRACKPixx3 and the mouse stand-in. The reward is tied to the
+instant the experimenter judged the animal to be looking, not to a later
+point of the walk. **A target the automated routine takes** is paid when it
+is taken, as before. Each is a `REWARD` event with `procedure`
+(`calibration`, `validation`), `target_index` (from 1) and `accepted`:
+
+| `accepted` | What it says |
+|---|---|
+| `manual` | the experimenter accepted the target, and the walk took it: the TRACKPixx3 or mouse stand-in calibration went on to sample it, a validation committed the fixation measured before the press |
+| `manual_sent` | EyeLink calibration only: the experimenter's SPACE was sent to the Host PC while the target was up. It records the experimenter's judgement and nothing about the Host PC, which does not say whether it took the target |
+| `auto` | the walk took the target with no accept from the experimenter: the automated routine, or on an EyeLink the Host PC's progress showing it taken |
+
+| Walk | A manual accept is paid | An automatic accept is paid |
+|---|---|---|
+| TRACKPixx3 calibration | at the press, when the eye is in the camera image (an accept with no eye or no corneal reflection is refused and pays nothing); before the wait for a steady fixation and the device's sample | after the device has sampled the target |
+| mouse stand-in calibration | at the press | when the fixation time has passed |
+| EyeLink calibration | when alhazen has sent the accept to the Host PC with a target up (`manual_sent`); not if the key could not be sent or no target is up | when the Host PC's progress shows the target taken (below) |
+| validation (every tracker) | at the press, when the gaze before it is a stable fixation; otherwise the press takes and pays nothing | when the target has been measured |
+
+**Validation pays for the fixation, not the error.** A target is paid when
+the subject gave a stable fixation on it: when it is *measured* rather than
+*missed*, by the criteria that already decide that
+(`validation_min_unique_samples`, `validation_min_valid_fraction`) and held
+still within `stable_deg`, whatever its error. A poor fit therefore does not
+withhold the reward from an animal that looked where it was asked to. The
+error limits decide pass and fail exactly as before. A missed target and a
+skipped one are never paid, and no target is paid before its fixation has
+been measured.
+
+**A manual accept in a validation commits the fixation before the press.**
+While a target is up, the walk keeps the newest window of gaze
+(`sample_s`, after the settle time). SPACE takes that window as the
+target's measurement and pays in the same moment: there is no second key,
+no wait after the press and, under `fixation`, no check of the error, so a
+stable fixation far from the target is paid (and still fails the
+validation by its error). When the window is not a fixation (not yet full,
+no eye, too few new samples, or the eye moved more than `stable_deg`), the
+press takes nothing and pays nothing: the target stays up, the log and the
+progress line say `ACCEPT NOT TAKEN` with the reason, and the experimenter
+presses again when the animal is looking, or S to record the target as
+missed. In the automated routine a SPACE is held to the same rule under
+`fixation`: it takes the window only when that window is a stable
+fixation. R and the live monitor's Reward are separate from all of this:
+they pay by hand and accept nothing.
+
+`reward.validation_pays: within_limit` restores the earlier rule: a
+measured target is paid only when its error is within the worst-target
+limit (`accuracy_worst_limit_deg`), however it was accepted. A manual
+accept still needs the stable fixation before the press; in the automated
+routine a SPACE takes the window as it stands, as before 3.24, and its
+error decides the payment. The default is `fixation`.
+
+```yaml
+reward:
+  on_calibration_target: {n_pulses: 1, pulse_ms: 100, inter_pulse_ms: 0}
+  on_validation_target: {n_pulses: 1, pulse_ms: 60, inter_pulse_ms: 0}   # optional
+  validation_pays: fixation        # fixation · within_limit
+```
+
+The validation reward is decided target by target, even if another target
+fails. A reward that fails or is refused ends the walk and stops the
+session, in every procedure (`REWARD_FAILED` / `REWARD_CANCELLED`).
+
+**EyeLink calibration: paid at the accept alhazen sends, or on inferred
+acceptance.** With manual advance, the target on screen is paid when alhazen
+has sent its SPACE to the Host PC: once for a target, only while a target
+is up, and not when the key could not be sent. The Host PC acknowledges no
+key, so this payment is the experimenter's judgement that the animal was
+looking and not evidence that the Host PC took the target: if the Host PC
+did not (no steady eye), the target has still been paid, and a second SPACE
+on it pays nothing more. The event says `accepted: manual_sent`, and the
+log line is `accept sent for target n ... the tracker has not been seen to
+take the target`; what the Host PC then does is logged apart, as `target n
+counted as taken (inferred ...)`, and pays nothing for a target already
+paid: one payment per target number in a walk, whichever came first. A
+target the Host PC takes without
+an accept from alhazen (its automated routine, or a key pressed on the Host
+PC itself) is paid on inferred acceptance, as follows. PyLink has
 no call or callback that says the Host PC accepted one target. Its custom
 display is told to draw and erase (`draw_cal_target`, `erase_cal_target`,
 `clear_cal_display`), `getTargetPositionAndState()` gives the target's
@@ -527,8 +622,8 @@ and by its order of first appearance (from 1), only when:
 | gave no new result, and the fit was made: every target shown and taken down, the fit accepted with ENTER, the tracker out of its calibration, PyLink's setup returned without an error, and no failure code or text | the last target, on the same condition, if not counted already |
 
 Each is paid at PyLink's next key poll, while the next target is up, through
-the session's reward policy, as `REWARD` with `procedure: calibration` and
-`target_index`. The last is paid before the tracker leaves its calibration
+the session's reward policy, as `REWARD` with `procedure: calibration`,
+`target_index` and `accepted: auto`. The last is paid before the tracker leaves its calibration
 when its result is new, and otherwise as soon as the setup has returned,
 once either way. The third row is what alhazen already records a
 calibration on ([what counts as calibrated](#calibrating-an-eyelink)); it is
@@ -544,7 +639,15 @@ leaves the target in question unpaid.
 
 Limits:
 
-- It is an inference from the Host PC's progress, not its confirmation of a
+- A manual accept is paid as it is sent, not when the Host PC takes the
+  target. The Host PC takes a target only while it sees a steady eye and
+  gives no reply when it does not, so a SPACE it refuses has still been
+  paid; a second SPACE on the same target pays nothing more.
+- The Host PC has no command that leaves a calibration point without
+  accepting it, so **skip (S) is not offered in an EyeLink calibration**;
+  BACKSPACE (back one target) and P or ESC are what it has. Skip works in
+  alhazen's validation and drift correction on an EyeLink.
+- Inferred acceptance is an inference from the Host PC's progress, not its confirmation of a
   fixation. A Host PC that moved to a new point without taking the one
   before would be paid for. This has been tested against a stand-in for
   the Host PC, not yet on a rig.
@@ -564,6 +667,46 @@ Limits:
 
 EyeLink Host PC validation is outside this per-target reward path; alhazen's
 own validation pays as above.
+
+### The walk's keys: skip and a new picture
+
+| Key | Live monitor | What it does |
+|---|---|---|
+| SPACE, ENTER | Resume | accept the target on screen (and pay it, above) |
+| BACKSPACE | Back | go back one target |
+| S | Skip target | leave the target on screen without accepting or paying it |
+| N | New picture | another picture on the target, where it is |
+| P or ESC | Pause | stop the walk (ESC only in a validation or drift correction) |
+
+**Skip (S)** moves on from the target without accepting it and without
+paying for it. The target is recorded with `skipped: true` in
+`targets_shown`.
+
+- In a **validation** the skipped target counts as missed (`skipped: true`
+  beside its `missed_reason` in the VALIDATION event), so the validation is
+  incomplete.
+- In a **drift correction** nothing is measured and no correction is made
+  (`skipped: true` in the DRIFT_CORRECTION event).
+- In a **TRACKPixx3** or **mouse stand-in calibration** the target is left
+  unsampled and comes back after the others: the device fits only a walk in
+  which every target was sampled, so a skip postpones a target, it does not
+  drop it.
+- In an **EyeLink calibration** there is no skip (the Host PC cannot leave
+  a point unaccepted); the live monitor does not show the button there.
+
+**New picture (N)** applies when the target is a picture (`appearance:
+images` or `random_images`). The picture on the current target is replaced
+by the deck's next one. The target does not move, is not accepted and is not
+paid, and its pulse or ring carries on. The picture comes from the same deck
+as every other (the chosen order, or the session seed's `calibration_target`
+stream), so the seed still decides it, and it is recorded in `targets_shown`
+as a further entry at the same position with `new_picture: true`. On a
+standard target the key does nothing. It works on every tracker, the EyeLink
+calibration included (nothing is sent to the Host PC).
+
+S and N are not keys of the pause menu or of any walk. On the live monitor
+both buttons are with the walk's controls beside Reward, shown only where
+the walk offers them.
 
 A validation that does not pass is a **warning**, not a stop. The pause menu
 comes back headed, in amber, with how it fell short (*VALIDATION ABOVE THE 1°
@@ -2229,8 +2372,11 @@ each other and of the layout (`calibration_type`), which they never change:
   the default); `images`, the pictures named, one per target in the order
   listed; or `random_images`, a random picture per target from the names
   given, or from all 38 when none are;
-- **motion**: `still`, or `pulse`, in which the target — disc or picture —
-  swells and shrinks smoothly about a centre that never moves.
+- **motion**: `still`; `pulse`, in which the target — disc or picture —
+  swells and shrinks smoothly about a centre that never moves;
+  `ring_shrink`, a thin ring that closes in on an unchanged target again and
+  again; or `ring_knock`, a thin ring that swells out from the target and
+  comes back with a knock, until the target is fixated.
 
 ```yaml
 devices:
@@ -2241,8 +2387,10 @@ devices:
       appearance: random_images      # standard · images · random_images
       images: [monkey_1, monkey_4, food_3]   # images: shown in this order; random: the set drawn from
       image_size_dva: 2.5            # a picture's longer side when still
-      motion: pulse                  # still · pulse
+      motion: pulse                  # still · pulse · ring_shrink · ring_knock
       pulse: {rate_hz: 1.0, min_scale: 1.0, max_scale: 1.4}
+      # ring_shrink: {start_scale: 2.5, end_scale: 1.0, rate_hz: 3.0, line_width_dva: 0.1}
+      # ring_knock: {max_scale: 2.0, rate_hz: 1.0, line_width_dva: 0.1, knock: true, knock_volume: 0.5}
 ```
 
 The pictures are Realtime RDK's (`sh4r11f/realtime-rdk`, `assets/calibration`
@@ -2261,8 +2409,84 @@ rate is the same at 60 Hz as at 240 Hz and a late frame shows the size of its
 own moment. The defaults (1 Hz, 1.0–1.4×) are Realtime RDK's. Bounds: rate
 0.1–2 Hz; scales 0.5–2.0× and at least 0.05 apart.
 
+**The rings.** Both draw an outline only, in the dot's colour (`dot_color`),
+around a target that itself does not change. A ring's size is a multiple of
+the target's still size (the dot's diameter, or a picture's longer side): at
+1 the ring lies on the target's edge. Its line is `line_width_dva` wide, in
+degrees of visual angle, so it looks the same on any monitor at any distance
+(0.1°, the default, is about 4 px on a display with 40 px per degree). Like
+the pulse, both are timed from the session clock on every frame, so the rate
+does not depend on the refresh rate.
+
+- `ring_shrink`: `t` seconds after the target appeared the ring's size is
+  `start_scale - (start_scale - end_scale) * ((t * rate_hz) mod 1)`: it
+  starts at `start_scale`, shrinks at a constant speed to `end_scale` and
+  starts again. Defaults: 2.5× down to 1×, 3 times a second. It runs for as
+  long as the target is up.
+- `ring_knock`: the ring's size is
+  `1 + (max_scale - 1) * (1 - cos(2*pi*rate_hz*t)) / 2`: it starts on the
+  target's edge, reaches `max_scale` half a cycle later and comes back. Each
+  time it is back on the target a knock plays. Defaults: out to 2× and back
+  once a second, knock on at volume 0.5. `knock: false` (or `knock_volume: 0`)
+  keeps the ring and plays nothing.
+
+Bounds: rate 0.1–5 Hz; scales 1–6×, `ring_shrink`'s two at least 0.1 apart
+and `ring_knock.max_scale` at least 1.1; line 0.02–1°; `knock_volume` 0–1.
+
+The knock is a short wood-block-like sound, 60 ms: a 220 Hz tone that
+decays in about 12 ms, with a brief click of noise at its start. It is
+generated in code when the target presenter is built, once, like the
+walk's beeps: no sound file ships, and nothing is built during the frame
+loop. If the sound cannot be made or played, one warning is logged and the
+ring carries on in silence.
+
+**What stops the knocking ring.** It runs until the target is fixated, and
+then ring and knock stop for that target. The target's entry in
+`targets_shown` records when and why: `motion_stopped_t`, and
+`motion_stopped_by`, one of
+
+- `on_target`: gaze was seen on the target. Only a walk with a position
+  estimate (alhazen's validation and drift correction) can say this.
+- `accepted`: the target was taken, by the experimenter's accept or the
+  automated routine, whatever the error measured.
+- `ended`: the Host PC took the target down.
+
+**Seen on the target** is the ring's own criterion, apart from reward and
+accuracy: the newest window of gaze (`sample_s`) is full, has the eye
+throughout and enough new samples, holds still within `stable_deg`, and
+its median is within **4° of the target's centre** (`cue_on_target_deg`
+in `ProcedureTiming`; not a rig setting). An eye that holds still
+somewhere else leaves the ring knocking. 4° is forgiving on purpose: the
+gaze is read through the fit being checked, which may be a few degrees
+off. A fit further off than that keeps the ring going until the target is
+taken. This tolerance gates nothing else: a manual accept on a
+stable fixation 6° off is taken and paid at the press (under `fixation`)
+and stops the ring as `accepted`, and its error counts toward pass and fail
+as always.
+
+| Tracker and procedure | The ring stops when |
+|---|---|
+| Validation, manual | gaze is seen on the target (`on_target`), or the accept is taken (`accepted`), whichever is first. An accept that is refused does not stop it |
+| Validation, automated | the routine takes the target on its first stable window: `on_target` if that window is within the tolerance, `accepted` if not (the target is over and its error stands). An operator SPACE taken there is `accepted` |
+| Drift correction | as validation; in manual mode SPACE stops the ring at the press (`accepted`) and the measurement follows |
+| TRACKPixx3 calibration | the target is taken (`accepted`): the experimenter's SPACE with the eye in the camera image, or the device sampling the target. The walk's fixation gate reads the raw eye signal, which says the eye is still, not where it is, so it does not stop the ring |
+| EyeLink calibration, first or repeated | alhazen sends an accept for the target (`accepted`), or the Host PC takes the target down (`ended`: it took it itself, or the walk moved on) |
+| Mouse stand-in calibration | the target is accepted, manual or auto (`accepted`) |
+
+A calibration has no position estimate to judge by: a first one has no
+fit, and during a recalibration neither device gives alhazen gaze through
+the old fit (the Host PC gives none at all; the TRACKPixx3 is in its
+calibration mode). So on every tracker a calibration's ring stops at the
+acceptance, never as `on_target`.
+A ring that stopped stays stopped while the target is up; the next target,
+or the same point shown again, starts a new one. `ring_shrink` has no stop
+condition.
+
+`target_style` in the CALIBRATION, VALIDATION and DRIFT_CORRECTION events
+names the motion and its settings.
+
 **One target, one picture.** A target keeps its picture and its pulse while
-it is up. The next point, or a point shown again (BACKSPACE, or the Host PC
+it is up, unless the experimenter asks for another picture (N). The next point, or a point shown again (BACKSPACE, or the Host PC
 repeating one), is a new target with the next picture. A random order is a
 shuffled deck dealt without replacement and reshuffled when it runs out,
 never the same picture twice in a row (unless the set has one). It comes from
@@ -2298,12 +2522,19 @@ tracker is built with the defaults, as before, so it draws the standard
 target, and the calibration-target flags are still refused with it.
 
 **Checked before anyone is in the chair.** A name that is not a shipped
-picture, `images` with no names, a `pulse` block on a still target, a picture
-size or pulse out of bounds, or the setting on a tracker that draws no target
+picture, `images` with no names, a `pulse`, `ring_shrink` or `ring_knock`
+block under another motion, a picture size, pulse or ring out of bounds, or the setting on a tracker that draws no target
 (`scripted`) is refused when the rig loads. A target whose largest size
 would be cut off by the screen edge at the outermost point, or a picture
 whose file is missing or changed, refuses the session when the tracker is
 configured, and `alhazen check-rig` reports it.
+
+**Changing Motion in the rig editor.** In the Workspace's rig editor,
+changing Motion in the Fields view takes the options of the motions not
+chosen out of what will be saved, and a line beside Motion names them.
+They stay with the open dialog: choose their motion again before saving
+and they are back as they were. The Text view is saved as written, so a
+block left there under another motion is refused with the message above.
 
 **Calibration presets.** Choose a preset in the Workspace's Rig section or
 add `--calibration-preset amber-dot` to an experiment's run, test or training
@@ -2335,8 +2566,8 @@ presets:
       image_size_dva: 2.5
 ```
 
-A dot's `dot_size_px` is its diameter before pulse scaling and defaults to
-24 px. Quote the six-digit RGB value for `dot_color` so YAML reads it as text.
+A dot's `dot_size_px` is its diameter before pulse scaling (and what a
+ring's scales multiply) and defaults to 24 px. Quote the six-digit RGB value for `dot_color` so YAML reads it as text.
 The default is black. Presets can also use the picture settings shown above.
 The existing `--calibration-target`, `--calibration-images` and
 `--calibration-motion` CLI options remain available as direct overrides.

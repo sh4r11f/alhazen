@@ -35,6 +35,7 @@ import numpy as np
 
 from alhazen.config.models import CalibrationTargetConfig
 from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets
+from alhazen.devices.eyetracker.protocol import STOPPED_ENDED
 from alhazen.display.screen import Screen
 
 log = logging.getLogger(__name__)
@@ -422,8 +423,26 @@ def make_calibration_graphics(
 
         def erase_cal_target(self) -> None:
             target(None)
+            # The tracker is done with this target: a ring still running
+            # (one no accept of ours stopped) stops with it.
+            self._target.stop_motion(STOPPED_ENDED)
             self._target.hide()
             self._window.flip()
+
+        # -- the walk's commands on the target up (not pylink callbacks) ----
+
+        def stop_target_motion(self) -> bool:
+            """End the ring of the target up: an accept was sent for it."""
+            return bool(self._target.stop_motion())
+
+        def new_target_picture(self) -> bool:
+            """Another picture on the target up, drawn at once; False when
+            none is up or it is not a picture."""
+            if not self._target.new_picture():
+                return False
+            self._target.draw()
+            self._window.flip()
+            return True
 
         def draw_cal_target(self, x: float, y: float) -> None:
             # pylink gives the target in screen px; the window draws centered.

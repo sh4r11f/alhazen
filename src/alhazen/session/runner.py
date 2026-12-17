@@ -527,6 +527,8 @@ class SessionRunner:
             _refuse_pay_once_without_a_plan(source)
         if eyetracker is not None and reward is not None:
             eyetracker.on_target_accepted = self._pay_procedure_target
+            if reward_policy is not None:
+                eyetracker.validation_pays = reward_policy.validation_pays
         # The curriculum, if this session runs under one. It owns the task's
         # current parameters; the runner only asks it what to stamp on a
         # record, tells it how each trial went, and applies its transitions
@@ -1868,17 +1870,28 @@ class SessionRunner:
         return True
 
     def _pay_procedure_target(
-        self, procedure: Literal["calibration", "validation"], target_index: int
+        self,
+        procedure: Literal["calibration", "validation"],
+        target_index: int,
+        accepted: Literal["manual", "auto", "manual_sent"] = "auto",
     ) -> None:
+        """Pay one target of an eye-tracker walk: a calibration target its
+        ``on_calibration_target``, a validation target its
+        ``on_validation_target`` (the calibration amount when the task sets
+        none). ``accepted`` is how the target was taken: ``manual`` at the
+        experimenter's press, ``auto`` by the routine, ``manual_sent`` at an
+        accept sent to an EyeLink's calibration, which says the experimenter
+        judged the eye on the target and not that the Host PC took it."""
         policy = self._payer.policy
         if self._reward is None or policy is None:
             return
-        pulses = policy.pulses_for_calibration_target()
+        pulses = policy.pulses_for_target(procedure)
         if pulses is None:
             return
         payload = {
             "procedure": procedure,
             "target_index": target_index,
+            "accepted": accepted,
             "pulses": pulses.model_dump(mode="json"),
         }
         if delivers_nothing(pulses):

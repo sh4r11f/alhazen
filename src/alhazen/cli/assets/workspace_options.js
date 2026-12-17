@@ -88,10 +88,34 @@
   };
   const f = (path, label, type, src, more = {}) => Object.assign({path, label, type, key: path, src: M + src}, more);
   /* What a calibration target looks like: shared by the rig's eye tracker and the calibration presets. */
-  O.targetFields = (p, whenBase) => { const w = (fn) => (v) => (!whenBase || whenBase(v)) && (!fn || fn(v)); const g = (k) => (v) => has(v, p + k);
+  /* A motion's own options (pulse, ring_shrink, ring_knock) are refused by the config beside another motion. When Motion is changed
+   * in the fields, the options of the motions not chosen are taken out of what will be saved and kept with the draft: the field says so,
+   * and choosing their motion again before saving puts them back. Text typed in the editor is not touched: it is checked as written.
+   * This is the rig's editor (rig: true); a calibration preset's draft holds every motion's defaults and its save sends the chosen one's. */
+  const MOTION_BLOCKS = ['pulse', 'ring_shrink', 'ring_knock'], MOTION_NAMES = {still: 'Still', pulse: 'Pulsating', ring_shrink: 'Shrinking ring', ring_knock: 'Ring with a knock'};
+  const targetAt = (values, p) => (p ? has(values, p.slice(0, -1)) : values);
+  /* Kept by the dialog's form, not by the target: text typed in the editor replaces the form's values, target and all. */
+  const changeMotion = (p) => (values, form) => {
+    const t = targetAt(values, p); if (!t || typeof t !== 'object' || !form) return;
+    const kept = form.aside || {};
+    for (const k of MOTION_BLOCKS) {
+      if (k !== t.motion && Object.hasOwn(t, k)) { if (t[k] != null) kept[k] = t[k]; delete t[k]; }
+      else if (k === t.motion && !Object.hasOwn(t, k) && kept[k]) { t[k] = kept[k]; delete kept[k]; }
+    }
+    form.aside = kept;
+  };
+  const motionNote = (p) => (values, form) => {
+    const t = targetAt(values, p), all = (form && form.aside) || {};
+    /* Not those the text has since written itself, or whose motion the text chose. */
+    const kept = t && typeof t === 'object' ? Object.keys(all).filter((k) => k !== t.motion && !Object.hasOwn(t, k)) : [];
+    if (!kept.length) return '';
+    const what = kept.map((k) => `${MOTION_NAMES[k]} (${k}: ${Object.keys(all[k]).join(', ')})`).join(' and ');
+    return `Not saved with Motion set to ${MOTION_NAMES[t.motion] || 'Still'}: the custom options of ${what}. Choose that motion again before saving to keep them.`;
+  };
+  O.targetFields = (p, whenBase, rig) => { const w = (fn) => (v) => (!whenBase || whenBase(v)) && (!fn || fn(v)); const g = (k) => (v) => has(v, p + k);
     return [
       f(p + 'appearance', 'Target', 'enum', 547, {def: 'standard', when: w(), options: [['standard', 'Dot', 'A disc with a hole, of the size and colour below.'], ['images', 'Pictures, in order', 'The chosen pictures, one per target shown, in the order listed.'], ['random_images', 'Random pictures', 'A random picture per target, from the chosen ones or from all of alhazen’s.']]}),
-      f(p + 'motion', 'Motion', 'enum', 552, {def: 'still', seg: true, when: w(), options: [['still', 'Still'], ['pulse', 'Pulsating']]}),
+      f(p + 'motion', 'Motion', 'enum', 552, {def: 'still', seg: true, when: w(), ...(rig ? {onChange: changeMotion(p), status: motionNote(p)} : {}), options: [['still', 'Still'], ['pulse', 'Pulsating'], ['ring_shrink', 'Shrinking ring'], ['ring_knock', 'Ring with a knock']]}),
       f(p + 'dot_size_px', 'Dot size', 'number', 548, {def: 24, xmin: 0, unit: 'px', when: w((v) => g('appearance')(v) === 'standard'), chips: [[24, 'Standard 24 px'], [36, 'Large 36 px']], chipSrc: 'config/calibration.yaml'}),
       f(p + 'dot_color', 'Dot colour', 'color', 549, {def: '#000000', pattern: '^#[0-9a-fA-F]{6}$', rule: 'The colour is a hex colour of six digits, such as #ffb000.', when: w((v) => g('appearance')(v) === 'standard'), chips: [['#000000', 'Black'], ['#ffb000', 'Amber']], chipSrc: 'config/calibration.yaml'}),
       f(p + 'images', 'Pictures', 'multi', 550, {def: [], options: O.images.options, optSrc: O.images.src, none: 'All of alhazen’s pictures', when: w((v) => g('appearance')(v) !== 'standard'), check: (x, v) => (g('appearance')(v) === 'images' && !(x || []).length ? 'Choose at least one picture to show in order.' : '')}),
@@ -99,6 +123,15 @@
       f(p + 'pulse.rate_hz', 'Pulse rate', 'number', 492, {def: 1, min: 0.1, max: 2, unit: 'Hz', src: M + '492, range 471', when: w((v) => g('motion')(v) === 'pulse')}),
       f(p + 'pulse.min_scale', 'Smallest size', 'number', 493, {def: 1, min: 0.5, max: 2, unit: '×', src: M + '493, range 472', when: w((v) => g('motion')(v) === 'pulse')}),
       f(p + 'pulse.max_scale', 'Largest size', 'number', 494, {def: 1.4, min: 0.5, max: 2, unit: '×', src: M + '494, range 472', when: w((v) => g('motion')(v) === 'pulse'), check: (x, v) => (g('motion')(v) === 'pulse' && x != null && x - (g('pulse.min_scale')(v) ?? 1) < 0.05 ? 'The largest size must exceed the smallest by at least 0.05.' : '')}),
+      f(p + 'ring_shrink.start_scale', 'Ring starts at', 'number', 889, {def: 2.5, min: 1, max: 6, unit: '×', src: M + '889, range 846', when: w((v) => g('motion')(v) === 'ring_shrink')}),
+      f(p + 'ring_shrink.end_scale', 'Ring ends at', 'number', 890, {def: 1, min: 1, max: 6, unit: '×', src: M + '890, range 846', when: w((v) => g('motion')(v) === 'ring_shrink'), check: (x, v) => (g('motion')(v) === 'ring_shrink' && x != null && (g('ring_shrink.start_scale')(v) ?? 2.5) - x < 0.1 ? 'The ring must start at least 0.1× larger than it ends.' : '')}),
+      f(p + 'ring_shrink.rate_hz', 'Ring rate', 'number', 891, {def: 3, min: 0.1, max: 5, unit: 'Hz', src: M + '891, range 845', when: w((v) => g('motion')(v) === 'ring_shrink')}),
+      f(p + 'ring_shrink.line_width_dva', 'Ring line', 'number', 892, {def: 0.1, min: 0.02, max: 1, unit: '°', src: M + '892, range 848', when: w((v) => g('motion')(v) === 'ring_shrink')}),
+      f(p + 'ring_knock.max_scale', 'Ring goes out to', 'number', 920, {def: 2, min: 1.1, max: 6, unit: '×', src: M + '920, range 846', when: w((v) => g('motion')(v) === 'ring_knock')}),
+      f(p + 'ring_knock.rate_hz', 'Ring rate', 'number', 921, {def: 1, min: 0.1, max: 5, unit: 'Hz', src: M + '921, range 845', when: w((v) => g('motion')(v) === 'ring_knock')}),
+      f(p + 'ring_knock.line_width_dva', 'Ring line', 'number', 922, {def: 0.1, min: 0.02, max: 1, unit: '°', src: M + '922, range 848', when: w((v) => g('motion')(v) === 'ring_knock')}),
+      f(p + 'ring_knock.knock', 'Knock sound', 'bool', 923, {def: true, when: w((v) => g('motion')(v) === 'ring_knock')}),
+      f(p + 'ring_knock.knock_volume', 'Knock volume', 'number', 924, {def: 0.5, min: 0, max: 1, when: w((v) => g('motion')(v) === 'ring_knock' && g('ring_knock.knock')(v) !== false)}),
     ]; };
   const POLICY = [['log', 'Log', 'The per-trial drop line goes to the debug log only.'], ['warn', 'Warn', 'One warning line per trial that dropped frames.'], ['mark_trial', 'Mark the trial', 'Also counts the drops on the trial record, so an analysis can exclude or weight.'], ['recycle_trial', 'Recycle the trial', 'Also ends the trial as DROPPED_FRAMES when too large a fraction dropped; the condition is served again.'], ['abort_run', 'Abort the run', 'Also stops the run once too many frames drop in one trial.']];
   const CAL = [['H3', 'H3', 'EyeLink only'], ['HV3', 'HV3', 'EyeLink only'], ['HV5', 'HV5', '5 targets'], ['HV9', 'HV9', '9 targets'], ['HV13', 'HV13', '13 targets']];
@@ -156,7 +189,7 @@
       f(et + 'pupil_threshold', 'Pupil threshold', 'int', 775, {def: null, nullable: true, none: 'Device setting', min: 0, max: 255, unit: 'grey', when: etIs('viewpixx'), src: M + '775, range 374'}),
       f(et + 'max_sample_gap_ms', 'Longest gap between samples', 'number', 784, {def: null, nullable: true, none: 'Backend default', unit: 'ms', max: 1000, when: etIs('eyelink', 'viewpixx'), hint: 'Left empty: 50 ms for EyeLink, 100 ms for TRACKPixx3.', src: M + '784, defaults 432, limits 442 and 447', check: (x, v) => { const floor = {eyelink: 20, viewpixx: 50}[has(v, et + 'backend')]; return x != null && floor && x < floor ? `Must be ${floor} ms or more for this eye tracker.` : ''; }}),
       f(et + 'max_consecutive_dropouts', 'Trials lost in a row before stopping', 'int', 789, {def: 3, min: 1, unit: 'trials', when: etIs('eyelink', 'viewpixx'), src: M + '789, default 452, rule 897'}),
-      ...O.targetFields(et + 'calibration_target.', etIs('eyelink', 'viewpixx', 'mouse_sim')),
+      ...O.targetFields(et + 'calibration_target.', etIs('eyelink', 'viewpixx', 'mouse_sim'), true),
     ]},
     {title: 'Reward', fields: [
       f(rw + 'backend', 'Reward device', 'enum', 1113, {def: null, nullable: true, none: 'None', noneDesc: 'No dispenser; deliveries are logged, not pumped.', wide: true, device: 'devices.reward', options: [['nidaq', 'NI-DAQ', 'An analog-output channel of an NI-DAQ device.'], ['datapixx', 'DATAPixx3', 'A digital or analog output of the DATAPixx3.'], ['simulated', 'Simulated', 'No hardware; deliveries are recorded.']],
@@ -218,6 +251,8 @@
     'reward.by_outcome': ['Pulses for each outcome', {hint: 'A map from an outcome’s name to its pulses, as JSON.'}],
     'reward.on_fault': ['Reward when a device fault ends a trial', {choices: ['No reward', 'Give pulses']}],
     'reward.on_calibration_target': ['Reward for each calibration target', {choices: ['No reward', 'Give pulses']}],
+    'reward.on_validation_target': ['Reward for each validation target', {choices: ['Same as a calibration target', 'Give pulses']}],
+    'reward.validation_pays': ['A validation target is paid for', {options: [['fixation', 'A stable fixation', 'Whatever the measured error.'], ['within_limit', 'An error within the limit', 'Only a target within the worst-target limit.']]}],
     'reward.scale': ['Reward scale', {unit: '×', hint: 'Multiplies every pulse count.'}],
     'reward.pay_recycled_once': ['Pay a trial repeated for dropped frames once', {hint: 'Off pays the repeated trial and its repeat.'}],
     'paradigm.kind': ['Method', {seg: false, options: [
@@ -291,7 +326,7 @@
     lapse_rt_max_ms: ['Longest reaction time kept'], lapse_endpoint_dva: ['Farthest landing from the field kept'],
     'simulation.mib_slope_dva': ['Bias for each unit of coherence'], 'simulation.landing_sd_dva': ['Landing scatter'], 'simulation.amplitude_sd_dva': ['Amplitude scatter'], 'simulation.session_offset_sd_dva': ['Offset between sessions'],
     'simulation.median_latency_s': ['Median saccade latency'], 'simulation.p_fixation_break': ['Chance of a fixation break'], 'simulation.p_no_saccade': ['Chance of no saccade'], 'simulation.p_misdirected': ['Chance of a misdirected saccade'], 'simulation.gaze_noise': ['Add noise to the gaze'],
-  }, sub('reward.on_fault.', PULSES), sub('reward.on_calibration_target.', PULSES));
+  }, sub('reward.on_fault.', PULSES), sub('reward.on_calibration_target.', PULSES), sub('reward.on_validation_target.', PULSES));
   const SECTION = {session: 'Subject and reward', stimulus: 'Stimulus', timing: 'Timing', other: 'Analysis'};
   const NOTES = {'Trial order': 'Which trials are served and in what order. Source: <span class="mono">paradigms/config.py:131</span>.', 'Simulated observer': 'What Simulate runs against.', Analysis: 'The lapse rule the offline report applies.'};
   O.task = (schema = fx.task_schema) => {

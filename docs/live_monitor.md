@@ -212,7 +212,11 @@ guide and accepts the target on screen; in auto advance it takes the fixation
 window as it stands), **Back** its BACKSPACE, and **Pause** stops the walk: the
 previous calibration (or gaze model) is kept and the session goes back to the
 menu the procedure was started from (the pause menu, or the calibration
-request before trial 1). The rig's keys still work alongside. They are the
+request before trial 1). Where the walk offers them, **Skip target** (S)
+leaves the target unaccepted and unpaid and **New picture** (N) puts another
+picture on a picture target; both sit with **Reward**
+([what they do](eye-tracker.md#the-walks-keys-skip-and-a-new-picture)).
+The rig's keys still work alongside. They are the
 same on a TRACKPixx3, an EyeLink and the mouse stand-in. The camera has no
 buttons among them: an EyeLink's eye image and thresholds are in the Camera
 setup panel ([camera_setup.md](camera_setup.md)). See

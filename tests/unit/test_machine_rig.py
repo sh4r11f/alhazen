@@ -307,6 +307,28 @@ class TestSessions:
         workspace.machine.find(None).file.unlink()
         assert workspace.session_rig(pid, None, "simulate", other["id"])["config"]
 
+    def test_ring_options_beside_another_motion_are_refused_as_sent(self, workspace):
+        """What the rig editor's Text view sends is checked as written: the
+        save strips nothing, so a ring left beside another motion is refused
+        and the file is unchanged. (The Fields view takes such options out
+        itself and says so: tests/js/workspace_motion_switch.test.mjs.)"""
+        status = set_up(workspace)
+        pid = workspace.projects[0]["id"]
+        machine_file = workspace.machine.require().path
+        before = machine_file.read_text()
+        values = workspace.session_rig(pid, None, "simulate")["values"]
+        tracker = values.setdefault("devices", {}).setdefault("eyetracker", {})
+        tracker.setdefault("backend", "mouse_sim")
+        tracker["calibration_target"] = {"motion": "still", "ring_shrink": {"start_scale": 3.0}}
+        with pytest.raises(ValueError, match="`ring_shrink` is set but motion is still"):
+            workspace.save_machine({"values": values, "sha256": status["sha256"]})
+        assert machine_file.read_text() == before
+        # The same options with their motion are saved.
+        tracker["calibration_target"]["motion"] = "ring_shrink"
+        saved = workspace.save_machine({"values": values, "sha256": status["sha256"]})
+        assert saved["saved"]
+        assert "start_scale: 3.0" in machine_file.read_text()
+
     def test_a_session_runs_its_own_copy_and_records_what_changed(self, workspace):
         set_up(workspace, "configs/rig-lab.yaml", "lab")
         machine_file = workspace.machine.require().path

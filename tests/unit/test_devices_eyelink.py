@@ -851,7 +851,9 @@ class TestTheCameraSection:
         tracker, _, asked = self.run(fake_pylink, fake_psychopy, [], calibration_advance="auto")
         tracker.calibrate()
         names = {name for accepted in asked for name in accepted}
-        assert names == {"resume", "back", "pause"}
+        # New picture is drawn here and sends the Host nothing; there is no
+        # skip, which the Host's calibration has no key for.
+        assert names == {"resume", "back", "pause", "new_picture"}
         assert not [name for name in names if "host" in name]
 
 

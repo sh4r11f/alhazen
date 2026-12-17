@@ -35,7 +35,12 @@ Walking a target: the target appears, the first ``settle_s`` are ignored
 into the measurement. How that window is chosen is ``advance``:
 
 - ``manual``: the experimenter presses SPACE when the subject is on the
-  target, and the window is the ``sample_s`` that follow;
+  target. In a validation the window is the ``sample_s`` before the press,
+  and the press is taken only if that window is a fixation: full, measured
+  (the two minimums below) and within ``stable_deg``. A press with no such
+  window takes nothing, pays nothing and says why on the progress line
+  (``ACCEPT NOT TAKEN: ...``); the target stays up. In a drift correction
+  the window is the ``sample_s`` that follow the press;
 - ``auto``: the newest ``sample_s`` of gaze is watched, and the first window
   in which every sample is within ``stable_deg`` of the window's mean is
   taken as the fixation. A target that never gets one within ``timeout_s``
@@ -61,9 +66,32 @@ and a sample handed back unchanged for longer than the dropout limit
 the fault in words; a drift correction is never applied from one.
 
 SPACE accepts in either mode (in ``auto``, it takes the window as it stands,
-once there is a full one), BACKSPACE steps back a target, ESC abandons the
+once there is a full one; in a validation that pays for the fixation, a
+stable one), BACKSPACE steps back a target, ESC abandons the
 procedure: the same three roles as the calibration walk, so the experimenter
-learns one set of keys.
+learns one set of keys. Two more, the calibration walk's too: S skips the
+target on screen (it is recorded as skipped, counts as missed and is not
+paid), and N puts another picture on a picture target where it is.
+
+Paying a validation target (``on_target_accepted(index, how)``, once per
+target of a walk): a target is paid when its fixation is measured, never
+before. An accept the experimenter presses commits the measurement and is
+paid in the same moment (``manual``); a target the automated routine takes
+is paid when the routine measures it (``auto``). ``pays`` says what is paid:
+``fixation`` — any target measured rather than missed, whatever its error —
+or ``within_limit`` — only a target whose error is within the worst-target
+limit (the rule before 3.24). A missed or skipped target is never paid, and
+neither is a drift correction's target.
+
+A target whose ring stops when it is fixated (``motion: ring_knock``) is
+told so when the eye is first seen on it, or when the target is taken,
+whichever is first. Seen on it (``on_target``): the newest ``sample_s`` of
+gaze is a full window, the eye seen throughout, enough new samples, within
+``stable_deg``, and its median within ``cue_on_target_deg`` of the target's
+centre. An eye holding still somewhere else does not stop the ring. Taken
+(``accepted``): the experimenter's accept, or the automated routine's
+measurement, whatever its error. The cue's tolerance is only the cue's: it
+gates no payment and no acceptance, and changes no error or pass/fail.
 """
 
 from __future__ import annotations
@@ -86,6 +114,11 @@ from alhazen.devices.eyetracker.data_quality import (
     physical_angle_deg,
 )
 from alhazen.devices.eyetracker.protocol import (
+    AUTO,
+    MANUAL,
+    STOPPED_ACCEPTED,
+    STOPPED_ON_TARGET,
+    AcceptedHow,
     EyeTracker,
     ProgressHook,
     TargetShown,
@@ -102,7 +135,19 @@ log = logging.getLogger(__name__)
 ACCEPT_KEYS = ("space", "return", "num_enter")
 REDO_KEY = "backspace"
 ABORT_KEY = "escape"
-PROCEDURE_KEYS = (*ACCEPT_KEYS, REDO_KEY, ABORT_KEY)
+# Leave the target on screen unaccepted and unpaid, and put another picture
+# on it where it is. Neither is a key of the pause menu, the session's
+# commands (core/commands.py) or any walk's other roles.
+SKIP_KEY = "s"
+NEW_PICTURE_KEY = "n"
+PROCEDURE_KEYS = (*ACCEPT_KEYS, REDO_KEY, ABORT_KEY, SKIP_KEY, NEW_PICTURE_KEY)
+
+# What a validation or drift-correction target is paid for (the task's
+# ``reward.validation_pays``).
+ValidationPays = Literal["fixation", "within_limit"]
+SKIPPED_REASON = "skipped by the experimenter"
+# How long a refused accept's reason stays on the walk's progress line.
+REFUSAL_SHOWN_S = 2.0
 
 Advance = Literal["manual", "auto"]
 
@@ -134,6 +179,11 @@ class ProcedureTiming:
     settle_s: float = 0.5  # gaze ignored after a target appears: the saccade to it
     sample_s: float = 0.3  # the window of gaze averaged into a measurement
     stable_deg: float = 1.0  # auto: every sample within this of the window mean = fixating
+    # A ring that runs until the target is fixated (motion: ring_knock)
+    # stops once a stable window's median is this close to the target's
+    # centre. Forgiving on purpose: the fit being validated may be a few
+    # degrees off. Nothing but the ring reads it.
+    cue_on_target_deg: float = 4.0
     timeout_s: float = 10.0  # auto: give up on a target after this long
     # auto: the settle and the window, when they differ from the two above
     # (the rig's calibration_auto_settle_ms and calibration_auto_fixation_ms).
@@ -196,6 +246,8 @@ class TargetError:
     # Precision and data loss over the measurement window, and the sample
     # stream they were computed from (data_quality.measure_quality).
     quality: dict[str, Any] | None = field(default=None, compare=False)
+    # The experimenter skipped it (S): a miss, by choice.
+    skipped: bool = False
 
     def availability(self) -> dict[str, Any]:
         """The data-availability numbers, as an event carries them."""
@@ -352,6 +404,7 @@ class ValidationResult:
                     "quality": target.quality,
                     "n_samples": target.n_samples,
                     **target.availability(),
+                    **({"skipped": True} if target.skipped else {}),
                 }
                 for target in self.targets
             ],
@@ -387,6 +440,8 @@ class DriftResult:
     # what is added to the tracker's position): what an offline reader
     # applies from ``t`` on (analysis/io/drift.py). None when not stated.
     correction_px: tuple[float, float] | None = None
+    # The experimenter skipped the target (S): nothing measured, by choice.
+    skipped: bool = False
 
     def summary(self) -> str:
         if self.offset_deg is None:
@@ -411,6 +466,7 @@ class DriftResult:
             ),
             "note": self.note,
             "fault": self.fault or None,
+            **({"skipped": True} if self.skipped else {}),
             "n_unique_samples": self.n_unique,
             "valid_fraction": self.valid_fraction,
             "sample_t_span": list(self.sample_span) if self.sample_span is not None else None,
@@ -435,6 +491,18 @@ def target_record(style: str, shown: Sequence[TargetShown]) -> dict[str, Any]:
                 "t": s.t,
                 # Only a target the tracker sampled has it (a calibration's).
                 **({"sample_scale": s.sample_scale} if s.sample_scale is not None else {}),
+                # Only a target whose ring stopped (motion: ring_knock), one
+                # the walk skipped, and a picture put on a target already up.
+                **(
+                    {
+                        "motion_stopped_t": s.motion_stopped_t,
+                        "motion_stopped_by": s.motion_stopped_by,
+                    }
+                    if s.motion_stopped_t is not None
+                    else {}
+                ),
+                **({"skipped": True} if s.skipped else {}),
+                **({"new_picture": True} if s.new_picture else {}),
             }
             for s in shown
         ],
@@ -641,7 +709,26 @@ class _Walk:
         progress: ProgressHook | None,
         stage: str,
         cfg: EyeTrackerConfig,
+        on_target_accepted: Callable[[int, AcceptedHow], bool | None] | None = None,
+        pays: ValidationPays = "fixation",
+        limit_deg: float = math.inf,
+        accept_commits: bool = False,
     ) -> None:
+        # Paying: the caller's hook, what is paid for, the error limit
+        # ``within_limit`` holds a target to, the targets already paid in
+        # this walk, and whether a payment said to stop the walk.
+        self._on_accepted = on_target_accepted
+        self._pays = pays
+        self._limit_deg = limit_deg
+        # What an accept takes (the module doc): the fixation already
+        # measured when it is pressed (validation), or the window that
+        # follows the press (drift correction).
+        self._accept_commits = accept_commits
+        # An accept pressed in the automated routine takes a full window of
+        # gaze; where it would be paid as a fixation, a stable one only.
+        self._guards_accept = accept_commits and pays == "fixation"
+        self._paid: set[int] = set()
+        self.refused = False
         self._tracker = tracker
         self._health = _health_check(tracker)
         self._stall_s = _stall_limit_s(cfg)
@@ -710,23 +797,73 @@ class _Walk:
         self._display.flip()
         return [key.lower() for key in self._poll_keys()]
 
+    def _pay(self, index: int, how: AcceptedHow) -> bool:
+        """Pay target ``index`` (once in a walk); False when the payment
+        said to stop the walk."""
+        if self._on_accepted is None or index in self._paid:
+            return True
+        self._paid.add(index)
+        if self._on_accepted(index + 1, how) is False:
+            self.refused = True
+            return False
+        return True
+
+    def _measured(self, index: int, result: TargetError, how: AcceptedHow) -> TargetError:
+        """``result`` on its way out of :meth:`measure`, paid if it is a
+        fixation that was measured: under ``fixation`` whatever its error,
+        under ``within_limit`` only within the limit. A miss is never paid."""
+        if result.error_deg is None:
+            return result
+        if self._pays == "fixation" or result.error_deg <= self._limit_deg:
+            self._pay(index, how)
+        return result
+
+    def _evidence(self, window: list[_Read], now: float) -> TargetError | str:
+        """What an accept pressed now would commit: the measurement of the
+        newest ``sample_s`` of gaze, or why there is none to take (no full
+        window yet, a window that measures as a miss, an eye that moved)."""
+        if not window or now - window[0].now < self._timing.sample_s * 0.9:
+            return "no full window of gaze on the target yet"
+        result = self._result((0.0, 0.0), window)
+        if result.error_deg is None:
+            return result.reason or "no fixation measured"
+        if not self._stable(window):
+            return f"the eye is not holding still (within {self._timing.stable_deg:g} deg)"
+        return result
+
     def measure(self, index: int, total: int, position: tuple[float, float]) -> TargetError | str:
         """Show one target and measure gaze on it.
 
         Returns the measurement, or the key that ended it early: ``REDO_KEY``
-        (step back) or ``ABORT_KEY``. Otherwise the target ends when its
-        window closes — manual mode: ``sample_s`` after the accept key; auto
-        mode: the first stable window — or, in auto mode, on the timeout.
-        Raises ``_TrackerFault`` when the tracker stops delivering.
+        (step back) or ``ABORT_KEY``. Otherwise the target ends when it is
+        measured — manual mode: at the accept key, from the stable window of
+        gaze before it (a walk whose accept commits; an accept with no such
+        window is refused and says so), or ``sample_s`` after the key (a
+        walk whose accept does not); auto mode: the first stable window — on
+        the skip key (a miss marked ``skipped``) or, in auto mode, on the
+        timeout. Raises ``_TrackerFault`` when the tracker stops delivering.
         """
         target = self._make_target(position)
+        # What a target of the calibration's can do beyond being drawn: stop
+        # its ring once fixated, take another picture, be marked skipped.
+        stop_motion = getattr(target, "stop_motion", None)
+
+        def stop_ring(by: str) -> None:
+            if stop_motion is not None:
+                stop_motion(by)
+
+        watch: list[_Read] = []
+        how: AcceptedHow = AUTO
         shown_at = self._clock.now()
-        # Gaze during the window, newest last. In auto mode this is a rolling
-        # window of the last sample_s; in manual mode it starts filling only
-        # once the experimenter accepts.
+        # Gaze during the window, newest last. In auto mode, and in a manual
+        # walk whose accept commits, this is a rolling window of the last
+        # sample_s; otherwise it starts filling only once the experimenter
+        # accepts.
         window: list[_Read] = []
         accepted_at: float | None = None
         last_report = -math.inf
+        # Why the last accept was refused, shown until REFUSAL_SHOWN_S later.
+        refusal, refused_at = "", -math.inf
         while True:
             keys = self._frame(target)
             now = self._clock.now()
@@ -743,38 +880,105 @@ class _Walk:
                 return ABORT_KEY
             if REDO_KEY in keys:
                 return REDO_KEY
+            if SKIP_KEY in keys:
+                log.info("target %d of %d skipped by the experimenter", index + 1, total)
+                mark = getattr(target, "skipped", None)
+                if mark is not None:
+                    mark()
+                return self._missed(position, window, SKIPPED_REASON, skipped=True)
+            if NEW_PICTURE_KEY in keys:
+                swap = getattr(target, "new_picture", None)
+                if swap is None or not swap():
+                    log.info("new picture ignored: the target is not a picture")
+                else:
+                    # The picture has not been drawn yet: nothing else is
+                    # taken from this frame's keys, an accept least of all.
+                    continue
             if any(key in ACCEPT_KEYS for key in keys):
-                if manual:
+                if manual and self._accept_commits:
+                    # The experimenter's accept takes the fixation already
+                    # measured, and its reward belongs to this moment: paid
+                    # here, with nothing left to wait for. An accept with no
+                    # such fixation takes and pays nothing.
+                    evidence = self._evidence(window, now)
+                    if not isinstance(evidence, str):
+                        stop_ring(STOPPED_ACCEPTED)
+                        return self._measured(index, self._result(position, window), MANUAL)
+                    refusal, refused_at, last_report = evidence, now, -math.inf
+                    log.info("target %d of %d: accept not taken (%s)", index + 1, total, evidence)
+                elif manual:
+                    how = MANUAL
+                    stop_ring(STOPPED_ACCEPTED)
                     accepted_at = now  # start (or restart) the measurement window
                     window = []
-                elif self._usable(window, now):
+                elif self._usable(window, now) and (
+                    not self._guards_accept or self._stable(window)
+                ):
                     # Auto mode: the experimenter takes what the window holds
                     # rather than waiting for it to settle further.
-                    return self._result(position, window)
+                    stop_ring(STOPPED_ACCEPTED)
+                    return self._measured(index, self._result(position, window), MANUAL)
                 else:
-                    log.info("accept ignored: no full window of gaze on this target yet")
+                    refusal, refused_at, last_report = (
+                        (
+                            "no stable fixation on the target yet"
+                            if self._guards_accept
+                            else "no full window of gaze on the target yet"
+                        ),
+                        now,
+                        -math.inf,
+                    )
+                    log.info("target %d of %d: accept not taken (%s)", index + 1, total, refusal)
             if now < settled_at:
                 continue  # the saccade to the target: not a measurement
             if now - last_report >= 0.5 and self._progress is not None:
                 # Said by the procedure, not by the backend: what is on screen
                 # and what the experimenter is waiting for.
-                self._progress(self._stage, f"target {index + 1} of {total}")
+                detail = f"target {index + 1} of {total}"
+                if now - refused_at < REFUSAL_SHOWN_S:
+                    detail += f" · ACCEPT NOT TAKEN: {refusal}"
+                self._progress(self._stage, detail)
                 last_report = now
             read = self.read(now)
+            if manual and self._accept_commits:
+                # The newest sample_s of gaze: what an accept would take.
+                window.append(read)
+                window = [r for r in window if now - r.now <= self._timing.sample_s]
+                if self._on_target(window, now, self._timing.sample_s, position):
+                    stop_ring(STOPPED_ON_TARGET)  # the ring runs until the eye is on it
+                continue
             if manual:
+                if how == AUTO:
+                    # Not yet accepted: the ring runs until the eye is seen
+                    # on the target, by the newest window of gaze.
+                    watch.append(read)
+                    watch = [r for r in watch if now - r.now <= self._timing.sample_s]
+                    if self._on_target(watch, now, self._timing.sample_s, position):
+                        stop_ring(STOPPED_ON_TARGET)
                 if accepted_at is None:
                     continue  # nothing is measured until the experimenter says so
                 window.append(read)
                 # An accept pressed before the settle ends starts the window
                 # when the settle does, not earlier.
                 if now - max(accepted_at, settled_at) >= self._timing.sample_s:
-                    return self._result(position, window)
+                    return self._measured(index, self._result(position, window), how)
                 continue
             # auto: keep the newest sample_s of gaze and wait for it to hold still.
             window.append(read)
-            window = [r for r in window if now - r.now <= self._auto_sample_s]
+            # Only gaze from after this routine's settle: a window begun in
+            # manual mode, whose settle is its own, is not carried over.
+            window = [
+                r for r in window if now - r.now <= self._auto_sample_s and r.now >= settled_at
+            ]
             if self._usable(window, now) and self._stable(window):
-                return self._result(position, window)
+                # Taken, wherever the eye is: on the target the ring stops
+                # as fixated, elsewhere because the target is over.
+                stop_ring(
+                    STOPPED_ON_TARGET
+                    if self._on_target(window, now, self._auto_sample_s, position)
+                    else STOPPED_ACCEPTED
+                )
+                return self._measured(index, self._result(position, window), how)
             if now - shown_at >= self._timing.timeout_s:
                 log.warning(
                     "target %d of %d: no stable fixation within %.1f s; recorded as missed",
@@ -788,12 +992,14 @@ class _Walk:
                     f"no stable fixation within {self._timing.timeout_s:g} s",
                 )
 
-    def _usable(self, window: list[_Read], now: float) -> bool:
-        """A full window's worth of gaze, with the eye seen in all of it and
-        enough of its reads new samples."""
+    def _usable(self, window: list[_Read], now: float, span_s: float | None = None) -> bool:
+        """A full window's worth of gaze (``span_s``, the automated
+        routine's by default), with the eye seen in all of it and enough of
+        its reads new samples."""
         if not window:
             return False
-        full = now - window[0].now >= self._auto_sample_s * 0.9  # one frame's slack
+        span = self._auto_sample_s if span_s is None else span_s
+        full = now - window[0].now >= span * 0.9  # one frame's slack
         return (
             full
             and all(read.gaze is not None for read in window)
@@ -803,8 +1009,25 @@ class _Walk:
     def _stable(self, window: list[_Read]) -> bool:
         return _spread_px(_fresh(window)) <= self._stable_px
 
+    def _on_target(
+        self, window: list[_Read], now: float, span_s: float, position: tuple[float, float]
+    ) -> bool:
+        """Whether the eye is seen on the target at ``position``, for a ring
+        that runs until then: a full, stable window of gaze whose median is
+        within ``cue_on_target_deg`` of the target's centre. Read by the ring
+        alone: no acceptance, payment or error depends on it."""
+        if not (self._usable(window, now, span_s) and self._stable(window)):
+            return False
+        centre = _median(_fresh(window))
+        return bool(self._screen.separation_deg(position, centre) <= self._timing.cue_on_target_deg)
+
     def _missed(
-        self, position: tuple[float, float], window: list[_Read], reason: str
+        self,
+        position: tuple[float, float],
+        window: list[_Read],
+        reason: str,
+        *,
+        skipped: bool = False,
     ) -> TargetError:
         return TargetError(
             position,
@@ -814,6 +1037,7 @@ class _Walk:
             *_availability(window),
             reason,
             quality=_frame_quality(window, self._screen) if window else None,
+            skipped=skipped,
         )
 
     def _result(self, position: tuple[float, float], window: list[_Read]) -> TargetError:
@@ -927,8 +1151,6 @@ def _walk_targets(
     walk: _Walk,
     positions: Sequence[tuple[float, float]],
     *,
-    threshold_deg: float,
-    on_target_accepted: Callable[[int], bool | None] | None,
     results: list[TargetError],
 ) -> bool:
     """Measure every target in order into ``results``; returns whether the
@@ -938,14 +1160,18 @@ def _walk_targets(
     just watched the subject miss — not the one on screen, matching the
     calibration walk. ESC keeps what was measured and stops; so does a
     tracker fault (``_TrackerFault``, raised through here), which is why the
-    measurements are the caller's list.
+    measurements are the caller's list. A payment that says to stop ends the
+    walk the same way: at an accept's press before the target is measured,
+    after a measurement with the measurement kept.
     """
-    accepted: set[int] = set()
     index = 0
     while index < len(positions):
         outcome = walk.measure(index, len(positions), positions[index])
         if outcome == ABORT_KEY:
-            log.warning("procedure aborted by the experimenter at target %d", index + 1)
+            if walk.refused:
+                log.warning("procedure stopped at target %d: its reward said to", index + 1)
+            else:
+                log.warning("procedure aborted by the experimenter at target %d", index + 1)
             return True
         if outcome == REDO_KEY:
             index = max(0, index - 1)
@@ -953,15 +1179,8 @@ def _walk_targets(
             continue
         assert isinstance(outcome, TargetError)
         results.append(outcome)
-        if (
-            on_target_accepted is not None
-            and index not in accepted
-            and outcome.error_deg is not None
-            and outcome.error_deg <= threshold_deg
-        ):
-            accepted.add(index)
-            if on_target_accepted(index + 1) is False:
-                return True
+        if walk.refused:
+            return True
         index += 1
     return False
 
@@ -989,6 +1208,15 @@ class _ShownTarget:
 
     def draw(self) -> None:
         self._presenter.draw()
+
+    def stop_motion(self, by: str = STOPPED_ACCEPTED) -> bool:
+        return self._presenter.stop_motion(by)
+
+    def new_picture(self) -> bool:
+        return self._presenter.new_picture()
+
+    def skipped(self) -> None:
+        self._presenter.skipped()
 
 
 def target_maker(
@@ -1073,7 +1301,8 @@ def validate(
     make_target: Callable[[tuple[float, float]], Stimulus] | None = None,
     calibration_targets: CalibrationTargets | None = None,
     progress: ProgressHook | None = None,
-    on_target_accepted: Callable[[int], bool | None] | None = None,
+    on_target_accepted: Callable[[int, AcceptedHow], bool | None] | None = None,
+    pays: ValidationPays = "fixation",
     timing: ProcedureTiming = DEFAULT_TIMING,
     task_points_deg: Sequence[tuple[float, float]] = (),
 ) -> ValidationResult:
@@ -1090,10 +1319,13 @@ def validate(
     deck carries on), else one made from ``cfg.calibration_target``;
     ``make_target`` replaces it altogether (a test's). The result is
     returned, not acted on: the caller decides what a failed validation means.
-    ``on_target_accepted`` fires once per target whose measured error meets
-    the worst-target limit (``cfg.accuracy_worst_limit_deg``), before showing
-    the next target. Returning False aborts the walk and keeps the
-    measurements taken so far.
+    ``on_target_accepted(index, how)`` fires once per target that is paid
+    (the module doc): at the press of an accept (``"manual"``), or when the
+    automated routine has measured the target (``"auto"``). With ``pays``
+    ``"within_limit"`` it fires only for a target whose measured error meets
+    the worst-target limit (``cfg.accuracy_worst_limit_deg``), once it is
+    measured. Returning False aborts the walk and keeps the measurements
+    taken so far.
     """
     advance = cfg.calibration_advance if advance is None else advance
     timing = rig_timing(cfg, timing)
@@ -1117,18 +1349,16 @@ def validate(
         progress=progress,
         stage="validating",
         cfg=cfg,
+        on_target_accepted=on_target_accepted,
+        pays=pays,
+        limit_deg=cfg.accuracy_worst_limit_deg,
+        accept_commits=True,
     )
     close = _recording_segment(tracker, "validation")
     measured: list[TargetError] = []
     fault = ""
     try:
-        aborted = _walk_targets(
-            walk,
-            positions,
-            threshold_deg=cfg.accuracy_worst_limit_deg,
-            on_target_accepted=on_target_accepted,
-            results=measured,
-        )
+        aborted = _walk_targets(walk, positions, results=measured)
     except _TrackerFault as stopped:
         # Not a miss and not a verdict: the tracker stopped delivering, so
         # nothing after this point would have been a measurement.
@@ -1198,8 +1428,11 @@ def drift_correct(
 
     The shift is applied only from a fixation that was measured: enough
     unique samples, with a position in enough of the window (the module
-    doc). A missed target, an abort or a tracker fault returns a result that
-    is not applied, with the reason in its ``note``.
+    doc). A missed or skipped target, an abort or a tracker fault returns a
+    result that is not applied, with the reason in its ``note``.
+
+    Its target is not paid: a reward here is the experimenter's own (the
+    live monitor's Reward button, the pause menu).
     """
     advance = cfg.calibration_advance if advance is None else advance
     timing = rig_timing(cfg, timing)
@@ -1297,6 +1530,7 @@ def drift_correct(
             f"no gaze measured: {outcome.reason}" if outcome.reason else "no gaze measured",
             target_style=style,
             shown=shown,
+            skipped=outcome.skipped,
         )
         result = measured(result)
         result = stated(result)
@@ -1341,9 +1575,11 @@ def drift_correct(
 __all__ = [
     "ABORT_KEY",
     "ACCEPT_KEYS",
+    "NEW_PICTURE_KEY",
     "PROCEDURE_KEYS",
     "PROCEDURE_TRIAL_INDEX",
     "REDO_KEY",
+    "SKIP_KEY",
     "DriftResult",
     "GazeCorrection",
     "PlannedTarget",

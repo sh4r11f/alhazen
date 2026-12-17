@@ -97,10 +97,12 @@ class SubjectParams(Model):
                 entries.append("on_fault")
             if self.reward.on_calibration_target is not None:
                 entries.append("on_calibration_target")
+            if self.reward.on_validation_target is not None:
+                entries.append("on_validation_target")
             if not entries:
                 raise ValueError(
                     "subject_kind is monkey, but its reward block pays nothing (by_outcome is "
-                    "empty, on_fault and on_calibration_target unset)"
+                    "empty, on_fault, on_calibration_target and on_validation_target unset)"
                 )
             # A scale that rounds every paying entry below one pulse is the
             # same mistake in another form: a monkey session that pays nothing.

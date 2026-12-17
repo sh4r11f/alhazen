@@ -445,6 +445,7 @@ def reward_in_pulses(
     # refused by name here; a width never measured is refused below.
     entries = {**policy.by_outcome, "on_fault": policy.on_fault}
     entries["on_calibration_target"] = policy.on_calibration_target
+    entries["on_validation_target"] = policy.on_validation_target
     for name, pulses in entries.items():
         if pulses is None or pulses.volume_ul is None or hardware is None:
             continue
@@ -841,6 +842,7 @@ def build_session(
                 # delivered under the volume's name.
                 base = {**reward_policy.by_outcome, "on_fault": reward_policy.on_fault}
                 base["on_calibration_target"] = reward_policy.on_calibration_target
+                base["on_validation_target"] = reward_policy.on_validation_target
                 for name, pulses in base.items():
                     if pulses is None or pulses.volume_ul is None:
                         continue
@@ -1005,15 +1007,11 @@ def build_session(
         subject_kind is SubjectKind.MONKEY
         and tracker is None
         and rig_cfg.devices.eyetracker is None
-        and any(
-            policy.pulses_for_calibration_target()
-            and not policy.pulses_for_fault()
-            and not any(policy.pulses_for(name) for name in policy.by_outcome)
-            for policy in reward_policies
-        )
+        and any(policy.pays_only_targets() for policy in reward_policies)
     ):
         raise ConfigError(
-            f"task {task_name!r} only pays reward.on_calibration_target, which requires an "
+            f"task {task_name!r} only pays for eye-tracker targets "
+            "(reward.on_calibration_target, reward.on_validation_target), which requires an "
             "eye tracker (devices.eyetracker)"
         )
 

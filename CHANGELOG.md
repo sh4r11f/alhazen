@@ -26,6 +26,76 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## Unreleased
+
+### Added
+
+- **Monkey calibration and validation**
+  ([docs/eye-tracker.md](docs/eye-tracker.md#paying-for-targets)). Not run
+  on a rig: tested against the stand-ins for the EyeLink Host PC and the
+  TRACKPixx3, and on the mouse stand-in.
+  - `reward.on_validation_target`: the amount for a validation target.
+    Unset, it pays `on_calibration_target`, as before. It is scaled, converted from a volume, dumped, checked and
+    recorded as `on_calibration_target` is.
+  - `reward.validation_pays` (`fixation`, the default, or `within_limit`).
+  - Two walk commands, on the keyboard and on the live monitor beside
+    Reward. **S, Skip target**: leave the target unaccepted and unpaid; it
+    is recorded as `skipped`, counts as missed in a validation, and comes
+    back after the others in a TRACKPixx3 or mouse stand-in calibration.
+    Not offered in an EyeLink calibration: the Host PC cannot leave a point
+    unaccepted. **N, New picture**: another picture on a picture target,
+    from the same deck and seed stream, recorded in `targets_shown` with
+    `new_picture`.
+  - Two target motions, `calibration_target.motion: ring_shrink` and
+    `ring_knock`, each with its own block, on every tracker and in
+    alhazen's validation and drift correction. `ring_shrink`: a thin ring
+    shrinks from 2.5× the target to its edge, 3 times a second.
+    `ring_knock`: a thin ring goes out to 2× and back once a second and
+    knocks each time it is back, until the target is fixated or accepted;
+    `targets_shown` records `motion_stopped_t` and `motion_stopped_by`
+    (`on_target`, `accepted`, `ended`). In a validation or drift correction
+    "fixated" is a stable window of gaze within 4° of the target's centre;
+    an eye holding still elsewhere does not stop the ring, and that
+    tolerance gates no payment, acceptance or pass/fail. A calibration has
+    no position estimate, so its ring stops when the target is taken. The knock is generated in
+    code. `--calibration-motion` and the dashboard take both.
+    In the rig editor's fields, changing Motion takes the options of the
+    motion left out of what is saved, says so beside Motion, and puts them
+    back if that motion is chosen again before saving. Text is saved as
+    written, so options beside another motion are refused there.
+  - `REWARD` events for a target carry `accepted`: `manual`, `auto`, or
+    `manual_sent` (an EyeLink calibration accept sent to the Host PC, which
+    does not say whether it took the target).
+
+### Changed
+
+- **A manual accept pays at the press.** SPACE, ENTER or the live monitor's
+  Resume now pays the target as it is accepted, in a calibration and a
+  validation, on the EyeLink, the TRACKPixx3 and the mouse stand-in (which
+  paid nothing before). On an EyeLink the payment is made once the accept
+  has been sent to the Host PC for a target that is up, recorded as
+  `manual_sent` (the experimenter's judgement, not the Host PC's
+  acceptance), and the inferred acceptance that follows does not pay the
+  target again. Automatic accepts are paid when they were.
+- **A manual validation measures the fixation before the accept, not
+  after it.** SPACE commits the newest `sample_s` of gaze and pays in the
+  same moment; when that window is not a stable fixation the press takes
+  and pays nothing, the target stays up and the progress line says
+  `ACCEPT NOT TAKEN` with the reason (S records the target as missed).
+  Before, the window was the `sample_s` after the press. In the automated
+  routine a SPACE takes the window only when it is a stable fixation,
+  unless `validation_pays` is `within_limit`. A drift correction is
+  unchanged: its window follows the press.
+- **A validation target is paid for a stable fixation, whatever its
+  error.** Until now it was paid only when its error was within the
+  worst-target limit; `reward.validation_pays: within_limit` keeps that.
+  Pass and fail are unchanged. A drift correction's target is not paid, as
+  before.
+- The calibration target hook is called with the target index and how it
+  was accepted (`TargetAcceptedHook`, `set_calibration_target_hook`); a
+  tracker that calls it with the index alone is read as `auto`.
+
+
 ## 3.23.0 - 2026-12-16
 
 ### Added

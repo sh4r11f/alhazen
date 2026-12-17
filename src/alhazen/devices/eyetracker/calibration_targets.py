@@ -8,8 +8,11 @@ of everything else about the calibration:
 - **appearance**: the standard disc with a hole, a picture chosen by name, or
   a random picture from a set (alhazen's calibration pictures, package data
   under ``src/alhazen/calibration_images/``);
-- **motion**: still, or pulsating — swelling and shrinking smoothly about a
-  centre that never moves.
+- **motion**: still; pulsating — swelling and shrinking smoothly about a
+  centre that never moves; or with a thin ring around a target that is
+  itself drawn still: one that closes in on it again and again
+  (``ring_shrink``), or one that swells out from its edge and comes back
+  with a knock, until the target is fixated (``ring_knock``).
 
 Neither changes where a target goes, how many there are, how long one stays
 up, how gaze is sampled on it or how the fit is made: the EyeLink's Host PC
@@ -19,7 +22,9 @@ here only to draw.
 What lives here, so the two backends draw a target one way:
 
 - pure decisions, testable with nothing installed: the pulse's size at a
-  given time (:func:`pulse_scale`), the drawn size in px, whether the largest
+  given time (:func:`pulse_scale`), a ring's (:func:`ring_shrink_scale`,
+  :func:`ring_knock_scale`, :func:`knocks_due`), the knock's samples
+  (:func:`knock_waveform`), the drawn size in px, whether the largest
   target fits the screen at the outermost calibration point
   (:func:`check_fits`), and the order pictures are dealt in
   (:class:`PictureDeck`);
@@ -30,7 +35,7 @@ What lives here, so the two backends draw a target one way:
   and the window by the backend that owns them, as the rest of the
   calibration drawing is.
 
-**Timing.** The pulse is a function of the time since the target appeared,
+**Timing.** The pulse and the rings are functions of the time since the target appeared,
 read from the session clock on every draw — never a count of frames or a
 scale nudged each frame — so the same rate holds at any refresh rate, and a
 late frame shows the size that belongs to its moment rather than pushing the
@@ -50,12 +55,15 @@ import numpy as np
 
 from alhazen.config.calibration_images import catalog, image_names, verified_bytes
 from alhazen.config.models import (
+    RING_MOTIONS,
     STANDARD_TARGET_DIAMETER_PX,
     CalibrationPulseConfig,
+    CalibrationRingKnockConfig,
+    CalibrationRingShrinkConfig,
     CalibrationTargetConfig,
 )
 from alhazen.core.rng import resolve_seed
-from alhazen.devices.eyetracker.protocol import TargetShown
+from alhazen.devices.eyetracker.protocol import STOPPED_ACCEPTED, TargetShown
 from alhazen.display.screen import Screen
 from alhazen.errors import ConfigError, TrackerError
 
@@ -81,6 +89,129 @@ def pulse_scale(elapsed_s: float, pulse: CalibrationPulseConfig) -> float:
     return pulse.min_scale + (pulse.max_scale - pulse.min_scale) * swing
 
 
+def ring_shrink_scale(elapsed_s: float, ring: CalibrationRingShrinkConfig) -> float:
+    """The shrinking ring's diameter, as a multiple of the target's size,
+    ``elapsed_s`` after the target appeared.
+
+    A sawtooth: ``start_scale`` at onset, down to ``end_scale`` at a steady
+    speed over one cycle, then ``start_scale`` again. Before onset it is the
+    onset size.
+    """
+    phase = (max(elapsed_s, 0.0) * ring.rate_hz) % 1.0
+    return ring.start_scale - (ring.start_scale - ring.end_scale) * phase
+
+
+def ring_knock_scale(elapsed_s: float, ring: CalibrationRingKnockConfig) -> float:
+    """The knocking ring's diameter, as a multiple of the target's size,
+    ``elapsed_s`` after the target appeared.
+
+    A raised cosine: 1 (the target's edge) at onset, ``max_scale`` half a
+    cycle later, back to 1 at a whole cycle, where the knock sounds
+    (:func:`knocks_due`).
+    """
+    t = max(elapsed_s, 0.0)
+    swing = (1.0 - math.cos(2.0 * math.pi * ring.rate_hz * t)) / 2.0
+    return 1.0 + (ring.max_scale - 1.0) * swing
+
+
+def knocks_due(elapsed_s: float, ring: CalibrationRingKnockConfig) -> int:
+    """How many times the knocking ring has come back to the target
+    ``elapsed_s`` after the target appeared: the whole cycles completed. A
+    knock is played when this count goes up, so a late frame knocks once, at
+    its own moment, and never twice for one return."""
+    return int(math.floor(max(elapsed_s, 0.0) * ring.rate_hz + 1e-9))
+
+
+# The knock: a wood-block-like tap, generated here as the calibration beeps
+# are (calibration.py), so alhazen ships no sound file. A low tone that dies
+# away within tens of ms, with a few ms of noise at its start for the click.
+KNOCK_SAMPLE_RATE = 44100
+KNOCK_SECONDS = 0.06
+KNOCK_TONE_HZ = 220.0
+KNOCK_TONE_DECAY_S = 0.012
+KNOCK_CLICK_DECAY_S = 0.0015
+KNOCK_CLICK_LEVEL = 0.5
+# The noise is the same in every session: a fixed seed of its own, never a
+# draw from a session stream.
+_KNOCK_NOISE_SEED = 0
+
+
+def knock_waveform(
+    sample_rate: int = KNOCK_SAMPLE_RATE, seconds: float = KNOCK_SECONDS
+) -> np.ndarray:
+    """The knock's samples: mono, float32, peak 1, ``seconds`` long.
+
+    ``sin(2*pi*f*t) * exp(-t/tau_tone)`` plus ``noise * exp(-t/tau_click)``,
+    scaled to a peak of 1 and faded to zero over its last millisecond so it
+    ends without a click of its own.
+    """
+    n = max(int(round(sample_rate * seconds)), 2)
+    t = np.arange(n) / float(sample_rate)
+    tone = np.sin(2.0 * np.pi * KNOCK_TONE_HZ * t) * np.exp(-t / KNOCK_TONE_DECAY_S)
+    noise = np.random.default_rng(_KNOCK_NOISE_SEED).uniform(-1.0, 1.0, n)
+    click = KNOCK_CLICK_LEVEL * noise * np.exp(-t / KNOCK_CLICK_DECAY_S)
+    wave = tone + click
+    fade = min(max(int(sample_rate * 0.001), 1), n)
+    wave[-fade:] *= np.linspace(1.0, 0.0, fade)
+    peak = float(np.max(np.abs(wave)))
+    return (wave / peak).astype(np.float32) if peak > 0 else wave.astype(np.float32)
+
+
+def _psychopy_knock(samples: np.ndarray, volume: float) -> Any:
+    from psychopy import sound
+
+    stereo = np.column_stack([samples, samples])
+    return sound.Sound(value=stereo, sampleRate=KNOCK_SAMPLE_RATE, volume=volume)
+
+
+class KnockSound:
+    """The knock, built once and played many times.
+
+    The sound is made here — when a procedure makes its presenter, before any
+    target is up — so a frame that knocks only starts a sound that exists. A
+    knock is a convenience, not data: a machine with no working audio still
+    calibrates. A failure to build or to play is logged once, and every later
+    knock is silent.
+
+    ``make_sound(samples, volume)`` returns something with ``play()`` (and
+    optionally ``stop()``); the default makes a ``psychopy.sound.Sound``.
+    """
+
+    def __init__(
+        self, volume: float, make_sound: Callable[[np.ndarray, float], Any] | None = None
+    ) -> None:
+        self._sound: Any = None
+        self.failed = False
+        try:
+            make = make_sound if make_sound is not None else _psychopy_knock
+            self._sound = make(knock_waveform(), float(volume))
+        except Exception:
+            self._fail()
+
+    def _fail(self) -> None:
+        self._sound = None
+        if not self.failed:
+            self.failed = True
+            log.warning(
+                "the calibration target's knock is unavailable on this machine; the ring "
+                "runs silently",
+                exc_info=True,
+            )
+
+    def play(self) -> None:
+        if self._sound is None:
+            return
+        try:
+            # A knock still sounding (a cycle shorter than the knock) is cut
+            # for the next one.
+            stop = getattr(self._sound, "stop", None)
+            if stop is not None:
+                stop()
+            self._sound.play()
+        except Exception:
+            self._fail()
+
+
 def picture_size_px(
     name: str, config: CalibrationTargetConfig, screen: Screen
 ) -> tuple[float, float]:
@@ -95,13 +226,26 @@ def picture_size_px(
 
 def largest_extent_px(config: CalibrationTargetConfig, screen: Screen) -> float:
     """The widest the target is ever drawn, in px, on either axis: the still
-    size times the pulse's ``max_scale`` (times 1 when still)."""
+    size times the pulse's ``max_scale`` (times 1 when still), or the ring
+    at its widest with its line."""
     still = (
         config.dot_size_px
         if config.appearance == "standard"
         else screen.size2px(config.image_size_dva)
     )
+    if config.motion == "ring_shrink":
+        ring = config.ring_shrink
+        return still * ring.start_scale + ring_line_px(ring.line_width_dva, screen)
+    if config.motion == "ring_knock":
+        knock = config.ring_knock
+        return still * knock.max_scale + ring_line_px(knock.line_width_dva, screen)
     return still * (config.pulse.max_scale if config.motion == "pulse" else 1.0)
+
+
+def ring_line_px(line_width_dva: float, screen: Screen) -> float:
+    """A ring's line width in px: its width in degrees on this screen, and
+    never under one px."""
+    return max(float(screen.size2px(line_width_dva)), 1.0)
 
 
 def check_fits(config: CalibrationTargetConfig, screen: Screen, area: float) -> None:
@@ -128,7 +272,8 @@ def check_fits(config: CalibrationTargetConfig, screen: Screen, area: float) -> 
             f"the calibration target ({config.describe()}) is up to {2 * half:.0f} px across, "
             f"and with calibration_area {area:g} the outermost targets leave only "
             f"{2 * room:.0f} px to the screen edge: it would be cut off there. Make the "
-            f"target smaller (dot_size_px, image_size_dva, pulse.max_scale) or set "
+            f"target smaller (dot_size_px, image_size_dva, pulse.max_scale, the ring's "
+            f"scale) or set "
             f"calibration_area to at most {max(largest_area, 0.0):.2f}."
         )
 
@@ -252,6 +397,10 @@ class CalibrationTargets:
         self._pictures: dict[str, Any] = {}
         self._shown: list[TargetShown] = []
         self._procedure_start = 0
+        # The knock of ``motion: ring_knock``, built at the first presenter
+        # and kept for the session; None when the target does not knock.
+        self._knock: KnockSound | None = None
+        self._knock_built = False
 
     def use_rng(self, rng: np.random.Generator) -> None:
         """Deal a random order from ``rng`` (the session's stream), which a
@@ -304,12 +453,52 @@ class CalibrationTargets:
         deck = self._dealer()
         return deck.deal() if deck is not None else None
 
-    def record(self, target_px: tuple[float, float], image: str | None, t: float) -> TargetShown:
+    def record(
+        self,
+        target_px: tuple[float, float],
+        image: str | None,
+        t: float,
+        *,
+        new_picture: bool = False,
+    ) -> TargetShown:
         shown = TargetShown(
-            len(self._shown) + 1, (float(target_px[0]), float(target_px[1])), image, t
+            len(self._shown) + 1,
+            (float(target_px[0]), float(target_px[1])),
+            image,
+            t,
+            new_picture=new_picture,
         )
         self._shown.append(shown)
         return shown
+
+    def motion_stopped(self, t: float, by: str = STOPPED_ACCEPTED) -> None:
+        """The ring of the target now up stopped at ``t``, and what stopped
+        it: kept with its record (``TargetShown.motion_stopped_t``,
+        ``motion_stopped_by``)."""
+        if len(self._shown) > self._procedure_start:
+            self._shown[-1] = replace(
+                self._shown[-1], motion_stopped_t=float(t), motion_stopped_by=by
+            )
+
+    def skipped(self) -> None:
+        """The walk left the target now up without accepting it."""
+        if len(self._shown) > self._procedure_start:
+            self._shown[-1] = replace(self._shown[-1], skipped=True)
+
+    @property
+    def knock(self) -> KnockSound | None:
+        """The knock a ``ring_knock`` target plays, built once (here, outside
+        any frame); None for a target that does not knock."""
+        if not self._knock_built:
+            self._knock_built = True
+            ring = self.config.ring_knock
+            if self.config.motion == "ring_knock" and ring.knock and ring.knock_volume > 0:
+                self._knock = KnockSound(ring.knock_volume)
+        return self._knock
+
+    @knock.setter
+    def knock(self, sound: KnockSound | None) -> None:
+        self._knock, self._knock_built = sound, True
 
     def sampled(self, scale: float) -> None:
         """The target now up was sampled while drawn at ``scale`` times its
@@ -344,10 +533,18 @@ class TargetPresenter:
     """Draws the calibration target into one window, for one procedure.
 
     ``show(pos)`` puts up a new target — the next picture, if it shows
-    pictures — and starts its pulse; ``draw()`` draws it at the size the
-    session clock says (no flip: the caller flips, as it always has);
+    pictures — and starts its pulse or ring; ``draw()`` draws it at the size
+    the session clock says (no flip: the caller flips, as it always has);
     ``hide()`` takes it down. Showing the same position again while it is up
     keeps the target, picture and pulse as they are: one target, one picture.
+
+    A ring (``motion: ring_shrink`` or ``ring_knock``) is drawn around a
+    target that is itself drawn still. ``ring_scale()`` is its size now, or
+    None when none is drawn. A knocking ring plays its knock from ``draw()``
+    each time it is back on the target, and ``stop_motion()`` ends ring and
+    knock for the target up (the walk calls it when the target is fixated or
+    accepted), recording when. ``new_picture()`` puts the deck's next
+    picture on the target up, and ``skipped()`` marks it as left unaccepted.
 
     A pulsating target is sampled small, as VPixx's own calibration shrinks
     each target before it takes the sample, so the eye is on its centre:
@@ -379,6 +576,16 @@ class TargetPresenter:
         self._onset = 0.0
         self._held = False
         self._drawn_scale = 1.0
+        # The ring: its stimulus, the px size of the target it surrounds
+        # (the dot's diameter, a picture's longer side), when it stopped for
+        # the target up, how many knocks that target has had, and whether
+        # the last draw drew it (a stopped ring needs one more frame to go).
+        self._ring: Any = None
+        self._ring_base_px = 0.0
+        self._stopped_at: float | None = None
+        self._knocks = 0
+        self._ring_drawn = False
+        self._knock = targets.knock
         self._outer: Any = None
         self._inner: Any = None
         self._stims: dict[str, Any] = {}
@@ -415,6 +622,27 @@ class TargetPresenter:
                     # thing drawn with nearest-neighbour.
                     interpolate=True,
                 )
+        if self._config.motion in RING_MOTIONS:
+            block = (
+                self._config.ring_shrink
+                if self._config.motion == "ring_shrink"
+                else self._config.ring_knock
+            )
+            if self._config.appearance == "standard":
+                self._ring_base_px = self._config.dot_size_px
+            else:
+                self._ring_base_px = float(screen.size2px(self._config.image_size_dva))
+            hex_color = self._config.dot_color
+            ring_rgb = tuple(int(hex_color[i : i + 2], 16) / 127.5 - 1.0 for i in (1, 3, 5))
+            self._ring = visual.Circle(
+                window,
+                radius=self._ring_base_px / 2.0,
+                edges=128,
+                units="pix",
+                fillColor=None,
+                lineColor=ring_rgb,
+                lineWidth=ring_line_px(block.line_width_dva, screen),
+            )
 
     @property
     def showing(self) -> bool:
@@ -422,15 +650,27 @@ class TargetPresenter:
 
     @property
     def animated(self) -> bool:
-        """Whether the target changes between frames (it must be redrawn)."""
-        return self._config.motion == "pulse" and self._pos is not None
+        """Whether the target changes between frames (it must be redrawn):
+        a pulsating one, one with a ring running, and one whose ring has
+        stopped but is still on screen from the last draw."""
+        if self._pos is None:
+            return False
+        return self._config.motion == "pulse" or self._ring_runs() or self._ring_drawn
+
+    @property
+    def stops(self) -> bool:
+        """Whether the target up has a ring that ``stop_motion()`` would stop."""
+        return self._config.motion == "ring_knock" and self._ring_runs()
+
+    def _ring_runs(self) -> bool:
+        return self._ring is not None and self._pos is not None and self._stopped_at is None
 
     @property
     def settles(self) -> bool:
         """Whether the target is brought to its minimum size for the sample:
         the standard target while it pulsates. A picture is sampled at the
         size it has, pulsating or not."""
-        return self.animated and self._image is None
+        return self._config.motion == "pulse" and self._pos is not None and self._image is None
 
     @property
     def image(self) -> str | None:
@@ -443,12 +683,54 @@ class TargetPresenter:
         self._image = self._targets.next_picture()
         self._onset = self._now()
         self._held = False
+        self._stopped_at = None
+        self._knocks = 0
         self._targets.record(self._pos, self._image, self._onset)
 
     def hide(self) -> None:
         self._pos = None
         self._image = None
         self._held = False
+        self._ring_drawn = False
+
+    def new_picture(self) -> bool:
+        """Put the deck's next picture on the target now up, where it is:
+        nothing else about the target changes (its pulse or ring carries
+        on). The replacement is recorded as a target shown, marked
+        ``new_picture``. False, and nothing done, when no target is up or the
+        target is not a picture."""
+        if self._pos is None or self._image is None:
+            return False
+        self._image = self._targets.next_picture()
+        self._targets.record(self._pos, self._image, self._now(), new_picture=True)
+        return True
+
+    def skipped(self) -> None:
+        """The walk is leaving the target up without accepting it."""
+        if self._pos is not None:
+            self._targets.skipped()
+
+    def stop_motion(self, by: str = STOPPED_ACCEPTED) -> bool:
+        """End the knocking ring, and its knock, for the target now up.
+        ``by`` says why: gaze was seen on it (``on_target``), it was taken
+        (``accepted``), or the tracker took it down (``ended``). The time
+        and the reason are recorded with the target. False when there was
+        nothing to stop (another motion, no target, already stopped)."""
+        if not self.stops:
+            return False
+        self._stopped_at = self._now()
+        self._targets.motion_stopped(self._stopped_at, by)
+        return True
+
+    def ring_scale(self) -> float | None:
+        """The ring's diameter now, as a multiple of the target's size; None
+        when no ring is drawn (another motion, no target, a stopped ring)."""
+        if not self._ring_runs():
+            return None
+        elapsed = self._now() - self._onset
+        if self._config.motion == "ring_shrink":
+            return ring_shrink_scale(elapsed, self._config.ring_shrink)
+        return ring_knock_scale(elapsed, self._config.ring_knock)
 
     def scale(self) -> float:
         if self._config.motion != "pulse":
@@ -494,22 +776,44 @@ class TargetPresenter:
                 self._inner.radius = radius * STANDARD_HOLE_FRACTION
             self._outer.draw()
             self._inner.draw()
+        else:
+            stim = self._stims[self._image]
+            width, height = self._sizes[self._image]
+            stim.pos = self._pos
+            stim.size = (width * scale, height * scale)
+            stim.draw()
+        self._draw_ring()
+
+    def _draw_ring(self) -> None:
+        ring_scale = self.ring_scale()
+        self._ring_drawn = ring_scale is not None
+        if ring_scale is None:
             return
-        stim = self._stims[self._image]
-        width, height = self._sizes[self._image]
-        stim.pos = self._pos
-        stim.size = (width * scale, height * scale)
-        stim.draw()
+        self._ring.pos = self._pos
+        self._ring.radius = self._ring_base_px / 2.0 * ring_scale
+        self._ring.draw()
+        if self._config.motion == "ring_knock":
+            due = knocks_due(self._now() - self._onset, self._config.ring_knock)
+            if due > self._knocks:
+                self._knocks = due
+                if self._knock is not None:
+                    self._knock.play()
 
 
 __all__ = [
     "STANDARD_TARGET_DIAMETER_PX",
     "CalibrationTargets",
+    "KnockSound",
     "PictureDeck",
     "TargetPresenter",
     "check_fits",
     "decode_picture",
     "largest_extent_px",
     "picture_size_px",
+    "knock_waveform",
+    "knocks_due",
     "pulse_scale",
+    "ring_knock_scale",
+    "ring_line_px",
+    "ring_shrink_scale",
 ]

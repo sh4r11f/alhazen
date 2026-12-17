@@ -771,7 +771,14 @@ class TestCalibrationTargetReward:
         # The gaze hits the centre target in validation and misses the rest.
         tracker = TargetTracker([(0.0, GazeSample(gx=960.0, gy=540.0, t=0.0))], clock)
         target_reward = {"volume_ul": 20.0, "pulse_ms": 50} if enabled else None
-        task = OutcomeTask(monkey(by_outcome={"HIT": JUICE}, on_calibration_target=target_reward))
+        # Paid by the error, the rule before 3.24: only the centre target.
+        task = OutcomeTask(
+            monkey(
+                by_outcome={"HIT": JUICE},
+                on_calibration_target=target_reward,
+                validation_pays="within_limit",
+            )
+        )
         runner = build_on_file(path, task, clock=clock, tracker=tracker)
         runner._eyetracker.calibrate()  # also runs the configured post-calibration validation
         assert tracker.on_target is None
@@ -798,6 +805,140 @@ class TestCalibrationTargetReward:
         if enabled:
             assert reward["volumes"]["on_calibration_target"]["ul"] == 20.0
 
+    def target_session(self, tmp_path, **reward: Any):
+        """A session whose gaze sits on the centre target: stable on every
+        validation target, and far off all but the first."""
+        clock = FakeClock()
+        tracker = FreshScriptedTracker([(0.0, GazeSample(gx=960.0, gy=540.0, t=0.0))], clock)
+        pump = SimulatedReward()
+        task = OutcomeTask(monkey(by_outcome={"HIT": JUICE}, **reward))
+        runner = build(tmp_path, task, clock=clock, tracker=tracker, reward=pump)
+        return runner, pump
+
+    def target_rewards(self, tmp_path) -> list[dict[str, Any]]:
+        payloads = [json.loads(row["payload_json"]) for row in events(tmp_path, "REWARD")]
+        return [pay for pay in payloads if "procedure" in pay]
+
+    def test_validation_pays_each_stable_fixation_whatever_its_error(self, tmp_path):
+        runner, pump = self.target_session(tmp_path, on_calibration_target=JUICE)
+        result = runner._eyetracker.validate()
+        runner.run()
+        # Failed on accuracy, and every target was looked at steadily: all paid.
+        assert not result.accepted and result.n_missed == 0
+        assert result.max_error_deg > 5.0
+        assert [
+            (pay["procedure"], pay["target_index"], pay["accepted"])
+            for pay in self.target_rewards(tmp_path)
+        ] == [("validation", index, "auto") for index in range(1, 6)]
+
+    def test_within_limit_pays_only_the_target_inside_the_limit(self, tmp_path):
+        runner, pump = self.target_session(
+            tmp_path, on_calibration_target=JUICE, validation_pays="within_limit"
+        )
+        runner._eyetracker.validate()
+        runner.run()
+        assert [pay["target_index"] for pay in self.target_rewards(tmp_path)] == [1]
+
+    def test_validation_pays_its_own_amount_and_drift_correction_nothing(self, tmp_path):
+        small = JUICE.model_copy(update={"n_pulses": 1})
+        runner, pump = self.target_session(
+            tmp_path, on_calibration_target=JUICE, on_validation_target=small
+        )
+        runner._eyetracker.validate()
+        runner._eyetracker.drift_correct()
+        runner.run()
+        paid = self.target_rewards(tmp_path)
+        assert [(pay["procedure"], pay["target_index"]) for pay in paid] == [
+            ("validation", index) for index in range(1, 6)
+        ]
+        assert all(pay["pulses"]["n_pulses"] == 1 for pay in paid)
+        assert pump.deliveries[:5] == [small] * 5
+
+    def test_without_its_own_amount_validation_pays_the_calibration_amount(self, tmp_path):
+        runner, pump = self.target_session(tmp_path, on_calibration_target=JUICE)
+        runner._eyetracker.validate()
+        runner.run()
+        paid = self.target_rewards(tmp_path)
+        assert [pay["procedure"] for pay in paid] == ["validation"] * 5
+        assert all(pay["pulses"] == JUICE.model_dump(mode="json") for pay in paid)
+
+    def test_a_drift_correction_pays_no_target(self, tmp_path):
+        runner, pump = self.target_session(tmp_path, on_calibration_target=JUICE)
+        runner._eyetracker.drift_correct()
+        runner.run()
+        assert self.target_rewards(tmp_path) == []
+
+    def test_a_validation_amount_alone_pays_validation_and_not_calibration(self, tmp_path):
+        class TargetTracker(FreshScriptedTracker):
+            def set_calibration_target_hook(self, hook):
+                self.on_target = hook
+
+            def calibrate(self):
+                if getattr(self, "on_target", None) is not None:
+                    self.on_target(1, "manual")
+
+        clock = FakeClock()
+        tracker = TargetTracker([(0.0, GazeSample(gx=960.0, gy=540.0, t=0.0))], clock)
+        task = OutcomeTask(monkey(by_outcome={"HIT": JUICE}, on_validation_target=JUICE))
+        runner = build(tmp_path, task, clock=clock, tracker=tracker, reward=SimulatedReward())
+        runner._eyetracker.calibrate()  # and the validation after it
+        runner.run()
+        assert {pay["procedure"] for pay in self.target_rewards(tmp_path)} == {"validation"}
+
+    def test_a_trackers_manual_accept_is_recorded_as_manual(self, tmp_path):
+        class TargetTracker(FreshScriptedTracker):
+            def set_calibration_target_hook(self, hook):
+                self.on_target = hook
+
+            def calibrate(self):
+                if getattr(self, "on_target", None) is not None:
+                    self.on_target(1, "manual")
+                    self.on_target(2, "auto")
+
+        clock = FakeClock()
+        tracker = TargetTracker([(0.0, GazeSample(gx=960.0, gy=540.0, t=0.0))], clock)
+        task = OutcomeTask(monkey(by_outcome={"HIT": JUICE}, on_calibration_target=JUICE))
+        runner = build(tmp_path, task, clock=clock, tracker=tracker, reward=SimulatedReward())
+        runner._eyetracker.calibrate()
+        runner.run()
+        calibration = [
+            pay for pay in self.target_rewards(tmp_path) if pay["procedure"] == "calibration"
+        ]
+        assert [(pay["target_index"], pay["accepted"]) for pay in calibration] == [
+            (1, "manual"),
+            (2, "auto"),
+        ]
+
+    def test_a_validation_amount_alone_requires_a_tracker(self, tmp_path):
+        task = OutcomeTask(monkey(on_validation_target=JUICE))
+        with pytest.raises(ConfigError, match="reward.on_validation_target.*requires an eye"):
+            build(tmp_path, task)
+
+    def test_a_monkey_file_may_pay_validation_targets_only(self):
+        params = monkey(on_validation_target=JUICE)
+        assert params.reward.pays_only_targets()
+        with pytest.raises(ValueError, match="on_validation_target.*single pulse"):
+            monkey(on_validation_target=JUICE, scale=0.1)
+
+    def test_an_unmeasured_validation_volume_names_the_entry(self, tmp_path):
+        task = OutcomeTask(monkey(on_validation_target={"volume_ul": 20.0, "pulse_ms": 50}))
+        with pytest.raises(ConfigError, match="on_validation_target.*no measured"):
+            build_on_file(rig_file(tmp_path), task)
+
+    def test_the_session_card_lists_the_validation_amount(self, tmp_path, daq):
+        path = rig_file(tmp_path)
+        measured(path, pulse_ms=50, ul=20.0)
+        clock = FakeClock()
+        tracker = FreshScriptedTracker([(0.0, GazeSample(gx=960.0, gy=540.0, t=0.0))], clock)
+        task = OutcomeTask(
+            monkey(
+                by_outcome={"HIT": JUICE},
+                on_validation_target={"volume_ul": 40.0, "pulse_ms": 50},
+            )
+        )
+        build_on_file(path, task, clock=clock, tracker=tracker).run()
+        assert card(tmp_path)["reward"]["volumes"]["on_validation_target"]["ul"] == 40.0
+
     def test_an_unmeasured_target_volume_names_the_entry(self, tmp_path):
         task = OutcomeTask(monkey(on_calibration_target={"volume_ul": 20.0, "pulse_ms": 50}))
         with pytest.raises(ConfigError, match="on_calibration_target.*no measured"):
@@ -820,7 +961,11 @@ class TestCalibrationTargetReward:
         path = rig_file(tmp_path)
         measured(path, pulse_ms=50, ul=20.0)
         task = OutcomeTask(
-            monkey(on_calibration_target={"volume_ul": volume, "pulse_ms": 50}, scale=0.2)
+            monkey(
+                on_calibration_target={"volume_ul": volume, "pulse_ms": 50},
+                scale=0.2,
+                validation_pays="within_limit",
+            )
         )
         clock = FakeClock()
         tracker = FreshScriptedTracker([(0.0, GazeSample(gx=960.0, gy=540.0, t=0.0))], clock)

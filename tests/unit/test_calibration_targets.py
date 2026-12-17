@@ -217,6 +217,17 @@ class TestChosenForOneRun:
         chosen = with_calibration_target(rig, appearance="standard", motion="still")
         assert chosen.devices.eyetracker.calibration_target.is_default
 
+    @pytest.mark.parametrize("motion", ["ring_shrink", "ring_knock"])
+    def test_a_ring_motion_drops_the_rigs_other_motion_block(self, motion):
+        rig = self.rig(calibration_target={"motion": "pulse", "pulse": {"rate_hz": 0.5}})
+        target = with_calibration_target(rig, motion=motion).devices.eyetracker.calibration_target
+        assert target.motion == motion and target.pulse == CalibrationPulseConfig()
+        back = self.rig(
+            calibration_target={"motion": "ring_knock", "ring_knock": {"max_scale": 3.0}}
+        )
+        target = with_calibration_target(back, motion="pulse").devices.eyetracker
+        assert target.calibration_target.motion == "pulse"
+
     def test_a_changed_appearance_starts_from_no_names(self):
         rig = self.rig(calibration_target={"appearance": "images", "images": ["monkey_1"]})
         chosen = with_calibration_target(rig, appearance="random_images")

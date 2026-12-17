@@ -69,12 +69,19 @@ from alhazen.devices.eyetracker.procedures import (
     Advance,
     DriftResult,
     GazeCorrection,
+    ValidationPays,
     ValidationResult,
     drift_correct,
     target_record,
     validate,
 )
-from alhazen.devices.eyetracker.protocol import CalibrationResult, CameraFrame, EyeTracker
+from alhazen.devices.eyetracker.protocol import (
+    AUTO,
+    AcceptedHow,
+    CalibrationResult,
+    CameraFrame,
+    EyeTracker,
+)
 from alhazen.devices.eyetracker.settings import configured_settings, end_record, settings_record
 from alhazen.devices.eyetracker.trackpixx_setup import (
     NO_REFLECTION,
@@ -560,6 +567,37 @@ def encode_image(pixels: Any) -> str:
     return base64.b64encode(pixels.tobytes()).decode("ascii")
 
 
+PaidProcedure = Literal["calibration", "validation"]
+
+
+class _TargetPayer:
+    """A shared walk's ``on_target_accepted``: pays through the monitor's
+    hook, and when the payment fails stops the walk (returns False) and
+    keeps the error, which the monitor raises once the walk's result is on
+    the record."""
+
+    def __init__(
+        self,
+        on_target: Callable[[PaidProcedure, int, AcceptedHow], None] | None,
+        procedure: PaidProcedure,
+    ) -> None:
+        self._on_target = on_target
+        self._procedure = procedure
+        self.failure: SessionError | None = None
+        self.hook: Callable[[int, AcceptedHow], bool] | None = (
+            self._pay if on_target is not None else None
+        )
+
+    def _pay(self, index: int, how: AcceptedHow) -> bool:
+        assert self._on_target is not None
+        try:
+            self._on_target(self._procedure, index, how)
+        except SessionError as error:
+            self.failure = error
+            return False
+        return True
+
+
 class EyeTrackerMonitor:
     """One session's eye-tracker procedures and what they found.
 
@@ -677,9 +715,14 @@ class EyeTrackerMonitor:
         # menu, the live monitor): the builder records it in the rig's
         # calibration ledger (session/startup_calibration.py).
         self.on_calibrated: Callable[[CalibrationResult], None] | None = None
-        self.on_target_accepted: (
-            Callable[[Literal["calibration", "validation"], int], None] | None
-        ) = None
+        # Called for each target of a walk that is paid, with the procedure,
+        # the target's one-based number and how it was accepted ("manual" at
+        # the experimenter's press, "auto" when the routine took it). The
+        # runner pays from it; what it raises ends the walk.
+        self.on_target_accepted: Callable[[PaidProcedure, int, AcceptedHow], None] | None = None
+        # What a validation target is paid for (the
+        # task's ``reward.validation_pays``, set with the hook above).
+        self.validation_pays: ValidationPays = "fixation"
         # The live monitor's guide to the procedure running now, or to the
         # last one if it failed or was stopped and nobody has resumed since
         # (``procedure``, ``dismiss_procedure``); None otherwise.
@@ -736,7 +779,9 @@ class EyeTrackerMonitor:
         set_target_hook = getattr(self._tracker, "set_calibration_target_hook", None)
         on_target = self.on_target_accepted
         if set_target_hook is not None and on_target is not None:
-            set_target_hook(lambda index: on_target("calibration", index))
+            # A tracker that says only which target (a backend written before
+            # the hook carried how) is taken as the routine's.
+            set_target_hook(lambda index, how=AUTO: on_target("calibration", index, how))
         self._stop_walk = False
         self._ask_fit_fresh = False
         self._restart_walk = False
@@ -961,21 +1006,7 @@ class EyeTrackerMonitor:
             return self._validate(walk)
 
     def _validate(self, advance: Advance | None) -> ValidationResult:
-        on_target = self.on_target_accepted
-        target_failure: SessionError | None = None
-
-        def accept_target(index: int) -> bool:
-            nonlocal target_failure
-            assert on_target is not None
-            try:
-                on_target("validation", index)
-            except SessionError as error:
-                # Stop accepting targets, then record the partial walk
-                # before the runner unwinds the session.
-                target_failure = error
-                return False
-            return True
-
+        pay = _TargetPayer(self.on_target_accepted, "validation")
         result = validate(
             self._walk_tracker(),
             self._display,
@@ -987,7 +1018,8 @@ class EyeTrackerMonitor:
             advance=advance if advance is not None else self._current_routine,
             calibration_targets=self.calibration_targets,
             progress=self._on_progress,
-            on_target_accepted=accept_target if on_target is not None else None,
+            on_target_accepted=pay.hook,
+            pays=self.validation_pays,
             task_points_deg=self.task_validation_points_deg,
         )
         self.validation = result
@@ -1010,8 +1042,8 @@ class EyeTrackerMonitor:
             per_target or "none measured",
         )
         self._emit("VALIDATION", payload)
-        if target_failure is not None:
-            raise target_failure
+        if pay.failure is not None:
+            raise pay.failure
         return result
 
     def data_quality_summary(self) -> dict[str, Any]:

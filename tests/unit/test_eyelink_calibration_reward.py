@@ -44,7 +44,7 @@ def hooked(fake_pylink, **cfg: Any) -> tuple[EyeLinkTracker, FakeEyeLink, list[t
     tracker, connection, _ = configured(fake_pylink, **{"calibration_type": "HV5", **cfg})
     told: list[tuple[int, Any]] = []
     tracker.set_calibration_target_hook(
-        lambda index: told.append((index, connection.up, connection.mode == CALIBRATE))
+        lambda index, how: told.append((index, connection.up, connection.mode == CALIBRATE))
     )
     return tracker, connection, told
 
@@ -66,6 +66,12 @@ class TestWhatIsCountedAsTaken:
             connection.on_turn = take_each_target(fake_psychopy.pressed)
         result = tracker.calibrate()
         assert result.ok is True
+        if advance == "manual":
+            # Each is told as its SPACE goes to the tracker, while it is
+            # still up, and not again when the tracker is seen to have
+            # taken it.
+            assert told == [(k, k - 1, True) for k in range(1, 6)]
+            return
         # Target k is told while target k+1 is up, the last with the result
         # and before the tracker has left its calibration: none is held back.
         assert told == [
@@ -142,12 +148,11 @@ class TestWhatIsCountedAsTaken:
             assert tracker.calibrate().ok is True
         assert indices(told) == [1, 2, 3, 4, 5] * 3
         # The first walk's last target on its new text, inside the
-        # calibration; the repeats' once the setup has closed.
-        assert [in_calibration for index, _, in_calibration in told if index == 5] == [
-            True,
-            False,
-            False,
-        ]
+        # calibration; the repeats' once the setup has closed. A target
+        # accepted by SPACE is told at the press, inside the calibration.
+        assert [in_calibration for index, _, in_calibration in told if index == 5] == (
+            [True, True, True] if advance == "manual" else [True, False, False]
+        )
 
     def test_a_good_result_and_the_fit_count_the_last_target_once(
         self,
@@ -239,7 +244,14 @@ class TestWhatIsCountedAsTaken:
         assert tracker.calibrate().ok is True
         assert indices(told) == [1, 2, 3, 4, 5]
 
-    def test_space_the_tracker_does_not_take_counts_nothing(self, fake_pylink, fake_psychopy):  # noqa: F811
+    def test_space_the_tracker_does_not_take_is_told_once_as_the_experimenters(
+        self,
+        fake_pylink,  # noqa: F811
+        fake_psychopy,  # noqa: F811
+    ):
+        # The accept is the experimenter's judgement that the eye is on the
+        # target, and is paid at the press whatever the tracker makes of the
+        # key; pressing again for the same target tells nothing more.
         tracker, connection, told = hooked(fake_pylink)
         connection.no_eye = True
 
@@ -251,7 +263,7 @@ class TestWhatIsCountedAsTaken:
 
         connection.on_turn = on_turn
         assert tracker.calibrate().aborted
-        assert told == []
+        assert told == [(1, 0, True)]
 
     def test_a_target_redrawn_or_erased_and_drawn_again_counts_nothing(
         self,
@@ -332,7 +344,7 @@ class TestWhatIsCountedAsTaken:
             [(CALIBRATE, "image_request"), (MENU, "resume")],
             calibration_type="HV5",
         )
-        tracker.set_calibration_target_hook(told.append)
+        tracker.set_calibration_target_hook(lambda index, how: told.append(index))
         state = {"walk": 0, "was": MENU}
 
         def on_turn(host: FakeEyeLink, turn: int) -> None:
@@ -373,7 +385,7 @@ class TestAHookThatFails:
 
         connection.doTrackerSetup = tracked_setup
 
-        def hook(index: int) -> None:
+        def hook(index: int, how: str) -> None:
             told.append(index)
             if index == 2:
                 raise ValueError("pump unplugged")
@@ -389,7 +401,7 @@ class TestAHookThatFails:
 
         # The next calibration starts clean, with whatever hook is set then.
         again: list[int] = []
-        tracker.set_calibration_target_hook(again.append)
+        tracker.set_calibration_target_hook(lambda index, how: again.append(index))
         assert tracker.calibrate().ok is True
         assert again == [1, 2, 3, 4, 5]
 
@@ -397,7 +409,7 @@ class TestAHookThatFails:
         tracker, _, _ = configured(fake_pylink, calibration_type="HV5", calibration_advance="auto")
         told: list[int] = []
 
-        def hook(index: int) -> None:
+        def hook(index: int, how: str) -> None:
             told.append(index)
             if index == 5:
                 raise ValueError("pump unplugged")
@@ -646,3 +658,329 @@ class TestTheSessionPaysEachTarget:
             harness.eyetracker.calibrate()
         assert [name for name, _ in journal(harness, *REWARD_EVENTS)] == ["REWARD_CANCELLED"]
         assert len(pump.deliveries) == 1
+
+
+# ----------------------------------------------------------------------
+# An accept is paid as it is sent to the tracker, and not again
+# ----------------------------------------------------------------------
+
+
+def hows(fake_pylink, **cfg: Any) -> tuple[EyeLinkTracker, FakeEyeLink, list[tuple[int, str]]]:  # noqa: F811
+    tracker, connection, _ = configured(fake_pylink, **{"calibration_type": "HV5", **cfg})
+    told: list[tuple[int, str]] = []
+    tracker.set_calibration_target_hook(lambda index, how: told.append((index, how)))
+    return tracker, connection, told
+
+
+class TestSpaceIsPaidAtThePress:
+    def test_each_accept_is_told_as_manual_and_the_inference_adds_nothing(
+        self,
+        fake_pylink,  # noqa: F811
+        fake_psychopy,  # noqa: F811
+    ):
+        tracker, connection, told = hows(fake_pylink)
+        connection.on_turn = take_each_target(fake_psychopy.pressed)
+        assert tracker.calibrate().ok is True
+        # Five targets, five tellings: the tracker going on from each (the
+        # inferred acceptance) does not tell it a second time.
+        assert told == [(i, "manual_sent") for i in range(1, 6)]
+
+    def test_the_trackers_own_routine_is_told_as_auto(self, fake_pylink, fake_psychopy):  # noqa: F811
+        tracker, _, told = hows(fake_pylink, calibration_advance="auto")
+        assert tracker.calibrate().ok is True
+        assert told == [(i, "auto") for i in range(1, 6)]
+
+    def test_space_during_the_trackers_routine_is_the_experimenters_for_that_target(
+        self,
+        fake_pylink,  # noqa: F811
+        fake_psychopy,  # noqa: F811
+    ):
+        tracker, connection, told = hows(fake_pylink, calibration_advance="auto")
+        pressed = [False]
+
+        def on_turn(host: FakeEyeLink, turn: int) -> None:
+            if host.mode == CALIBRATE and host.up == 2 and not pressed[0]:
+                pressed[0] = True
+                fake_psychopy.pressed.append("space")
+
+        connection.on_turn = on_turn
+        assert tracker.calibrate().ok is True
+        assert sorted(index for index, _ in told) == [1, 2, 3, 4, 5]
+        assert dict(told)[3] == "manual_sent"
+        assert {how for index, how in told if index != 3} == {"auto"}
+
+    def test_a_second_walk_tells_its_own_targets(self, fake_pylink, fake_psychopy):  # noqa: F811
+        tracker, connection, told = hows(fake_pylink)
+        connection.on_turn = take_each_target(fake_psychopy.pressed)
+        assert tracker.calibrate().ok is True
+        connection.on_turn = take_each_target(fake_psychopy.pressed)
+        assert tracker.calibrate().ok is True
+        assert told == [(i, "manual_sent") for i in range(1, 6)] * 2
+
+    @pytest.mark.parametrize(("advance", "how"), [("manual", "manual_sent"), ("auto", "auto")])
+    def test_the_session_pays_five_rewards_and_says_how_each_was_accepted(
+        self,
+        tmp_path,
+        fake_pylink,  # noqa: F811
+        fake_psychopy,  # noqa: F811
+        advance,
+        how,
+    ):
+        harness, connection, pump = eyelink_session(
+            tmp_path, fake_pylink, calibration_advance=advance
+        )
+        if advance == "manual":
+            connection.on_turn = take_each_target(fake_psychopy.pressed)
+        assert harness.eyetracker.calibrate().ok is True
+        rows = journal(harness, *REWARD_EVENTS)
+        assert [(name, p["procedure"], p["target_index"], p["accepted"]) for name, p in rows] == [
+            ("REWARD", "calibration", i, how) for i in range(1, 6)
+        ]
+        # Paid once each: the SPACE's pay and the inferred pay are one.
+        assert pump.deliveries == [TARGET_PAY] * 5
+
+    def test_the_manual_reward_is_delivered_while_its_target_is_still_up(
+        self,
+        tmp_path,
+        fake_pylink,  # noqa: F811
+        fake_psychopy,  # noqa: F811
+    ):
+        harness, connection, pump = eyelink_session(tmp_path, fake_pylink)
+        press = take_each_target(fake_psychopy.pressed)
+        seen: list[tuple[int, int]] = []
+
+        def on_turn(host: FakeEyeLink, turn: int) -> None:
+            seen.append((host.taken, len(pump.deliveries)))
+            press(host, turn)
+
+        connection.on_turn = on_turn
+        harness.eyetracker.calibrate()
+        # Never behind the tracker: a target the tracker has taken was paid
+        # no later than the turn that sent its SPACE.
+        assert all(paid >= taken for taken, paid in seen)
+        assert len(pump.deliveries) == 5
+
+    def test_a_pump_that_fails_at_a_press_stops_the_walk(
+        self,
+        tmp_path,
+        fake_pylink,  # noqa: F811
+        fake_psychopy,  # noqa: F811
+    ):
+        class Broken(SimulatedReward):
+            def deliver(self, pulses: Any) -> None:
+                self.deliveries.append(pulses)
+                if len(self.deliveries) == 2:
+                    raise RuntimeError("pump unplugged")
+
+        harness, connection, pump = eyelink_session(tmp_path, fake_pylink, reward=Broken())
+        connection.on_turn = take_each_target(fake_psychopy.pressed)
+        with pytest.raises(SessionError, match="calibration target 2.*Check the pump"):
+            harness.eyetracker.calibrate()
+        rows = journal(harness, *REWARD_EVENTS)
+        assert [(name, p["target_index"], p["accepted"]) for name, p in rows] == [
+            ("REWARD", 1, "manual_sent"),
+            ("REWARD_FAILED", 2, "manual_sent"),
+        ]
+        assert len(pump.deliveries) == 2
+
+
+class TestAnAcceptSentIsNotATargetTaken:
+    """The Host PC acknowledges no key: what is paid at SPACE is the
+    experimenter's judgement, recorded as ``manual_sent``, and only a key
+    that goes to the tracker for a target that is up."""
+
+    def test_a_space_the_tracker_does_not_act_on_is_paid_once_and_said_to_be_only_sent(
+        self,
+        fake_pylink,  # noqa: F811
+        fake_psychopy,  # noqa: F811
+        caplog,
+    ):
+        tracker, connection, told = hows(fake_pylink)
+        connection.no_eye = True  # the tracker takes nothing
+        presses = [0]
+
+        def on_turn(host: FakeEyeLink, turn: int) -> None:
+            if host.mode == CALIBRATE and host.up == 0 and presses[0] < 3:
+                presses[0] += 1
+                fake_psychopy.pressed.append("space")
+            elif presses[0] == 3:
+                presses[0] += 1
+                fake_psychopy.pressed.append("escape")
+
+        connection.on_turn = on_turn
+        with caplog.at_level("INFO"):
+            tracker.calibrate()
+        # Three SPACEs reached the tracker; the target was told once.
+        assert told == [(1, "manual_sent")]
+        sent = [r.getMessage() for r in caplog.records if "accept sent for target" in r.message]
+        assert len(sent) == 1 and "has not been seen to take the target" in sent[0]
+        # Nothing says the tracker took it.
+        assert not [r for r in caplog.records if "counted as taken" in r.getMessage()]
+
+    def test_the_trackers_taking_is_logged_apart_from_the_accept_sent(
+        self,
+        fake_pylink,  # noqa: F811
+        fake_psychopy,  # noqa: F811
+        caplog,
+    ):
+        tracker, connection, told = hows(fake_pylink)
+        connection.on_turn = take_each_target(fake_psychopy.pressed)
+        with caplog.at_level("INFO"):
+            assert tracker.calibrate().ok is True
+        messages = [r.getMessage() for r in caplog.records]
+        assert sum("accept sent for target" in m for m in messages) == 5
+        assert sum("counted as taken (inferred" in m for m in messages) == 5
+        assert told == [(i, "manual_sent") for i in range(1, 6)]
+
+    def test_an_accept_with_no_target_up_is_not_paid(self):
+        from alhazen.devices.eyetracker.eyelink_drive import (
+            RESUME,
+            CalibrationDrive,
+            TrackerSays,
+        )
+
+        drive = CalibrationDrive(5, "manual", FakeClock())
+        drive.step(TrackerSays(calibrating=False), [])
+        assert drive.step(TrackerSays(calibrating=True), [RESUME]) == []
+        assert drive.take_asked() == []
+
+    def test_an_accept_that_was_not_sent_is_not_paid(
+        self,
+        fake_pylink,  # noqa: F811
+        fake_psychopy,  # noqa: F811
+        caplog,
+    ):
+        class Drive:
+            walks = 1
+
+            def take_new_pictures(self) -> int:
+                return 0
+
+            def take_asked(self) -> list[int]:
+                return [1]
+
+            def take_accepted(self) -> list[int]:
+                return []
+
+        tracker, _, told = hows(fake_pylink)
+        with caplog.at_level("WARNING"):
+            tracker._report_accepted(Drive(), [])  # the step sent no key
+        assert told == []
+        assert "was not sent to the tracker; nothing is paid" in caplog.text
+        # The same accept, sent: paid.
+        tracker._report_accepted(Drive(), ["space"])
+        assert told == [(1, "manual_sent")]
+
+    def test_the_reward_event_says_sent_not_accepted(
+        self,
+        tmp_path,
+        fake_pylink,  # noqa: F811
+        fake_psychopy,  # noqa: F811
+    ):
+        harness, connection, pump = eyelink_session(tmp_path, fake_pylink)
+        connection.no_eye = True
+        state = [0]
+
+        def on_turn(host: FakeEyeLink, turn: int) -> None:
+            if host.mode == CALIBRATE and host.up == 0 and state[0] < 2:
+                state[0] += 1
+                fake_psychopy.pressed.append("space")
+            elif state[0] == 2:
+                state[0] += 1
+                fake_psychopy.pressed.append("escape")
+
+        connection.on_turn = on_turn
+        harness.eyetracker.calibrate()
+        rows = journal(harness, *REWARD_EVENTS)
+        assert [(name, p["target_index"], p["accepted"]) for name, p in rows] == [
+            ("REWARD", 1, "manual_sent")
+        ]
+        assert pump.deliveries == [TARGET_PAY]
+
+
+class TestTheDriveTakesANewPictureAndNoSkip:
+    def test_new_picture_sends_the_tracker_nothing(self):
+        from alhazen.devices.eyetracker.eyelink_drive import (
+            COMMANDS,
+            NEW_PICTURE,
+            CalibrationDrive,
+            TrackerSays,
+        )
+
+        assert NEW_PICTURE in COMMANDS and "skip_target" not in COMMANDS
+        drive = CalibrationDrive(5, "manual", FakeClock())
+        assert drive.step(TrackerSays(calibrating=False), []) == ["c"]
+        drive.step(TrackerSays(calibrating=True), [])
+        # No target up yet: the command is not offered and does nothing.
+        walking = TrackerSays(calibrating=True)
+        assert NEW_PICTURE not in drive.accepts(walking)
+        drive.target((0.0, 0.0))
+        assert NEW_PICTURE in drive.accepts(walking)
+        assert drive.step(walking, [NEW_PICTURE, NEW_PICTURE]) == []
+        assert drive.take_new_pictures() == 2 and drive.take_new_pictures() == 0
+        assert drive.take_asked() == [] and drive.take_accepted() == []
+
+    def test_n_puts_a_new_picture_on_the_target_and_takes_nothing(
+        self,
+        fake_pylink,  # noqa: F811
+        fake_psychopy,  # noqa: F811
+    ):
+        tracker, connection, told = hows(fake_pylink)
+        swaps: list[int | None] = []
+        tracker._graphics.new_target_picture = lambda: swaps.append(connection.up) or True
+        press = take_each_target(fake_psychopy.pressed)
+        asked = [False]
+
+        def on_turn(host: FakeEyeLink, turn: int) -> None:
+            if host.mode == CALIBRATE and host.up == 0 and not asked[0]:
+                asked[0] = True
+                fake_psychopy.pressed.append("n")
+                return
+            press(host, turn)
+
+        connection.on_turn = on_turn
+        assert tracker.calibrate().ok is True
+        assert swaps == [0]
+        # The Host heard nothing of it: its five SPACEs, and no other key.
+        assert [key for mode, key in connection.keys_received if mode == "calibration"][:5] == [
+            32
+        ] * 5
+        assert told == [(i, "manual_sent") for i in range(1, 6)]
+
+
+class TestAWalkStartedOverPaysAgain:
+    def test_targets_told_in_a_walk_left_for_the_camera_are_told_in_the_next(
+        self,
+        fake_pylink,  # noqa: F811
+        fake_psychopy,  # noqa: F811
+    ):
+        class Drive:
+            walks = 1
+            asked: list[int] = []
+            taken: list[int] = []
+
+            def take_new_pictures(self) -> int:
+                return 0
+
+            def take_asked(self) -> list[int]:
+                asked, self.asked = self.asked, []
+                return asked
+
+            def take_accepted(self) -> list[int]:
+                taken, self.taken = self.taken, []
+                return taken
+
+        tracker, _, told = hows(fake_pylink)
+        drive = Drive()
+        drive.asked, drive.taken = [1, 2], [1]
+        tracker._report_accepted(drive, ["space"])
+        assert told == [(1, "manual_sent"), (2, "manual_sent")]
+        # The same walk: neither is told again. A walk started over: both are.
+        drive.taken = [2]
+        tracker._report_accepted(drive, [])
+        assert len(told) == 2
+        drive.walks, drive.asked = 2, [1]
+        tracker._report_accepted(drive, ["space"])
+        drive.taken = [1, 2]
+        tracker._report_accepted(drive, [])
+        assert told[2:] == [(1, "manual_sent"), (2, "auto")]

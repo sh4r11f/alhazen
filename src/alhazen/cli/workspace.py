@@ -597,7 +597,7 @@ class CalibrationChoice(BaseModel):
     model_config = ConfigDict(extra="forbid")
     appearance: Literal["standard", "images", "random_images"] | None = None
     images: list[str] | None = None
-    motion: Literal["still", "pulse"] | None = None
+    motion: Literal["still", "pulse", "ring_shrink", "ring_knock"] | None = None
 
 
 def _calibration_arguments(

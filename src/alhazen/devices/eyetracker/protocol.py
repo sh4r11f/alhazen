@@ -72,10 +72,13 @@ today, and must go on doing so without growing methods it has no use for.
   ``("calibrating", "target 3 of 9 · eyes: both tracked")`` — so the
   live monitor can follow a procedure the render thread is busy running.
 - ``set_calibration_target_hook(hook: TargetAcceptedHook | None)``: a callable
-  the backend calls after sampling a calibration point for the first time in
-  a walk. A tracker offers it when it can confirm sampling a point (the
-  TRACKPixx3), or infer it from nothing weaker than the device going on to
-  a new point or giving a good result (the EyeLink, eyelink_drive.py).
+  the backend calls once per calibration point in a walk, with the point's
+  one-based number and how it was accepted. ``"manual"``: at the
+  experimenter's accept (SPACE, or the live monitor's Resume), as it is
+  pressed. ``"auto"``: when the automated routine takes the point — after
+  sampling it (the TRACKPixx3), or inferred from nothing weaker than the
+  device going on to a new point or giving a good result (the EyeLink,
+  eyelink_drive.py). A point paid at a press is not reported again.
 - ``camera_capabilities(context: CameraContext) -> Sequence[Capability]`` and
   ``camera_action(request: CameraRequest) -> CameraOutcome``: what the live
   monitor's Camera setup can show and do on this tracker beyond the numeric
@@ -96,8 +99,10 @@ today, and must go on doing so without growing methods it has no use for.
   backend's own calibration walk reads between its key reads, for the live
   monitor's buttons: ``source(accepted)`` returns the commands it can act on
   now, by name, oldest first — ``"resume"`` (what SPACE does: start at the
-  guide, accept the target), ``"back"`` (BACKSPACE) and ``"pause"`` (the stop
-  key) — and only those of ``accepted``; the others wait for a later read.
+  guide, accept the target), ``"back"`` (BACKSPACE), ``"pause"`` (the stop
+  key), ``"skip_target"`` (leave the target unaccepted, where the walk can)
+  and ``"new_picture"`` (another picture on the target up) — and only those
+  of ``accepted``; the others wait for a later read.
   Offered by every backend whose calibration alhazen runs: the TRACKPixx3,
   the mouse stand-in, and the EyeLink. The EyeLink's camera section is not
   among them: it is opened and worked by ``camera_action``.
@@ -288,6 +293,20 @@ class TargetShown:
     # None: not sampled (a target of a validation or a drift correction,
     # which read gaze over time, or one never accepted).
     sample_scale: float | None = None
+    # When its ring stopped (motion: ring_knock), on the session clock: the
+    # moment gaze was seen on the target or it was accepted. None for a
+    # motion that does not stop, and for a target left before it did.
+    motion_stopped_t: float | None = None
+    # What stopped it: ``on_target`` (gaze was seen on the target, a walk
+    # with a position estimate only), ``accepted`` (the target was taken:
+    # the experimenter's accept or the routine's, whatever the error) or
+    # ``ended`` (the tracker took the target down).
+    motion_stopped_by: str | None = None
+    # The walk's skip command left this target unaccepted and unpaid.
+    skipped: bool = False
+    # The walk's new-picture command put this picture on the target already
+    # up: the same position as the entry before, the next picture of the deck.
+    new_picture: bool = False
 
 
 @dataclass(frozen=True)
@@ -567,8 +586,24 @@ class CameraFrame:
 # has got: ``hook(stage, detail)``. See the module docstring.
 ProgressHook = Callable[[str, str], None]
 
-# Called with the one-based target index after a target is accepted.
-TargetAcceptedHook = Callable[[int], None]
+# How a walk's target was accepted: by the experimenter (a key at the rig or
+# the live monitor's Resume) or by the automated routine. ``manual_sent`` is
+# the experimenter's accept sent to a tracker that does not say whether it
+# took the target (the EyeLink's Host-driven calibration): the experimenter's
+# judgement that the eye was on the target, not the tracker's acceptance.
+AcceptedHow = Literal["manual", "auto", "manual_sent"]
+MANUAL: AcceptedHow = "manual"
+AUTO: AcceptedHow = "auto"
+MANUAL_SENT: AcceptedHow = "manual_sent"
+
+# What stopped a ring that runs until its target is fixated
+# (TargetShown.motion_stopped_by).
+STOPPED_ON_TARGET = "on_target"
+STOPPED_ACCEPTED = "accepted"
+STOPPED_ENDED = "ended"
+
+# Called with the one-based target index and how the target was accepted.
+TargetAcceptedHook = Callable[[int, AcceptedHow], None]
 
 # What a backend's calibration walk reads the live monitor's commands from:
 # ``source(accepted)`` -> the names it can act on now. See the module docstring.

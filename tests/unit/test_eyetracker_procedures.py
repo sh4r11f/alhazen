@@ -22,9 +22,11 @@ from alhazen.config.models import EyeTrackerConfig
 from alhazen.devices.eyetracker.procedures import (
     ABORT_KEY,
     ACCEPT_KEYS,
+    NEW_PICTURE_KEY,
     PROCEDURE_KEYS,
     PROCEDURE_TRIAL_INDEX,
     REDO_KEY,
+    SKIP_KEY,
     DriftResult,
     GazeCorrection,
     ProcedureTiming,
@@ -155,7 +157,15 @@ class TestKeys:
         assert "space" in ACCEPT_KEYS
         assert REDO_KEY == "backspace"
         assert ABORT_KEY == "escape"
-        assert set(PROCEDURE_KEYS) == {*ACCEPT_KEYS, REDO_KEY, ABORT_KEY}
+        # ...and the two that leave a target or change its picture.
+        assert (SKIP_KEY, NEW_PICTURE_KEY) == ("s", "n")
+        assert set(PROCEDURE_KEYS) == {
+            *ACCEPT_KEYS,
+            REDO_KEY,
+            ABORT_KEY,
+            SKIP_KEY,
+            NEW_PICTURE_KEY,
+        }
 
 
 class TestValidationTargets:
@@ -230,7 +240,7 @@ class TestManualValidation:
         assert not result.accepted
         assert "FAILED" in result.summary() and "worst 2.50°" in result.summary()
 
-    def test_only_accurate_targets_report_acceptance_before_the_next_target(self):
+    def test_within_limit_pays_only_accurate_targets_before_the_next_target(self):
         rig = Rig(calibration_type="HV5", accuracy_max_deg=1.0)
         accepted = []
 
@@ -240,68 +250,82 @@ class TestManualValidation:
             rig.subject.offset_px = (SCREEN.deg2px(2.5) if index == 3 else 0.0, 0.0)
             return rig.subject.make_target(position)
 
-        rig.accept_each_target(5)
+        rig.experimenter.press(0.3, "space")
+        rig.experimenter.press(0.8, "space")  # no eye: not taken
+        rig.experimenter.press(0.9, "s")
+        for at in (1.4, 1.9, 2.4):
+            rig.experimenter.press(at, "space")
         result = rig.validate(
             make_target=mixed_gaze,
-            on_target_accepted=lambda index: accepted.append((index, len(rig.subject.shown))),
+            on_target_accepted=lambda index, how: accepted.append((index, len(rig.subject.shown))),
+            pays="within_limit",
         )
         assert not result.accepted
+        assert result.n_missed == 1 and result.targets[1].skipped
+        # The third was measured and taken, and is over the limit: not paid.
+        assert result.targets[2].error_deg == pytest.approx(2.5)
         assert accepted == [(1, 1), (4, 4), (5, 5)]
 
-    def test_a_second_space_restarts_the_window(self):
-        """SPACE pressed again before the window closes starts it over: the
-        experimenter saw the subject move and wants the fixation after it,
-        not a window with the move averaged in."""
+    def test_an_accept_while_the_eye_moves_is_not_taken_and_the_next_is(self, caplog):
+        """SPACE as the subject moves takes nothing: the window before it
+        has the move in it. The next SPACE, with the eye still, takes the
+        fixation after the move and none of what came before."""
         rig = Rig(calibration_type="HV5")
+        paid: list[tuple[int, str, float]] = []
 
         def move_late(t: float) -> tuple[float, float]:
-            # 5° off until 0.35 s, on target from then on.
-            return (SCREEN.deg2px(5.0), 0.0) if t < 0.35 else (0.0, 0.0)
+            # 5° off until 0.25 s, on target from then on.
+            return (SCREEN.deg2px(5.0), 0.0) if t < 0.25 else (0.0, 0.0)
 
         rig.subject.perturb = move_late
         rig.experimenter.press(0.3, "space")
-        rig.experimenter.press(0.35, "space")
-        result = rig.validate(targets=[(0.0, 0.0)])
-        # Every sample came after the second press: none of the 5° in it.
+        rig.experimenter.press(0.45, "space")
+        with caplog.at_level(logging.INFO):
+            result = rig.validate(
+                targets=[(0.0, 0.0)],
+                on_target_accepted=lambda i, how: paid.append((i, how, rig.clock.now())),
+            )
+        assert "accept not taken (the eye is not holding still" in caplog.text
         assert result.targets[0].error_deg == pytest.approx(0.0)
-        # ...and the window ran a full sample_s from the second press.
-        assert rig.clock.now() == pytest.approx(0.35 + FAST.sample_s, abs=2 * FRAME_S)
+        # Paid once, at the second press, and the walk went on there.
+        assert [(i, how) for i, how, _ in paid] == [(1, "manual")]
+        assert paid[0][2] == pytest.approx(0.45, abs=2 * FRAME_S)
+        assert rig.clock.now() == pytest.approx(0.45, abs=2 * FRAME_S)
 
-    def test_the_window_is_the_sample_after_the_accept(self):
-        # The subject moves onto the target only after the experimenter
-        # accepts: what is measured must be the gaze *after* SPACE, not the
-        # gaze while they were still looking elsewhere.
+    def test_the_window_is_the_sample_before_the_accept(self):
+        # The subject leaves the target as the experimenter accepts: what is
+        # measured is the fixation they saw, before SPACE, and the walk does
+        # not wait for anything after it.
         rig = Rig(calibration_type="HV5")
-        target_shown = rig.subject.shown
-        rig.subject.offset_px = (SCREEN.deg2px(3.0), 0.0)
 
-        def move_on_target(t: float) -> tuple[float, float]:
-            # From t=0.3 the subject is on target (offset cancelled).
-            return (-SCREEN.deg2px(3.0), 0.0) if t >= 0.3 else (0.0, 0.0)
+        def leave(t: float) -> tuple[float, float]:
+            return (SCREEN.deg2px(3.0), 0.0) if t >= 0.32 else (0.0, 0.0)
 
-        rig.subject.perturb = move_on_target
+        rig.subject.perturb = leave
         rig.experimenter.press(0.3, "space")
         result = rig.validate(targets=[(0.0, 0.0)])
-        assert target_shown
         assert result.targets[0].error_deg == pytest.approx(0.0)
+        assert rig.clock.now() == pytest.approx(0.3, abs=2 * FRAME_S)
 
-    def test_an_accept_during_the_settle_waits_for_it(self):
-        # SPACE the instant the target appears: the window still opens only
-        # once the settle time has passed, so the saccade is not averaged in.
+    def test_an_accept_during_the_settle_is_not_taken(self, caplog):
+        # SPACE the instant the target appears: there is no fixation on it
+        # yet. The window starts only once the settle time has passed, so
+        # the saccade is in no measurement.
         rig = Rig(calibration_type="HV5")
-        moves: list[float] = []
 
         def landing(t: float) -> tuple[float, float]:
-            moves.append(t)
             # Off by 5° until the settle ends, on target after.
             return (SCREEN.deg2px(5.0), 0.0) if t < FAST.settle_s else (0.0, 0.0)
 
         rig.subject.perturb = landing
         rig.experimenter.press(0.0, "space")
-        result = rig.validate(targets=[(0.0, 0.0)])
+        rig.experimenter.press(0.3, "space")
+        with caplog.at_level(logging.INFO):
+            result = rig.validate(targets=[(0.0, 0.0)])
+        assert "accept not taken (no full window of gaze on the target yet)" in caplog.text
         assert result.targets[0].error_deg == pytest.approx(0.0)
-        # And the window is a full sample_s long, counted from the settle.
-        assert result.targets[0].n_samples >= round(FAST.sample_s / FRAME_S)
+        # And the window is a full sample_s long.
+        assert result.targets[0].n_samples >= round(FAST.sample_s / FRAME_S) - 1
 
     def test_a_blink_inside_the_window_is_dropped_not_fatal(self):
         rig = Rig(calibration_type="HV5")
@@ -317,16 +341,29 @@ class TestManualValidation:
             return (0.0, 0.0)
 
         rig.subject.perturb = blink_once
-        rig.experimenter.press(0.12, "space")
+        rig.experimenter.press(0.22, "space")
         result = rig.validate(targets=[(0.0, 0.0)])
         assert result.targets[0].error_deg == pytest.approx(0.0)
         assert result.accepted
 
-    def test_no_gaze_at_all_is_a_missed_target_and_a_failed_validation(self):
+    def test_no_gaze_at_all_takes_no_accept_and_skipped_is_a_failed_validation(self, caplog):
         rig = Rig(calibration_type="HV5")
         rig.subject.blink = True
-        rig.accept_each_target(5)
-        result = rig.validate()
+        paid: list[int] = []
+        said: list[str] = []
+        for i in range(5):
+            rig.experimenter.press(0.3 + i * 0.5, "space")  # not taken
+            rig.experimenter.press(0.4 + i * 0.5, "s")
+        with caplog.at_level(logging.INFO):
+            result = rig.validate(
+                on_target_accepted=lambda index, how: paid.append(index),
+                progress=lambda stage, detail: said.append(detail),
+            )
+        assert caplog.text.count("accept not taken (no new gaze sample in the window)") == 5
+        assert any("ACCEPT NOT TAKEN: no new gaze sample in the window" in d for d in said)
+        assert paid == []
+        # Each target stayed up until it was skipped.
+        assert len(rig.subject.shown) == 5
         assert result.n_missed == 5
         assert result.mean_error_deg is None
         assert not result.accepted
@@ -342,7 +379,9 @@ class TestManualValidation:
             rig.subject.blink = len(rig.subject.shown) == 2
             return rig.subject.make_target(position)
 
-        rig.accept_each_target(5)
+        for at in (0.3, 0.8, 1.3, 1.9, 2.4):
+            rig.experimenter.press(at, "space")  # the third: not taken
+        rig.experimenter.press(1.4, "s")
         result = rig.validate(make_target=blink_third)
         assert result.n_missed == 1
         assert result.max_error_deg == pytest.approx(0.0)
@@ -373,7 +412,7 @@ class TestManualValidation:
         rig.experimenter.press(2.5, "space")  # 4
         rig.experimenter.press(3.0, "space")  # 5
         accepted = []
-        result = rig.validate(on_target_accepted=accepted.append)
+        result = rig.validate(on_target_accepted=lambda index, how: accepted.append(index))
         grid = validation_targets(rig.cfg, SCREEN)
         assert rig.subject.shown == [grid[0], grid[1], grid[2], grid[1], grid[2], grid[3], grid[4]]
         assert [t.target_px for t in result.targets] == grid
@@ -439,10 +478,11 @@ class TestAutoValidation:
         rig.validate(targets=[(0.0, 0.0)])
         assert rig.clock.now() >= FAST.settle_s + FAST.sample_s * 0.9
 
-    def test_space_takes_the_window_as_it_stands(self):
+    def test_space_takes_the_window_as_it_stands_under_within_limit(self):
         """A subject who is usable but never still enough for auto (±1.5° of
         jitter, over the 1° stability rule) would time out as missed at 1 s;
-        SPACE at 0.5 s takes the full window that is there, jitter and all."""
+        SPACE at 0.5 s takes the full window that is there, jitter and all,
+        where the target is paid by its error (``within_limit``)."""
         rig = Rig(calibration_type="HV5", calibration_advance="auto")
         rig.subject.offset_px = (SCREEN.deg2px(2.0), 0.0)
         step = {"n": 0}
@@ -454,7 +494,7 @@ class TestAutoValidation:
 
         rig.subject.perturb = jitter
         rig.experimenter.press(0.5, "space")
-        result = rig.validate(targets=[(0.0, 0.0)])
+        result = rig.validate(targets=[(0.0, 0.0)], pays="within_limit")
         assert result.n_missed == 0
         # Accepted when SPACE was pressed, not at the timeout.
         assert rig.clock.now() == pytest.approx(0.5, abs=2 * FRAME_S)
@@ -463,12 +503,38 @@ class TestAutoValidation:
         assert result.targets[0].error_deg == pytest.approx(2.0, abs=0.4)
         assert result.targets[0].n_samples >= round(FAST.sample_s / FRAME_S)
 
+    def test_space_on_an_eye_that_is_not_still_takes_and_pays_nothing(self, caplog):
+        """The same subject where a fixation is what is paid: SPACE is no
+        fixation's evidence, so it takes nothing, pays nothing and says so;
+        the target times out as missed."""
+        rig = Rig(calibration_type="HV5", calibration_advance="auto")
+        step = {"n": 0}
+        paid: list[int] = []
+        said: list[str] = []
+
+        def jitter(t: float) -> tuple[float, float]:
+            step["n"] += 1
+            return (0.0, (step["n"] % 3 - 1) * SCREEN.deg2px(1.5))
+
+        rig.subject.perturb = jitter
+        rig.experimenter.press(0.5, "space")
+        with caplog.at_level(logging.INFO):
+            result = rig.validate(
+                targets=[(0.0, 0.0)],
+                on_target_accepted=lambda index, how: paid.append(index),
+                progress=lambda stage, detail: said.append(detail),
+            )
+        assert "accept not taken (no stable fixation on the target yet)" in caplog.text
+        assert any("ACCEPT NOT TAKEN" in d for d in said)
+        assert result.n_missed == 1 and paid == []
+        assert rig.clock.now() >= FAST.timeout_s
+
     def test_an_accept_before_a_full_window_is_ignored_and_says_so(self, caplog):
         rig = Rig(calibration_type="HV5", calibration_advance="auto")
         rig.experimenter.press(0.0, "space")  # too early: no window yet
         with caplog.at_level(logging.INFO):
             result = rig.validate(targets=[(0.0, 0.0)])
-        assert "accept ignored: no full window" in caplog.text
+        assert "accept not taken (no stable fixation on the target yet)" in caplog.text
         # The steady subject was then measured by auto mode as usual.
         assert result.accepted
         assert rig.clock.now() >= FAST.settle_s + FAST.sample_s * 0.9
@@ -783,7 +849,7 @@ class TestOnlyFreshSamplesAreMeasurements:
         assert 1 <= len(result.targets) < 5
         assert all(t.error_deg == pytest.approx(0.0) for t in result.targets)
 
-    def test_a_single_valid_sample_in_a_window_of_missing_data_is_a_miss(self):
+    def test_a_single_valid_sample_in_a_window_of_missing_data_is_a_miss(self, caplog):
         rig = Rig(calibration_type="HV5")
         seen = {"n": 0}
 
@@ -796,15 +862,20 @@ class TestOnlyFreshSamplesAreMeasurements:
             return (0.0, 0.0)
 
         rig.subject.perturb = one_sample
-        rig.experimenter.press(0.3, "space")
-        result = rig.validate(targets=[(0.0, 0.0)], timing=LONG)
+        # The accept finds no fixation in the window before it and is not
+        # taken; the experimenter skips the target.
+        rig.experimenter.press(0.3 + LONG.sample_s, "space")
+        rig.experimenter.press(0.3 + LONG.sample_s + FRAME_S, "s")
+        with caplog.at_level(logging.INFO):
+            result = rig.validate(targets=[(0.0, 0.0)], timing=LONG)
         target = result.targets[0]
         assert seen["n"] == 1
+        assert "accept not taken (1 unique gaze sample(s)" in caplog.text
         # That one read was on the target exactly, and is not a measurement.
         assert target.error_deg is None and target.gaze_px is None and target.n_samples == 0
         assert target.n_unique == 1
         assert target.valid_fraction is not None and target.valid_fraction <= 0.05
-        assert "unique gaze sample" in target.reason
+        assert target.skipped
         assert result.n_missed == 1 and not result.accepted
         record = result.payload()["targets"][0]
         assert record["n_unique_samples"] == 1
@@ -831,7 +902,7 @@ class TestOnlyFreshSamplesAreMeasurements:
         assert "no gaze measured" in result.summary() and "unique gaze sample" in result.note
         assert result.payload()["n_unique_samples"] == 1
 
-    def test_enough_samples_with_too_little_coverage_is_a_miss(self):
+    def test_enough_samples_with_too_little_coverage_is_a_miss(self, caplog):
         # Every other read missing: ten new samples, half the window empty.
         rig = Rig(calibration_type="HV5")
         frame = {"n": 0}
@@ -842,13 +913,15 @@ class TestOnlyFreshSamplesAreMeasurements:
             return (0.0, 0.0)
 
         rig.subject.perturb = every_other
-        rig.experimenter.press(0.3, "space")
-        result = rig.validate(targets=[(0.0, 0.0)], timing=LONG)
+        rig.experimenter.press(0.6, "space")  # not taken
+        rig.experimenter.press(0.6 + FRAME_S, "s")
+        with caplog.at_level(logging.INFO):
+            result = rig.validate(targets=[(0.0, 0.0)], timing=LONG)
         target = result.targets[0]
-        assert target.error_deg is None
+        assert target.error_deg is None and target.skipped
         assert target.n_unique >= rig.cfg.validation_min_unique_samples
         assert target.valid_fraction == pytest.approx(0.5, abs=0.06)
-        assert "of the window" in target.reason
+        assert "accept not taken (gaze in" in caplog.text and "of the window" in caplog.text
 
     def test_both_limits_are_the_rigs_to_set(self):
         rig = Rig(
@@ -864,7 +937,7 @@ class TestOnlyFreshSamplesAreMeasurements:
             return (0.0, 0.0)
 
         rig.subject.perturb = every_other
-        rig.experimenter.press(0.3, "space")
+        rig.experimenter.press(0.6, "space")
         result = rig.validate(targets=[(0.0, 0.0)], timing=LONG)
         assert result.targets[0].error_deg == pytest.approx(0.0)
 
@@ -903,7 +976,7 @@ class TestOnlyFreshSamplesAreMeasurements:
         # reads are measurements, and the stream is alive.
         rig = Rig(calibration_type="HV5")
         rig.tracker = HeldTracker(rig.subject, rig.clock, 2 * FRAME_S)
-        rig.experimenter.press(0.3, "space")
+        rig.experimenter.press(0.6, "space")
         result = rig.validate(targets=[(0.0, 0.0)], timing=LONG)
         target = result.targets[0]
         assert result.accepted and not result.fault
@@ -916,7 +989,7 @@ class TestOnlyFreshSamplesAreMeasurements:
         # Held for 80 ms at a time, under the 100 ms limit: slow, not stalled.
         rig = Rig(calibration_type="HV5", validation_min_unique_samples=3)
         rig.tracker = HeldTracker(rig.subject, rig.clock, 0.08)
-        rig.experimenter.press(0.3, "space")
+        rig.experimenter.press(0.6, "space")
         result = rig.validate(targets=[(0.0, 0.0)], timing=LONG)
         assert not result.fault and result.accepted
         assert 3 <= result.targets[0].n_unique <= 6

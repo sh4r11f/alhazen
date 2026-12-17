@@ -253,6 +253,8 @@ reward:
     CORRECT: {n_pulses: 2, pulse_ms: 200, inter_pulse_ms: 200}
   on_fault: {n_pulses: 1, pulse_ms: 200, inter_pulse_ms: 200}   # optional
   on_calibration_target: {n_pulses: 1, pulse_ms: 100, inter_pulse_ms: 0}  # optional
+  on_validation_target: {n_pulses: 1, pulse_ms: 60, inter_pulse_ms: 0}    # optional
+  validation_pays: fixation                                               # fixation · within_limit
 ```
 
 The rig file says which line the juice goes out on (`devices.reward`:
@@ -267,15 +269,43 @@ Name the Task parameters entries so the kind is visible (`"Main (human)"`,
 `on_fault` is what a trial a device cut short (the eye tracker stopped
 mid-trial) pays; `{n_pulses: 0}` pays nothing for it.
 
-`on_calibration_target` sets the amount for each successfully sampled
-TRACKPixx3 calibration target and each Alhazen validation target within
-`eyetracker.accuracy_max_deg`. Each target can pay once per walk, including
-when moving back to redo a target. An EyeLink calibration pays each target
-too, on acceptance inferred from the Host PC's progress (the Host PC reports
-only the result of the whole calibration): see
-[what is counted](eye-tracker.md#validation-and-drift-correction) and its
-limits. Omit the
-entry to leave target rewards off. `reward.scale` also applies to these pulses.
+`on_calibration_target` sets the amount for each calibration target, and,
+unless `on_validation_target` gives them their own, for each target of
+Alhazen's validation. A drift correction's target is not paid. Each target can pay once per
+walk, including when moving back to redo a target. Omit both entries to
+leave target rewards off. `reward.scale` also applies to these pulses.
+
+- **SPACE accepts and pays.** When the experimenter accepts a target (SPACE
+  or ENTER at the rig, Resume on the live monitor), its reward is delivered
+  at the press, in a calibration and a validation, on every tracker. A
+  target the automated routine takes is paid when it is taken. The `REWARD`
+  event says which: `accepted: manual`, `manual_sent` or `auto`.
+- **Validation pays for the fixation.** A validation target is paid for a
+  stable fixation on it, whatever the measured error, so a poor fit does
+  not teach the animal to stop looking. In a manual validation SPACE takes
+  the fixation measured just before the press and pays at once; when the
+  eye was not there or not still, the press takes and pays nothing and the
+  progress line says `ACCEPT NOT TAKEN`. Pass and fail are still decided by
+  the error limits. `validation_pays: within_limit` pays only a target
+  measured within `eyetracker.accuracy_worst_limit_deg` instead, which was
+  the rule before.
+- **An EyeLink calibration** pays a manual accept once Alhazen has sent it
+  to the Host PC for a target that is up (`accepted: manual_sent`: the
+  experimenter's judgement, since the Host PC does not say whether it took
+  the target), and a target the Host PC takes by itself on acceptance
+  inferred from the Host PC's progress (`auto`); never both for one target.
+- **Drift correction** shows the same target and takes the same keys; its
+  target is not paid. Use R or the live monitor's Reward there.
+- **S skips, N swaps the picture.** S leaves the target on screen unaccepted
+  and unpaid (in a validation it counts as missed; there is no skip in an
+  EyeLink calibration). N puts another picture on a picture target without
+  moving, accepting or paying.
+
+The details, tracker by tracker, and the limits on an EyeLink are in
+[Paying for targets](eye-tracker.md#paying-for-targets) and
+[the walk's keys](eye-tracker.md#the-walks-keys-skip-and-a-new-picture).
+To keep a monkey looking at the target itself, see the ring motions in
+[The calibration target](eye-tracker.md#the-calibration-target).
 If a curriculum stage pays only for targets after scaling, the rig needs an
 eye tracker even when the session starts in a different stage.
 If a target delivery fails, the session stops and asks you to check the pump

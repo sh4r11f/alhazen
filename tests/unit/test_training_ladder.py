@@ -268,6 +268,24 @@ class TestResolve:
         assert task.reward.pulses_for("HELD") is None
         assert task.reward.pulses_for("LANDED") is not None
 
+    def test_the_stage_keeps_the_files_target_rewards(self, tmp_path):
+        folder = tmp_path / "targets"
+        path = write_ladder(folder)
+        write_params(
+            folder,
+            "task-monkey.yaml",
+            reward={
+                "by_outcome": {"HELD": JUICE},
+                "on_calibration_target": {"n_pulses": 2, "pulse_ms": 100},
+                "on_validation_target": {"n_pulses": 1, "pulse_ms": 80},
+                "validation_pays": "within_limit",
+            },
+        )
+        policy = resolve_stage(path, "saccade", TASKS).params.reward
+        assert policy.on_calibration_target.n_pulses == 2
+        assert policy.on_validation_target.pulse_ms == 80
+        assert policy.validation_pays == "within_limit"
+
     def test_a_stage_without_its_own_delivery_takes_the_files(self, tmp_path):
         resolved = resolve_stage(write_ladder(tmp_path), "hold", TASKS)
         assert resolved.params.reward.by_outcome["HELD"].model_dump(exclude={"volume_ul"}) == JUICE

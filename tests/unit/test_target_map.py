@@ -207,3 +207,18 @@ class TestWalkInProgress:
 def test_the_page_carries_the_target_map_script_and_styles() -> None:
     page = runtime.page_html('{"status": "complete"}')
     assert "const TargetMap" in page and ".tm-loupe" in page
+
+
+class TestSkippedTargets:
+    def test_a_skipped_target_is_still_to_come_not_collected(self) -> None:
+        # Target 1 was skipped: target 2 is up and nothing has been taken.
+        procedure = control("calibration", SPOTS).view(2, 3, "target 2 of 3", taken=frozenset())[
+            "procedure"
+        ]
+        assert [t["state"] for t in procedure["targets"]] == ["pending", "active", "pending"]
+
+    def test_the_skipped_target_back_at_the_end_has_the_others_collected(self) -> None:
+        procedure = control("calibration", SPOTS).view(
+            1, 3, "target 1 of 3", taken=frozenset({1, 2})
+        )["procedure"]
+        assert [t["state"] for t in procedure["targets"]] == ["active", "collected", "collected"]

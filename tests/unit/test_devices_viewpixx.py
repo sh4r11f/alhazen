@@ -1119,7 +1119,7 @@ class TestCalibrationWalk:
         tracker = calibrating(fake_pypixxlib, fake_psychopy, calibration_type="HV5")
         accepted = []
         tracker.set_calibration_target_hook(
-            lambda index: accepted.append((index, len(fake_pypixxlib.calibration_points)))
+            lambda index, how: accepted.append((index, len(fake_pypixxlib.calibration_points)))
         )
         fake_psychopy.keys.extend(
             [START, "space", "space", "backspace", "space", "space", "space", "space"]
@@ -1130,7 +1130,9 @@ class TestCalibrationWalk:
         sampled = [(x, y) for x, y, _ in fake_pypixxlib.calibration_points]
         # Two accepted, then back to target 2 and forward through the rest.
         assert sampled == [targets[0], targets[1], targets[1], targets[2], targets[3], targets[4]]
-        assert accepted == [(1, 1), (2, 2), (3, 4), (4, 5), (5, 6)]
+        # Each is told at its SPACE, before the device samples it, and the
+        # one accepted again is not told again.
+        assert accepted == [(1, 0), (2, 1), (3, 3), (4, 4), (5, 5)]
         assert fake_pypixxlib.finished_calibration
 
     def test_redo_on_the_first_target_does_not_walk_off_the_grid(
@@ -2765,7 +2767,7 @@ class TestThePageDrivesTheWalk:
         assert result.aborted and "stopped for the pause menu at target 2 of 5" in result.note
         # The guide answers Resume and Pause only; a target answers all three.
         assert page.reads[0] == ("resume", "pause")
-        assert set(page.reads[-1]) == {"resume", "back", "pause"}
+        assert set(page.reads[-1]) == {"resume", "back", "pause", "skip_target", "new_picture"}
 
     def test_back_waits_at_the_guide_and_steps_back_on_a_target(
         self, fake_pypixxlib, fake_psychopy

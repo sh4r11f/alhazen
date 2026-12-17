@@ -1452,8 +1452,9 @@ class TestAValidationThePageDrives:
         applied = [p for name, p in w["events"] if name == "OPERATOR_COMMAND"]
         assert [p["result"] for p in applied] == ["applied"] * 5
         assert all(p["name"] == "resume" for p in applied)
-        # While it ran the page could press Pause, Resume and Back; after, nothing.
-        assert w["controls"][0]["available"] == ["pause", "resume", "back"]
+        # While it ran the page could press Pause, Resume, Back and Skip
+        # target (no New picture: the target is not a picture); after, nothing.
+        assert w["controls"][0]["available"] == ["pause", "resume", "back", "skip_target"]
         assert w["controls"][0]["keys"]["resume"] == "SPACE"
         assert w["operator"].controls("calibrating")["available"] == []
         views = w["views"]

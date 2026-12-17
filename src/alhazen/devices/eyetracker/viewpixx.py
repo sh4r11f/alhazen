@@ -110,8 +110,16 @@ from alhazen.devices.eyetracker.eye_naming import (
     unknown_eyes_notice,
 )
 from alhazen.devices.eyetracker.guide import GUIDE_TITLE, calibration_guide
-from alhazen.devices.eyetracker.procedures import ABORT_KEY, ACCEPT_KEYS, REDO_KEY
+from alhazen.devices.eyetracker.procedures import (
+    ABORT_KEY,
+    ACCEPT_KEYS,
+    NEW_PICTURE_KEY,
+    REDO_KEY,
+    SKIP_KEY,
+)
 from alhazen.devices.eyetracker.protocol import (
+    AUTO,
+    MANUAL,
     TIME_BASE_DEVICE_SAMPLE,
     TIME_BASE_READ,
     CalibrationEye,
@@ -429,13 +437,20 @@ def parse_eye_used(text: str) -> tuple[str, str | None]:
 # (_clear_device_calibration).
 PAUSE_KEYS = tuple(key for key, command in DEFAULT_KEYMAP.items() if command is Command.PAUSE)
 # Every key the walk answers to while a target is up.
-WALK_KEYS = (*ACCEPT_KEYS, REDO_KEY, ABORT_KEY, *PAUSE_KEYS)
+WALK_KEYS = (*ACCEPT_KEYS, REDO_KEY, ABORT_KEY, SKIP_KEY, NEW_PICTURE_KEY, *PAUSE_KEYS)
 # How the stop keys are named on screen: "P or ESC".
 STOP_KEYS_LABEL = " or ".join([*(key.upper() for key in PAUSE_KEYS), "ESC"])
 # The live monitor's commands during the walk (protocol.py
 # set_command_source), as the keys that mean the same at the rig: Resume is
-# SPACE, Back is BACKSPACE, Pause is the pause key (the walk stops).
-COMMAND_WALK_KEYS = {"resume": ACCEPT_KEYS[0], "back": REDO_KEY, "pause": PAUSE_KEYS[0]}
+# SPACE, Back is BACKSPACE, Pause is the pause key (the walk stops), Skip
+# target is S and New picture is N.
+COMMAND_WALK_KEYS = {
+    "resume": ACCEPT_KEYS[0],
+    "back": REDO_KEY,
+    "pause": PAUSE_KEYS[0],
+    "skip_target": SKIP_KEY,
+    "new_picture": NEW_PICTURE_KEY,
+}
 
 
 def command_keys(source: CommandSource | None, key_list: Sequence[str]) -> list[str] | None:
@@ -454,6 +469,8 @@ def command_keys(source: CommandSource | None, key_list: Sequence[str]) -> list[
 GUIDE_KEYS = (
     ("SPACE", "accept this target (refused while no eye is in the image)"),
     ("BACKSPACE", "go back one target"),
+    ("S", "skip this target, unpaid; it comes back after the others"),
+    ("N", "another picture on this target (picture targets)"),
     (
         STOP_KEYS_LABEL,
         "stop and go back to the pause menu — here the previous calibration is kept; "
@@ -1933,6 +1950,7 @@ class ViewPixxTracker:
         # None until the session's eye-tracker monitor installs one.
         self._progress: ProgressHook | None = None
         self._on_calibration_target: TargetAcceptedHook | None = None
+        self._targets_taken: frozenset[int] = frozenset()
         # True while calibrate() is walking the targets. The device's own
         # per-target call un-arms the sample ring for the whole walk
         # (recording_armed), and calibrate() re-arms it once at the end;
@@ -2931,6 +2949,12 @@ class ViewPixxTracker:
             ),
         )
 
+    def calibration_targets_taken(self) -> frozenset[int]:
+        """The layout's targets (from 0) the running calibration walk has
+        taken so far: a skipped one is not among them until it comes back
+        and is taken."""
+        return self._targets_taken
+
     def _report(self, stage: str, detail: str) -> None:
         """Tell the progress hook, if there is one — outside the device lock,
         because the hook publishes to the live monitor and must not hold up the
@@ -3138,14 +3162,20 @@ class ViewPixxTracker:
         )
         warned_unverifiable = False
 
-        index = 0
+        # The targets in the order they are walked: a skipped one goes to
+        # the end, because the device's fit needs every target sampled.
+        order = list(range(n))
+        step = 0
         # Why the last accept was refused, shown on the status line until the
         # target is taken or left; and how often auto advance has sampled
         # each target without a measurement.
         refusal: str | None = None
         resamples: dict[int, int] = {}
         rewarded: set[int] = set()
-        while index < n:
+        hook = self._on_calibration_target
+        while step < n:
+            index = order[step]
+            self._targets_taken = frozenset(order[:step])
             x, y = targets[index]
             # A new target only when the walk moved to another point (on, or
             # back with BACKSPACE). Staying on this one — a target refused
@@ -3200,7 +3230,30 @@ class ViewPixxTracker:
                 if self._advance != "auto":
                     steady_since = None  # a switch to auto starts its count afresh
                 now = self._clock.now()
+                # The gate reads the raw eye signal: it says the eye is
+                # holding still, not that it is on the target, so a ring
+                # that runs until fixation is not stopped by it. With no
+                # position estimate in this walk the ring stops when the
+                # target is taken (the accept below, or the device's sample).
                 held = gate is None or gate.held(now)
+                if keys and keys[0] == NEW_PICTURE_KEY:
+                    if not target.new_picture():
+                        log.info("new picture ignored: the target is not a picture")
+                    keys = None
+                if (
+                    keys
+                    and keys[0] in ACCEPT_KEYS
+                    and eye_in_view(eyes, self._camera_eye)
+                    and not self._missing_reflection(glints)
+                ):
+                    # The experimenter's accept, with the eye in the image:
+                    # the reward belongs to this moment, before the fixation
+                    # wait and the device's sample. (An accept with no eye
+                    # or no reflection is refused below, and pays nothing.)
+                    target.stop_motion()
+                    if index not in rewarded and hook is not None:
+                        rewarded.add(index)
+                        hook(index + 1, MANUAL)
                 if keys and keys[0] in ACCEPT_KEYS and not held:
                     # Too early: the sample waits for the fixation (a second
                     # SPACE meanwhile changes nothing).
@@ -3257,7 +3310,22 @@ class ViewPixxTracker:
                 # Step back rather than re-showing this one: the point the
                 # experimenter wants to redo is almost always the one just
                 # accepted, not the one still on screen.
-                index = max(0, index - 1)
+                step = max(0, step - 1)
+                refusal = None
+                continue
+            if pressed == SKIP_KEY:
+                # Left unsampled and unpaid, and walked again after the
+                # others: the device fits only a walk in which every target
+                # was sampled.
+                log.info(
+                    "TRACKPixx3 calibration: target %d of %d skipped; it comes back after "
+                    "the others",
+                    index + 1,
+                    n,
+                )
+                target.skipped()
+                target.hide()
+                order.append(order.pop(step))
                 refusal = None
                 continue
             if not eye_in_view(eyes, self._camera_eye):
@@ -3341,10 +3409,14 @@ class ViewPixxTracker:
                 target.release()
                 continue
             refusal = None
-            if index not in rewarded and self._on_calibration_target is not None:
+            # Sampled: a ring still running stops, and a target the
+            # automated routine took is paid now (one the experimenter
+            # accepted was paid at the press).
+            target.stop_motion()
+            if index not in rewarded and hook is not None:
                 rewarded.add(index)
-                self._on_calibration_target(index + 1)
-            index += 1
+                hook(index + 1, AUTO if by_auto else MANUAL)
+            step += 1
 
         target.hide()
         with self._device_lock:

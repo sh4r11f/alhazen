@@ -29,14 +29,23 @@ from alhazen.config.models import EyeTrackerConfig
 from alhazen.core.clock import Clock
 from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets, TargetPresenter
 from alhazen.devices.eyetracker.guide import GUIDE_TITLE, calibration_guide
-from alhazen.devices.eyetracker.procedures import ABORT_KEY, ACCEPT_KEYS, REDO_KEY
+from alhazen.devices.eyetracker.procedures import (
+    ABORT_KEY,
+    ACCEPT_KEYS,
+    NEW_PICTURE_KEY,
+    REDO_KEY,
+    SKIP_KEY,
+)
 from alhazen.devices.eyetracker.protocol import (
+    AUTO,
+    MANUAL,
     TIME_BASE_READ,
     CalibrationResult,
     CommandSource,
     GazeSample,
     HostShape,
     ProgressHook,
+    TargetAcceptedHook,
 )
 from alhazen.devices.eyetracker.viewpixx import (
     PAUSE_KEYS,
@@ -59,6 +68,8 @@ log = logging.getLogger(__name__)
 GUIDE_KEYS = (
     ("SPACE", "accept this target"),
     ("BACKSPACE", "go back one target"),
+    ("S", "skip this target, unpaid; it comes back after the others"),
+    ("N", "another picture on this target (picture targets)"),
     (STOP_KEYS_LABEL, "stop and go back to the pause menu"),
 )
 # What the live monitor and the guide say starts or stops the walk: the
@@ -111,6 +122,9 @@ class MouseSimTracker:
         self._progress: ProgressHook | None = None
         # The live monitor's Resume/Back/Pause for the walk (set_command_source).
         self._commands: CommandSource | None = None
+        # Called as a target is accepted (set_calibration_target_hook).
+        self._on_calibration_target: TargetAcceptedHook | None = None
+        self._targets_taken: frozenset[int] = frozenset()
         # PsychoPy may hide the OS cursor for fullscreen windows.  In this
         # backend the cursor is the simulated gaze marker, so hiding it makes
         # the task impossible to operate by hand.
@@ -158,6 +172,17 @@ class MouseSimTracker:
         the TRACKPixx3's does (protocol.py); None: the keys alone."""
         self._commands = source
 
+    def set_calibration_target_hook(self, hook: TargetAcceptedHook | None) -> None:
+        """What is called once per target accepted in a walk, with how it was
+        accepted (protocol.py); None switches it off."""
+        self._on_calibration_target = hook
+
+    def calibration_targets_taken(self) -> frozenset[int]:
+        """The layout's targets (from 0) the running calibration walk has
+        taken so far: a skipped one is not among them until it comes back
+        and is taken."""
+        return self._targets_taken
+
     def _report(self, stage: str, detail: str) -> None:
         if self._progress is not None:
             self._progress(stage, detail)
@@ -179,7 +204,8 @@ class MouseSimTracker:
         SPACE starts and accepts (or, in auto mode, each target is accepted
         once it has been up the rig's calibration_auto_settle_ms and
         calibration_auto_fixation_ms — the cursor is always in view), BACKSPACE goes back
-        one target, ESC or the pause key stops. Nothing is drawn but the
+        one target, S skips the target (it comes back after the others), N
+        puts another picture on it, ESC or the pause key stops. Nothing is drawn but the
         target; the guide goes to the log and the keys to the live monitor.
         On a simulated display (nothing to draw on, nobody at the keys) the
         walk is skipped and the result says so.
@@ -216,11 +242,18 @@ class MouseSimTracker:
             window.flip()
             return self._result(n, note, aborted=True)
 
-        index = 0
-        while index < n:
+        # The targets in the order they are walked: a skipped one goes to
+        # the end, as on the TRACKPixx3, whose fit needs every target.
+        order = list(range(n))
+        step = 0
+        paid: set[int] = set()
+        while step < n:
+            index = order[step]
+            self._targets_taken = frozenset(order[:step])
             target.show(positions[index])
             shown_at = self._clock.now()
             pressed: str | None = None
+            by_auto = False
             shown = False
             while pressed is None:
                 # Drawn on every refresh, as the TRACKPixx3's walk draws it.
@@ -233,7 +266,10 @@ class MouseSimTracker:
                     shown = True
                 self._report("calibrating", f"target {index + 1} of {n}")
                 keys = self._wait_for_keys(event, window, target)
-                if keys:
+                if keys and keys[0] == NEW_PICTURE_KEY:
+                    if not target.new_picture():
+                        log.info("new picture ignored: the target is not a picture")
+                elif keys:
                     pressed = keys[0]
                 elif getattr(window, "_closed", False):
                     pressed = ABORT_KEY  # the window went away: abort, never accept
@@ -241,6 +277,21 @@ class MouseSimTracker:
                     self._clock.now(), shown_at, shown_at, cfg
                 ):
                     pressed = ACCEPT_KEYS[0]
+                    by_auto = True
+            if pressed in ACCEPT_KEYS:
+                # Accepted: a ring that runs until then stops, and the target
+                # is paid — at the press when the experimenter accepted it.
+                target.stop_motion()
+                if index not in paid and self._on_calibration_target is not None:
+                    paid.add(index)
+                    self._on_calibration_target(index + 1, AUTO if by_auto else MANUAL)
+            if pressed == SKIP_KEY:
+                # Left unaccepted and unpaid, and shown again after the rest.
+                log.info("mouse_sim calibration: target %d of %d skipped", index + 1, n)
+                target.skipped()
+                target.hide()
+                order.append(order.pop(step))
+                continue
             if pressed == ABORT_KEY or pressed in PAUSE_KEYS:
                 how = "stopped for the pause menu" if pressed in PAUSE_KEYS else "aborted"
                 note = f"{how} at target {index + 1} of {n}"
@@ -249,9 +300,9 @@ class MouseSimTracker:
                 window.flip()
                 return self._result(n, note, aborted=True)
             if pressed == REDO_KEY:
-                index = max(0, index - 1)
+                step = max(0, step - 1)
                 continue
-            index += 1
+            step += 1
         target.hide()
         window.flip()
         log.info("mouse_sim calibration: %d targets shown; nothing to fit", n)

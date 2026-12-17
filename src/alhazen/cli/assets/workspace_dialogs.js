@@ -31,7 +31,7 @@
   const rigSummary = (r) => { const t = (fx.rig_templates.templates || []).find((x) => x.name === r.name); return `${t && t.summary ? t.summary + ' · ' : ''}${r.values.real_data ? 'real data' : 'rehearsal data only'}`; };
   const presets = K.presets;
   const targetOf = (key) => Object.assign({}, clone(proj.calibration_targets.defaults), clone(presets[key].target), {pulse: Object.assign({}, proj.calibration_targets.defaults.pulse, presets[key].target.pulse || {})});
-  const targetLine = (t) => (t.appearance === 'standard' ? `Dot · ${t.dot_size_px} px · ${t.dot_color}` : t.appearance === 'images' ? 'Pictures, in order' : 'Random pictures') + (t.motion === 'pulse' ? ' · pulsating' : '');
+  const targetLine = (t) => (t.appearance === 'standard' ? `Dot · ${t.dot_size_px} px · ${t.dot_color}` : t.appearance === 'images' ? 'Pictures, in order' : 'Random pictures') + (t.motion === 'pulse' ? ' · pulsating' : t.motion === 'ring_shrink' ? ' · shrinking ring' : t.motion === 'ring_knock' ? ' · ring with a knock' : '');
   /* A dialog with nothing to edit says why, in its own place. */
   const nothing = (title, why) => ({title, what: '', small: true, body: `<p class="flush">${esc(why)}</p>`, right: [cancel('Close')]});
   const form = (id, sections, values, more = {}) => Object.assign({id, sections, values, saved: clone(values)}, more);

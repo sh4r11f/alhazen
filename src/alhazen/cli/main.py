@@ -954,8 +954,10 @@ def add_mode_arguments(parser: argparse.ArgumentParser) -> None:
         "--calibration-motion",
         default=None,
         choices=list(CALIBRATION_MOTIONS),
-        help="run and test: still targets, or targets that pulsate (swell and shrink "
-        "smoothly) (default: the rig's setting)",
+        help="run and test: still targets, targets that pulsate (swell and shrink "
+        "smoothly), or a ring around the target that shrinks onto it (ring_shrink) or "
+        "swells out and comes back with a knock until the target is fixated (ring_knock) "
+        "(default: the rig's setting)",
     )
     live_monitor_group = parser.add_mutually_exclusive_group()
     live_monitor_group.add_argument(

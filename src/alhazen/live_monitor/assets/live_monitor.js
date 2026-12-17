@@ -4045,7 +4045,7 @@ function reserveGuideBand(guided, routed, current) {
 
 /** The rig keys an instruction names, drawn as keys. Whole words only, so a
  *  capitalised word that is not a key ("NO calibration") stays text. */
-const PROCEDURE_KEYS = /\b(SPACE|ESC|ENTER|BACKSPACE|[CVDPRQ])\b/;
+const PROCEDURE_KEYS = /\b(SPACE|ESC|ENTER|BACKSPACE|[CVDPRQSN])\b/;
 
 /** `text` into `element`, each key it names as a <kbd> (keyLabel's case)
  *  and the words between as spans. */

@@ -23,7 +23,9 @@ The rule is the same on every rig (it is not a rig setting):
 - ``calibrating``: an eye-tracker procedure's walk, whose keys the page can
   press too — Resume (SPACE: start at the guide, accept the target), Back
   (BACKSPACE: the previous target) and Pause (stop the walk, keeping the
-  previous calibration, and go back to the menu it was started from). A
+  previous calibration, and go back to the menu it was started from), and,
+  where the walk offers them, Skip target (S: leave the target unaccepted
+  and unpaid) and New picture (N: another picture on a picture target). A
   procedure that does not read the page (the EyeLink's calibration, which
   runs on its own setup screen) offers none of them, and the session says
   why.
@@ -68,7 +70,7 @@ _WAITING = frozenset(
 )
 # The camera is not worked from here: its image, thresholds and the rest are
 # the Camera setup panel's named actions (/api/tracker), on every tracker.
-_PROCEDURE = frozenset({"resume", "back", "pause", "manual_reward"})
+_PROCEDURE = frozenset({"resume", "back", "pause", "manual_reward", "skip_target", "new_picture"})
 STATUS_COMMANDS: dict[str, frozenset[str]] = {
     "running": _RUNNING | _STAGE_COMMANDS,
     "paused": _PAUSED | _STAGE_COMMANDS,
@@ -78,7 +80,9 @@ STATUS_COMMANDS: dict[str, frozenset[str]] = {
 
 # The commands that answer one screen only, and are listed on the page only
 # while that screen offers them (session/operator_commands.py controls).
-CONTEXT_COMMANDS: frozenset[str] = frozenset({"reuse_calibration", "accept_calibration", "back"})
+CONTEXT_COMMANDS: frozenset[str] = frozenset(
+    {"reuse_calibration", "accept_calibration", "back", "skip_target", "new_picture"}
+)
 
 KNOWN_COMMANDS: frozenset[str] = frozenset().union(*STATUS_COMMANDS.values())
 
@@ -101,6 +105,8 @@ LABELS = {
     "reuse_calibration": "Reuse calibration",
     "accept_calibration": "Accept calibration",
     "back": "Back",
+    "skip_target": "Skip target",
+    "new_picture": "New picture",
 }
 
 _TERMINAL_REFUSAL = "the session has ended"

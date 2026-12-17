@@ -542,7 +542,7 @@ def reward_record(
     if line_open and hardware is not None and isinstance(policy, dict):
         calibration = load_reward_calibration(rig_path) if rig_path is not None else None
         entries = dict(policy.get("by_outcome") or {})
-        for key in ("on_fault", "on_calibration_target"):
+        for key in ("on_fault", "on_calibration_target", "on_validation_target"):
             if policy.get(key):
                 entries[key] = policy[key]
         volumes = {}

@@ -313,6 +313,8 @@ def _stage_reward(stage: LadderStage, base: RewardPolicy | None, where: str) -> 
         by_outcome={stage.success: pulses},
         on_fault=on_fault,
         on_calibration_target=base.on_calibration_target if base is not None else None,
+        on_validation_target=base.on_validation_target if base is not None else None,
+        validation_pays=base.validation_pays if base is not None else "fixation",
         pay_recycled_once=base.pay_recycled_once if base is not None else False,
         scale=base.scale if base is not None else 1.0,
     )

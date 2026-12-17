@@ -45,7 +45,9 @@ from alhazen.core.trial import InputFrame
 from alhazen.devices.eyetracker.procedures import (
     ABORT_KEY,
     ACCEPT_KEYS,
+    NEW_PICTURE_KEY,
     REDO_KEY,
+    SKIP_KEY,
     GazeCorrection,
     validation_targets,
 )
@@ -69,7 +71,13 @@ TITLES: dict[str, str] = {
 # Each page command as the walk reads it: the key that means the same at the
 # rig. The shared walks (procedures.py) stop on ESC; a tracker's own walk
 # maps the names to its own keys (set_command_source).
-WALK_KEYS = {"resume": ACCEPT_KEYS[0], "back": REDO_KEY, "pause": ABORT_KEY}
+WALK_KEYS = {
+    "resume": ACCEPT_KEYS[0],
+    "back": REDO_KEY,
+    "pause": ABORT_KEY,
+    "skip_target": SKIP_KEY,
+    "new_picture": NEW_PICTURE_KEY,
+}
 
 # What each acknowledgement says, as the walk will act on it.
 _NOTES = {
@@ -78,6 +86,18 @@ _NOTES = {
     "pause": "the walk stops; the gaze model is kept (a TRACKPixx3 walk that had begun "
     "has cleared the device's calibration)",
 }
+# Offered where the walk can do them: Skip target on every walk but a
+# calibration the tracker's own host runs (the EyeLink's, whose host has no
+# key that leaves a point untaken), New picture where the target is a picture.
+SKIP_COMMAND = "skip_target"
+NEW_PICTURE_COMMAND = "new_picture"
+_SKIP_NOTES = {
+    "calibration": "S for the walk: the target is left unaccepted and unpaid, and comes "
+    "back after the others",
+    "validation": "S for the walk: the target is left unpaid and counts as missed",
+    "drift_correction": "S for the walk: nothing is measured and no correction is made",
+}
+_NEW_PICTURE_NOTE = "N for the walk: another picture on the target, where it is"
 # The page's Reward button, offered during a walk on a rig with a reward line.
 REWARD_COMMAND = "manual_reward"
 # The key each page command stands for at the rig, as the page prints it.
@@ -183,6 +203,7 @@ class ProcedureControl:
         # A calibration whose tracker orders its own targets: where it says
         # which it has shown (``calibration_targets_shown``).
         self._shown: Callable[[], list[tuple[float, float]]] | None = None
+        self._taken: Callable[[], frozenset[int]] | None = None
         # How many targets the tracker had put up at the walk's last read of
         # the page (its calibration_target_serial), where it tells.
         self._serial: Callable[[], int] | None = None
@@ -201,6 +222,7 @@ class ProcedureControl:
         self._serial, self._serial_read = None, 0
         # A validation that follows a calibration at once has its own targets.
         self._shown = None
+        self._taken = None
         if kind == "calibration":
             # A tracker whose calibration alhazen runs reads the page. Its
             # targets are the layout's, or, on a tracker that orders its own
@@ -208,6 +230,7 @@ class ProcedureControl:
             self._reads_page = hasattr(tracker, "set_command_source")
             self._shown = getattr(tracker, "calibration_targets_shown", None)
             self._serial = getattr(tracker, "calibration_target_serial", None)
+            self._taken = getattr(tracker, "calibration_targets_taken", None)
             self._positions = (
                 _calibration_positions(cfg, self._screen)
                 if self._reads_page and self._shown is None
@@ -228,6 +251,12 @@ class ProcedureControl:
             keys = dict(_PAGE_KEYS)
             if self._manual_reward is not None:
                 notes[REWARD_COMMAND] = "one reward; the walk carries on"
+            if not (kind == "calibration" and self._shown is not None):
+                notes[SKIP_COMMAND] = _SKIP_NOTES[kind]
+                keys[SKIP_COMMAND] = SKIP_KEY
+            if cfg.calibration_target.appearance != "standard":
+                notes[NEW_PICTURE_COMMAND] = _NEW_PICTURE_NOTE
+                keys[NEW_PICTURE_COMMAND] = NEW_PICTURE_KEY
             if kind == "calibration":
                 keys["pause"] = "p"
                 if self._shown is not None:
@@ -316,8 +345,8 @@ class ProcedureControl:
 
     def walk_source(self, accepted: Collection[str]) -> list[str]:
         """For a tracker's own walk (``set_command_source``): the page
-        commands it can act on now, by name ("resume", "back", "pause"),
-        oldest first, each acknowledged as it is taken."""
+        commands it can act on now, by name ("resume", "back", "pause",
+        "skip_target", "new_picture"), oldest first, each acknowledged as it is taken."""
         if self._kind is None or not self._reads_page:
             return []
         serial = self._serial() if self._serial is not None else 0
@@ -354,14 +383,21 @@ class ProcedureControl:
             return
         if self._shown is not None and self._kind == "calibration":
             self._positions = list(self._shown())
-        key = (self._kind, step, line, ended, len(self._positions))
+        taken = self._taken() if self._taken is not None and not ended else None
+        key = (self._kind, step, line, ended, len(self._positions), taken)
         if key == self._last:
             return
         self._last = key
-        self._publish_view(self.view(step, n, line, ended=ended))
+        self._publish_view(self.view(step, n, line, ended=ended, taken=taken))
 
     def view(
-        self, step: int | None, n: int | None, line: str, *, ended: bool = False
+        self,
+        step: int | None,
+        n: int | None,
+        line: str,
+        *,
+        ended: bool = False,
+        taken: frozenset[int] | None = None,
     ) -> dict[str, Any]:
         """The Trial view's payload for the running procedure."""
         assert self._kind is not None
@@ -382,7 +418,8 @@ class ProcedureControl:
         # is on it. A target the walk has left is "collected" in a
         # calibration (it moves on only once the fixation is taken) and
         # only "shown" in a validation, which measures at its end and may
-        # have missed it.
+        # have missed it. A walk that can skip a target and come back to it
+        # says which ones it has taken (``taken``): the rest are to come.
         left = "collected" if self._kind == "calibration" else "shown"
         targets = [
             {
@@ -391,7 +428,10 @@ class ProcedureControl:
                 "state": "active"
                 if index == current
                 else left
-                if ended or (current is not None and index < current)
+                if ended
+                or (
+                    index in taken if taken is not None else current is not None and index < current
+                )
                 else "pending",
             }
             for index, (x, y) in enumerate(self._positions)

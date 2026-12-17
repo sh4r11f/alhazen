@@ -31,7 +31,7 @@
   /* A task parameter file is checked by the experiment's own Python, then kept for this run, written back, or saved as a new one. */
   const task = (action, label, v, more) => { const ps = (proj.parameter_sets || []).find((x) => x.label === label) || {}, file = ps.params ? K.need(`/api/config?project=${encodeURIComponent(pid())}&path=${encodeURIComponent(ps.params)}`) : null;
     return api('/api/task-settings', Object.assign({action, project: pid(), selected: label || null, values: v, sha256: file ? file.sha256 : null}, more)); };
-  const target = (t) => { t = Object.assign({}, t); (t.appearance === 'standard' ? ['images', 'image_size_dva'] : ['dot_color', 'dot_size_px']).concat(t.motion === 'pulse' ? [] : ['pulse'], t.appearance === 'random_images' && !(t.images || []).length ? ['images'] : []).forEach((k) => delete t[k]); return t; };
+  const target = (t) => { t = Object.assign({}, t); (t.appearance === 'standard' ? ['images', 'image_size_dva'] : ['dot_color', 'dot_size_px']).concat(['pulse', 'ring_shrink', 'ring_knock'].filter((k) => k !== t.motion), t.appearance === 'random_images' && !(t.images || []).length ? ['images'] : []).forEach((k) => delete t[k]); return t; };
   const cal = (action, v, more) => api('/api/calibration-settings', Object.assign({project: pid(), action, target: target(v.target), sha256: (fx.session_rig.calibration_presets || {}).sha256}, more));
 
   const node = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };

@@ -274,7 +274,8 @@ class TestPrecisionAndDataLoss:
 
     def test_a_blink_in_the_window_is_data_loss_on_that_target(self):
         rig = Rig(validation_min_valid_fraction=0.5)
-        rig.subject.perturb = lambda t: setattr(rig.subject, "blink", 0.32 < t < 0.36) or (0, 0)
+        # In the window the first accept (at 0.3 s) commits: the gaze before it.
+        rig.subject.perturb = lambda t: setattr(rig.subject, "blink", 0.22 < t < 0.26) or (0, 0)
         rig.accept_each_target(5)
         result = rig.validate()
         losses = [t.quality["data_loss"] for t in result.targets]

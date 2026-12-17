@@ -76,6 +76,8 @@ ORDER = (
     "validate",
     "drift_correct",
     "manual_reward",
+    "skip_target",
+    "new_picture",
     "skip_trial",
     "promote_stage",
     "demote_stage",

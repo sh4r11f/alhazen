@@ -20,6 +20,7 @@ served again anyway. The session decides which trials those are
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Literal
 
 from pydantic import ConfigDict, Field
 
@@ -28,8 +29,8 @@ from alhazen.config.sections import section
 
 
 class RewardPolicy(Model):
-    """What trial outcomes, device faults and successful calibration and
-    validation targets pay, scaled by a single dial. Shown under Session on
+    """What trial outcomes, device faults and calibration and validation
+    targets pay, scaled by a single dial. Shown under Session on
     the Run page (``section``) because pulse widths set the reward amount."""
 
     model_config = ConfigDict(json_schema_extra=section("session"))
@@ -58,6 +59,19 @@ class RewardPolicy(Model):
     # One delivery for each successful eye-tracker calibration or validation
     # target, independent of the amounts in the trial outcome table.
     on_calibration_target: RewardPulses | None = None
+    # The same for a validation target. None — the default — pays it what a
+    # calibration target pays, so a task that sets only
+    # `on_calibration_target` is unaffected. A drift correction's target is
+    # not paid.
+    on_validation_target: RewardPulses | None = None
+    # What a validation target is paid for. `fixation`: a stable fixation on
+    # it (a target measured rather than missed), whatever its error, so a
+    # poor fit does not withhold the reward from a subject who looked.
+    # `within_limit`: only a target whose measured error is within the
+    # worst-target limit (the earlier rule). Either way it is paid when its
+    # fixation is measured, never before. Pass and fail are decided by the
+    # error limits either way.
+    validation_pays: Literal["fixation", "within_limit"] = "fixation"
     # Multiplier on the pulse count, so a training stage can thin or fatten
     # every delivery at once — `on_fault` included, since a stage that pays
     # half as much for a correct trial should not pay a fault in full. Applied
@@ -86,6 +100,37 @@ class RewardPolicy(Model):
         """What a successful calibration or validation target earns, scaled."""
         return self._scaled(self.on_calibration_target)
 
+    def pulses_for_validation_target(self) -> RewardPulses | None:
+        """What a validation target earns, scaled:
+        ``on_validation_target``, or, when the task sets none, what a
+        calibration target earns."""
+        if self.on_validation_target is None:
+            return self.pulses_for_calibration_target()
+        return self._scaled(self.on_validation_target)
+
+    def pulses_for_target(self, procedure: str) -> RewardPulses | None:
+        """What one target of ``procedure`` ("calibration" or "validation")
+        earns, scaled."""
+        if procedure == "calibration":
+            return self.pulses_for_calibration_target()
+        if procedure == "validation":
+            return self.pulses_for_validation_target()
+        return None  # a drift correction's target among them
+
+    def pays_only_targets(self) -> bool:
+        """Whether nothing but an eye-tracker target can pay at this scale."""
+        targets = self.pulses_for_calibration_target() or self.pulses_for_validation_target()
+        trials = self.pulses_for_fault() or any(self.pulses_for(name) for name in self.by_outcome)
+        return bool(targets) and not trials
+
+    def _entries(self) -> tuple[RewardPulses | None, ...]:
+        return (
+            *self.by_outcome.values(),
+            self.on_fault,
+            self.on_calibration_target,
+            self.on_validation_target,
+        )
+
     def has_payable_reward(self, *, volume_pending: bool = False) -> bool:
         """Whether any entry can pay at this scale.
 
@@ -94,8 +139,7 @@ class RewardPolicy(Model):
         """
         if volume_pending and self.scale > 0 and self.asks_for_volume():
             return True
-        entries = (*self.by_outcome.values(), self.on_fault, self.on_calibration_target)
-        return any(self._scaled(pulses) for pulses in entries)
+        return any(self._scaled(pulses) for pulses in self._entries())
 
     def _scaled(self, pulses: RewardPulses | None) -> RewardPulses | None:
         """``pulses`` with its count multiplied by ``scale`` and rounded, or
@@ -109,8 +153,9 @@ class RewardPolicy(Model):
 
     def asks_for_volume(self) -> bool:
         """Whether any entry is given in µL (``RewardPulses.volume_ul``)."""
-        entries = (*self.by_outcome.values(), self.on_fault, self.on_calibration_target)
-        return any(pulses is not None and pulses.volume_ul is not None for pulses in entries)
+        return any(
+            pulses is not None and pulses.volume_ul is not None for pulses in self._entries()
+        )
 
     def in_pulses(self, ul_per_pulse: Callable[[int], float | None]) -> RewardPolicy:
         """This policy with every µL entry turned into a pulse count.
@@ -146,6 +191,11 @@ class RewardPolicy(Model):
                 "on_calibration_target": (
                     convert("on_calibration_target", self.on_calibration_target)
                     if self.on_calibration_target is not None
+                    else None
+                ),
+                "on_validation_target": (
+                    convert("on_validation_target", self.on_validation_target)
+                    if self.on_validation_target is not None
                     else None
                 ),
             }

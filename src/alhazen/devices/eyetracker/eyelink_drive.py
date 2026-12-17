@@ -70,6 +70,10 @@ from alhazen.core.clock import Clock
 log = logging.getLogger(__name__)
 
 RESUME, BACK, PAUSE = "resume", "back", "pause"
+# Another picture on the target up. It sends the tracker nothing: the picture
+# is this side's drawing. (There is no skip: the Host's calibration has no
+# key that leaves a point without taking it or ending the walk.)
+NEW_PICTURE = "new_picture"
 
 # The camera section's commands, and the tracker's key for each. The first
 # opens the section (and with it the camera image); the others act in it.
@@ -83,7 +87,7 @@ CAMERA_KEYS: dict[str, str] = {
     "camera_cr_threshold_down": "minus",
 }
 CAMERA_COMMANDS = (CAMERA_IMAGE, *CAMERA_KEYS)
-COMMANDS = (RESUME, BACK, PAUSE, *CAMERA_COMMANDS)
+COMMANDS = (RESUME, BACK, PAUSE, NEW_PICTURE, *CAMERA_COMMANDS)
 
 # Returned among the keys when the tracker did not leave its setup for ESC:
 # the caller ends the setup through the API (``exitCalibration()``).
@@ -194,6 +198,13 @@ class CalibrationDrive:
         # When SPACE was first sent for the target now up; None once the
         # tracker has moved on from it. A key sent is not a target taken.
         self._asked_at: float | None = None
+        # The targets (one-based) an accept was sent for and not yet handed
+        # out (take_asked), and how many new pictures were asked for.
+        self._newly_asked: list[int] = []
+        # How many walks this drive has begun: a walk started over (after
+        # the camera section, or a restart on the Host PC) is a new one.
+        self.walks = 0
+        self._new_pictures = 0
         self._last_taken_at: float | None = None
         self._deadline = 0.0
         self._tries = 0
@@ -264,6 +275,20 @@ class CalibrationDrive:
         newly, self._newly_accepted = self._newly_accepted, []
         return newly
 
+    def take_asked(self) -> list[int]:
+        """The targets an accept (SPACE) was sent for since the last call,
+        one-based, oldest first: the experimenter's judgement that the eye
+        is on the target, whatever the tracker then makes of the key. A
+        target asked for again is listed again."""
+        asked, self._newly_asked = self._newly_asked, []
+        return asked
+
+    def take_new_pictures(self) -> int:
+        """How many new pictures were asked for the target up since the last
+        call."""
+        count, self._new_pictures = self._new_pictures, 0
+        return count
+
     @property
     def accepted(self) -> int:
         """How many targets of this walk are inferred taken."""
@@ -300,7 +325,7 @@ class CalibrationDrive:
         state = self.state
         walking = state == WALK or (state == ENTERING and says.calibrating)
         if walking:
-            target_up = (RESUME, BACK) if self.current is not None else ()
+            target_up = (RESUME, BACK, NEW_PICTURE) if self.current is not None else ()
             return (PAUSE, *target_up, *CAMERA_COMMANDS)
         if state in (OPEN, ENTERING):
             return (PAUSE, *CAMERA_COMMANDS)
@@ -344,7 +369,11 @@ class CalibrationDrive:
             if command == RESUME and self.current is not None:
                 if self._asked_at is None:
                     self._asked_at = now
+                self._newly_asked.append(self.current + 1)
                 return ["space"]
+            if command == NEW_PICTURE and self.current is not None:
+                self._new_pictures += 1
+                return []
             if command == BACK and self.current is not None:
                 return ["backspace"]
             if command in CAMERA_COMMANDS:
@@ -482,6 +511,8 @@ class CalibrationDrive:
         self._asked_at = None
         self._taken = set()
         self._accepted, self._newly_accepted, self._previous = set(), [], None
+        self._newly_asked = []
+        self.walks += 1
 
     def _send(self, key: str, state: str, now: float) -> list[str]:
         if state == ENTERING:
