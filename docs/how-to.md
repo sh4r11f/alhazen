@@ -255,6 +255,7 @@ reward:
   on_calibration_target: {n_pulses: 1, pulse_ms: 100, inter_pulse_ms: 0}  # optional
   on_validation_target: {n_pulses: 1, pulse_ms: 60, inter_pulse_ms: 0}    # optional
   validation_pays: fixation                                               # fixation · within_limit
+  accept_pays: measured                                                   # measured · press
 ```
 
 The rig file says which line the juice goes out on (`devices.reward`:
@@ -275,21 +276,38 @@ Alhazen's validation. A drift correction's target is not paid. Each target can p
 walk, including when moving back to redo a target. Omit both entries to
 leave target rewards off. `reward.scale` also applies to these pulses.
 
-- **SPACE accepts and pays.** When the experimenter accepts a target (SPACE
-  or ENTER at the rig, Resume on the live monitor), its reward is delivered
-  at the press, in a calibration and a validation, on every tracker. A
-  target the automated routine takes is paid when it is taken. The `REWARD`
-  event says which: `accepted: manual`, `manual_sent` or `auto`.
+- **SPACE can accept and pay in one moment: `accept_pays: press`.** By
+  default (`accept_pays: measured`) a target the experimenter accepts (SPACE
+  or ENTER at the rig, Resume on the live monitor) is paid once the tracker
+  has sampled or measured it, as before 3.24. To deliver the reward at the
+  press itself, in a calibration and a validation, on every tracker, set it
+  in the params file:
+
+  ```yaml
+  reward:
+    on_calibration_target: {n_pulses: 1, pulse_ms: 100, inter_pulse_ms: 0}
+    accept_pays: press
+  ```
+
+  or choose **Calibration accept pays: At the press** in the parameter
+  set's fields on the dashboard. A target the automated routine takes is
+  paid when it is taken, either way. The `REWARD` event says how the target
+  was taken (`accepted: manual`, `manual_sent` or `auto`) and the mode
+  (`accept_pays`).
 - **Validation pays for the fixation.** A validation target is paid for a
   stable fixation on it, whatever the measured error, so a poor fit does
-  not teach the animal to stop looking. In a manual validation SPACE takes
-  the fixation measured just before the press and pays at once; when the
+  not teach the animal to stop looking. In a manual validation SPACE is
+  taken only on a stable fixation just before the press: under `press` that
+  fixation is the measurement and is paid at once, under `measured` the
+  window after the press is measured and then paid; when the
   eye was not there or not still, the press takes and pays nothing and the
   progress line says `ACCEPT NOT TAKEN`. Pass and fail are still decided by
   the error limits. `validation_pays: within_limit` pays only a target
   measured within `eyetracker.accuracy_worst_limit_deg` instead, which was
   the rule before.
-- **An EyeLink calibration** pays a manual accept once Alhazen has sent it
+- **An EyeLink calibration** under `measured` pays an accepted target when
+  the Host PC's progress shows it taken. Under `press` it pays a manual
+  accept once Alhazen has sent it
   to the Host PC for a target that is up (`accepted: manual_sent`: the
   experimenter's judgement, since the Host PC does not say whether it took
   the target), and a target the Host PC takes by itself on acceptance

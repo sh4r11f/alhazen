@@ -253,6 +253,7 @@
     'reward.on_calibration_target': ['Reward for each calibration target', {choices: ['No reward', 'Give pulses']}],
     'reward.on_validation_target': ['Reward for each validation target', {choices: ['Same as a calibration target', 'Give pulses']}],
     'reward.validation_pays': ['A validation target is paid for', {options: [['fixation', 'A stable fixation', 'Whatever the measured error.'], ['within_limit', 'An error within the limit', 'Only a target within the worst-target limit.']]}],
+    'reward.accept_pays': ['Calibration accept pays', {options: [['measured', 'When measured', 'An accepted target is paid once the tracker has sampled or measured it.'], ['press', 'At the press', 'An accepted target is paid the moment SPACE (or the live monitor’s accept) is pressed.']], hint: 'When a target the experimenter accepts is paid. When measured: once the tracker has sampled or measured it. At the press: the moment SPACE or the live monitor’s accept is pressed.'}],
     'reward.scale': ['Reward scale', {unit: '×', hint: 'Multiplies every pulse count.'}],
     'reward.pay_recycled_once': ['Pay a trial repeated for dropped frames once', {hint: 'Off pays the repeated trial and its repeat.'}],
     'paradigm.kind': ['Method', {seg: false, options: [

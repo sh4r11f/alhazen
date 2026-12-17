@@ -77,7 +77,9 @@ from alhazen.devices.eyetracker.procedures import (
 )
 from alhazen.devices.eyetracker.protocol import (
     AUTO,
+    PAYS_MEASURED,
     AcceptedHow,
+    AcceptPays,
     CalibrationResult,
     CameraFrame,
     EyeTracker,
@@ -723,6 +725,10 @@ class EyeTrackerMonitor:
         # What a validation target is paid for (the
         # task's ``reward.validation_pays``, set with the hook above).
         self.validation_pays: ValidationPays = "fixation"
+        # When an experimenter's accept is paid (the task's
+        # ``reward.accept_pays``): when the target is measured, or at the
+        # press.
+        self.accept_pays: AcceptPays = PAYS_MEASURED
         # The live monitor's guide to the procedure running now, or to the
         # last one if it failed or was stopped and nobody has resumed since
         # (``procedure``, ``dismiss_procedure``); None otherwise.
@@ -776,6 +782,9 @@ class EyeTrackerMonitor:
         set_source = getattr(self._tracker, "set_command_source", None)
         if set_source is not None:
             set_source(self._walk_commands)
+        set_accept_pays = getattr(self._tracker, "set_calibration_accept_pays", None)
+        if set_accept_pays is not None:
+            set_accept_pays(self.accept_pays)
         set_target_hook = getattr(self._tracker, "set_calibration_target_hook", None)
         on_target = self.on_target_accepted
         if set_target_hook is not None and on_target is not None:
@@ -1020,6 +1029,7 @@ class EyeTrackerMonitor:
             progress=self._on_progress,
             on_target_accepted=pay.hook,
             pays=self.validation_pays,
+            accept_pays=self.accept_pays,
             task_points_deg=self.task_validation_points_deg,
         )
         self.validation = result

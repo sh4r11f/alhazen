@@ -120,8 +120,11 @@ from alhazen.devices.eyetracker.procedures import (
 from alhazen.devices.eyetracker.protocol import (
     AUTO,
     MANUAL,
+    PAYS_AT_PRESS,
+    PAYS_MEASURED,
     TIME_BASE_DEVICE_SAMPLE,
     TIME_BASE_READ,
+    AcceptPays,
     CalibrationEye,
     CalibrationResult,
     CalibrationTarget,
@@ -1950,6 +1953,9 @@ class ViewPixxTracker:
         # None until the session's eye-tracker monitor installs one.
         self._progress: ProgressHook | None = None
         self._on_calibration_target: TargetAcceptedHook | None = None
+        # When an experimenter's accept is told to it
+        # (set_calibration_accept_pays).
+        self._accept_pays: AcceptPays = PAYS_MEASURED
         self._targets_taken: frozenset[int] = frozenset()
         # True while calibrate() is walking the targets. The device's own
         # per-target call un-arms the sample ring for the whole walk
@@ -2325,6 +2331,11 @@ class ViewPixxTracker:
     def set_calibration_target_hook(self, hook: TargetAcceptedHook | None) -> None:
         """Optional capability (protocol.py): report a successfully sampled target."""
         self._on_calibration_target = hook
+
+    def set_calibration_accept_pays(self, mode: AcceptPays) -> None:
+        """Optional capability (protocol.py): when an experimenter's accept
+        is told to the target hook, at the press or when measured."""
+        self._accept_pays = mode
 
     def set_command_source(self, source: CommandSource | None) -> None:
         """Optional capability (protocol.py): where the calibration walk reads
@@ -3247,11 +3258,18 @@ class ViewPixxTracker:
                     and not self._missing_reflection(glints)
                 ):
                     # The experimenter's accept, with the eye in the image:
-                    # the reward belongs to this moment, before the fixation
-                    # wait and the device's sample. (An accept with no eye
-                    # or no reflection is refused below, and pays nothing.)
+                    # paid at the press (``press``), the reward belongs to
+                    # this moment, before the fixation wait and the device's
+                    # sample; otherwise (``measured``) it is paid once the
+                    # device has sampled the target, below. (An accept with
+                    # no eye or no reflection is refused below, and pays
+                    # nothing.)
                     target.stop_motion()
-                    if index not in rewarded and hook is not None:
+                    if (
+                        self._accept_pays == PAYS_AT_PRESS
+                        and index not in rewarded
+                        and hook is not None
+                    ):
                         rewarded.add(index)
                         hook(index + 1, MANUAL)
                 if keys and keys[0] in ACCEPT_KEYS and not held:
@@ -3409,9 +3427,8 @@ class ViewPixxTracker:
                 target.release()
                 continue
             refusal = None
-            # Sampled: a ring still running stops, and a target the
-            # automated routine took is paid now (one the experimenter
-            # accepted was paid at the press).
+            # Sampled: a ring still running stops, and the target is paid
+            # now, unless the experimenter's accept was paid at the press.
             target.stop_motion()
             if index not in rewarded and hook is not None:
                 rewarded.add(index)

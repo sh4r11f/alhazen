@@ -529,6 +529,7 @@ class SessionRunner:
             eyetracker.on_target_accepted = self._pay_procedure_target
             if reward_policy is not None:
                 eyetracker.validation_pays = reward_policy.validation_pays
+                eyetracker.accept_pays = reward_policy.accept_pays
         # The curriculum, if this session runs under one. It owns the task's
         # current parameters; the runner only asks it what to stamp on a
         # record, tells it how each trial went, and applies its transitions
@@ -1881,7 +1882,8 @@ class SessionRunner:
         none). ``accepted`` is how the target was taken: ``manual`` at the
         experimenter's press, ``auto`` by the routine, ``manual_sent`` at an
         accept sent to an EyeLink's calibration, which says the experimenter
-        judged the eye on the target and not that the Host PC took it."""
+        judged the eye on the target and not that the Host PC took it. The
+        record also carries ``accept_pays``, the mode the walk paid under."""
         policy = self._payer.policy
         if self._reward is None or policy is None:
             return
@@ -1892,6 +1894,7 @@ class SessionRunner:
             "procedure": procedure,
             "target_index": target_index,
             "accepted": accepted,
+            "accept_pays": policy.accept_pays,
             "pulses": pulses.model_dump(mode="json"),
         }
         if delivers_nothing(pulses):

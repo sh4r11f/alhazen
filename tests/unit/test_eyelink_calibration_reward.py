@@ -35,13 +35,22 @@ from alhazen.testing import FakeClock
 from support import SCREEN, FakeDisplay, SessionHarness
 
 TARGET_PAY = RewardPulses(n_pulses=1, pulse_ms=100, inter_pulse_ms=0)
-TARGET_POLICY = RewardPolicy(on_calibration_target=TARGET_PAY)
+# An accept paid at the press: what most of this file is about. The default,
+# paid when the tracker is inferred to have taken the target, is
+# TestAnAcceptPaidWhenMeasured's.
+TARGET_POLICY = RewardPolicy(on_calibration_target=TARGET_PAY, accept_pays="press")
+MEASURED_POLICY = RewardPolicy(on_calibration_target=TARGET_PAY)
 
 
-def hooked(fake_pylink, **cfg: Any) -> tuple[EyeLinkTracker, FakeEyeLink, list[tuple[int, Any]]]:  # noqa: F811
+def hooked(
+    fake_pylink,  # noqa: F811
+    accept_pays: str = "press",
+    **cfg: Any,
+) -> tuple[EyeLinkTracker, FakeEyeLink, list[tuple[int, Any]]]:
     """A tracker whose hook records each index with the target then up at
     the tracker (None: none) and whether it was still in its calibration."""
     tracker, connection, _ = configured(fake_pylink, **{"calibration_type": "HV5", **cfg})
+    tracker.set_calibration_accept_pays(accept_pays)
     told: list[tuple[int, Any]] = []
     tracker.set_calibration_target_hook(
         lambda index, how: told.append((index, connection.up, connection.mode == CALIBRATE))
@@ -665,8 +674,13 @@ class TestTheSessionPaysEachTarget:
 # ----------------------------------------------------------------------
 
 
-def hows(fake_pylink, **cfg: Any) -> tuple[EyeLinkTracker, FakeEyeLink, list[tuple[int, str]]]:  # noqa: F811
+def hows(
+    fake_pylink,  # noqa: F811
+    accept_pays: str = "press",
+    **cfg: Any,
+) -> tuple[EyeLinkTracker, FakeEyeLink, list[tuple[int, str]]]:
     tracker, connection, _ = configured(fake_pylink, **{"calibration_type": "HV5", **cfg})
+    tracker.set_calibration_accept_pays(accept_pays)
     told: list[tuple[int, str]] = []
     tracker.set_calibration_target_hook(lambda index, how: told.append((index, how)))
     return tracker, connection, told
@@ -736,6 +750,7 @@ class TestSpaceIsPaidAtThePress:
         assert [(name, p["procedure"], p["target_index"], p["accepted"]) for name, p in rows] == [
             ("REWARD", "calibration", i, how) for i in range(1, 6)
         ]
+        assert {p["accept_pays"] for _, p in rows} == {"press"}
         # Paid once each: the SPACE's pay and the inferred pay are one.
         assert pump.deliveries == [TARGET_PAY] * 5
 
@@ -984,3 +999,84 @@ class TestAWalkStartedOverPaysAgain:
         drive.taken = [1, 2]
         tracker._report_accepted(drive, [])
         assert told[2:] == [(1, "manual_sent"), (2, "auto")]
+
+
+# The default: an accept is paid when the tracker is inferred to have taken it
+# ----------------------------------------------------------------------
+
+
+class TestAnAcceptPaidWhenMeasured:
+    """``accept_pays: measured``: SPACE goes to the tracker and pays
+    nothing; the target is paid when the tracker is inferred to have taken
+    it, as before accepts were paid at the press."""
+
+    def test_a_tracker_starts_with_measured(self, fake_pylink, fake_psychopy):  # noqa: F811
+        tracker, _, _ = configured(fake_pylink, calibration_type="HV5")
+        assert tracker._accept_pays == "measured"
+
+    def test_each_target_is_told_once_the_tracker_has_gone_on_from_it(
+        self,
+        fake_pylink,  # noqa: F811
+        fake_psychopy,  # noqa: F811
+    ):
+        tracker, connection, told = hooked(fake_pylink, accept_pays="measured")
+        connection.on_turn = take_each_target(fake_psychopy.pressed)
+        assert tracker.calibrate().ok is True
+        # Target k is told while target k+1 is up, the last with the result:
+        # not at its SPACE, when it was itself still up.
+        assert told == [(1, 1, True), (2, 2, True), (3, 3, True), (4, 4, True), (5, None, True)]
+
+    def test_it_is_told_as_the_experimenters_and_never_as_only_sent(
+        self,
+        fake_pylink,  # noqa: F811
+        fake_psychopy,  # noqa: F811
+        caplog,
+    ):
+        tracker, connection, told = hows(fake_pylink, accept_pays="measured")
+        connection.on_turn = take_each_target(fake_psychopy.pressed)
+        with caplog.at_level("INFO"):
+            assert tracker.calibrate().ok is True
+        assert told == [(i, "manual") for i in range(1, 6)]
+        assert not [r for r in caplog.records if "accept sent for target" in r.getMessage()]
+
+    def test_the_trackers_own_routine_is_told_as_auto(self, fake_pylink, fake_psychopy):  # noqa: F811
+        tracker, _, told = hows(fake_pylink, accept_pays="measured", calibration_advance="auto")
+        assert tracker.calibrate().ok is True
+        assert told == [(i, "auto") for i in range(1, 6)]
+
+    def test_a_space_the_tracker_does_not_act_on_is_not_paid(
+        self,
+        fake_pylink,  # noqa: F811
+        fake_psychopy,  # noqa: F811
+    ):
+        tracker, connection, told = hows(fake_pylink, accept_pays="measured")
+        connection.no_eye = True  # the tracker takes nothing
+        presses = [0]
+
+        def on_turn(host: FakeEyeLink, turn: int) -> None:
+            if host.mode == CALIBRATE and host.up == 0 and presses[0] < 3:
+                presses[0] += 1
+                fake_psychopy.pressed.append("space")
+            elif presses[0] == 3:
+                presses[0] += 1
+                fake_psychopy.pressed.append("escape")
+
+        connection.on_turn = on_turn
+        tracker.calibrate()
+        assert told == []
+
+    def test_the_session_pays_five_rewards_after_the_press_and_records_the_mode(
+        self,
+        tmp_path,
+        fake_pylink,  # noqa: F811
+        fake_psychopy,  # noqa: F811
+    ):
+        harness, connection, pump = eyelink_session(tmp_path, fake_pylink, policy=MEASURED_POLICY)
+        connection.on_turn = take_each_target(fake_psychopy.pressed)
+        assert harness.eyetracker.calibrate().ok is True
+        rows = journal(harness, *REWARD_EVENTS)
+        assert [
+            (name, p["procedure"], p["target_index"], p["accepted"], p["accept_pays"])
+            for name, p in rows
+        ] == [("REWARD", "calibration", i, "manual", "measured") for i in range(1, 6)]
+        assert pump.deliveries == [TARGET_PAY] * 5

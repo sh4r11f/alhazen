@@ -75,9 +75,12 @@ paid), and N puts another picture on a picture target where it is.
 
 Paying a validation target (``on_target_accepted(index, how)``, once per
 target of a walk): a target is paid when its fixation is measured, never
-before. An accept the experimenter presses commits the measurement and is
-paid in the same moment (``manual``); a target the automated routine takes
-is paid when the routine measures it (``auto``). ``pays`` says what is paid:
+before. An accept the experimenter presses (``manual``) is taken only on a
+stable fixation before the press. With ``accept_pays`` ``measured`` the
+window of gaze after the press is then the measurement, paid once it is
+made; with ``press`` the fixation before the press is the measurement, and
+is paid in the same moment. A target the automated routine takes is paid
+when the routine measures it (``auto``). ``pays`` says what is paid:
 ``fixation`` — any target measured rather than missed, whatever its error —
 or ``within_limit`` — only a target whose error is within the worst-target
 limit (the rule before 3.24). A missed or skipped target is never paid, and
@@ -116,9 +119,12 @@ from alhazen.devices.eyetracker.data_quality import (
 from alhazen.devices.eyetracker.protocol import (
     AUTO,
     MANUAL,
+    PAYS_AT_PRESS,
+    PAYS_MEASURED,
     STOPPED_ACCEPTED,
     STOPPED_ON_TARGET,
     AcceptedHow,
+    AcceptPays,
     EyeTracker,
     ProgressHook,
     TargetShown,
@@ -713,6 +719,7 @@ class _Walk:
         pays: ValidationPays = "fixation",
         limit_deg: float = math.inf,
         accept_commits: bool = False,
+        accept_pays: AcceptPays = PAYS_MEASURED,
     ) -> None:
         # Paying: the caller's hook, what is paid for, the error limit
         # ``within_limit`` holds a target to, the targets already paid in
@@ -724,6 +731,11 @@ class _Walk:
         # measured when it is pressed (validation), or the window that
         # follows the press (drift correction).
         self._accept_commits = accept_commits
+        # Where an accept is taken on the fixation before it: whether that
+        # fixation is the measurement, paid at the press (``press``), or
+        # only what lets the accept through, the measurement being the
+        # window after the press and paid when it is made (``measured``).
+        self._pays_at_press = accept_pays == PAYS_AT_PRESS
         # An accept pressed in the automated routine takes a full window of
         # gaze; where it would be paid as a fixation, a stable one only.
         self._guards_accept = accept_commits and pays == "fixation"
@@ -895,17 +907,30 @@ class _Walk:
                     # taken from this frame's keys, an accept least of all.
                     continue
             if any(key in ACCEPT_KEYS for key in keys):
-                if manual and self._accept_commits:
-                    # The experimenter's accept takes the fixation already
-                    # measured, and its reward belongs to this moment: paid
-                    # here, with nothing left to wait for. An accept with no
-                    # such fixation takes and pays nothing.
+                if manual and self._accept_commits and accepted_at is not None:
+                    pass  # taken already: its window is being measured
+                elif manual and self._accept_commits:
+                    # The experimenter's accept is taken on the fixation
+                    # already there; with none it takes and pays nothing.
                     evidence = self._evidence(window, now)
-                    if not isinstance(evidence, str):
+                    if isinstance(evidence, str):
+                        refusal, refused_at, last_report = evidence, now, -math.inf
+                        log.info(
+                            "target %d of %d: accept not taken (%s)", index + 1, total, evidence
+                        )
+                    elif self._pays_at_press:
+                        # That fixation is the measurement, and its reward
+                        # belongs to this moment: paid here, with nothing
+                        # left to wait for.
                         stop_ring(STOPPED_ACCEPTED)
                         return self._measured(index, self._result(position, window), MANUAL)
-                    refusal, refused_at, last_report = evidence, now, -math.inf
-                    log.info("target %d of %d: accept not taken (%s)", index + 1, total, evidence)
+                    else:
+                        # Paid when measured: the window that follows the
+                        # press is the measurement, and is paid once made.
+                        how = MANUAL
+                        stop_ring(STOPPED_ACCEPTED)
+                        accepted_at = now
+                        window = []
                 elif manual:
                     how = MANUAL
                     stop_ring(STOPPED_ACCEPTED)
@@ -940,7 +965,7 @@ class _Walk:
                 self._progress(self._stage, detail)
                 last_report = now
             read = self.read(now)
-            if manual and self._accept_commits:
+            if manual and self._accept_commits and accepted_at is None:
                 # The newest sample_s of gaze: what an accept would take.
                 window.append(read)
                 window = [r for r in window if now - r.now <= self._timing.sample_s]
@@ -1303,6 +1328,7 @@ def validate(
     progress: ProgressHook | None = None,
     on_target_accepted: Callable[[int, AcceptedHow], bool | None] | None = None,
     pays: ValidationPays = "fixation",
+    accept_pays: AcceptPays = PAYS_MEASURED,
     timing: ProcedureTiming = DEFAULT_TIMING,
     task_points_deg: Sequence[tuple[float, float]] = (),
 ) -> ValidationResult:
@@ -1320,8 +1346,12 @@ def validate(
     ``make_target`` replaces it altogether (a test's). The result is
     returned, not acted on: the caller decides what a failed validation means.
     ``on_target_accepted(index, how)`` fires once per target that is paid
-    (the module doc): at the press of an accept (``"manual"``), or when the
-    automated routine has measured the target (``"auto"``). With ``pays``
+    (the module doc). An experimenter's accept (``"manual"``) is taken only
+    on a stable fixation before the press; with ``accept_pays`` ``"press"``
+    that fixation is the measurement and is paid at the press, with
+    ``"measured"`` the window after the press is, and is paid when it has
+    been measured. The automated routine's (``"auto"``) is paid when it has
+    measured the target. With ``pays``
     ``"within_limit"`` it fires only for a target whose measured error meets
     the worst-target limit (``cfg.accuracy_worst_limit_deg``), once it is
     measured. Returning False aborts the walk and keeps the measurements
@@ -1353,6 +1383,7 @@ def validate(
         pays=pays,
         limit_deg=cfg.accuracy_worst_limit_deg,
         accept_commits=True,
+        accept_pays=accept_pays,
     )
     close = _recording_segment(tracker, "validation")
     measured: list[TargetError] = []

@@ -839,6 +839,27 @@ class TestCalibrationTargetReward:
         runner.run()
         assert [pay["target_index"] for pay in self.target_rewards(tmp_path)] == [1]
 
+    def test_an_accept_is_paid_when_measured_unless_the_file_says_at_the_press(self, tmp_path):
+        runner, _ = self.target_session(tmp_path, on_calibration_target=JUICE)
+        assert runner._eyetracker.accept_pays == "measured"
+        runner._eyetracker.validate()
+        runner.run()
+        paid = self.target_rewards(tmp_path)
+        assert len(paid) == 5 and {pay["accept_pays"] for pay in paid} == {"measured"}
+        assert card(tmp_path)["reward"]["policy"]["accept_pays"] == "measured"
+
+    def test_at_the_press_reaches_the_walk_the_record_and_the_card(self, tmp_path):
+        runner, _ = self.target_session(tmp_path, on_calibration_target=JUICE, accept_pays="press")
+        assert runner._eyetracker.accept_pays == "press"
+        runner._eyetracker.validate()
+        runner._eyetracker.drift_correct()
+        runner.run()
+        paid = self.target_rewards(tmp_path)
+        # Five validation targets, and nothing for the drift correction's.
+        assert [pay["procedure"] for pay in paid] == ["validation"] * 5
+        assert {pay["accept_pays"] for pay in paid} == {"press"}
+        assert card(tmp_path)["reward"]["policy"]["accept_pays"] == "press"
+
     def test_validation_pays_its_own_amount_and_drift_correction_nothing(self, tmp_path):
         small = JUICE.model_copy(update={"n_pulses": 1})
         runner, pump = self.target_session(

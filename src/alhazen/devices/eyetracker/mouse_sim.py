@@ -39,7 +39,10 @@ from alhazen.devices.eyetracker.procedures import (
 from alhazen.devices.eyetracker.protocol import (
     AUTO,
     MANUAL,
+    PAYS_AT_PRESS,
+    PAYS_MEASURED,
     TIME_BASE_READ,
+    AcceptPays,
     CalibrationResult,
     CommandSource,
     GazeSample,
@@ -124,6 +127,9 @@ class MouseSimTracker:
         self._commands: CommandSource | None = None
         # Called as a target is accepted (set_calibration_target_hook).
         self._on_calibration_target: TargetAcceptedHook | None = None
+        # When an experimenter's accept is told to it
+        # (set_calibration_accept_pays).
+        self._accept_pays: AcceptPays = PAYS_MEASURED
         self._targets_taken: frozenset[int] = frozenset()
         # PsychoPy may hide the OS cursor for fullscreen windows.  In this
         # backend the cursor is the simulated gaze marker, so hiding it makes
@@ -176,6 +182,11 @@ class MouseSimTracker:
         """What is called once per target accepted in a walk, with how it was
         accepted (protocol.py); None switches it off."""
         self._on_calibration_target = hook
+
+    def set_calibration_accept_pays(self, mode: AcceptPays) -> None:
+        """Optional capability (protocol.py): when an experimenter's accept
+        is told to the target hook, at the press or when measured."""
+        self._accept_pays = mode
 
     def calibration_targets_taken(self) -> frozenset[int]:
         """The layout's targets (from 0) the running calibration walk has
@@ -279,10 +290,13 @@ class MouseSimTracker:
                     pressed = ACCEPT_KEYS[0]
                     by_auto = True
             if pressed in ACCEPT_KEYS:
-                # Accepted: a ring that runs until then stops, and the target
-                # is paid — at the press when the experimenter accepted it.
+                # Accepted: a ring that runs until then stops. The routine's
+                # accept is paid; the experimenter's is paid at the press
+                # (``press``) or not at all (``measured``: nothing is sampled
+                # here to pay it by).
                 target.stop_motion()
-                if index not in paid and self._on_calibration_target is not None:
+                pays = by_auto or self._accept_pays == PAYS_AT_PRESS
+                if pays and index not in paid and self._on_calibration_target is not None:
                     paid.add(index)
                     self._on_calibration_target(index + 1, AUTO if by_auto else MANUAL)
             if pressed == SKIP_KEY:
