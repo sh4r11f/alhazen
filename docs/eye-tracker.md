@@ -588,7 +588,9 @@ so a stable fixation far from the target is paid (and still fails the
 validation by its error). Under `measured` the accept starts the
 measurement instead: the `sample_s` of gaze after the press is the target's
 window, and the target is paid when that window has been measured (under
-`validation_pays`), or recorded as missed and not paid. When the window
+`validation_pays`), or recorded as missed and not paid. That window is held
+to the measured-or-missed criteria only, as before 3.24, not to
+`stable_deg` again. When the window
 before the press is not a fixation (not yet full,
 no eye, too few new samples, or the eye moved more than `stable_deg`), the
 press takes nothing and pays nothing: the target stays up, the log and the
