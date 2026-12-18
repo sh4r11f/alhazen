@@ -28,6 +28,21 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ## Unreleased
 
+### Added
+
+- **Rig testing tasks** ([docs/rig-tests.md](docs/rig-tests.md)):
+  `alhazen rig-test --rig <rig> --all`. Six alhazen tasks that check a rig
+  by running trials, on any rig: RT1 display and timing (refresh, dropped
+  frames, and the photodiode: which NI input it is on, found from coded
+  flashes, and its latency), RT2 eye tracker, RT3 reward (paid and withheld
+  trials, commanded against played), RT4 event lines (every mapped line,
+  missing or extra pulses named by event, bit and trial), RT5 recording, and
+  RT6 a dress rehearsal with everything on. Bench by default (the autopilot
+  as the eye, the pump on a dummy load) or `--tester`. One report per run,
+  JSON and text, under `<data_root>/rig-tests/`. Tested on stand-ins and on
+  synthetic SpikeGLX recordings; not yet run on a rig.
+
+
 ### Changed
 
 - The coverage floor is 87% (was 89%): the Experiment Platform's tests left
@@ -37,8 +52,16 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   sync lines, software-timed NI-DAQ reward) are marked `timing`; CI on
   GitHub's shared runners deselects them, every other run keeps them.
 
+
 ### Fixed
 
+- The automated participant (`AutomatedGazeTracker`, used by `--gaze
+  autopilot` and the examples' `--auto`) compared whole tracker messages,
+  which arrive tagged (`stim_on ## trial=...`), so it never looked at the
+  target and every simulated saccade trial ended NO_SACCADE. It now reads
+  the message's text.
+- `verify-recording` read a `trial` column that session event tables do not
+  have (they write `trial_index`), so its mismatches never named the trial.
 - The live monitor no longer prints a `ConnectionResetError` traceback into
   the session's console when the page closes or reloads mid-response.
 - mypy passes with numpy 2.2, the last numpy for Python 3.10
@@ -83,18 +106,6 @@ Only tags from 2.x to 3.0.0 are in this repository.
   wheel, so `alhazen new` from an installed alhazen writes a `.gitignore`.
 
 ### Added
-
-- **Rig testing tasks** ([docs/rig-tests.md](docs/rig-tests.md)):
-  `alhazen rig-test --rig <rig> --all`. Six alhazen tasks that check a rig
-  by running trials, on any rig: RT1 display and timing (refresh, dropped
-  frames, and the photodiode: which NI input it is on, found from coded
-  flashes, and its latency), RT2 eye tracker, RT3 reward (paid and withheld
-  trials, commanded against played), RT4 event lines (every mapped line,
-  missing or extra pulses named by event, bit and trial), RT5 recording, and
-  RT6 a dress rehearsal with everything on. Bench by default (the autopilot
-  as the eye, the pump on a dummy load) or `--tester`. One report per run,
-  JSON and text, under `<data_root>/rig-tests/`. Tested on stand-ins and on
-  synthetic SpikeGLX recordings; not yet run on a rig.
 
 - **Monkey calibration and validation**
   ([docs/eye-tracker.md](docs/eye-tracker.md#paying-for-targets)). Not run
@@ -161,15 +172,6 @@ Only tags from 2.x to 3.0.0 are in this repository.
   was accepted (`TargetAcceptedHook`, `set_calibration_target_hook`); a
   tracker that calls it with the index alone is read as `auto`.
 
-### Fixed
-
-- The automated participant (`AutomatedGazeTracker`, used by `--gaze
-  autopilot` and the examples' `--auto`) compared whole tracker messages,
-  which arrive tagged (`stim_on ## trial=...`), so it never looked at the
-  target and every simulated saccade trial ended NO_SACCADE. It now reads
-  the message's text.
-- `verify-recording` read a `trial` column that session event tables do not
-  have (they write `trial_index`), so its mismatches never named the trial.
 
 ## 3.23.0 - 2026-12-16
 
