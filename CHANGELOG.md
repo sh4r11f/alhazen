@@ -39,6 +39,8 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Fixed
 
+- The live monitor no longer prints a `ConnectionResetError` traceback into
+  the session's console when the page closes or reloads mid-response.
 - mypy passes with numpy 2.2, the last numpy for Python 3.10
   (`hadamard_matrix`).
 - The export tests on Windows say the folders are private, as an export there

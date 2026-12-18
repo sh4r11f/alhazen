@@ -636,6 +636,7 @@ def long_marker_playing(daq: FakeDaq, opened: list[AnalogEvents]) -> tuple[Analo
     return device, reward
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("step", ["stop", "zero", "close"])
 def test_a_slow_marker_call_holds_the_reward_until_it_returns(daq, opened, step) -> None:
     """Recoverable: the call returns inside the bound. The reward starts

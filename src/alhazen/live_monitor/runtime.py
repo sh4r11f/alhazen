@@ -15,6 +15,7 @@ import queue
 import secrets
 import signal
 import socketserver
+import sys
 import threading
 import time
 import webbrowser
@@ -1431,6 +1432,18 @@ def _serve(
             socketserver.TCPServer.server_bind(self)
             self.server_name = "127.0.0.1"
             self.server_port = self.server_address[1]
+
+        def handle_error(self, request: Any, client_address: Any) -> None:
+            """A page that closed or reloaded mid-response is not an error.
+
+            The browser hangs up while a frame is being written (a tab closed,
+            a reload, the monitor stopped), and socketserver would print that
+            ConnectionResetError's traceback into the session's console. Any
+            other failure is still reported.
+            """
+            if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+                return
+            super().handle_error(request, client_address)
 
     try:
         server = Server(("127.0.0.1", port), Handler)

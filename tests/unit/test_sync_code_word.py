@@ -210,6 +210,7 @@ class TestEncoder:
         first, second = [r for r in rig.rows if "word" in r]
         assert (second["t_rise"] - first["t_fall"]) * 1000.0 >= 4.0
 
+    @pytest.mark.timing
     def test_a_free_line_is_not_held_up_by_a_word(self):
         config = cfg(
             word={"pulse_ms": 30.0},
