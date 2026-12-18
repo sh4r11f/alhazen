@@ -316,7 +316,13 @@ class TestThePsychoPyWindow:
     """What the installed PsychoPy's Window must take and report."""
 
     def test_the_installed_psychopy_takes_both_arguments(self):
-        visual = pytest.importorskip("psychopy.visual")
+        # Importing psychopy.visual opens a connection to a display through
+        # pyglet; on a machine without one (GitHub's runners) that import
+        # raises pyglet's own error, which importorskip does not catch.
+        try:
+            from psychopy import visual
+        except Exception as error:  # ImportError, or no display to connect to
+            pytest.skip(f"psychopy.visual cannot be imported here: {error}")
         assert pb._high_bit_depth_window_arguments(visual) == {"useFBO": True, "depthBits": 16}
 
     def test_a_psychopy_without_an_argument_is_refused_before_a_window_opens(self, monkeypatch):

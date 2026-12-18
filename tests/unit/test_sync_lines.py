@@ -325,6 +325,7 @@ class TestTheWorkerWritesInOrder:
         # LOW for at least one more width between them.
         assert b.t_rise - a.t_fall >= 0.005
 
+    @pytest.mark.timing
     def test_a_fall_reached_late_does_not_swallow_the_lines_next_pulse(self, opened):
         # The line's second pulse is already waiting when the worker is held
         # in another line's fall for longer than the first pulse's width
