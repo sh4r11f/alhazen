@@ -102,7 +102,9 @@ def hadamard_matrix(n: int) -> np.ndarray:
     size = _positive_int(n, "a Hadamard matrix's n")
     if size & (size - 1):
         raise ConfigError(f"a Hadamard matrix's n is a power of two, got {size}")
-    matrix = np.ones((1, 1), dtype=np.int8)
+    # Annotated: numpy 2.2's stubs (the last for Python 3.10) type np.block's result
+    # less precisely than np.ones', and mypy would refuse the reassignment.
+    matrix: np.ndarray = np.ones((1, 1), dtype=np.int8)
     while matrix.shape[0] < size:
         matrix = np.block([[matrix, matrix], [matrix, -matrix]])
     return matrix
