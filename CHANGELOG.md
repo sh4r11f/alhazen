@@ -26,7 +26,7 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
-## Unreleased
+## 4.1.0 - 2026-12-18
 
 ### Added
 

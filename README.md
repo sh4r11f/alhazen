@@ -13,7 +13,7 @@ or any of the six experiment modes. Images, playable movies, logs and run
 history live in the browser. See [the workspace guide](docs/workspace.md).
 
 ```bash
-pip install "alhazen-vision @ git+https://github.com/sh4r11f/alhazen@v4.0.0"
+pip install "alhazen-vision @ git+https://github.com/sh4r11f/alhazen@v4.1.0"
 alhazen new my_experiment && cd my_experiment
 pip install -e ".[dev]"
 pytest                                                    # no display needed
