@@ -71,7 +71,7 @@ fails on you:
 Imports point only downward:
 
 ```
-cli → platform_client → modes → session | testing | analysis → training
+cli → platform_client → rigtests → modes → session | testing | analysis → training
     → task → live_monitor
     → paradigms | devices → core | neural → stimuli | scenes → display
     → config | data | _scaffold | plotting → _deprecation

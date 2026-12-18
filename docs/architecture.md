@@ -64,7 +64,7 @@ src/alhazen/
 ```
 
 Layering is enforced by import-linter (pyproject `[tool.importlinter]`),
-top to bottom: `cli` → `platform_client` → `modes` →
+top to bottom: `cli` → `platform_client` → `rigtests` → `modes` →
 `session | testing | analysis` → `training` →
 `task` → `live_monitor` → `paradigms | devices` → `core | neural` →
 `stimuli | scenes` → `display` → `config | data | _scaffold | plotting` →
@@ -77,7 +77,9 @@ that both the device layer (live, during a session) and
 the analysis layer (offline, over the files) can run the same spike detection
 and the same map arithmetic without either importing the other. `modes` sits
 below `platform_client` and above `session`, which every mode builds or
-drives. `cli` adapts `modes`; the ruler that `--mode measure` and
+drives. `rigtests`, the rig testing tasks and the analysis of their runs
+(docs/rig-tests.md), sits above `modes`: its tasks hand simulate mode their
+simulated subject. `cli` adapts `modes`; the ruler that `--mode measure` and
 `alhazen calibrate ruler` both draw lives in `display/ruler.py` so that
 `modes` never imports from `cli`. `_scaffold` imports nothing from alhazen but
 `errors`, and its line keeps it that way. `platform_client` (what a rig shares with an Experiment Platform: the library
