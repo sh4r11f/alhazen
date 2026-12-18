@@ -170,6 +170,9 @@ alhazen = "alhazen.cli.main:main"
 alhazen = [
   "py.typed",
   "_scaffold/template/**/*",
+  # glob patterns skip dotfiles, so the template's hidden files are named here
+  # (tests/unit/test_cli_scaffold.py checks a built wheel carries every file).
+  "_scaffold/template/**/.*",
   "live_monitor/assets/*",
   # The live monitor's fonts (the workspace's two, SIL OFL) and their licences:
   # the page carries them inside itself, so it needs no workspace to be set.
