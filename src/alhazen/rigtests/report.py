@@ -39,8 +39,8 @@ class Check:
 
 @dataclass
 class TestResult:
-    test: str                 # rt1..rt6
-    task: str                 # rig-display, ...
+    test: str  # rt1..rt6
+    task: str  # rig-display, ...
     title: str
     run_dir: str | None
     exit_code: int | None
@@ -73,20 +73,24 @@ class RigTestReport:
 
     @property
     def ok(self) -> bool:
-        return bool(self.results) and all(r.state != FAILED and r.state != ERROR
-                                          for r in self.results)
+        return bool(self.results) and all(
+            r.state != FAILED and r.state != ERROR for r in self.results
+        )
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
-        for result, raw in zip(self.results, data["results"]):
+        for result, raw in zip(self.results, data["results"], strict=True):
             raw["state"] = result.state
         data["ok"] = self.ok
         data["schema"] = "alhazen.rig-test/1"
         return data
 
     def render(self) -> str:
-        lines = [f"Rig tests: {self.rig_name} ({self.rig})", f"alhazen {self.alhazen}, "
-                 f"started {self.started_utc}", ""]
+        lines = [
+            f"Rig tests: {self.rig_name} ({self.rig})",
+            f"alhazen {self.alhazen}, started {self.started_utc}",
+            "",
+        ]
         for r in self.results:
             mode = "bench" if r.bench else "with a tester"
             lines.append(f"{r.state.upper():<12}{r.test.upper()} {r.title} ({mode})")
@@ -110,8 +114,9 @@ class RigTestReport:
         while path.exists():
             n += 1
             path = out_dir / f"rig-{self.rig_name}_{stamp}-{n}.json"
-        path.write_text(json.dumps(self.to_dict(), indent=2, sort_keys=True, default=str),
-                        encoding="utf-8")
+        path.write_text(
+            json.dumps(self.to_dict(), indent=2, sort_keys=True, default=str), encoding="utf-8"
+        )
         path.with_suffix(".txt").write_text(self.render() + "\n", encoding="utf-8")
         return path
 

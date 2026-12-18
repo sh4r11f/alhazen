@@ -88,3 +88,21 @@ def test_the_automated_response_produces_no_timestamps() -> None:
     sample = AutomatedResponse(delay_s=0).poll()
 
     assert not hasattr(sample, "t")
+
+
+def test_autopilot_reads_tagged_tracker_messages() -> None:
+    """Messages reach the tracker tagged (devices/eyetracker/messages.py);
+    the autopilot used to compare the whole string and never looked at the
+    target, so every simulated saccade task ended NO_SACCADE."""
+    from alhazen.core.clock import MonotonicClock
+    from alhazen.devices.automated import AutomatedGazeTracker
+    from alhazen.devices.eyetracker import HostShape
+
+    tracker = AutomatedGazeTracker()
+    tracker.configure(None, MonotonicClock())  # type: ignore[arg-type]
+    tracker.draw_host_overlay(
+        [HostShape("box", 0, 0, 10, 10), HostShape("box", 100, 100, 120, 120)]
+    )
+    tracker.send_message("stim_on ## trial=1 event=4 offset_ms=0.010")
+    sample = tracker.get_gaze()
+    assert (sample.gx, sample.gy) == (110.0, 110.0)

@@ -382,6 +382,10 @@ layers = [
   # nothing that runs or presents an experiment (it reads experiment source as text).
   # The platform itself is the separate alhazen-platform package.
   "alhazen.platform_client",
+  # The rig testing tasks (`alhazen rig-test`): tasks, their simulated subject
+  # and the analysis that reads their runs back. cli runs them; they import
+  # nothing above modes.
+  "alhazen.rigtests",
   "alhazen.modes",
   "alhazen.session | alhazen.testing | alhazen.analysis",
   "alhazen.training",

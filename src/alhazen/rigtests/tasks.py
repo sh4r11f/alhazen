@@ -21,9 +21,9 @@ from typing import Any, ClassVar
 
 import numpy as np
 
-from alhazen.config.models import RewardPulses
+from alhazen.config.models import Duration, Model, RewardPulses
 from alhazen.core.events import RESERVED_EVENTS, EventSchema
-from alhazen.core.trial import outcomes
+from alhazen.core.trial import CircleRegion, outcomes
 from alhazen.display.frames import FrameTimeline
 from alhazen.paradigms.base import Condition
 from alhazen.paradigms.config import SchedulerConfig
@@ -33,8 +33,6 @@ from alhazen.task import phases
 from alhazen.task.plan import TrialPlan, TrialSetup
 from alhazen.task.reward_policy import RewardPolicy
 from alhazen.task.task import Task
-from alhazen.config.models import Duration, Model
-from alhazen.core.trial import CircleRegion
 
 # Event names the tests themselves emit. Prefixed so they can never collide
 # with an experiment's own names on a rig's sync map.
@@ -49,12 +47,20 @@ LINE_TEST = "RT_LINE"
 class _Rect:
     """A filled rectangle in centred pixels (PsychoPy)."""
 
-    def __init__(self, display: Any, size_px: tuple[float, float], pos=(0.0, 0.0),
-                 color=(1.0, 1.0, 1.0)) -> None:
+    def __init__(
+        self, display: Any, size_px: tuple[float, float], pos=(0.0, 0.0), color=(1.0, 1.0, 1.0)
+    ) -> None:
         from psychopy import visual
 
-        self._stim = visual.Rect(display.window, width=size_px[0], height=size_px[1],
-                                 pos=pos, fillColor=color, lineColor=color, units="pix")
+        self._stim = visual.Rect(
+            display.window,
+            width=size_px[0],
+            height=size_px[1],
+            pos=pos,
+            fillColor=color,
+            lineColor=color,
+            units="pix",
+        )
 
     def update(self, dt: float) -> None:
         return
@@ -70,8 +76,14 @@ class _Checker:
         from psychopy import visual
 
         checks = np.kron((np.indices((n, n)).sum(axis=0) % 2) * 2.0 - 1.0, np.ones((1, 1)))
-        self._stim = visual.ImageStim(display.window, image=checks, size=(side_px, side_px),
-                                      pos=pos, units="pix", interpolate=False)
+        self._stim = visual.ImageStim(
+            display.window,
+            image=checks,
+            size=(side_px, side_px),
+            pos=pos,
+            units="pix",
+            interpolate=False,
+        )
 
     def update(self, dt: float) -> None:
         return
@@ -108,8 +120,10 @@ class RigTestTask(Task):
         from alhazen.devices.automated import AutomatedGazeTracker
         from alhazen.modes.simulation import Simulation
 
-        return Simulation(tracker=AutomatedGazeTracker(),
-                          describe={"seed": seed, "source": "alhazen.devices.automated"})
+        return Simulation(
+            tracker=AutomatedGazeTracker(),
+            describe={"seed": seed, "source": "alhazen.devices.automated"},
+        )
 
 
 # ------------------------------------------------------------------ the rig's names
@@ -129,10 +143,16 @@ def for_rig(task_class: type[Task], rig: Any) -> type[Task]:
     if not extra and not names:
         return task_class
     declared = tuple(sorted(base.declared)) + tuple(extra)
-    return type(task_class.__name__, (task_class,), {"events": EventSchema(declared),
-                                                     "__module__": task_class.__module__,
-                                                     "rig_event_names": tuple(names),
-                                                     "diode_event_names": tuple(diode_events(rig))})
+    return type(
+        task_class.__name__,
+        (task_class,),
+        {
+            "events": EventSchema(declared),
+            "__module__": task_class.__module__,
+            "rig_event_names": tuple(names),
+            "diode_event_names": tuple(diode_events(rig)),
+        },
+    )
 
 
 def diode_events(rig: Any) -> list[str]:
@@ -157,16 +177,16 @@ def rig_event_names(rig: Any) -> list[str]:
     names: list[str] = []
     devices = getattr(rig, "devices", None)
     sync = getattr(devices, "sync", None) if devices is not None else None
-    for name in (getattr(sync, "event_lines", None) or {}):
+    for name in getattr(sync, "event_lines", None) or {}:
         if name not in names:
             names.append(name)
     trigger = getattr(sync, "visual_trigger", None) if sync is not None else None
-    for name in (getattr(trigger, "event_bits", None) or {}):
+    for name in getattr(trigger, "event_bits", None) or {}:
         if name not in names:
             names.append(name)
     display = getattr(rig, "display", None)
     diode = getattr(display, "photodiode", None) if display is not None else None
-    for name in (getattr(diode, "events", None) or []):
+    for name in getattr(diode, "events", None) or []:
         if name not in names:
             names.append(name)
     return names
@@ -176,10 +196,10 @@ def rig_event_names(rig: Any) -> list[str]:
 
 
 class DisplayParams(Model):
-    timing_frames: int = 300           # frames of the timing trial
-    timing_flash_every: int = 30       # a photodiode flash every this many frames in it
-    codes: list[int] = [1, 2, 3]       # flashes per coded trial, to find the diode's input
-    code_gap_ms: float = 100.0         # between flashes within a code (bursts need > 350 ms between them)
+    timing_frames: int = 300  # frames of the timing trial
+    timing_flash_every: int = 30  # a photodiode flash every this many frames in it
+    codes: list[int] = [1, 2, 3]  # flashes per coded trial, to find the diode's input
+    code_gap_ms: float = 100.0  # between flashes within a code (bursts need > 350 ms between them)
     code_repeats: int = 4
     ruler_dva: float = 10.0
     ruler_width_dva: float = 0.2
@@ -238,19 +258,26 @@ class RigDisplayTask(RigTestTask):
             timeline = FrameTimeline(n).show("ruler", 0)
             timeline.event(0, "RT_SCREEN_ON")
             for i in range(code):
-                timeline.event((i + 1) * gap - gap // 2, flash,
-                               {"code": code, "i": i})
+                timeline.event((i + 1) * gap - gap // 2, flash, {"code": code, "i": i})
         ruler_px = screen.deg2px(p.ruler_dva)
         stimuli = {
-            "ruler": _rect(setup, "ruler", (ruler_px, max(2.0, screen.deg2px(p.ruler_width_dva))),
-                           pos=(0.0, -screen.deg2px(4.0))),
+            "ruler": _rect(
+                setup,
+                "ruler",
+                (ruler_px, max(2.0, screen.deg2px(p.ruler_width_dva))),
+                pos=(0.0, -screen.deg2px(4.0)),
+            ),
             "checker": _checker(setup, screen.deg2px(p.checker_dva), p.checker_n),
         }
         return TrialPlan(
             phases=[phases.FrameSequence(timeline, then=self.outcomes["SHOWN"])],
             stimuli=stimuli,
-            record={"rt_kind": cond["kind"], "rt_code": int(cond["code"]), "rt_flash": flash,
-                    "rt_ruler_px": round(float(ruler_px), 2)},
+            record={
+                "rt_kind": cond["kind"],
+                "rt_code": int(cond["code"]),
+                "rt_flash": flash,
+                "rt_ruler_px": round(float(ruler_px), 2),
+            },
         )
 
 
@@ -295,8 +322,9 @@ class RigTrackerTask(RigTestTask):
 
     def conditions(self, rng: np.random.Generator) -> list[Condition]:
         p: TrackerParams = self.params  # type: ignore[assignment]
-        return [Condition({"angle_deg": round(360.0 * k / p.n_targets, 3)})
-                for k in range(p.n_targets)]
+        return [
+            Condition({"angle_deg": round(360.0 * k / p.n_targets, 3)}) for k in range(p.n_targets)
+        ]
 
     def build_trial(self, setup: TrialSetup) -> TrialPlan:
         p: TrackerParams = self.params  # type: ignore[assignment]
@@ -307,19 +335,28 @@ class RigTrackerTask(RigTestTask):
         target_pos = (screen.deg2px(tx), screen.deg2px(ty))
         return TrialPlan(
             phases=[
-                phases.AcquireFixation(timeout_s=p.acquire_timeout.seconds(hz),
-                                       on_timeout=self.outcomes["FIX_NOT_ACQUIRED"]),
-                phases.HoldFixation(duration_s=p.fixation_hold.seconds(hz),
-                                    on_break=self.outcomes["FIX_BREAK"]),
-                phases.StimulusResponse(stimulus_key="target", depart_region="fixation",
-                                        timeout_s=p.response_timeout.seconds(hz),
-                                        on_timeout=self.outcomes["NO_SACCADE"],
-                                        response_event="SACCADE_ONSET",
-                                        concurrent=["fixation"]),
-                phases.LandingCheck(region="target", timeout_s=p.landing_timeout.seconds(hz),
-                                    on_hit=self.outcomes["CORRECT"],
-                                    on_miss=self.outcomes["MISSED_TARGET"],
-                                    stimulus_keys=["target"]),
+                phases.AcquireFixation(
+                    timeout_s=p.acquire_timeout.seconds(hz),
+                    on_timeout=self.outcomes["FIX_NOT_ACQUIRED"],
+                ),
+                phases.HoldFixation(
+                    duration_s=p.fixation_hold.seconds(hz), on_break=self.outcomes["FIX_BREAK"]
+                ),
+                phases.StimulusResponse(
+                    stimulus_key="target",
+                    depart_region="fixation",
+                    timeout_s=p.response_timeout.seconds(hz),
+                    on_timeout=self.outcomes["NO_SACCADE"],
+                    response_event="SACCADE_ONSET",
+                    concurrent=["fixation"],
+                ),
+                phases.LandingCheck(
+                    region="target",
+                    timeout_s=p.landing_timeout.seconds(hz),
+                    on_hit=self.outcomes["CORRECT"],
+                    on_miss=self.outcomes["MISSED_TARGET"],
+                    stimulus_keys=["target"],
+                ),
             ],
             stimuli={
                 "fixation": make_fixation(setup.display, screen, p.fix_size_dva),
@@ -343,7 +380,7 @@ class RewardTestParams(Model):
     pattern: list[str] = ["paid", "withheld", "paid", "paid", "withheld", "paid"]
     repeats: int = 2
     cue_frames: int = 30
-    after_ms: int = 1200               # waited after each trial, so every train finishes
+    after_ms: int = 1200  # waited after each trial, so every train finishes
     iti: Duration = Duration(ms=1200)
     paradigm: SchedulerConfig = SchedulerConfig(kind="constant", n_per_condition=1)
 
@@ -359,8 +396,9 @@ class RigRewardTask(RigTestTask):
     name = "rig-reward"
     rig_test = "rt3"
     events = EventSchema((CUE,))
-    outcomes = outcomes(PAID=dict(completed=True, success=True),
-                        WITHHELD=dict(completed=True, success=False))
+    outcomes = outcomes(
+        PAID=dict(completed=True, success=True), WITHHELD=dict(completed=True, success=False)
+    )
     params_model = RewardTestParams
     rig_event_names: ClassVar[tuple[str, ...]] = ()
 
@@ -386,7 +424,9 @@ class RigRewardTask(RigTestTask):
         side = setup.screen.deg2px(2.0)
         color = (0.2, 0.9, 0.2) if pay else (0.6, 0.6, 0.6)
         return TrialPlan(
-            phases=[phases.FrameSequence(timeline, then=self.outcomes["PAID" if pay else "WITHHELD"])],
+            phases=[
+                phases.FrameSequence(timeline, then=self.outcomes["PAID" if pay else "WITHHELD"])
+            ],
             stimuli={"cue": _rect(setup, "cue", (side, side), color=color)},
             record={"rt_pay": pay},
         )
@@ -397,7 +437,7 @@ class RigRewardTask(RigTestTask):
 
 class EventsParams(Model):
     repeats: int = 10
-    gap_frames: int = 6        # frames between one line's event and the next's
+    gap_frames: int = 6  # frames between one line's event and the next's
     iti: Duration = Duration(ms=300)
     paradigm: SchedulerConfig = SchedulerConfig(kind="constant", n_per_condition=1)
 
@@ -422,8 +462,11 @@ class RigEventsTask(RigTestTask):
         """The rig's own event names this task sends: the reserved ones
         (TRIAL_START, REWARD, ...) are the framework's to emit and already
         go out on every trial."""
-        own = [n for n in self.rig_event_names if n not in RESERVED_EVENTS
-               and n in type(self).events.declared]
+        own = [
+            n
+            for n in self.rig_event_names
+            if n not in RESERVED_EVENTS and n in type(self).events.declared
+        ]
         return own or [LINE_TEST]
 
     def conditions(self, rng: np.random.Generator) -> list[Condition]:

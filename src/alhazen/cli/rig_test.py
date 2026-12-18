@@ -36,31 +36,72 @@ GAZE_TESTS = ("rt2", "rt6")
 def register_rig_test(sub: Any, rig_help: str) -> None:
     p = sub.add_parser("rig-test", help="run the rig testing tasks (RT1-RT6) and write a report")
     p.add_argument("--rig", required=True, help=rig_help)
-    p.add_argument("--test", action="append", default=[], choices=list(TITLES),
-                   help="a test to run (repeatable): " + ", ".join(f"{k} {v}" for k, v in TITLES.items()))
+    p.add_argument(
+        "--test",
+        action="append",
+        default=[],
+        choices=list(TITLES),
+        help="a test to run (repeatable): " + ", ".join(f"{k} {v}" for k, v in TITLES.items()),
+    )
     p.add_argument("--all", action="store_true", help="run all six, in order")
     who = p.add_mutually_exclusive_group()
-    who.add_argument("--bench", action="store_true", default=True,
-                     help="no subject: the autopilot stands in for the eye (the default)")
-    who.add_argument("--tester", action="store_true",
-                     help="a person at the screen: the rig's own eye tracker, calibrated first")
-    p.add_argument("--recording", default=None, metavar="DIR",
-                   help="the SpikeGLX run folder recorded during the test (one test at a time); "
-                        "without it the run's recording pointer is used when it names a folder")
-    p.add_argument("--diode-channel", type=int, default=None, metavar="N",
-                   help="the NI analog channel the photodiode is on, when known (RT1 finds it)")
-    p.add_argument("--sync-bit", action="append", default=[], metavar="EVENT=BIT",
-                   help="the NI digital bit an event's line is wired to, over the run's own map")
-    p.add_argument("--reward-train", default=None, metavar="N,WIDTH_MS,GAP_MS",
-                   help="the train RT3 and RT6 pay, e.g. 2,100,300 (default 2,100,300)")
+    who.add_argument(
+        "--bench",
+        action="store_true",
+        default=True,
+        help="no subject: the autopilot stands in for the eye (the default)",
+    )
+    who.add_argument(
+        "--tester",
+        action="store_true",
+        help="a person at the screen: the rig's own eye tracker, calibrated first",
+    )
+    p.add_argument(
+        "--recording",
+        default=None,
+        metavar="DIR",
+        help="the SpikeGLX run folder recorded during the test (one test at a time); "
+        "without it the run's recording pointer is used when it names a folder",
+    )
+    p.add_argument(
+        "--diode-channel",
+        type=int,
+        default=None,
+        metavar="N",
+        help="the NI analog channel the photodiode is on, when known (RT1 finds it)",
+    )
+    p.add_argument(
+        "--sync-bit",
+        action="append",
+        default=[],
+        metavar="EVENT=BIT",
+        help="the NI digital bit an event's line is wired to, over the run's own map",
+    )
+    p.add_argument(
+        "--reward-train",
+        default=None,
+        metavar="N,WIDTH_MS,GAP_MS",
+        help="the train RT3 and RT6 pay, e.g. 2,100,300 (default 2,100,300)",
+    )
     p.add_argument("--sub", default="rigtest", help="the subject id runs are filed under")
-    p.add_argument("--out", default=None, metavar="DIR",
-                   help="where the report goes (default <data_root>/rig-tests)")
-    p.add_argument("--analyze", default=None, metavar="RUN_DIR",
-                   help="read an existing run of one --test instead of running it")
-    p.add_argument("--simulate-all", action="store_true",
-                   help="stand in for every device and open no window (CI; proves the "
-                        "tests run, nothing about the rig)")
+    p.add_argument(
+        "--out",
+        default=None,
+        metavar="DIR",
+        help="where the report goes (default <data_root>/rig-tests)",
+    )
+    p.add_argument(
+        "--analyze",
+        default=None,
+        metavar="RUN_DIR",
+        help="read an existing run of one --test instead of running it",
+    )
+    p.add_argument(
+        "--simulate-all",
+        action="store_true",
+        help="stand in for every device and open no window (CI; proves the "
+        "tests run, nothing about the rig)",
+    )
 
 
 def parse_train(text: str | None) -> Any:
@@ -82,7 +123,9 @@ def _params_file(test: str, train: Any, out: Path) -> Path | None:
 
     out.mkdir(parents=True, exist_ok=True)
     path = out / f"params-{test}.yaml"
-    path.write_text(yaml.safe_dump({"train": train.model_dump(exclude_none=True)}), encoding="utf-8")
+    path.write_text(
+        yaml.safe_dump({"train": train.model_dump(exclude_none=True)}), encoding="utf-8"
+    )
     return path
 
 
@@ -98,15 +141,26 @@ def _newest_run(roots: list[Path], task_name: str, since: float) -> Path | None:
     return max(found)[1] if found else None
 
 
-def run_one(test: str, rig_path: Path, rig: Any, args: argparse.Namespace, out: Path) -> tuple[int, Path | None]:
+def run_one(
+    test: str, rig_path: Path, rig: Any, args: argparse.Namespace, out: Path
+) -> tuple[int, Path | None]:
     """Start one test as ``alhazen run`` would, and find the run it wrote."""
     from alhazen.cli.modes import run_experiment
     from alhazen.data.paths import rehearsal_root
     from alhazen.rigtests.tasks import TASKS, for_rig
 
     task_class = for_rig(TASKS[test], rig)
-    argv = ["--task", task_class.name, "--rig", str(rig_path), "--sub", args.sub, "--ses", "1",
-            "--no-live-monitor-browser"]
+    argv = [
+        "--task",
+        task_class.name,
+        "--rig",
+        str(rig_path),
+        "--sub",
+        args.sub,
+        "--ses",
+        "1",
+        "--no-live-monitor-browser",
+    ]
     if args.simulate_all:
         argv += ["--mode", "simulate", "--headless", "--no-live-monitor"]
     else:
@@ -156,12 +210,15 @@ def rig_test(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         return 1
     rig_name = Path(ref.path).stem.removeprefix("rig-")
     out = Path(args.out) if args.out else Path(rig.data_root) / "rig-tests"
-    report = RigTestReport(rig=str(ref.path), rig_name=rig_name, alhazen=get_version(),
-                           started_utc=utc_now())
+    report = RigTestReport(
+        rig=str(ref.path), rig_name=rig_name, alhazen=get_version(), started_utc=utc_now()
+    )
     bench = not args.tester
     for test in tests:
         from alhazen.rigtests.tasks import TASKS
 
+        code: int | None
+        run_dir: Path | None
         if args.analyze:
             code, run_dir = None, Path(args.analyze)
         else:
@@ -170,14 +227,26 @@ def rig_test(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             except KeyboardInterrupt:
                 print("stopped", file=sys.stderr)
                 break
-        result = TestResult(test=test, task=TASKS[test].name, title=TITLES[test],
-                            run_dir=str(run_dir) if run_dir else None, exit_code=code,
-                            bench=bench, recording=args.recording)
+        result = TestResult(
+            test=test,
+            task=TASKS[test].name,
+            title=TITLES[test],
+            run_dir=str(run_dir) if run_dir else None,
+            exit_code=code,
+            bench=bench,
+            recording=args.recording,
+        )
         if run_dir is None:
             from alhazen.rigtests.report import ERROR, Check
 
-            result.checks.append(Check("session", "Session", ERROR,
-                                       f"the run did not start (exit {code}); see the lines above"))
+            result.checks.append(
+                Check(
+                    "session",
+                    "Session",
+                    ERROR,
+                    f"the run did not start (exit {code}); see the lines above",
+                )
+            )
         else:
             result.checks = analyze(test, run_dir, args.recording, args.diode_channel, bits)
         report.results.append(result)

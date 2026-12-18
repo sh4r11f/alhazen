@@ -480,7 +480,8 @@ def _extract_logged_events(
     if run.events.empty or "event" not in run.events or "t" not in run.events:
         return []
     out: list[LoggedEvent] = []
-    has_trial = "trial" in run.events.columns
+    # A session writes trial_index; hand-built tables (and older tests) say trial.
+    trial_col = next((c for c in ("trial", "trial_index") if c in run.events.columns), None)
     has_payload = "payload_json" in run.events.columns
     has_rise = "t_rise_host_s" in run.events.columns
     has_fall = "t_fall_host_s" in run.events.columns
@@ -495,7 +496,7 @@ def _extract_logged_events(
         host_t = _finite_float(row["t"])
         if host_t is None:
             continue
-        trial = _optional_int(row["trial"]) if has_trial else None
+        trial = _optional_int(row[trial_col]) if trial_col is not None else None
 
         payload: dict[str, Any] = {}
         if has_payload:
