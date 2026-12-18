@@ -212,7 +212,7 @@ class TestPayload:
             traces_panel(color_by="motion"), rows, [], traces=store_for(records)
         )
         assert payload["series"][-1]["muted"] is True
-        assert "folded" in payload["note"]
+        assert "1 further motion level in one grey" in payload["note"]
 
     def test_numeric_levels_take_the_ramp(self):
         records, rows = session(9, levels=[0.1, 0.4, 0.8])

@@ -1555,8 +1555,9 @@ def _traces(panel: LiveMonitorPanel, rows: list[dict[str, Any]], source: Any) ->
             series.append(entry)
         if folded:
             other = len(series)
-            series.append({"name": f"other ({len(folded)} levels)", "muted": True})
-            fold_note = f"{len(folded)} further {panel.color_by} levels folded into one colour"
+            levels_word = "level" if len(folded) == 1 else "levels"
+            series.append({"name": f"other ({len(folded)} {levels_word})", "muted": True})
+            fold_note = f"{len(folded)} further {panel.color_by} {levels_word} in one grey"
         if any(row.get(panel.color_by) is None for row, _ in drawn):
             missing_slot = len(series)
             series.append({"name": f"{panel.color_by} missing", "muted": True})

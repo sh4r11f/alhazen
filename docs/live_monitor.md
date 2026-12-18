@@ -356,8 +356,8 @@ line, so a row reads as a plate of figures rather than as a pile of cards.
 Panels are filed into groups, listed in the sidebar with a count each, and
 selecting one shows only that group. The default groups follow from the kind:
 **Session** (performance, reward, outcomes), **Behavior** (responses,
-reaction times, series, single numbers), **Gaze** (landings and saccade
-vectors) and **Conditions** (anything grouped by a factor). Set `section=` on
+reaction times, series, single numbers), **Gaze** (landings, eye traces and
+saccade vectors) and **Conditions** (anything grouped by a factor). Set `section=` on
 a panel to file it under a name of your own — a task's pupillometry panels
 under "Pupillometry", say — and it appears in the sidebar beside the rest.
 The choice is remembered in the browser.
@@ -1398,6 +1398,71 @@ channels are optional capabilities of the live monitor
 (`LiveMonitorController.publish_trial`/`publish_gaze`, looked up with
 `getattr`): a stand-in monitor without them runs the session with no Trial
 view.
+
+## Eye traces
+
+The **Eye traces** panel (Gaze group, beside the landing plot) draws each
+recent trial's gaze path as a line, every trial on one plot: a fan of paths
+from fixation to the targets. The landing plot shows only where each saccade
+ended; this one shows how the eye got there, so a curved path, a corrective
+second saccade, an eye that drifted before it left or a misdirected saccade
+that came back are visible at a glance. It follows the eye-trace figures of
+Saleki (2024), Figure 4.2b: about a block of trials, thin translucent lines on
+equal axes in degrees, coloured by condition, targets marked.
+
+- **Axes.** Degrees of visual angle, centred on the screen, y up, one scale on
+  both axes: the coordinates of the record's `*_x_dva` and `*_y_dva` columns,
+  so a trace ends exactly where the landing plot puts its point. The limit is
+  symmetric and covers the targets and 99.5% of the samples drawn; a wild
+  sample beyond it (a blink's edge, a tracker glitch) is clipped at the frame
+  and counted in the note rather than shrinking every path to a dot.
+- **Which trials.** The most recent 100 (`rolling_window` sets another
+  number), after `completed_only` and `where`. The newest is drawn last, on
+  top, at full strength with a dot where it ended, so the trial that just ran
+  is the one the eye finds; the others are thin and faint so a hundred of them
+  read as a fan.
+- **Which part of the trial.** By default from the onset event of the
+  trial's gaze-response phase (`StimulusResponse(onset_event=...)`, the flip
+  the reaction time is measured from) to the trial's last frame, so the eye
+  arriving at fixation is not drawn. A trial with no gaze-response phase is
+  drawn whole. `from_event` names another event (`"GO"` reads the record's
+  `t_go`, the flip that showed the go cue) and `window_ms` cuts the trace
+  that long after its start. The note under the plot says which window it
+  shows.
+- **Gaps.** A frame with no gaze sample breaks the line; it is never joined
+  across a blink.
+- **Colour.** By the first condition, as the landing plot is, with the same
+  palette rules: ordered levels on one ramp, up to three named levels in
+  separate colours, the rest in grey with a note.
+- **Hover and table.** Pointing at a path highlights it and names its trial,
+  level and duration; the table lists every trial with its start and end.
+
+A task declares its own as any other panel:
+
+```python
+LiveMonitorPanel(
+    kind="traces",
+    title="Eye traces by motion",
+    color_by="motion_dir",
+    from_event="GO",
+    window_ms=600,
+    target_x="target_x_dva",
+    target_y="target_y_dva",
+)
+```
+
+**Where the paths come from, and what they cost.** The session already
+records every displayed frame's gaze in the frame-input buffer (the gaze the
+phases were handed: centred, drift-corrected). Between trials, when the live
+monitor is published, `live_monitor/traces.py` reads only the frames added
+since the last publish, converts them with the session's own conversion and
+keeps the most recent 500 trials as three numeric columns each. Each trial's
+drawable path (windowed, split at gaps, thinned to 150 points) is computed
+once and cached. Nothing is added to the frame loop, a publish computes one
+new trial's path, and the payload stays the same size in trial 4000 as in
+trial 100. A state built from records alone (Measure rig, a tool) has no
+paths, and leaves the default panel out; a task's own `traces` panel then
+says so.
 
 ## Frame-timing panel
 
