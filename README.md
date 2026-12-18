@@ -13,7 +13,7 @@ or any of the six experiment modes. Images, playable movies, logs and run
 history live in the browser. See [the workspace guide](docs/workspace.md).
 
 ```bash
-pip install alhazen-vision
+pip install "alhazen-vision @ git+https://github.com/sh4r11f/alhazen@v4.0.0"
 alhazen new my_experiment && cd my_experiment
 pip install -e ".[dev]"
 pytest                                                    # no display needed
@@ -101,5 +101,5 @@ it).
 ## License
 
 GNU General Public License, version 3 or (at your option) any later version
-(GPL-3.0-or-later). See [LICENSE](LICENSE). Releases up to and including 3.23.0
-were published under the MIT License, which still applies to those versions.
+(GPL-3.0-or-later). See [LICENSE](LICENSE). Before 4.0.0, alhazen was developed privately
+under the MIT License; copies of those internal versions remain under MIT.

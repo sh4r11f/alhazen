@@ -26,12 +26,19 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
-## Unreleased
+## 4.0.0 - 2026-12-18
+
+The first public release. alhazen was developed privately until now; the
+sections below 4.0.0 are those internal versions, kept for the record. Their
+numbers continue here because alhazen reads them (the dashboard decides which
+flags a project's own alhazen understands from its version, and every recorded
+session names the alhazen that ran it), so the public line carries on from them.
+Only tags from 2.x to 3.0.0 are in this repository.
 
 ### Changed (breaking)
 
-- alhazen is now licensed under the GNU GPL, version 3 or later. Versions up to
-  3.23.0 remain available under the MIT License.
+- alhazen is now licensed under the GNU GPL, version 3 or later. The internal
+  versions were under the MIT License.
 
 - The Experiment Platform (`alhazen.experiment_platform`: catalogue, accounts, machines,
   the AI assistant and its web app) has moved out of alhazen into the separate
@@ -48,6 +55,11 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   `alhazen.commands` entry point group: an object with `add_parser(sub)` and
   `run(args) -> int`. A plugin never replaces a built-in command, and one that fails
   to load prints a warning instead of breaking alhazen.
+
+### Fixed
+
+- The scaffold template's hidden files (`.gitignore.template`) ship in the
+  wheel, so `alhazen new` from an installed alhazen writes a `.gitignore`.
 
 ### Added
 
