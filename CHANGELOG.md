@@ -26,6 +26,17 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## Unreleased
+
+### Fixed
+
+- On a DATAPixx3 with no VIEWPixx, a session no longer prints `ERROR:
+  Invalid device for current operation` while it starts. The display record
+  read the scanning-backlight register, which only a VIEWPixx has; it is now
+  read only when `DPxDetectDevice('VIEWPIXX')` finds one and is otherwise
+  recorded as not applicable (`display.vpixx.interface`).
+
+
 ## 4.1.0 - 2026-12-18
 
 ### Added

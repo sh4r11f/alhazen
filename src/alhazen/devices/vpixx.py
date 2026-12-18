@@ -217,6 +217,27 @@ class DpxFault(RuntimeError):
     is dpx_fault's. The caller turns it into its own device error."""
 
 
+def viewpixx_present(lib: Any) -> bool:
+    """Whether a VIEWPixx is in the system: DPxDetectDevice(BACKLIGHT_DEVICE).
+    The registers of a VIEWPixx's LCD backlight (the backlight pulse, the
+    scanning backlight) are read only when one is: without one libdpx answers
+    them with DPX_ERR_USB_SYSDEVSEL_INDEX and 0, and its DLL prints "ERROR:
+    Invalid device for current operation" to the console (pypixxlib 1.9.2,
+    DATAPixx3 firmware 27, no VIEWPixx).
+
+    A fault an earlier read left pending, or the detection's own, raises
+    DpxFault, already cleared. The caller holds the link's lock with the
+    DATAPixx3 selected."""
+    fault = dpx_fault(lib)
+    if fault is not None:
+        raise DpxFault(fault)
+    present = bool(lib.DPxDetectDevice(BACKLIGHT_DEVICE))
+    fault = dpx_fault(lib)
+    if fault is not None:
+        raise DpxFault(f"{fault} from DPxDetectDevice({BACKLIGHT_DEVICE!r})")
+    return present
+
+
 def backlight_pulse(lib: Any) -> tuple[bool | None, str]:
     """Whether the backlight pulse (DOUT 15 gates a VIEWPixx's LCD backlight)
     is on, and how that is known: read from the device, or None — not
@@ -230,14 +251,7 @@ def backlight_pulse(lib: Any) -> tuple[bool | None, str]:
     the backlight read's own each raise DpxFault, and none is left for a
     later read to be blamed for. The caller holds the link's lock with the
     DATAPixx3 selected."""
-    fault = dpx_fault(lib)
-    if fault is not None:
-        raise DpxFault(fault)
-    present = bool(lib.DPxDetectDevice(BACKLIGHT_DEVICE))
-    fault = dpx_fault(lib)
-    if fault is not None:
-        raise DpxFault(f"{fault} from DPxDetectDevice({BACKLIGHT_DEVICE!r})")
-    if not present:
+    if not viewpixx_present(lib):
         return None, (
             f"not applicable: no VIEWPixx in the system (DPxDetectDevice({BACKLIGHT_DEVICE!r}) "
             f"is 0), and the backlight pulse gates a VIEWPixx's LCD backlight from DOUT 15 "
@@ -482,6 +496,8 @@ INTERFACE_VIDEO_CALLS: tuple[tuple[str, str], ...] = (
     ("scanning_backlight_register", "DPxIsVidScanningBacklight"),
 )
 INTERFACE_VIDEO_FLAGS = ("scanning_backlight_register",)
+# Of those, the reads that exist only on a VIEWPixx (_read_interface_video).
+SCANNING_BACKLIGHT_KEYS = ("scanning_backlight_register",)
 # The serial is not a register: pypixxlib's own device class (dpxDevice.py)
 # reads it from the production record, DPxReadProductionInfo()["S/N"]. Only
 # that one field is kept; the rest (shipping and warranty dates, assembly
@@ -926,6 +942,33 @@ def _read_calls(
     return values, not_read
 
 
+def _read_interface_video(lib: Any) -> tuple[dict[str, Any], dict[str, str]]:
+    """The DATAPixx3's video registers (INTERFACE_VIDEO_CALLS) and what was
+    not read. The scanning backlight register is a VIEWPixx's, so it is read
+    only when one is in the system (viewpixx_present); otherwise it is
+    recorded as not applicable, and libdpx is not asked."""
+    calls = INTERFACE_VIDEO_CALLS
+    skipped: dict[str, str] = {}
+    try:
+        present = viewpixx_present(lib)
+    except DpxFault as e:
+        present, why = False, f"whether a VIEWPixx is present could not be read: {e}"
+    except Exception as e:  # a read for the record must not stop a session
+        detail = f"{type(e).__name__}: {e}"
+        present, why = False, f"whether a VIEWPixx is present could not be read: {detail}"
+    else:
+        why = (
+            f"not applicable: no VIEWPixx in the system (DPxDetectDevice({BACKLIGHT_DEVICE!r}) "
+            "is 0); the scanning backlight is a VIEWPixx's LCD backlight; not read"
+        )
+    if not present:
+        calls = tuple((key, name) for key, name in calls if key not in SCANNING_BACKLIGHT_KEYS)
+        skipped = dict.fromkeys(SCANNING_BACKLIGHT_KEYS, why)
+    video, missing = _read_calls(lib, calls, flags=INTERFACE_VIDEO_FLAGS)
+    missing.update(skipped)
+    return video, missing
+
+
 def _read_serial(lib: Any) -> tuple[str | None, str | None]:
     """The device's serial number from its production record, and nothing
     else of that record; ``(None, why)`` when it cannot be had."""
@@ -994,9 +1037,7 @@ def vpixx_records(devices: Iterable[object]) -> list[dict[str, Any]]:
             link.select()
             identity, missing = _read_calls(link.libdpx, IDENTITY_CALLS)
             serial, why = _read_serial(link.libdpx)
-            video, video_missing = _read_calls(
-                link.libdpx, INTERFACE_VIDEO_CALLS, flags=INTERFACE_VIDEO_FLAGS
-            )
+            video, video_missing = _read_interface_video(link.libdpx)
             record.update(identity)
             if serial is not None:
                 record["serial"] = serial
