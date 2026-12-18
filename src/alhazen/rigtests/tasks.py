@@ -102,6 +102,7 @@ class RigTestTask(Task):
 
     rig_test: ClassVar[str] = ""
     rig_event_names: ClassVar[tuple[str, ...]] = ()
+    diode_event_names: ClassVar[tuple[str, ...]] = ()
 
     def simulation(self, seed: int) -> Any:
         from alhazen.devices.automated import AutomatedGazeTracker
@@ -125,12 +126,29 @@ def for_rig(task_class: type[Task], rig: Any) -> type[Task]:
     names: list[str] = list(rig_event_names(rig))
     base = task_class.events
     extra = [n for n in names if n not in base.all_names]
-    if not extra:
+    if not extra and not names:
         return task_class
     declared = tuple(sorted(base.declared)) + tuple(extra)
     return type(task_class.__name__, (task_class,), {"events": EventSchema(declared),
                                                      "__module__": task_class.__module__,
-                                                     "rig_event_names": tuple(names)})
+                                                     "rig_event_names": tuple(names),
+                                                     "diode_event_names": tuple(diode_events(rig))})
+
+
+def diode_events(rig: Any) -> list[str]:
+    """The events the rig's photodiode patch flashes on (display.photodiode.events)."""
+    display = getattr(rig, "display", None)
+    diode = getattr(display, "photodiode", None) if display is not None else None
+    return list(getattr(diode, "events", None) or [])
+
+
+def flash_event(diode_names: tuple[str, ...] | list[str]) -> str:
+    """The event RT1 flashes the patch with: the rig's own armed event (the
+    patch lights only on those), else RT_FLASH, which no patch is armed on."""
+    for name in diode_names:
+        if name not in RESERVED_EVENTS:
+            return name
+    return FLASH
 
 
 def rig_event_names(rig: Any) -> list[str]:
@@ -161,7 +179,7 @@ class DisplayParams(Model):
     timing_frames: int = 300           # frames of the timing trial
     timing_flash_every: int = 30       # a photodiode flash every this many frames in it
     codes: list[int] = [1, 2, 3]       # flashes per coded trial, to find the diode's input
-    code_gap_frames: int = 12          # frames between flashes within a code
+    code_gap_ms: float = 100.0         # between flashes within a code (bursts need > 350 ms between them)
     code_repeats: int = 4
     ruler_dva: float = 10.0
     ruler_width_dva: float = 0.2
@@ -177,7 +195,9 @@ class RigDisplayTask(RigTestTask):
     One timing trial of ``timing_frames`` frames, flashing the photodiode on
     every ``timing_flash_every``-th, then coded trials that flash it 1, 2, 3
     times: a recording that shows those bursts on one analog input names the
-    input the diode is wired to (analysis.find_diode_channel).
+    input the diode is wired to (analysis.find_diode_channel). A flash is the
+    rig's own armed photodiode event (:func:`flash_event`), so the patch is
+    the rig's, in its corner, and the same event's sync line pulses with it.
     """
 
     name = "rig-display"
@@ -204,19 +224,21 @@ class RigDisplayTask(RigTestTask):
         p: DisplayParams = self.params  # type: ignore[assignment]
         screen = setup.screen
         cond = setup.condition.params
+        flash = flash_event(self.diode_event_names)
         if cond["kind"] == "timing":
             n = p.timing_frames
             timeline = FrameTimeline(n).show("ruler", 0).show("checker", 0)
             timeline.event(0, "RT_SCREEN_ON")
             for k in range(0, n, max(1, p.timing_flash_every)):
-                timeline.event(k, FLASH, {"k": k})
+                timeline.event(k, flash, {"k": k})
         else:
             code = int(cond["code"])
-            n = (code + 1) * p.code_gap_frames
+            gap = max(2, round(p.code_gap_ms * setup.refresh_rate_hz / 1000.0))
+            n = (code + 1) * gap
             timeline = FrameTimeline(n).show("ruler", 0)
             timeline.event(0, "RT_SCREEN_ON")
             for i in range(code):
-                timeline.event((i + 1) * p.code_gap_frames - p.code_gap_frames // 2, FLASH,
+                timeline.event((i + 1) * gap - gap // 2, flash,
                                {"code": code, "i": i})
         ruler_px = screen.deg2px(p.ruler_dva)
         stimuli = {
@@ -227,7 +249,7 @@ class RigDisplayTask(RigTestTask):
         return TrialPlan(
             phases=[phases.FrameSequence(timeline, then=self.outcomes["SHOWN"])],
             stimuli=stimuli,
-            record={"rt_kind": cond["kind"], "rt_code": int(cond["code"]),
+            record={"rt_kind": cond["kind"], "rt_code": int(cond["code"]), "rt_flash": flash,
                     "rt_ruler_px": round(float(ruler_px), 2)},
         )
 

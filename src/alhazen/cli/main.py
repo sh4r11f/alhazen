@@ -345,6 +345,10 @@ def main(argv: list[str] | None = None) -> int:
 
     register_exposure(sub, RIG_HELP)
 
+    from alhazen.cli.rig_test import register_rig_test
+
+    register_rig_test(sub, RIG_HELP)
+
     check = sub.add_parser("check-rig", help="smoke-test a rig's devices before a session")
     check.add_argument("--rig", required=True, help=RIG_HELP)
     check.add_argument(
@@ -2599,6 +2603,13 @@ def _exposure(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         return 1
 
 
+def _rig_test(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """Run the rig testing tasks and write their report (cli/rig_test.py)."""
+    from alhazen.cli.rig_test import rig_test
+
+    return rig_test(args, parser)
+
+
 _COMMANDS: dict[str, Handler] = {
     "dashboard": _dashboard,
     "library": lambda args, parser: _library(args),
@@ -2619,6 +2630,7 @@ _COMMANDS: dict[str, Handler] = {
     "exposure": _exposure,
     "export": _export,
     "check-rig": _stoppable(_check_rig),
+    "rig-test": lambda args, parser: _rig_test(args, parser),
     "sim-sorter": lambda args, parser: _sim_sorter(args),
 }
 
