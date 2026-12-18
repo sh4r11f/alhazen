@@ -30,6 +30,9 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Changed (breaking)
 
+- alhazen is now licensed under the GNU GPL, version 3 or later. Versions up to
+  3.23.0 remain available under the MIT License.
+
 - The Experiment Platform (`alhazen.experiment_platform`: catalogue, accounts, machines,
   the AI assistant and its web app) has moved out of alhazen into the separate
   `alhazen-platform` package. `alhazen platform ...` is available when that package is

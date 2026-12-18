@@ -100,4 +100,6 @@ it).
 
 ## License
 
-MIT.
+GNU General Public License, version 3 or (at your option) any later version
+(GPL-3.0-or-later). See [LICENSE](LICENSE). Releases up to and including 3.23.0
+were published under the MIT License, which still applies to those versions.

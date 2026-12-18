@@ -14,6 +14,7 @@ requires-python = ">=3.10"
 # others: a classifier is a claim to pip and PyPI readers, so a version joins
 # this list in the same change that adds it to the CI matrix.
 classifiers = [
+  "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
   "Programming Language :: Python :: 3.10",
