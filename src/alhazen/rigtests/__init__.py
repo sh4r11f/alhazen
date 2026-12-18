@@ -6,6 +6,4 @@ by ``alhazen.rigtests.analysis`` into a report of checks
 says what each one claims and what it cannot.
 """
 
-from alhazen.rigtests.tasks import TASKS
-
-__all__ = ["TASKS"]
+from alhazen.rigtests.tasks import TASKS as TASKS
