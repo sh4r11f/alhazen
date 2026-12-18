@@ -28,14 +28,44 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ## Unreleased
 
+### Added
+
+- `reward.accept_pays` (`measured`, the default, or `press`): when a target
+  the experimenter accepts is paid. `measured` pays it when the device or
+  the walk has sampled or measured it: the TRACKPixx3 after sampling, the
+  EyeLink on inferred acceptance, a validation when the window after the
+  press is measured, and the mouse stand-in's manual accept not at all.
+  `press` pays at the press, as 4.0.0 always did: SPACE, ENTER or the live
+  monitor's Resume pays the target as it is accepted, on the EyeLink (once
+  the accept has been sent to the Host PC for a target that is up, recorded
+  as `manual_sent`), the TRACKPixx3 and the mouse stand-in, and in a
+  validation the stable fixation before the press is the measurement and is
+  paid with it. Automatic accepts are paid when they were; a target is paid
+  once, a skipped or missed one never. No subject kind, rig or stage turns
+  `press` on. On the dashboard: **Calibration accept pays** (When measured /
+  At the press) in a parameter set's reward fields. Carried by the policy's
+  dump, scaling, volume conversion and a training stage's copy.
+- `REWARD` events for a target carry `accept_pays`, the mode the session ran
+  under. A tracker may take `set_calibration_accept_pays(mode)`; one without
+  it reports its accepts when it always did.
+
+
 ### Changed
 
+- **A manual accept is paid when measured again by default**, as before
+  4.0.0; paying at the press is `accept_pays: press`. In a validation the
+  window measured is again the `sample_s` after the press, and a press is
+  taken only when the newest `sample_s` before it is a stable fixation
+  (otherwise `ACCEPT NOT TAKEN`, the target stays up).
+- The mouse stand-in's automated calibration routine pays its targets (it
+  paid nothing before).
 - The coverage floor is 87% (was 89%): the Experiment Platform's tests left
   with it (they also exercised `alhazen.platform_client`), and CI on
   GitHub's shared runners deselects the `timing` tests.
 - Tests that sleep or bound real elapsed time (the analog event lines, the
   sync lines, software-timed NI-DAQ reward) are marked `timing`; CI on
   GitHub's shared runners deselects them, every other run keeps them.
+
 
 ### Fixed
 
@@ -92,24 +122,6 @@ Only tags from 2.x to 3.0.0 are in this repository.
     Unset, it pays `on_calibration_target`, as before. It is scaled, converted from a volume, dumped, checked and
     recorded as `on_calibration_target` is.
   - `reward.validation_pays` (`fixation`, the default, or `within_limit`).
-  - `reward.accept_pays` (`measured`, the default, or `press`): when a
-    target the experimenter accepts is paid. `measured` pays it when the
-    device or the walk has sampled or measured it, as before: the
-    TRACKPixx3 after sampling, the EyeLink on inferred acceptance, a
-    validation when the window after the press is measured, and the mouse
-    stand-in's manual accept not at all. `press` pays at the press: SPACE,
-    ENTER or the live monitor's Resume pays the target as it is accepted,
-    on the EyeLink (once the accept has been sent to the Host PC for a
-    target that is up, recorded as `manual_sent`: the experimenter's
-    judgement, not the Host PC's acceptance; the inferred acceptance that
-    follows does not pay again), the TRACKPixx3 and the mouse stand-in, and
-    in a validation the stable fixation before the press is the measurement
-    and is paid with it. Automatic accepts are paid when they were, in
-    both; a target is paid once, a skipped or missed one never. No subject
-    kind, rig or stage turns `press` on. On the dashboard: **Calibration
-    accept pays** (When measured / At the press) in a parameter set's
-    reward fields. Carried by the policy's dump, scaling, volume conversion
-    and a training stage's copy.
   - Two walk commands, on the keyboard and on the live monitor beside
     Reward. **S, Skip target**: leave the target unaccepted and unpaid; it
     is recorded as `skipped`, counts as missed in a validation, and comes
@@ -136,24 +148,28 @@ Only tags from 2.x to 3.0.0 are in this repository.
     back if that motion is chosen again before saving. Text is saved as
     written, so options beside another motion are refused there.
   - `REWARD` events for a target carry `accepted`: `manual`, `auto`, or
-    `manual_sent` (an EyeLink calibration accept sent to the Host PC under
-    `accept_pays: press`, which does not say whether it took the target),
-    and `accept_pays`, the mode the session ran under.
+    `manual_sent` (an EyeLink calibration accept sent to the Host PC, which
+    does not say whether it took the target).
 
 ### Changed
 
-- **A manual accept in a validation is taken only on a stable fixation
-  before it.** When the newest `sample_s` of gaze before SPACE is not a
-  stable fixation the press takes and pays nothing, the target stays up and
-  the progress line says `ACCEPT NOT TAKEN` with the reason (S records the
-  target as missed). The window measured is still the `sample_s` after the
-  press, paid once measured; under `accept_pays: press` it is the window
-  before the press, paid at the press. In the automated routine a SPACE
-  takes the window only when it is a stable fixation, unless
-  `validation_pays` is `within_limit`. A drift correction is unchanged: its
-  window follows the press.
-- The mouse stand-in's automated calibration routine pays its targets (it
-  paid nothing before).
+- **A manual accept pays at the press.** SPACE, ENTER or the live monitor's
+  Resume now pays the target as it is accepted, in a calibration and a
+  validation, on the EyeLink, the TRACKPixx3 and the mouse stand-in (which
+  paid nothing before). On an EyeLink the payment is made once the accept
+  has been sent to the Host PC for a target that is up, recorded as
+  `manual_sent` (the experimenter's judgement, not the Host PC's
+  acceptance), and the inferred acceptance that follows does not pay the
+  target again. Automatic accepts are paid when they were.
+- **A manual validation measures the fixation before the accept, not
+  after it.** SPACE commits the newest `sample_s` of gaze and pays in the
+  same moment; when that window is not a stable fixation the press takes
+  and pays nothing, the target stays up and the progress line says
+  `ACCEPT NOT TAKEN` with the reason (S records the target as missed).
+  Before, the window was the `sample_s` after the press. In the automated
+  routine a SPACE takes the window only when it is a stable fixation,
+  unless `validation_pays` is `within_limit`. A drift correction is
+  unchanged: its window follows the press.
 - **A validation target is paid for a stable fixation, whatever its
   error.** Until now it was paid only when its error was within the
   worst-target limit; `reward.validation_pays: within_limit` keeps that.
@@ -161,9 +177,7 @@ Only tags from 2.x to 3.0.0 are in this repository.
   before.
 - The calibration target hook is called with the target index and how it
   was accepted (`TargetAcceptedHook`, `set_calibration_target_hook`); a
-  tracker that calls it with the index alone is read as `auto`. A tracker
-  may also take `set_calibration_accept_pays(mode)`; one without it reports
-  its accepts when it always did.
+  tracker that calls it with the index alone is read as `auto`.
 
 
 ## 3.23.0 - 2026-12-16
