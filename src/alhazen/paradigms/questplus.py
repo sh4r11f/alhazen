@@ -340,7 +340,9 @@ class QuestPlus:
         self._score = score if score is not None else _success_from_outcome
 
         levels: list[Any] = sorted(interleave_levels) if interleave_by is not None else [None]
-        self._entries = [
+        # One per level. Typed as Any so mypy does not join the values (estimator,
+        # level, flags) into a union that hides the estimator's attributes.
+        self._entries: list[dict[str, Any]] = [
             {
                 "level": level,
                 "estimator": QuestPlusEstimator(
