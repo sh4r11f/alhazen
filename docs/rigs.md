@@ -776,7 +776,7 @@ The configs belong to the machine, not to any experiment: every registered
 experiment's sessions choose among the same ones. They are kept in the
 workspace's own state folder, never in an experiment's repository, and can be
 edited on the dashboard's **Rigs** page and on your
-[Experiment Platform](experiment-platform/design.md#8a-rigs-the-dashboards-library),
+Experiment Platform (the separate alhazen-platform package),
 which keep them in sync:
 
 ```text

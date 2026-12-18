@@ -28,6 +28,24 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ## Unreleased
 
+### Changed (breaking)
+
+- The Experiment Platform (`alhazen.experiment_platform`: catalogue, accounts, machines,
+  the AI assistant and its web app) has moved out of alhazen into the separate
+  `alhazen-platform` package. `alhazen platform ...` is available when that package is
+  installed. The `platform` extra is gone.
+- What a rig shares with a platform (the library protocol, bundles, sources, access
+  rules, upload servers and sealed secrets) is now `alhazen.platform_client`; import
+  it from there instead of `alhazen.experiment_platform`. `alhazen library`,
+  `alhazen machine`, rig sync and upload servers work as before.
+
+### Added
+
+- Other packages can add `alhazen <command>` subcommands through the
+  `alhazen.commands` entry point group: an object with `add_parser(sub)` and
+  `run(args) -> int`. A plugin never replaces a built-in command, and one that fails
+  to load prints a warning instead of breaking alhazen.
+
 ### Added
 
 - **Monkey calibration and validation**

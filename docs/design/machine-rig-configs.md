@@ -1,8 +1,8 @@
 # Machine rig configs: one machine, several rigs, synced with the platform
 
 Status: design contract for alhazen 3.6.0 (branch `feature/machine-rig-configs`). The user-facing
-documentation is docs/rigs.md §10, docs/workspace.md and docs/experiment-platform/design.md §8a /
-Appendix A; this file is the contract the dashboard, the platform hosts and the Mana service
+documentation is docs/rigs.md §10, docs/workspace.md and the alhazen-platform design (§8a /
+Appendix A); this file is the contract the dashboard, the platform hosts and the Mana service
 implement together.
 
 ## 1. What changes
@@ -245,7 +245,7 @@ shows it read only.
  "deletes":   [{"id", "base"}],
  "running":   {"<id>": {"name", "text", "sha256", "problem", "calibration"}}}
 ```
-Rules (`alhazen.experiment_platform.rigsync`, pure functions shared by every host):
+Rules (`alhazen.platform_client.rigsync`, pure functions shared by every host):
 * A write is applied only when `base` equals the platform's current `revision` (0 for a config
   the platform does not have); then `revision += 1`, `state = synced`, `updatedBy = machine`,
   `rejection = conflict = null`. Otherwise it is not applied (`conflict: true`) and the caller

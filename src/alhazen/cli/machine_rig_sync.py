@@ -41,8 +41,8 @@ from alhazen.cli import machine_rig as mr
 from alhazen.config.gamma import GAMMA_FILENAME_SUFFIX
 from alhazen.config.reward_calibration import REWARD_CALIBRATION_SUFFIX
 from alhazen.errors import ConfigError
-from alhazen.experiment_platform import rigsync
-from alhazen.experiment_platform.library import LibraryError, RigsUnsupported
+from alhazen.platform_client import rigsync
+from alhazen.platform_client.library import LibraryError, RigsUnsupported
 
 # Connection = () -> (source, client) or None when no library is connected.
 Connection = Callable[[], Any]

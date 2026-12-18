@@ -9,7 +9,9 @@
     alhazen calibrate ...     verify the monitor's geometry and gamma
     alhazen monitor ...       tell PsychoPy about this rig's monitor
     alhazen report --run      what happened, and does the data check out?
-    alhazen platform ...      the Experiment Platform: browse, fork, change, share
+
+Other installed packages can add commands through the ``alhazen.commands`` entry
+point group (``alhazen platform ...`` comes from alhazen-platform this way).
 
 Each command does one thing an experimenter needs, and each does it through
 the same code a session would: ``check-rig`` constructs the real device
@@ -130,11 +132,9 @@ def main(argv: list[str] | None = None) -> int:
         metavar="NAME",
         help="open the Run page with this machine's rig config NAME chosen",
     )
-    # `alhazen platform ...` (alhazen.experiment_platform.cli): its parser is
-    # stdlib-only, so adding it costs a plain install nothing.
-    from alhazen.experiment_platform.cli import add_parser as add_platform_parser
-
-    add_platform_parser(sub)
+    # Commands from other installed packages (the `alhazen.commands` entry point
+    # group), such as `alhazen platform ...` from the separate alhazen-platform package.
+    _add_plugin_parsers(sub)
     # `alhazen library ...`: where the dashboard reads its owner's library
     # (alhazen.cli.workspace_library).
     from alhazen.cli.workspace_library import add_parser as add_library_parser
@@ -418,6 +418,8 @@ def main(argv: list[str] | None = None) -> int:
     args.invocation = ["alhazen", *(sys.argv[1:] if argv is None else argv)]
     # argparse has already refused any name not in the table (its `choices`
     # are the subparsers above), so the lookup cannot miss.
+    if args.command in _PLUGINS:
+        return _plugin(args)
     return _COMMANDS[args.command](args, parser)
 
 
@@ -2543,10 +2545,38 @@ def _stimuli(args: argparse.Namespace) -> int:
     return run(args)
 
 
-def _platform(args: argparse.Namespace) -> int:
-    from alhazen.experiment_platform.cli import run
+# Packages that add `alhazen <command>` subcommands register an object (usually a module)
+# under the `alhazen.commands` entry point group. It provides add_parser(sub), which adds
+# the subparser named like the entry point, and run(args) -> int.
+PLUGIN_GROUP = "alhazen.commands"
+_PLUGINS: dict[str, Any] = {}
 
-    return run(args)
+
+def _plugin_commands() -> dict[str, Any]:
+    from importlib.metadata import entry_points
+
+    found: dict[str, Any] = {}
+    for point in entry_points(group=PLUGIN_GROUP):
+        if point.name in _COMMANDS:
+            continue  # a plugin never replaces a built-in command
+        try:
+            found[point.name] = point.load()
+        except Exception as error:  # a broken plugin must not break alhazen itself
+            print(
+                f"warning: alhazen command {point.name!r} could not load: {error}", file=sys.stderr
+            )
+    return found
+
+
+def _add_plugin_parsers(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg,unused-ignore]
+    _PLUGINS.clear()
+    _PLUGINS.update(_plugin_commands())
+    for plugin in _PLUGINS.values():
+        plugin.add_parser(sub)
+
+
+def _plugin(args: argparse.Namespace) -> int:
+    return int(_PLUGINS[args.command].run(args))
 
 
 def _verify_recording(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
@@ -2571,7 +2601,6 @@ def _exposure(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
 
 _COMMANDS: dict[str, Handler] = {
     "dashboard": _dashboard,
-    "platform": lambda args, parser: _platform(args),
     "library": lambda args, parser: _library(args),
     "validate": _validate,
     "rigs": _rigs,

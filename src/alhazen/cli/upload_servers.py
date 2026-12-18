@@ -47,9 +47,9 @@ from typing import Any
 
 from alhazen.cli.credential_vault import CredentialVault, VaultUnavailable
 from alhazen.cli.upload_transport import UploadError, UploadSettings, load_settings
-from alhazen.experiment_platform.errors import InvalidRequest
-from alhazen.experiment_platform.library import LibraryError, ServersUnsupported
-from alhazen.experiment_platform.upload_servers import (
+from alhazen.platform_client.errors import InvalidRequest
+from alhazen.platform_client.library import LibraryError, ServersUnsupported
+from alhazen.platform_client.upload_servers import (
     SECRET_FIELDS,
     check_id,
     clean_fields,

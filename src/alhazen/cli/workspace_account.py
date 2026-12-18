@@ -25,8 +25,8 @@ import urllib.parse
 from collections.abc import Callable
 from typing import Any
 
-from alhazen.experiment_platform import account_summary
-from alhazen.experiment_platform.library import (
+from alhazen.platform_client import account_summary
+from alhazen.platform_client.library import (
     AccountUnsupported,
     LibraryError,
     LibrarySource,

@@ -18,7 +18,7 @@
     subject: {src: M + '1834', pattern: '^[A-Za-z0-9]+$', rule: 'The subject ID must be letters and digits only (it becomes part of a file name).'},
     session: {src: M + '1837', min: 1, rule: 'Session must be 1 or more.'},
   };
-  O.protocols = {src: 'experiment_platform/upload_servers.py:45, labels cli/assets/workspace_servers.js:23', options: [
+  O.protocols = {src: 'platform_client/upload_servers.py:45, labels cli/assets/workspace_servers.js:23', options: [
     ['sftp', 'SFTP', 'Any computer; logs in with the saved password or key.'],
     ['rsync', 'rsync over SSH', 'Faster for large first uploads; rides an SSH connection you open in a terminal.'],
     ['local', 'A folder here', 'A mounted share or a backup disk on this machine.']]};

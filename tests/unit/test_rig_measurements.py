@@ -28,7 +28,7 @@ from alhazen.cli.rig_measurements import (
     report_of,
 )
 from alhazen.cli.workspace import Launch, Workspace
-from alhazen.experiment_platform import rigsync
+from alhazen.platform_client import rigsync
 
 RIG = Path(__file__).parents[2] / "examples/minimal_fixation/rig-sim.yaml"
 

@@ -46,8 +46,8 @@ exchange to the platform your library is connected to, with the library's machin
 the platform answers with the AI provider key saved in your platform account (Account > AI
 providers there), which never reaches this machine. Without a connected library, or
 without a key saved on the platform, the panel says so instead of a prompt box. Replies
-are drawn as text (paragraphs, lists, code blocks), never as HTML. The design is in
-[experiment-platform/accounts-and-ai.md](experiment-platform/accounts-and-ai.md).
+are drawn as text (paragraphs, lists, code blocks), never as HTML. The design is in the alhazen-platform
+documentation (Accounts and AI).
 
 ## Your library
 
@@ -166,8 +166,8 @@ three, checked again here, never a command. It sends the platform its alhazen ve
 family, whether the dashboard is open and the job it is working on, never the host name or a path,
 and the dashboard's address without its token. At login it is a launchd agent on macOS, a systemd
 user unit on Linux and a scheduled task on Windows; its log is `<state>/agent/agent.log` there, and
-the dashboards it starts write `<state>/agent/dashboard.log`. The design is in
-[experiment-platform/design.md](experiment-platform/design.md) section 8b.
+the dashboards it starts write `<state>/agent/dashboard.log`. The design is in the alhazen-platform
+documentation (design, section 8b).
 
 The same connection keeps this machine's **rig configs** in step with the platform (alhazen
 3.6 or newer on both sides): the platform's Machines page (My machines in Mana) shows each

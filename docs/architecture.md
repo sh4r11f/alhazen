@@ -64,7 +64,7 @@ src/alhazen/
 ```
 
 Layering is enforced by import-linter (pyproject `[tool.importlinter]`),
-top to bottom: `cli` → `experiment_platform` → `modes` →
+top to bottom: `cli` → `platform_client` → `modes` →
 `session | testing | analysis` → `training` →
 `task` → `live_monitor` → `paradigms | devices` → `core | neural` →
 `stimuli | scenes` → `display` → `config | data | _scaffold | plotting` →
@@ -76,18 +76,17 @@ while it imports nothing else from alhazen. `neural` shares core's line so
 that both the device layer (live, during a session) and
 the analysis layer (offline, over the files) can run the same spike detection
 and the same map arithmetic without either importing the other. `modes` sits
-below `experiment_platform` and above `session`, which every mode builds or
+below `platform_client` and above `session`, which every mode builds or
 drives. `cli` adapts `modes`; the ruler that `--mode measure` and
 `alhazen calibrate ruler` both draw lives in `display/ruler.py` so that
 `modes` never imports from `cli`. `_scaffold` imports nothing from alhazen but
-`errors`, and its line keeps it that way. `experiment_platform` (the Experiment
-Platform: catalogue, refresh and its hosts; docs/experiment-platform/design.md, and
-documentation.md for its source-bound documents)
-sits directly under `cli` and imports nothing that runs or presents an experiment.
-Its New experiment with AI runs a drafted project only as a sandboxed child process
-(`ai/isolated.py`); the completed-session check (`ai/sessions.py`) reads the trial
-records that process wrote and compares them with an expectation fixed before the run
-(docs/experiment-platform/accounts-and-ai.md).
+`errors`, and its line keeps it that way. `platform_client` (what a rig shares with an Experiment Platform: the library
+protocol, bundles, sources and upload servers) sits directly under `cli` and imports
+nothing that runs or presents an experiment. The Experiment Platform itself (catalogue,
+accounts, machines, the AI assistant and its web app) is the separate `alhazen-platform`
+package. It depends on alhazen and adds `alhazen platform ...` through the
+`alhazen.commands` entry point group, which `cli/main.py` reads at startup; alhazen
+never imports it.
 
 The experiment workspace (`alhazen dashboard`) lives in `cli/workspace.py`
 and `cli/dashboard.py`, above the execution layers. It discovers downstream

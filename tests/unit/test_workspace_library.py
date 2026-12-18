@@ -10,12 +10,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.unit.platform_support import experiment, zip_of
+from tests.unit.client_support import experiment, zip_of
 
 from alhazen.cli import workspace_library
 from alhazen.cli.workspace_library import Library
-from alhazen.experiment_platform import library
-from alhazen.experiment_platform.library import LibraryError, LibrarySource
+from alhazen.platform_client import library
+from alhazen.platform_client.library import LibraryError, LibrarySource
 
 
 class FakeWorkspace:

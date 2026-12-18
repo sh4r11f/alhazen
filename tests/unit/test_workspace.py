@@ -1454,7 +1454,7 @@ class TestHTTP:
         call, _ = http
         assert json.loads(call("/api/library")[2]) == {"configured": False, "items": []}
         assert call("/api/library/download", {"id": 3})[0] == 400
-        from alhazen.experiment_platform import library
+        from alhazen.platform_client import library
 
         library.save_source(
             workspace.directory,

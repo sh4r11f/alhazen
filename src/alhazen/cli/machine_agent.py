@@ -3,7 +3,7 @@
 ``alhazen machine agent`` runs on a rig and keeps running. With the machine token of the
 library connection (``alhazen library connect``; ``library.json`` in the dashboard's state
 folder) it asks the platform every few seconds for jobs addressed to this machine
-(``POST /api/machines/agent/poll``, experiment_platform.machine_jobs) and does them, one at a
+(``POST /api/machines/agent/poll``, the platform's machine_jobs) and does them, one at a
 time, reporting each step back (``POST /api/machines/agent/jobs/<id>``). It does only a fixed
 list of things, all through the dashboard of that state folder and its loopback API:
 
@@ -50,14 +50,14 @@ from pathlib import Path
 from typing import Any
 
 from alhazen import __version__
-from alhazen.experiment_platform import library
-from alhazen.experiment_platform.library import (
+from alhazen.platform_client import library
+from alhazen.platform_client.library import (
     AgentUnsupported,
     LibraryClient,
     LibraryError,
     LibrarySource,
 )
-from alhazen.experiment_platform.safety import is_id
+from alhazen.platform_client.safety import is_id
 
 KINDS = ("dashboard", "run", "shutdown")
 RIG_CONFIG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")

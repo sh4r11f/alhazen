@@ -1,13 +1,13 @@
 """The dashboard's library: every copy in its owner's library, downloaded on demand.
 
 The page lists the copies a person keeps on an Experiment Platform host or in Mana
-(``alhazen library connect`` stores where; experiment_platform.library holds the protocol
+(``alhazen library connect`` stores where; platform_client.library holds the protocol
 and the disk rules). A copy that is not on this machine shows as not downloaded; running it
 needs a download first: fetch its current revision, write it to ``<copies>/<copy id>``,
 build its environment from its lock file with uv, and register it like any experiment, so
 its Run, Data and History pages are the usual ones.
 
-Before anything is downloaded the disk is checked (experiment_platform.library.write_copy):
+Before anything is downloaded the disk is checked (platform_client.library.write_copy):
 a folder already at the revision is used as it is, and a folder holding another revision
 and session data is never overwritten unasked. Copies already on disk with data and a
 built environment are registered when the library is refreshed, so their data shows.
@@ -54,8 +54,8 @@ from pathlib import Path
 from typing import Any
 
 from alhazen.devices.vpixx import VPIXX_ARCHIVE_DIR, vpixx_archive
-from alhazen.experiment_platform import library, outgoing
-from alhazen.experiment_platform.library import (
+from alhazen.platform_client import library, outgoing
+from alhazen.platform_client.library import (
     CopyConflict,
     LibraryClient,
     LibraryError,

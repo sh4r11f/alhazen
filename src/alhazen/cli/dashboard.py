@@ -43,8 +43,8 @@ from alhazen.cli.workspace_live import LiveReports, system_info
 from alhazen.cli.workspace_manage import Management
 from alhazen.cli.workspace_upload import Uploads
 from alhazen.errors import AlhazenError
-from alhazen.experiment_platform.library import LibraryError
 from alhazen.live_monitor import runtime as live_monitor_runtime
+from alhazen.platform_client.library import LibraryError
 
 ASSETS = Path(__file__).with_name("assets")
 MONITOR_ASSETS = Path(live_monitor_runtime.__file__).with_name("assets")
