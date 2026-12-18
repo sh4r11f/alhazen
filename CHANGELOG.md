@@ -26,6 +26,23 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## Unreleased
+
+### Added
+
+- **Eye traces** in the live monitor ([docs/live_monitor.md](docs/live_monitor.md#eye-traces)):
+  a new panel kind, `traces`, and a default "Eye traces" panel in the Gaze
+  group of every session with an eye tracker. Each recent trial's gaze path
+  is drawn as a line on equal axes in degrees (the record's own
+  coordinates), the most recent 100 trials overlaid, coloured by the first
+  condition, targets marked, the newest trial on top; a blink breaks the line.
+  By default a trace starts at the onset event of the trial's gaze-response
+  phase; `from_event` and `window_ms` choose another window. Built between
+  trials from the frames the session already records (an incremental cursor
+  and a bounded store in `live_monitor/traces.py`), so nothing is added to the
+  frame loop. In the saved `figures/live_monitor.html` too, with hover, a
+  table and figure export like the other panels.
+
 ## 4.1.0 - 2026-12-18
 
 ### Added

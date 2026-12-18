@@ -28,6 +28,8 @@ from alhazen.live_monitor.panels import (
     split_unit,
 )
 from alhazen.live_monitor.spec import DEFAULT_PANELS, LiveMonitorPanel
+from alhazen.live_monitor.traces import TraceStore
+from alhazen.session.database import FrameInputRecord
 
 
 def trial(index: int, **fields):
@@ -756,9 +758,27 @@ class TestDefaults:
             for i in range(1, 61)
         ]
         events = [reward_event(i) for i in range(1, 61) if i % 4]
+        # Each trial's gaze, as the frame-input buffer records it: centred
+        # px, from fixation to the landing (live_monitor/traces.py).
+        frames = [
+            FrameInputRecord(
+                i,
+                k,
+                i + k / 120,
+                row["endpoint_x_dva"] * 40 * k / 9,
+                row["endpoint_y_dva"] * 40 * k / 9,
+                (),
+                0.0,
+            )
+            for i, row in enumerate(trials, start=1)
+            for k in range(10)
+        ]
+        gaze = TraceStore(frames, lambda px: px / 40)
+        gaze.update()
 
         forms = {
-            panel.kind: panel_payload(panel, trials, events)["form"] for panel in DEFAULT_PANELS
+            panel.kind: panel_payload(panel, trials, events, traces=gaze)["form"]
+            for panel in DEFAULT_PANELS
         }
         assert forms == {
             "performance": "line",
@@ -767,6 +787,7 @@ class TestDefaults:
             "histogram": "histogram",
             "responses": "bars",
             "scatter": "scatter",
+            "traces": "traces",
             "vectors": "vectors",
         }
 

@@ -31,6 +31,9 @@ the page must draw, plus the fields that form needs:
                ``x_label`` ``y_label``
 ``vectors``    ``series`` (displacements) ``rings`` ``radius`` ``x_label``
                ``y_label``
+``traces``     ``series[{name,slot|ramp|muted}]`` ``traces[{trial,s,segments,
+               duration_ms}]`` ``targets`` ``limit`` ``latest`` ``x_label``
+               ``y_label``
 ``dots``       ``groups[{label,mean,sem|low/high,n}]`` ``style`` ``x_label``
                ``y_label``
 
@@ -1432,6 +1435,239 @@ def frame_intervals_panel(
     }
 
 
+# ----------------------------------------------------------------------
+# Eye traces: each recent trial's gaze path
+# ----------------------------------------------------------------------
+
+# How many recent trials a traces panel draws when it does not say: about a
+# block, as the dissertation figure this panel follows drew (Saleki 2024,
+# Fig. 4.2b), and as many as stay readable as a fan rather than a solid wedge.
+TRACE_TRIALS = 100
+# The most distinct targets marked on one traces panel.
+MAX_TRACE_TARGETS = 16
+# The axes cover this share of the gaze samples drawn (and every target):
+# one wild sample (a blink's edge, a tracker glitch tens of degrees off) must
+# not shrink every real path to a dot in the middle. What falls outside is
+# clipped at the frame and counted in the note.
+TRACE_EXTENT_QUANTILE = 0.995
+
+
+def _event_column(event: str) -> str:
+    """The record column the engine stamps an event's flip time in."""
+    return f"t_{event.strip().lower()}"
+
+
+def _traces(panel: LiveMonitorPanel, rows: list[dict[str, Any]], source: Any) -> dict[str, Any]:
+    """Each recent trial's gaze path, drawn as a line, all overlaid.
+
+    The landing panel shows where each saccade ended. This shows how the eye
+    got there: a curved path, a corrective second saccade, an eye that
+    drifted before it left. Every trial is one line from the start of its
+    window, coloured by the condition, newest last so the page draws it on
+    top; a frame with no gaze sample breaks the line rather than joining
+    across the blink.
+    """
+    if source is None:
+        return _empty("This session does not keep each trial's gaze, so there are no traces")
+    if not panel.rolling_window and len(rows) > TRACE_TRIALS:
+        rows = rows[-TRACE_TRIALS:]
+        capped = True
+    else:
+        capped = False
+    if not rows:
+        return _empty("No completed trials yet" if panel.completed_only else "No trials yet")
+
+    keep = getattr(source, "keep", None)
+    column = _event_column(panel.from_event) if panel.from_event else None
+    window_s = panel.window_ms / 1000.0 if panel.window_ms else None
+
+    drawn: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    missing_event = 0
+    no_gaze = 0
+    starts: Counter[str] = Counter()
+    for row in rows:
+        if not _num(row.get("trial_index")):
+            no_gaze += 1
+            continue
+        trial_index = int(row["trial_index"])
+        start: float | None = None
+        if column is not None:
+            if not _num(row.get(column)):
+                # The event did not happen on this trial (an early break, a
+                # task that names it differently): no window to draw.
+                missing_event += 1
+                continue
+            start = float(row[column])
+            starts[str(panel.from_event).upper()] += 1
+        else:
+            event = source.onset_event(trial_index)
+            if event and _num(row.get(_event_column(event))):
+                start = float(row[_event_column(event)])
+                starts[event.upper()] += 1
+            else:
+                starts[""] += 1
+        end = None
+        if window_s is not None:
+            if start is None:
+                whole = source.trace(trial_index, None, None)
+                if whole is None:
+                    no_gaze += 1
+                    continue
+                end = float(whole["start"]) + window_s
+            else:
+                end = start + window_s
+        trace = source.trace(trial_index, start, end)
+        if trace is None or not trace["segments"]:
+            no_gaze += 1
+            continue
+        drawn.append((row, trace))
+
+    if not drawn:
+        if missing_event and column:
+            return _empty(f"No trial recorded the {panel.from_event} event this panel starts from")
+        return _empty("No gaze samples kept for these trials yet")
+
+    # Colour by condition, with the same palette rules as the landing plot.
+    levels_seen = [
+        str(row[panel.color_by])
+        for row, _ in drawn
+        if panel.color_by and row.get(panel.color_by) is not None
+    ]
+    series: list[dict[str, Any]] = []
+    level_slot: dict[str, int] = {}
+    fold_note = None
+    other = missing_slot = None
+    if panel.color_by and levels_seen:
+        levels, ordinal = _level_order(levels_seen)
+        cap = MAX_RAMP_LEVELS if ordinal else MAX_SPATIAL_SERIES
+        shown, folded = levels[:cap], levels[cap:]
+        for index, level in enumerate(shown):
+            entry: dict[str, Any] = {"name": level}
+            if ordinal:
+                entry["ramp"] = (
+                    round(index * (MAX_RAMP_LEVELS - 1) / max(1, len(shown) - 1))
+                    if len(shown) > 1
+                    else 2
+                )
+            else:
+                entry["slot"] = index + 1
+            level_slot[level] = len(series)
+            series.append(entry)
+        if folded:
+            other = len(series)
+            levels_word = "level" if len(folded) == 1 else "levels"
+            series.append({"name": f"other ({len(folded)} {levels_word})", "muted": True})
+            fold_note = f"{len(folded)} further {panel.color_by} {levels_word} in one grey"
+        if any(row.get(panel.color_by) is None for row, _ in drawn):
+            missing_slot = len(series)
+            series.append({"name": f"{panel.color_by} missing", "muted": True})
+    else:
+        series.append({"name": "", "slot": 1})
+
+    traces: list[dict[str, Any]] = []
+    coords: list[float] = []
+    durations: list[float] = []
+    for row, trace in drawn:
+        if panel.color_by and levels_seen:
+            value = row.get(panel.color_by)
+            if value is None:
+                slot = missing_slot
+            else:
+                slot = level_slot.get(str(value), other)
+        else:
+            slot = 0
+        duration_ms = (float(trace["end"]) - float(trace["start"])) * 1000.0
+        durations.append(duration_ms)
+        for segment in trace["segments"]:
+            for x, y in segment:
+                coords.append(abs(x))
+                coords.append(abs(y))
+        entry = {
+            "trial": int(row["trial_index"]),
+            "s": slot,
+            "segments": trace["segments"],
+            "duration_ms": round(duration_ms, 1),
+        }
+        if panel.color_by and row.get(panel.color_by) is not None:
+            entry["level"] = str(row[panel.color_by])
+        traces.append(entry)
+
+    targets: list[list[float]] = []
+    if panel.target_x and panel.target_y:
+        seen: set[tuple[float, float]] = set()
+        for row, _ in drawn:
+            if _num(row.get(panel.target_x)) and _num(row.get(panel.target_y)):
+                target = (float(row[panel.target_x]), float(row[panel.target_y]))
+                if target not in seen and len(seen) < MAX_TRACE_TARGETS:
+                    seen.add(target)
+                    targets.append([target[0], target[1]])
+
+    # One symmetric limit for both axes, centred on the screen: a degree left
+    # is a degree up, and fixation sits in the middle as it does on screen.
+    ordered = sorted(coords)
+    reach = _quantile(ordered, TRACE_EXTENT_QUANTILE) if ordered else 1.0
+    reach = max([reach, 1.0, *(max(abs(tx), abs(ty)) for tx, ty in targets)])
+    step = _nice_step(reach * 1.08 / 4)
+    limit = math.ceil(reach * 1.08 / step) * step
+    outside = sum(
+        1
+        for _, trace in drawn
+        for segment in trace["segments"]
+        for x, y in segment
+        if abs(x) > limit or abs(y) > limit
+    )
+
+    if column is not None:
+        begin = f"from {panel.from_event}"
+    elif starts and set(starts) == {""}:
+        begin = "whole trial (no gaze-response onset recorded)"
+    else:
+        named = sorted(event for event in starts if event)
+        begin = "from " + " or ".join(named)
+        if starts.get(""):
+            begin += f" ({starts['']} whole trials)"
+    if window_s is None:
+        window = f"{begin} to trial end" if begin.startswith("from") else begin
+    else:
+        span = f"{float(panel.window_ms or 0):g} ms"
+        window = f"{begin}, {span}" if begin.startswith("from") else f"first {span} of each trial"
+    notes = [window]
+    if capped:
+        notes.insert(0, f"most recent {TRACE_TRIALS} trials")
+    if keep and panel.rolling_window and panel.rolling_window > keep:
+        notes.append(f"gaze is kept for the last {keep} trials")
+    if missing_event:
+        notes.append(f"{missing_event} trials without {column}")
+    if no_gaze:
+        notes.append(f"{no_gaze} trials without gaze samples")
+    if outside:
+        notes.append(f"{outside} samples beyond the axes")
+    if fold_note:
+        notes.append(fold_note)
+
+    payload: dict[str, Any] = {
+        "form": "traces",
+        "series": series,
+        "traces": traces,
+        "targets": targets,
+        "limit": limit,
+        "latest": traces[-1]["trial"],
+        "x_label": axis_label("gaze_x_dva", panel.unit),
+        "y_label": axis_label("gaze_y_dva", panel.unit),
+        "equal_aspect": True,
+        "color_label": panel.color_by,
+        "stats": [
+            {"label": "trials", "value": f"{len(traces):,}"},
+            {
+                "label": "median duration",
+                "value": f"{format_number(_quantile(sorted(durations), 0.5))} ms",
+            },
+        ],
+        "note": " · ".join(notes),
+    }
+    return payload
+
+
 _TRIAL_PANELS = {
     "outcomes": _outcomes,
     "responses": _responses,
@@ -1453,8 +1689,12 @@ def panel_payload(
     *,
     choice_labels: Mapping[str, str] | None = None,
     answered_by_gaze: bool = False,
+    traces: Any = None,
 ) -> dict[str, Any]:
     """Everything the page needs to draw one panel, and nothing else.
+
+    ``traces`` is where a ``traces`` panel reads each trial's gaze
+    (``live_monitor.traces.TraceSource``); None says the session keeps none.
 
     ``answered_by_gaze``: every trial so far is answered with an eye movement
     and takes no key. An empty responses panel then says so, instead of
@@ -1463,6 +1703,12 @@ def panel_payload(
         # The only panel drawn from the event stream: reward is delivered
         # between trials and on trials that never wrote a row.
         return _rewards(panel, events)
+    if panel.kind == "traces":
+        # The only panel drawn from each trial's frames rather than its row.
+        payload = _traces(panel, select_rows(panel, trials), traces)
+        if panel.rolling_window and payload["form"] != "empty":
+            payload["note"] = f"most recent {panel.rolling_window} trials · {payload['note']}"
+        return present(payload)
     build = _TRIAL_PANELS.get(panel.kind)
     if build is None:  # pragma: no cover - the Literal makes this unreachable
         raise ValueError(f"no renderer for live monitor panel kind {panel.kind!r}")

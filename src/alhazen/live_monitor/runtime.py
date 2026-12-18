@@ -1534,6 +1534,7 @@ def live_monitor_state(
     choice_labels: Mapping[str, str] | None = None,
     answered_by_gaze: bool = False,
     devices: Sequence[Mapping[str, Any]] | None = None,
+    gaze_traces: Any = None,
 ) -> dict[str, Any]:
     """Construct the stable wire shape consumed by the bundled frontend.
 
@@ -1608,13 +1609,22 @@ def live_monitor_state(
     an empty responses panel then says that rather than waiting for a key.
     Each is handed on only when it says something (no tracker, some labels),
     so a spec or panel function without those arguments still works.
+
+    ``gaze_traces`` is where the eye-trace panel reads each recent trial's
+    gaze (live_monitor/traces.py ``TraceSource``; the runner's
+    ``TraceStore``). None, a state built from records alone, leaves the
+    default eye-trace panel out.
     """
     resolve_options: dict[str, Any] = {} if has_eye_tracker else {"has_eye_tracker": False}
+    if gaze_traces is None:
+        resolve_options["has_gaze_traces"] = False
     payload_options: dict[str, Any] = (
         {"choice_labels": dict(choice_labels)} if choice_labels else {}
     )
     if answered_by_gaze:
         payload_options["answered_by_gaze"] = True
+    if gaze_traces is not None:
+        payload_options["traces"] = gaze_traces
     for panel in extra_panels:
         missing = [key for key in ("title", "data") if key not in panel]
         if missing:
