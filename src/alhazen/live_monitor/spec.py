@@ -17,6 +17,8 @@ The kinds exist because each answers a different question:
 ``scatter``       where in space did a response land?
 ``vectors``       how far, and in which direction, did the eye move? —
                   every trial collapsed onto one origin
+``traces``        where did the eye go, sample by sample? — each trial's
+                  gaze path drawn as a line, the recent trials overlaid
 ``series``        how does one quantity drift over the session?
 ``grouped_mean``  does a quantity differ across a condition? (mean ± SEM)
 ``grouped_rate``  does the subject do better in one condition than
@@ -40,6 +42,7 @@ PanelKind = Literal[
     "histogram",
     "scatter",
     "vectors",
+    "traces",
     "series",
     "grouped_mean",
     "grouped_rate",
@@ -74,6 +77,7 @@ DEFAULT_SECTIONS: dict[str, str] = {
     "stat": "Behavior",
     "scatter": "Gaze",
     "vectors": "Gaze",
+    "traces": "Gaze",
     "grouped_mean": "Conditions",
     "grouped_rate": "Conditions",
 }
@@ -169,6 +173,17 @@ class LiveMonitorPanel(Model):
     # rather than quietly showing everything.
     where: dict[str, str] | None = None
     rolling_window: int | None = None
+    # ``traces`` only: where each trial's gaze path starts and how long it
+    # runs. ``from_event`` names an event the engine stamps on the record
+    # (``"GO"`` reads ``t_go``, the flip that showed the go cue), so the
+    # trace starts where the response does rather than with the eye arriving
+    # at fixation. Left unset, the trace starts at the onset event of the
+    # trial's gaze-response phase (``StimulusResponse(onset_event=...)``),
+    # or with the trial's first frame when it has none; the panel's note
+    # says which. ``window_ms`` is the trace's length after its start; left
+    # unset it runs to the trial's last frame.
+    from_event: str | None = None
+    window_ms: float | None = None
     # Unit shown on the value axis (or after a ``stat``'s number). Left unset,
     # it is read off the column name's suffix — ``rt_ms`` is milliseconds,
     # ``endpoint_x_dva`` is degrees of visual angle — which is the naming
@@ -206,6 +221,15 @@ class LiveMonitorPanel(Model):
             )
         if self.kind in {"scatter", "vectors"} and (not self.x or not self.y):
             raise ValueError(f"{self.kind} panels require x and y")
+        if (self.from_event is not None or self.window_ms is not None) and self.kind != "traces":
+            raise ValueError(
+                f"from_event and window_ms set where a traces panel's gaze path starts "
+                f"and ends; a {self.kind} panel has no gaze path"
+            )
+        if self.from_event is not None and not self.from_event.strip():
+            raise ValueError("from_event must name an event, such as 'GO'")
+        if self.window_ms is not None and not self.window_ms > 0:
+            raise ValueError("window_ms must be greater than 0")
         if self.shapes is not None and self.kind != "scatter":
             # Refused rather than ignored: regions the author asked for and
             # never sees are a panel quietly drawing less than it was told to.
@@ -265,6 +289,17 @@ DEFAULT_PANELS = (
         target_y="target_y_dva",
         completed_only=True,
     ),
+    # How the eye got there: each recent trial's gaze path, sample by sample,
+    # from the response's onset. The landing plot shows only where a saccade
+    # ended; a curved path, a corrective second saccade or an eye that
+    # drifted before it left are visible only here.
+    LiveMonitorPanel(
+        kind="traces",
+        title="Eye traces",
+        target_x="target_x_dva",
+        target_y="target_y_dva",
+        completed_only=True,
+    ),
     # The same endpoints in the frame the eye actually moved in. The landing
     # panel answers "did it hit the target"; this one answers "how far and
     # which way did it go", with every trial on one origin, so amplitude and
@@ -319,7 +354,11 @@ class LiveMonitorSpec(Model):
     panels: tuple[LiveMonitorPanel, ...] = ()
 
     def resolved_panels(
-        self, condition_fields: Sequence[str] = (), *, has_eye_tracker: bool = True
+        self,
+        condition_fields: Sequence[str] = (),
+        *,
+        has_eye_tracker: bool = True,
+        has_gaze_traces: bool = True,
     ) -> tuple[LiveMonitorPanel, ...]:
         """Every panel this session shows, in the order it shows them.
 
@@ -327,6 +366,12 @@ class LiveMonitorSpec(Model):
         runner collects them from the conditions it actually served, so the
         live monitor reflects the experiment that ran rather than one declared in
         advance. They colour the spatial panels and earn panels of their own.
+
+        ``has_gaze_traces`` says whether the session keeps each trial's gaze
+        for the eye-trace panel (a running session does; a tool that builds a
+        state from records alone does not). False leaves the default
+        ``traces`` panel out; a task's own still shows, and says why it is
+        empty.
         """
         if not self.include_defaults:
             return self.panels
@@ -335,7 +380,8 @@ class LiveMonitorSpec(Model):
         defaults = tuple(
             _coloured_by(panel, first)
             for panel in DEFAULT_PANELS
-            if has_eye_tracker or panel.kind not in {"scatter", "vectors"}
+            if (has_eye_tracker or panel.kind not in {"scatter", "vectors", "traces"})
+            and (has_gaze_traces or panel.kind != "traces")
         )
         # A task that files panels of its own under Conditions has said how
         # its conditions compare (the effect it measures, by the factor that
@@ -351,8 +397,13 @@ class LiveMonitorSpec(Model):
         return (*defaults, *automatic, *self.panels)
 
 
+# The panels drawn in screen space, coloured by the experiment's first factor
+# when the task does not say otherwise.
+SPATIAL_KINDS = frozenset({"scatter", "vectors", "traces"})
+
+
 def _coloured_by(panel: LiveMonitorPanel, field: str | None) -> LiveMonitorPanel:
     """Colour a spatial panel by condition, unless the task already said how."""
-    if field is None or panel.color_by is not None or panel.kind not in {"scatter", "vectors"}:
+    if field is None or panel.color_by is not None or panel.kind not in SPATIAL_KINDS:
         return panel
     return panel.model_copy(update={"color_by": field})

@@ -1162,6 +1162,156 @@ function drawVectors(legendHost, host, data) {
 }
 
 
+/* Clip paths need ids unique on the page: one per drawn traces panel. */
+let traceClipSeq = 0;
+
+/**
+ * Each recent trial's gaze path, sample by sample, every trial one line and
+ * all of them overlaid on the screen's own axes (dva, centred, y up, equal
+ * aspect): the fan of paths from fixation shows which way the eye went and
+ * how, where the landing plot shows only where it ended. Older trials are
+ * thin and faint so a hundred of them read as a fan rather than a solid
+ * wedge; the newest is drawn last, on top, at full strength, so the trial
+ * that just ran is the one the eye finds. A gap in the samples (a blink) is a
+ * gap in the line, never a straight jump across it.
+ */
+function drawTraces(legendHost, host, data) {
+  const traces = (data.traces || []).filter((one) => one.segments && one.segments.length);
+  if (!traces.length) return drawEmpty(host, 'No data yet');
+  const series = data.series || [];
+  const colorOf = (trace) => seriesColor(series[trace.s] || { slot: 1 });
+
+  const width = host.clientWidth || 380;
+  const limit = data.limit || 10;
+  const ticks0 = niceTicks(-limit, limit, 4);
+  const left = leftPad(ticks0);
+  const plotH = squarePlotHeight(width);
+  const box = { x0: left, x1: width - PAD.right, y0: PAD.top, y1: PAD.top + plotH };
+  /* One scale for both axes, centred on the screen centre, so a degree left
+   * is as long as a degree up and fixation sits in the middle. */
+  const unit = Math.max((2 * limit) / Math.max(1, box.x1 - box.x0), (2 * limit) / Math.max(1, box.y1 - box.y0));
+  const halfX = (unit * (box.x1 - box.x0)) / 2;
+  const halfY = (unit * (box.y1 - box.y0)) / 2;
+  const xScale = (v) => box.x0 + (v + halfX) / (2 * halfX) * (box.x1 - box.x0);
+  const yScale = (v) => box.y1 - (v + halfY) / (2 * halfY) * (box.y1 - box.y0);
+  const xTicks = niceTicks(-halfX, halfX, Math.max(2, Math.floor((box.x1 - box.x0) / 74)));
+  const yTicks = niceTicks(-halfY, halfY, 4);
+
+  const svg = svgEl('svg', { width: width, height: chartHeight(width) }, host);
+  drawFrame(svg, box, { xScale, yScale, xTicks, yTicks, xLabel: data.x_label, yLabel: data.y_label });
+  svgEl('line', { x1: xScale(0), x2: xScale(0), y1: box.y0, y2: box.y1, class: 'rule' }, svg);
+  svgEl('line', { x1: box.x0, x2: box.x1, y1: yScale(0), y2: yScale(0), class: 'rule' }, svg);
+
+  /* Paths are clipped at the frame: a sample far off the screen (a blink's
+   * edge, counted in the note) must not draw across the axes. */
+  traceClipSeq += 1;
+  const clipId = 'trace-clip-' + traceClipSeq;
+  const clip = svgEl('clipPath', { id: clipId }, svgEl('defs', {}, svg));
+  svgEl('rect', { x: box.x0, y: box.y0, width: Math.max(1, box.x1 - box.x0), height: box.y1 - box.y0 }, clip);
+  const layer = svgEl('g', { 'clip-path': 'url(#' + clipId + ')' }, svg);
+
+  const pathOf = (segment) => segment.map((p, i) => (i ? 'L' : 'M') +
+    xScale(p[0]).toFixed(1) + ',' + yScale(p[1]).toFixed(1)).join('');
+  const latest = data.latest;
+  const older = traces.filter((one) => one.trial !== latest);
+  const newest = traces.filter((one) => one.trial === latest);
+  older.forEach((one) => {
+    const color = colorOf(one);
+    one.segments.forEach((segment) => {
+      if (segment.length < 2) return;
+      svgEl('path', {
+        d: pathOf(segment), class: 'trace',
+        style: 'fill:none;stroke:' + color + ';stroke-width:1.3;stroke-opacity:0.3;' +
+               'stroke-linejoin:round;stroke-linecap:round',
+      }, layer);
+    });
+  });
+  /* The trial that just ran: a surface halo under it so it stands clear of
+   * the fan, then the line at full weight and a dot where it ended. */
+  newest.forEach((one) => {
+    const color = colorOf(one);
+    one.segments.forEach((segment) => {
+      if (segment.length < 2) return;
+      svgEl('path', {
+        d: pathOf(segment),
+        style: 'fill:none;stroke:var(--surface);stroke-width:5;stroke-linejoin:round;stroke-linecap:round',
+      }, layer);
+      svgEl('path', {
+        d: pathOf(segment), class: 'trace latest',
+        style: 'fill:none;stroke:' + color + ';stroke-width:2.2;stroke-linejoin:round;stroke-linecap:round',
+      }, layer);
+    });
+    const last = one.segments[one.segments.length - 1];
+    const end = last[last.length - 1];
+    marker(layer, xScale(end[0]), yScale(end[1]), color, 3.5);
+  });
+
+  /* Targets after the paths, as on the landing plot: an open ring with a
+   * cross hides no path under it. */
+  (data.targets || []).forEach((target) => {
+    const cx = xScale(target[0]);
+    const cy = yScale(target[1]);
+    svgEl('circle', { cx: cx, cy: cy, r: 9, style: 'fill:none;stroke:var(--surface);stroke-width:3' }, svg);
+    svgEl('circle', { cx: cx, cy: cy, r: 9, style: 'fill:none;stroke:var(--ink-2);stroke-width:1.5' }, svg);
+    svgEl('path', {
+      d: 'M' + (cx - 3) + ',' + cy + 'H' + (cx + 3) + 'M' + cx + ',' + (cy - 3) + 'V' + (cy + 3),
+      style: 'stroke:var(--ink-2);stroke-width:1.5',
+    }, svg);
+  });
+  /* Fixation, at the screen centre where the paths start. */
+  const fx = xScale(0);
+  const fy = yScale(0);
+  svgEl('path', {
+    d: 'M' + (fx - 5) + ',' + fy + 'H' + (fx + 5) + 'M' + fx + ',' + (fy - 5) + 'V' + (fy + 5),
+    style: 'stroke:var(--ink-2);stroke-width:1.6',
+  }, svg);
+
+  const named = series.filter((one) => one.name);
+  drawLegend(legendHost, [
+    ...named.map((one) => ({ name: shown(one, 'name'), color: seriesColor(one), shape: 'line' })),
+    { name: 'Latest trial', color: 'var(--ink)', shape: 'dot' },
+    ...((data.targets || []).length ? [{ name: 'Target', color: 'var(--ink-2)', shape: 'ring' }] : []),
+  ], shown(data, 'color_label'));
+
+  /* Hover: the trace with a sample nearest the pointer is redrawn on top,
+   * and the readout names its trial. */
+  const highlight = svgEl('g', { class: 'hairline' }, svg);
+  const hit = svgEl('rect', {
+    x: box.x0, y: box.y0, width: Math.max(1, box.x1 - box.x0), height: box.y1 - box.y0, class: 'hit',
+  }, svg);
+  hit.addEventListener('pointermove', (event) => {
+    const rect = svg.getBoundingClientRect();
+    const px = event.clientX - rect.left;
+    const py = event.clientY - rect.top;
+    let best = null;
+    let bestGap = Infinity;
+    traces.forEach((one) => {
+      one.segments.forEach((segment) => {
+        segment.forEach((p) => {
+          const gap = Math.hypot(xScale(p[0]) - px, yScale(p[1]) - py);
+          if (gap < bestGap) { bestGap = gap; best = { trace: one, point: p }; }
+        });
+      });
+    });
+    highlight.replaceChildren();
+    if (!best || bestGap > 24) return hideTip(host);
+    const color = colorOf(best.trace);
+    best.trace.segments.forEach((segment) => {
+      if (segment.length < 2) return;
+      svgEl('path', {
+        d: pathOf(segment),
+        style: 'fill:none;stroke:' + color + ';stroke-width:2.6;stroke-linejoin:round;stroke-linecap:round',
+      }, highlight);
+    });
+    const rows = [{ name: 'ms', value: fmt(best.trace.duration_ms), color: color }];
+    const level = series[best.trace.s];
+    if (level && level.name) rows.push({ name: shown(data, 'color_label') || '', value: shown(level, 'name') });
+    showTip(host, xScale(best.point[0]), yScale(best.point[1]), 'Trial ' + best.trace.trial, rows);
+  });
+  hit.addEventListener('pointerleave', () => { highlight.replaceChildren(); hideTip(host); });
+}
+
+
 /** Group means with error bars — the comparison a condition column invites,
  *  drawn so the reader can see how well each mean is pinned down.
  *
@@ -3197,6 +3347,27 @@ function tableRows(data) {
           fmt((Math.atan2(p[1], p[0]) * 180) / Math.PI),
         ])) };
     }
+    case 'traces': {
+      const levels = data.series || [];
+      const named = levels.some((one) => one.name);
+      const point = (p) => (p ? fmt(p[0]) + ', ' + fmt(p[1]) : '');
+      return {
+        head: ['Trial', ...(named ? [shown(data, 'color_label') || 'Series'] : []), 'Duration (ms)', 'Points', 'Start (°)', 'End (°)'],
+        rows: (data.traces || []).map((t) => {
+          const first = t.segments.length ? t.segments[0][0] : null;
+          const tail = t.segments.length ? t.segments[t.segments.length - 1] : null;
+          const level = levels[t.s];
+          return [
+            String(t.trial),
+            ...(named ? [level ? shown(level, 'name') : ''] : []),
+            fmt(t.duration_ms),
+            String(t.segments.reduce((n, seg) => n + seg.length, 0)),
+            point(first),
+            point(tail ? tail[tail.length - 1] : null),
+          ];
+        }),
+      };
+    }
     case 'dots': {
       /* A series panel's groups are cells of two factors, so the table gets
        * a column for the second one; any other grouped panel's `series` is
@@ -3309,7 +3480,7 @@ const EXPORT_DPI = 600;
 const EXPORT_FONT = 'Arial, Helvetica, "Liberation Sans", sans-serif';
 /* The forms drawn as SVG. A stat is a number and a camera image is a
  * photograph; neither is a chart to export. */
-const EXPORTABLE = new Set(['juice', 'line', 'bars', 'histogram', 'scatter', 'vectors', 'dots', 'heatmap']);
+const EXPORTABLE = new Set(['juice', 'line', 'bars', 'histogram', 'scatter', 'vectors', 'traces', 'dots', 'heatmap']);
 
 /* Presentation properties copied from the page's computed style onto each
  * exported element, so the file carries its own look instead of pointing at
@@ -3694,6 +3865,7 @@ const DRAW = {
   histogram: drawHistogram,
   scatter: drawScatter,
   vectors: drawVectors,
+  traces: drawTraces,
   dots: drawDots,
   stat: drawStat,
   heatmap: drawHeatmap,

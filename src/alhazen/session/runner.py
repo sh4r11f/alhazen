@@ -110,6 +110,7 @@ from alhazen.live_monitor.runtime import (
     live_monitor_state,
 )
 from alhazen.live_monitor.spec import LiveMonitorSpec
+from alhazen.live_monitor.traces import TraceStore
 from alhazen.live_monitor.trial_state import TrialStateFeed
 from alhazen.paradigms.base import Condition, TrialSource
 from alhazen.session.database import ExperimentDatabase, FrameInputBuffer
@@ -212,6 +213,20 @@ def _response_by(plan: TrialPlan) -> tuple[list[str], bool]:
         getattr(phase, "response_by_gaze", False) for phase in plan.phases
     )
     return response_fields, by_gaze
+
+
+def _gaze_response_onset(plan: TrialPlan) -> str | None:
+    """The event a plan's gaze response is timed from: the ``onset_event`` of
+    its first phase answered by eye (``StimulusResponse``, or a task's own
+    phase that says ``response_by_gaze`` and keeps one), or None."""
+    for phase in plan.phases:
+        if not getattr(phase, "response_by_gaze", False):
+            continue
+        for name in ("onset_event", "_onset_event"):
+            event = getattr(phase, name, None)
+            if isinstance(event, str) and event:
+                return event
+    return None
 
 
 def _refuse_pay_once_without_a_plan(source: Any) -> None:
@@ -539,6 +554,15 @@ class SessionRunner:
         self._await_start = await_start
         self._database = database
         self._frame_inputs = frame_inputs or FrameInputBuffer()
+        # The recent trials' gaze paths for the live monitor's eye-trace panel
+        # (live_monitor/traces.py), read from the frame-input buffer above
+        # between trials: nothing is added to the frame loop. Only a session
+        # with a tracker and a live monitor has paths to show.
+        self._gaze_traces: TraceStore | None = (
+            TraceStore(self._frame_inputs.records, screen.px2deg)
+            if tracker is not None and live_monitor is not None and screen is not None
+            else None
+        )
         # Each frame's gaze input, on its way to the journal; None on a
         # session with no tracker.
         self._gaze_inputs = gaze_inputs
@@ -1577,6 +1601,11 @@ class SessionRunner:
         self._trial_plan = plan
         self._trial_planned_fields = tuple(set(plan.record) | set(condition.params))
         _, by_gaze = _response_by(plan)
+        if self._gaze_traces is not None:
+            # Where this trial's eye trace starts: the onset its gaze response
+            # is timed from (StimulusResponse's onset_event, or a task's own
+            # response phase that names one).
+            self._gaze_traces.note_onset(self._trial_index, _gaze_response_onset(plan))
         said = bool(self._answered_by_gaze)
         self._answered_by_gaze = by_gaze and self._answered_by_gaze is not False
         if bool(self._answered_by_gaze) != said and self._live_monitor is not None:
@@ -2250,11 +2279,25 @@ class SessionRunner:
             choice_labels=self._trial_choice_labels,
             answered_by_gaze=bool(self._answered_by_gaze),
             devices=self._device_summary(status),
+            gaze_traces=self._updated_gaze_traces(),
         )
         self._live_monitor_status = status
         self._live_monitor_message = message
         self._live_monitor.publish(state)
         return state
+
+    def _updated_gaze_traces(self) -> TraceStore | None:
+        """The eye-trace store with the frames recorded since the last publish
+        filed, or None on a session that keeps none. Never raises: a broken
+        view of the gaze must not end the recording of it."""
+        if self._gaze_traces is None:
+            return None
+        try:
+            self._gaze_traces.update()
+        except Exception:  # pragma: no cover - defensive; logged and dropped
+            log.exception("eye traces could not be updated; the panel is left out")
+            self._gaze_traces = None
+        return self._gaze_traces
 
     def _publish_from_pause(self, status: str, message: str | None = None) -> dict[str, Any]:
         """The pause controller's live monitor publisher. It says "running"
