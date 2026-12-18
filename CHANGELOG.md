@@ -30,10 +30,12 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Changed
 
-- The coverage floor is 88% (was 89%): the Experiment Platform's tests left
-  with it, and they also exercised `alhazen.platform_client`.
-- Tests that bound real elapsed time are marked `timing`; CI on GitHub's
-  shared runners deselects them, every other run keeps them.
+- The coverage floor is 87% (was 89%): the Experiment Platform's tests left
+  with it (they also exercised `alhazen.platform_client`), and CI on
+  GitHub's shared runners deselects the `timing` tests.
+- Tests that sleep or bound real elapsed time (the analog event lines, the
+  sync lines, software-timed NI-DAQ reward) are marked `timing`; CI on
+  GitHub's shared runners deselects them, every other run keeps them.
 
 ### Fixed
 

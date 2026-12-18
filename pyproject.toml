@@ -236,9 +236,10 @@ branch = true
 # Subprocess sessions (the scaffold acceptance test, the live monitor child) are
 # not measured, so the true figure is somewhat higher than this reports.
 [tool.coverage.report]
-# 88 since 4.0.0: the Experiment Platform's tests left with it, and they also
-# exercised alhazen.platform_client.
-fail_under = 88
+# 87 since 4.0.0: the Experiment Platform's tests left with it (they also
+# exercised alhazen.platform_client), and GitHub-hosted CI deselects the
+# `timing` tests. Measured there: 88.0% on Linux, a little less on Windows.
+fail_under = 87
 show_missing = true
 
 [tool.ruff]

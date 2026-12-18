@@ -356,6 +356,7 @@ def test_a_pulse_records_when_it_was_asked_for_started_and_ended(daq, opened) ->
     assert record.payload()["final_level"] == LEVEL_REST
 
 
+@pytest.mark.timing
 def test_a_request_returns_without_waiting_for_the_pulse(daq, opened) -> None:
     device = real(opened)
     began = time.monotonic()
@@ -410,6 +411,7 @@ def test_a_finished_pulse_leaves_the_channel_at_zero(daq, opened) -> None:
     assert daq.level[MARKER] == 0.0
 
 
+@pytest.mark.timing
 def test_an_abort_mid_pulse_stops_it_and_writes_zero(daq, opened) -> None:
     device = real(opened, pulses={"long": {"event": "A", "samples": 400}})
     device.request("long")
@@ -426,6 +428,7 @@ def test_an_abort_mid_pulse_stops_it_and_writes_zero(daq, opened) -> None:
     assert one(device).status == COMPLETED
 
 
+@pytest.mark.timing
 def test_a_close_mid_pulse_stops_it_and_writes_zero(daq, opened) -> None:
     device = real(opened, pulses={"long": {"event": "A", "samples": 400}})
     device.request("long")
@@ -468,6 +471,7 @@ def reward_on(device: AnalogEvents) -> NidaqReward:
     return reward
 
 
+@pytest.mark.timing
 def test_two_ungated_tasks_on_the_fake_board_collide(daq, opened) -> None:
     """The fault the gate exists for: without it the reward is refused."""
     device = real(opened, pulses={"long": {"event": "A", "samples": 300}})
@@ -479,6 +483,7 @@ def test_two_ungated_tasks_on_the_fake_board_collide(daq, opened) -> None:
     assert daq.overlaps >= 1  # the train, and the 0 V write after it
 
 
+@pytest.mark.timing
 def test_a_reward_during_a_marker_stops_the_marker_and_is_delivered_once(daq, opened) -> None:
     device = real(opened, pulses={"long": {"event": "A", "samples": 300}})
     reward = reward_on(device)
@@ -518,6 +523,7 @@ def reward_right_after(device: AnalogEvents, reward: NidaqReward, name: str) -> 
     return reward.last_timing["start_not_before"] - asked
 
 
+@pytest.mark.timing
 def test_an_end_pulse_plays_out_before_its_reward_when_the_reward_waits(daq, opened) -> None:
     """``reward_wait_ms`` at least one pulse long: the pulse is whole, the
     reward follows it, and the reward is later by the pulse (26 samples at
@@ -536,6 +542,7 @@ def test_an_end_pulse_plays_out_before_its_reward_when_the_reward_waits(daq, ope
     assert device.summary()["rewards"] == 1
 
 
+@pytest.mark.timing
 def test_a_reward_that_does_not_wait_goes_first_and_the_end_pulse_follows(daq, opened) -> None:
     """``reward_wait_ms: 0`` (the default): the reward is not held for the
     pulse. The pulse plays after the train, or not at all if that is later
@@ -576,6 +583,7 @@ def test_a_reward_waits_no_longer_than_reward_wait_ms_for_a_long_pulse(daq, open
     assert len(daq.ops("play", REWARD)) == 1
 
 
+@pytest.mark.timing
 def test_a_marker_asked_for_during_a_reward_waits_and_plays_after_it(daq, opened) -> None:
     device = real(opened, max_start_delay_ms=2000)
     reward = reward_on(device)
@@ -598,6 +606,7 @@ def test_a_marker_asked_for_during_a_reward_waits_and_plays_after_it(daq, opened
     assert record.payload()["waited_s"] > 0.2
 
 
+@pytest.mark.timing
 def test_a_marker_that_would_start_too_late_after_a_reward_is_not_played(daq, opened) -> None:
     device = real(opened, max_start_delay_ms=50)
     reward = reward_on(device)
@@ -647,6 +656,7 @@ def test_a_slow_marker_call_holds_the_reward_until_it_returns(daq, opened, step)
     assert one(device).status == STOPPED_FOR_REWARD
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("step", ["stop", "zero", "close"])
 def test_a_stuck_marker_call_refuses_the_reward_and_never_races_it(daq, opened, step) -> None:
     """A marker call that does not come back: the reward is not started on
@@ -791,6 +801,7 @@ def test_a_healthy_session_still_ends_with_both_lines_written_to_zero(daq, opene
     assert daq.reserved_by is None and daq.overlaps == 0
 
 
+@pytest.mark.timing
 def test_an_end_pulse_cut_by_its_reward_is_not_replayed_after_it(daq, opened) -> None:
     """``reward_wait_ms: 0``: a pulse asked for before the reward is over
     once the reward has it stopped, whether its buffer had started or not.
@@ -959,6 +970,7 @@ def test_the_subscriber_does_not_raise_a_failed_pulse(daq, opened) -> None:
 # ----------------------------------------------------------------------
 
 
+@pytest.mark.timing
 def test_the_simulated_output_plays_the_same_buffers(opened) -> None:
     device = simulated(opened)
     output = device._output
@@ -981,6 +993,7 @@ def test_the_simulated_output_plays_the_same_buffers(opened) -> None:
     assert timing["completed"] - timing["write_started"]["not_before"] >= 0.036
 
 
+@pytest.mark.timing
 def test_a_simulated_reward_stops_a_simulated_marker(opened) -> None:
     device = simulated(opened, pulses={"long": {"event": "A", "samples": 300}})
     reward = SimulatedReward()

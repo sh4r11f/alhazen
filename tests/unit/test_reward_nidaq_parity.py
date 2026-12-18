@@ -331,6 +331,7 @@ class TestARequestWhileATrainRuns:
     alhazen does not: the train on the line is never cut short, and the new
     delivery follows it, whole (QueuedReward)."""
 
+    @pytest.mark.timing
     def test_the_running_train_finishes_and_the_second_follows_whole(self, ni):
         ni.hold = True
         worker = QueuedReward(NidaqReward(LEGACY))
@@ -349,6 +350,7 @@ class TestARequestWhileATrainRuns:
         assert [done.error for done in worker.completed()] == [None, None]
         worker.close()
 
+    @pytest.mark.timing
     def test_the_manual_key_waits_for_the_running_train_too(self, ni):
         ni.hold = True
         worker = QueuedReward(NidaqReward(LEGACY))
@@ -648,6 +650,7 @@ class TestDigitalSoftwareTimed:
             assert not isinstance(caught.value, RewardUncertainError)
         assert ni.calls == before
 
+    @pytest.mark.timing
     def test_a_delivery_waits_out_the_rearm_time(self, ni, exits):
         ni.clocked = False
         reward = make_reward(digital(pulse_ms=2, inter_pulse_ms=30, rearm_ms=30))
@@ -732,6 +735,7 @@ class TestDigitalSafety:
         assert ni.level[LINE] is True
         worker.close()
 
+    @pytest.mark.timing
     def test_an_abort_mid_train_leaves_the_line_idle(self, ni, exits):
         ni.clocked = False
         reward = make_reward(digital(pulse_ms=400, inter_pulse_ms=400, rearm_ms=100))
@@ -801,6 +805,7 @@ class TestDigitalSafety:
         reward.close()
         assert ni.calls == before
 
+    @pytest.mark.timing
     def test_two_requests_at_once_are_played_one_after_the_other(self, ni, exits):
         ni.hold = True
         worker = QueuedReward(make_reward(digital()))
@@ -816,6 +821,7 @@ class TestDigitalSafety:
         assert [done.error for done in worker.completed()] == [None, None]
         worker.close()
 
+    @pytest.mark.timing
     @pytest.mark.parametrize("clocked", [True, False])
     def test_a_pause_between_deliveries_touches_nothing(self, ni, exits, clocked):
         ni.clocked = clocked

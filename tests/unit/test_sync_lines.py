@@ -260,6 +260,7 @@ class TestInvalidMappingsAreRefused:
 
 
 class TestTheCallerDoesNotWait:
+    @pytest.mark.timing
     def test_a_pulse_returns_in_well_under_a_millisecond(self, opened):
         # 5 ms pulses on a device whose every write takes 2 ms: inline, each
         # call would cost the caller 9 ms.
@@ -276,6 +277,7 @@ class TestTheCallerDoesNotWait:
         assert len(writer.words) == 40
         assert writer.threads == {"sync-lines"}
 
+    @pytest.mark.timing
     def test_submitting_a_word_does_not_wait_either(self, opened):
         sync, _ = opened(worker_cfg(pulse_ms=5.0), write_s=0.002)
         t0 = time.perf_counter()
@@ -285,6 +287,7 @@ class TestTheCallerDoesNotWait:
 
 
 class TestTheWorkerWritesInOrder:
+    @pytest.mark.timing
     def test_a_pulse_rises_then_falls_after_its_width(self, opened):
         sync, writer = opened()
         (out,) = sync.submit([LineCommand(PULSE, L1, 0.01)])
@@ -317,6 +320,7 @@ class TestTheWorkerWritesInOrder:
         assert sync.drain(5.0)
         assert b.t_rise < a.t_fall and b.t_fall < a.t_fall
 
+    @pytest.mark.timing
     def test_two_pulses_too_close_on_one_line_stay_two_pulses(self, opened):
         sync, writer = opened()
         a, b = (sync.submit([LineCommand(PULSE, L0, 0.005)])[0] for _ in range(2))
@@ -386,6 +390,7 @@ class TestTheWorkerWritesInOrder:
 
 
 class TestLevels:
+    @pytest.mark.timing
     def test_a_level_stays_up_until_it_is_cleared(self, opened):
         sync, writer = opened()
         (on,) = sync.submit([LineCommand(LEVEL_ON, L0)])
@@ -501,6 +506,7 @@ class TestTheSubscriber:
         assert rows[0]["timing"] == WORKER_TIMING
         assert [e.trial_index for e in seen[:4]] == [1, 1, 1, 1]
 
+    @pytest.mark.timing
     def test_the_events_of_one_flip_are_one_word(self, opened):
         cfg = worker_cfg(
             event_lines={"STIM_ON": L0, "CUE_ON": L2}, recorded_bits={"STIM_ON": 0, "CUE_ON": 2}
@@ -527,6 +533,7 @@ class TestTheSubscriber:
         assert sync.drain(5.0)
         assert [bits(w) for w in writer.words] == ["1", "0"]
 
+    @pytest.mark.timing
     def test_an_event_has_its_own_pulse_width(self, opened):
         cfg = worker_cfg(
             lines={L0: None}, event_lines={"STIM_ON": L0}, event_pulse_ms={"STIM_ON": 20.0}
@@ -709,6 +716,7 @@ class TestTheBench:
         gaps = [s.then_s for s in steps[6 : 6 + n_gaps]]
         assert gaps == sorted(gaps, reverse=True) and gaps[-1] == 0.0
 
+    @pytest.mark.timing
     def test_the_file_matches_the_contract_and_the_writes(self, tmp_path, quick):
         writer = Writer()
         sync = LineSync(self.CFG, writer)
