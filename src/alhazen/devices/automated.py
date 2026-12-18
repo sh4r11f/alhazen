@@ -69,6 +69,11 @@ class AutomatedGazeTracker:
         return GazeSample(*self._gaze, t=self._clock.now())
 
     def send_message(self, text: str) -> None:
+        # Messages arrive tagged (``stim_on ## trial=1 event=4 ...``,
+        # devices/eyetracker/messages.py); the autopilot reacts to the text.
+        from alhazen.devices.eyetracker.messages import split_tag
+
+        text, _ = split_tag(text)
         if text == "trial_start":
             self._gaze = self._fixation
         elif text == "stim_on":
