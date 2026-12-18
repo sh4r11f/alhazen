@@ -377,6 +377,7 @@ class TestHardware:
 
     def test_the_interfaces_video_registers_are_recorded_as_the_interfaces(self, link):
         lib = link.libdpx
+        lib.present.add("VIEWPIXX")
         lib.DPxGetVidMode = lambda: "L48"
         lib.DPxIsVidScanningBacklight = lambda: 1
         (record,) = vpixx.vpixx_records([link.holder])
@@ -388,11 +389,48 @@ class TestHardware:
 
     @pytest.mark.parametrize("value", [None, "yes", 1.5, object()])
     def test_a_flag_that_is_not_a_number_is_not_read_as_false(self, link, value):
+        link.libdpx.present.add("VIEWPIXX")
         link.libdpx.DPxGetVidMode = lambda: "L48"
         link.libdpx.DPxIsVidScanningBacklight = lambda: value
         (record,) = vpixx.vpixx_records([link.holder])
         assert "scanning_backlight_register" not in record["interface_video"]
         assert "scanning_backlight_register" in record["not_read"]
+
+    def test_without_a_viewpixx_the_scanning_backlight_is_not_asked(self, link):
+        # A DATAPixx3 with no VIEWPixx: libdpx answers the read with
+        # DPX_ERR_USB_SYSDEVSEL_INDEX and its DLL prints "ERROR: Invalid
+        # device for current operation", so the read is not made at all.
+        lib = link.libdpx
+        assert "VIEWPIXX" not in lib.present
+        asked = []
+
+        def scanning_backlight():
+            asked.append(True)
+            lib.error = "DPX_ERR_USB_SYSDEVSEL_INDEX"
+            lib.error_string = "Illegal system device index"
+            return 0
+
+        lib.DPxGetVidMode = lambda: "M16"
+        lib.DPxIsVidScanningBacklight = scanning_backlight
+        (record,) = vpixx.vpixx_records([link.holder])
+        assert asked == []
+        assert record["interface_video"] == {"video_mode": "M16"}
+        assert "not applicable" in record["not_read"]["scanning_backlight_register"]
+        assert vpixx.dpx_fault(lib) is None
+
+    def test_a_detection_that_faults_is_recorded_not_raised(self, link):
+        lib = link.libdpx
+        lib.DPxGetVidMode = lambda: "M16"
+
+        def detect(name, offset=0):
+            lib.error = "DPX_ERR_USB_SYSDEVSEL_INDEX"
+            lib.error_string = "Illegal system device index"
+            return 0
+
+        lib.DPxDetectDevice = detect
+        (record,) = vpixx.vpixx_records([link.holder])
+        assert record["interface_video"] == {"video_mode": "M16"}
+        assert "could not be read" in record["not_read"]["scanning_backlight_register"]
 
     def test_a_video_mode_of_none_is_not_read(self, link):
         link.libdpx.DPxGetVidMode = lambda: None
@@ -442,6 +480,7 @@ class TestHardware:
     def test_the_session_records_it_with_the_display(self, tmp_path, link):
         from alhazen.devices.sync import NullSync
 
+        link.libdpx.present.add("VIEWPIXX")
         link.libdpx.DPxGetVidMode = lambda: "M16"
         link.libdpx.DPxIsVidScanningBacklight = lambda: 0
         sync = NullSync()
