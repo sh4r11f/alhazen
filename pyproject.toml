@@ -212,6 +212,11 @@ markers = [
   # and runs two subprocess sessions. It is in the default suite, marked so it
   # can be deselected while iterating (`-m 'not slow'`).
   "slow: takes tens of seconds (subprocess installs and full sessions)",
+  # GitHub's shared runners stall threads for tens of milliseconds at random,
+  # so a bound on real elapsed time can fail there with nothing wrong. CI on
+  # those runners deselects these; every other run (a rig, the self-hosted
+  # runners, a laptop) keeps them.
+  "timing: asserts real elapsed time (sleeps, pulse widths); deselected on GitHub-hosted CI",
 ]
 
 # CI runs `pytest --cov=alhazen`; without a floor that measurement could fail
@@ -231,7 +236,9 @@ branch = true
 # Subprocess sessions (the scaffold acceptance test, the live monitor child) are
 # not measured, so the true figure is somewhat higher than this reports.
 [tool.coverage.report]
-fail_under = 89
+# 88 since 4.0.0: the Experiment Platform's tests left with it, and they also
+# exercised alhazen.platform_client.
+fail_under = 88
 show_missing = true
 
 [tool.ruff]

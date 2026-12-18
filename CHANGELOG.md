@@ -26,6 +26,23 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+## Unreleased
+
+### Changed
+
+- The coverage floor is 88% (was 89%): the Experiment Platform's tests left
+  with it, and they also exercised `alhazen.platform_client`.
+- Tests that bound real elapsed time are marked `timing`; CI on GitHub's
+  shared runners deselects them, every other run keeps them.
+
+### Fixed
+
+- mypy passes with numpy 2.2, the last numpy for Python 3.10
+  (`hadamard_matrix`).
+- The export tests on Windows say the folders are private, as an export there
+  has to; they failed before, on a system without file modes.
+
+
 ## 4.0.0 - 2026-12-18
 
 The first public release. alhazen was developed privately until now; the

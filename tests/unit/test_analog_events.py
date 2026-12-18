@@ -337,6 +337,7 @@ def test_a_length_in_ms_is_the_same_pulse_as_its_samples(daq, opened) -> None:
 # ----------------------------------------------------------------------
 
 
+@pytest.mark.timing
 def test_a_pulse_records_when_it_was_asked_for_started_and_ended(daq, opened) -> None:
     device = real(opened)
     before = time.monotonic()
@@ -562,6 +563,7 @@ def test_a_reward_that_does_not_wait_goes_first_and_the_end_pulse_follows(daq, o
     assert daq.overlaps == 0
 
 
+@pytest.mark.timing
 def test_a_reward_waits_no_longer_than_reward_wait_ms_for_a_long_pulse(daq, opened) -> None:
     device = real(opened, reward_wait_ms=50, pulses={"long": {"event": "A", "samples": 300}})
     reward = reward_on(device)

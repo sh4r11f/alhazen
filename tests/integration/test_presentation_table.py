@@ -14,6 +14,7 @@ where it meets the hardware.
 from __future__ import annotations
 
 import csv
+import dataclasses
 import json
 from pathlib import Path
 
@@ -21,7 +22,7 @@ import numpy as np
 import pytest
 
 from alhazen import Duration, Model, RigConfig, Task, TrialPlan, outcomes
-from alhazen.analysis.export import ExportOptions, export_deidentified
+from alhazen.analysis.export import ExportOptions, _modes_are_private, export_deidentified
 from alhazen.analysis.io.session import load_presentations, load_run
 from alhazen.config.models import DisplayConfig
 from alhazen.core.commands import NullCommands
@@ -578,6 +579,11 @@ def table_of(run_dir: Path) -> Path:
     return table
 
 
+# Where file modes cannot be checked (Windows) an export must be told the
+# folders are private, as a person exporting there has to say.
+UNVERIFIED_OK = ExportOptions(accept_unverified_permissions=not _modes_are_private())
+
+
 class TestExports:
     @pytest.fixture
     def data_root(self, tmp_path, bench):
@@ -586,7 +592,7 @@ class TestExports:
 
     def test_the_pseudonymized_copy_holds_the_table_and_the_codes(self, data_root, tmp_path):
         out = tmp_path / "export"
-        export_deidentified(data_root, out, shuffle=lambda ids: None)
+        export_deidentified(data_root, out, options=UNVERIFIED_OK, shuffle=lambda ids: None)
 
         (run,) = find_runs(out)
         (table,) = run.path.glob("*_presentations.csv")
@@ -607,7 +613,10 @@ class TestExports:
     ):
         out = tmp_path / "bids"
         export_deidentified(
-            data_root, out, options=ExportOptions(layout="bids"), shuffle=lambda ids: None
+            data_root,
+            out,
+            options=dataclasses.replace(UNVERIFIED_OK, layout="bids"),
+            shuffle=lambda ids: None,
         )
         (tsv,) = out.glob("sub-*/ses-*/beh/*_presentations.tsv")
         lines = tsv.read_text().splitlines()

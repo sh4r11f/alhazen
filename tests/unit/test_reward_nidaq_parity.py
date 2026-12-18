@@ -598,6 +598,7 @@ class TestDigitalSoftwareTimed:
         assert ni.buffers == [] and ni.level[LINE] is True
         assert soft.final_level == "idle (HIGH)"
 
+    @pytest.mark.timing
     def test_the_edges_are_measured_and_the_widths_are_at_least_commanded(self, ni, soft):
         soft.deliver(TTL)
         played = soft.last_output

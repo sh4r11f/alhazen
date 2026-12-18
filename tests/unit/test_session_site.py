@@ -18,7 +18,12 @@ from pydantic import ValidationError
 from test_builder import Params, build
 from test_export_deidentified import write_run
 
-from alhazen.analysis.export import PATH_REMOVED, export_deidentified
+from alhazen.analysis.export import (
+    PATH_REMOVED,
+    ExportOptions,
+    _modes_are_private,
+    export_deidentified,
+)
 from alhazen.cli.capabilities import CAPABILITIES
 from alhazen.cli.site import add_site_arguments, last_site, settle_site
 from alhazen.config.models import MonitorConfig
@@ -512,7 +517,10 @@ class TestTheExport:
 
     def exported(self, tmp_path, site):
         out = tmp_path / "share" / "export"
-        report = export_deidentified(self.root(tmp_path, site), out)
+        # Where file modes cannot be checked (Windows) an export must be told the
+        # folders are private, as a person exporting there has to say.
+        options = ExportOptions(accept_unverified_permissions=not _modes_are_private())
+        report = export_deidentified(self.root(tmp_path, site), out, options=options)
         (run,) = find_runs(out)
         card = json.loads((run.path / "session.json").read_text())
         snapshot = yaml.safe_load((run.path / "config_snapshot.yaml").read_text())

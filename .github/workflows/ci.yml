@@ -69,6 +69,10 @@ jobs:
           apt-get download libglu1-mesa libopengl0
           for deb in *.deb; do dpkg -x "$deb" .; done
           echo "LD_LIBRARY_PATH=$RUNNER_TEMP/libglu/usr/lib/x86_64-linux-gnu:$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
+      # GitHub's Ubuntu image has no libGLU either; there apt can install it.
+      - name: Give pyglet a libGLU (GitHub-hosted Linux)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libglu1-mesa
       # Deliberately no [psychopy] extra: the default suite is hardware- and
       # display-free; display-marked tests run manually on
       # machines with a screen.
@@ -78,7 +82,10 @@ jobs:
       - run: mypy
       # The coverage floor is [tool.coverage.report] fail_under in
       # pyproject.toml; pytest-cov fails this step when the total is under it.
-      - run: pytest --cov=alhazen --cov-report=term-missing
+      # On GitHub's shared runners the `timing` tests (real elapsed-time
+      # bounds) are deselected: those machines stall threads at random. They
+      # run everywhere else (pyproject.toml, markers).
+      - run: pytest --cov=alhazen --cov-report=term-missing ${{ runner.environment == 'github-hosted' && '-m "not display and not timing"' || '' }}
       - name: import layering
         if: runner.os == 'Linux'
         run: lint-imports
@@ -119,7 +126,7 @@ jobs:
       # Printed so a failure here can be read against the exact versions
       # that were installed, not the ones pyproject.toml merely allows.
       - run: uv pip list --system
-      - run: pytest
+      - run: pytest ${{ runner.environment == 'github-hosted' && '-m "not display and not timing"' || '' }}
 
   # uv.lock pins the development environment that `uv sync` builds
   # (CONTRIBUTING.md). A change to pyproject.toml's dependencies, or a version
