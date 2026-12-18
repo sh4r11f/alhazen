@@ -28,14 +28,44 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ## Unreleased
 
+### Added
+
+- `reward.accept_pays` (`measured`, the default, or `press`): when a target
+  the experimenter accepts is paid. `measured` pays it when the device or
+  the walk has sampled or measured it: the TRACKPixx3 after sampling, the
+  EyeLink on inferred acceptance, a validation when the window after the
+  press is measured, and the mouse stand-in's manual accept not at all.
+  `press` pays at the press, as 4.0.0 always did: SPACE, ENTER or the live
+  monitor's Resume pays the target as it is accepted, on the EyeLink (once
+  the accept has been sent to the Host PC for a target that is up, recorded
+  as `manual_sent`), the TRACKPixx3 and the mouse stand-in, and in a
+  validation the stable fixation before the press is the measurement and is
+  paid with it. Automatic accepts are paid when they were; a target is paid
+  once, a skipped or missed one never. No subject kind, rig or stage turns
+  `press` on. On the dashboard: **Calibration accept pays** (When measured /
+  At the press) in a parameter set's reward fields. Carried by the policy's
+  dump, scaling, volume conversion and a training stage's copy.
+- `REWARD` events for a target carry `accept_pays`, the mode the session ran
+  under. A tracker may take `set_calibration_accept_pays(mode)`; one without
+  it reports its accepts when it always did.
+
+
 ### Changed
 
+- **A manual accept is paid when measured again by default**, as before
+  4.0.0; paying at the press is `accept_pays: press`. In a validation the
+  window measured is again the `sample_s` after the press, and a press is
+  taken only when the newest `sample_s` before it is a stable fixation
+  (otherwise `ACCEPT NOT TAKEN`, the target stays up).
+- The mouse stand-in's automated calibration routine pays its targets (it
+  paid nothing before).
 - The coverage floor is 87% (was 89%): the Experiment Platform's tests left
   with it (they also exercised `alhazen.platform_client`), and CI on
   GitHub's shared runners deselects the `timing` tests.
 - Tests that sleep or bound real elapsed time (the analog event lines, the
   sync lines, software-timed NI-DAQ reward) are marked `timing`; CI on
   GitHub's shared runners deselects them, every other run keeps them.
+
 
 ### Fixed
 

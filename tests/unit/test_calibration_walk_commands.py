@@ -47,9 +47,11 @@ class Knocks:
         self.plays += 1
 
 
-def run(sdk, backend: str, *, keys, advance="manual", rng=None, **target):
+def run(sdk, backend: str, *, keys, advance="manual", rng=None, accept_pays="press", **target):
     """One calibration on ``backend`` with a target hook that records
-    (index, how, targets the device had sampled, time)."""
+    (index, how, targets the device had sampled, time). An accept is told
+    at the press unless ``accept_pays`` says "measured" (the default of a
+    backend, TestAnAcceptIsToldWhenMeasured's)."""
     clock = FakeClock()
     display = WalkDisplay(clock, 60.0)
     sdk.state.clock, sdk.state.window = clock, display.window
@@ -73,6 +75,7 @@ def run(sdk, backend: str, *, keys, advance="manual", rng=None, **target):
     knocks = Knocks()
     if target.get("motion") == "ring_knock":
         tracker.calibration_targets.knock = knocks
+    tracker.set_calibration_accept_pays(accept_pays)
     told: list[tuple[int, str, int, float]] = []
     sdk.device.calibration_points.clear()
     tracker.set_calibration_target_hook(
@@ -129,6 +132,58 @@ class TestAnAcceptIsToldAtThePress:
         tracker.configure(SCREEN, clock)
         result = tracker.calibrate()
         assert not result.aborted and len(result.shown) == 5
+
+
+class TestAnAcceptIsToldWhenMeasured:
+    """``accept_pays: measured``, what a backend starts with: an accept is
+    not told at the press."""
+
+    def test_a_backend_starts_with_measured(self, mouse_sdk):  # noqa: F811
+        clock = FakeClock()
+        display = WalkDisplay(clock, 60.0)
+        tracker = MouseSimTracker(display, SCREEN, clock, mouse_cfg())
+        assert tracker._accept_pays == "measured"
+        cfg = EyeTrackerConfig(backend="viewpixx", calibration_type="HV5")
+        assert ViewPixxTracker(cfg, display, SCREEN, clock)._accept_pays == "measured"
+
+    def test_the_trackpixx3_tells_an_accept_once_the_device_has_sampled_it(self, mouse_sdk):  # noqa: F811
+        result, told, _ = run(mouse_sdk, "viewpixx", keys=KEYS, accept_pays="measured")
+        assert result.ok
+        assert [(index, how) for index, how, *_ in told] == [(i, "manual") for i in range(1, 6)]
+        # Target k is told with k targets sampled, its own among them: after
+        # the press, not at it.
+        assert [sampled for _, _, sampled, _ in told] == [1, 2, 3, 4, 5]
+
+    def test_the_trackpixx3_tells_a_target_accepted_again_after_back_once(self, mouse_sdk):  # noqa: F811
+        keys = [GUIDE, (0.8, "space"), (1.5, "space"), (2.2, "backspace")] + [
+            (2.9 + 0.7 * i, "space") for i in range(4)
+        ]
+        result, told, _ = run(mouse_sdk, "viewpixx", keys=keys, accept_pays="measured")
+        assert not result.aborted
+        assert [index for index, *_ in told] == [1, 2, 3, 4, 5]
+
+    def test_the_mouse_stand_in_tells_no_accept(self, mouse_sdk):  # noqa: F811
+        # Nothing is sampled there to tell it by: as before accepts were told.
+        result, told, _ = run(mouse_sdk, "mouse_sim", keys=KEYS, accept_pays="measured")
+        assert not result.aborted and len(result.shown) == 5
+        assert told == []
+
+    def test_the_routine_is_told_as_it_is_at_the_press(self, mouse_sdk, backend):  # noqa: F811
+        at_press = run(mouse_sdk, backend, keys=AUTO_KEYS, advance="auto")[1]
+        measured = run(mouse_sdk, backend, keys=AUTO_KEYS, advance="auto", accept_pays="measured")[
+            1
+        ]
+        assert measured == at_press
+        assert [(index, how) for index, how, *_ in measured] == [(i, "auto") for i in range(1, 6)]
+
+    def test_a_skipped_target_is_not_told(self, mouse_sdk):  # noqa: F811
+        keys = [GUIDE, (0.8, "space"), (1.5, "s")] + [(2.2 + 0.7 * i, "space") for i in range(4)]
+        result, told, _ = run(mouse_sdk, "viewpixx", keys=keys, accept_pays="measured")
+        assert not result.aborted
+        # Five tellings for five targets: the skip itself tells nothing, and
+        # the target that comes back is told once, when it is sampled.
+        assert sorted(index for index, *_ in told) == [1, 2, 3, 4, 5]
+        assert len(told) == 5
 
 
 class TestSkip:

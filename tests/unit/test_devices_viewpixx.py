@@ -1113,11 +1113,24 @@ class TestCalibrationWalk:
         assert result.eye.startswith("camera's left")
         assert result.t == tracker._clock.now()
 
-    def test_redo_steps_back_to_the_previous_target(self, fake_pypixxlib, fake_psychopy):
+    @pytest.mark.parametrize(
+        ("accept_pays", "told"),
+        [
+            # Told once the device has sampled the target (the default).
+            ("measured", [(1, 1), (2, 2), (3, 4), (4, 5), (5, 6)]),
+            # Told at its SPACE, before the device samples it.
+            ("press", [(1, 0), (2, 1), (3, 3), (4, 4), (5, 5)]),
+        ],
+    )
+    def test_redo_steps_back_to_the_previous_target(
+        self, fake_pypixxlib, fake_psychopy, accept_pays, told
+    ):
         # The point an experimenter wants to redo is almost always the one
         # they just accepted, not the one still on screen.
         tracker = calibrating(fake_pypixxlib, fake_psychopy, calibration_type="HV5")
         accepted = []
+        if accept_pays == "press":
+            tracker.set_calibration_accept_pays(accept_pays)
         tracker.set_calibration_target_hook(
             lambda index, how: accepted.append((index, len(fake_pypixxlib.calibration_points)))
         )
@@ -1130,9 +1143,8 @@ class TestCalibrationWalk:
         sampled = [(x, y) for x, y, _ in fake_pypixxlib.calibration_points]
         # Two accepted, then back to target 2 and forward through the rest.
         assert sampled == [targets[0], targets[1], targets[1], targets[2], targets[3], targets[4]]
-        # Each is told at its SPACE, before the device samples it, and the
-        # one accepted again is not told again.
-        assert accepted == [(1, 0), (2, 1), (3, 3), (4, 4), (5, 5)]
+        # The one accepted again is not told again.
+        assert accepted == told
         assert fake_pypixxlib.finished_calibration
 
     def test_redo_on_the_first_target_does_not_walk_off_the_grid(

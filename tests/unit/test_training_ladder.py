@@ -279,12 +279,14 @@ class TestResolve:
                 "on_calibration_target": {"n_pulses": 2, "pulse_ms": 100},
                 "on_validation_target": {"n_pulses": 1, "pulse_ms": 80},
                 "validation_pays": "within_limit",
+                "accept_pays": "press",
             },
         )
         policy = resolve_stage(path, "saccade", TASKS).params.reward
         assert policy.on_calibration_target.n_pulses == 2
         assert policy.on_validation_target.pulse_ms == 80
         assert policy.validation_pays == "within_limit"
+        assert policy.accept_pays == "press"
 
     def test_a_stage_without_its_own_delivery_takes_the_files(self, tmp_path):
         resolved = resolve_stage(write_ladder(tmp_path), "hold", TASKS)

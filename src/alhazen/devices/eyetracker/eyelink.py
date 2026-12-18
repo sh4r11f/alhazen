@@ -70,8 +70,12 @@ from alhazen.devices.eyetracker.guide import target_count
 from alhazen.devices.eyetracker.procedures import NEW_PICTURE_KEY
 from alhazen.devices.eyetracker.protocol import (
     AUTO,
+    MANUAL,
     MANUAL_SENT,
+    PAYS_AT_PRESS,
+    PAYS_MEASURED,
     TIME_BASE_FIRST_READ,
+    AcceptPays,
     CalibrationResult,
     CameraFrame,
     CommandSource,
@@ -337,6 +341,8 @@ class EyeLinkTracker:
         # paid again when the tracker is inferred to have taken it.
         self._graphics: Any = None
         self._told_targets: set[int] = set()
+        # Those an accept was sent for and not paid at the press.
+        self._sent_targets: set[int] = set()
         self._told_walk = 0
         self._reader: ResultReader | None = None
         self._in_setup = False
@@ -346,6 +352,9 @@ class EyeLinkTracker:
         # set_calibration_target_hook), and what it raised: after that no
         # further target is reported and calibrate() raises it.
         self._on_calibration_target: TargetAcceptedHook | None = None
+        # When an experimenter's accept is told to it
+        # (set_calibration_accept_pays).
+        self._accept_pays: AcceptPays = PAYS_MEASURED
         self._target_hook_error: BaseException | None = None
         self._drive_reported_at = float("-inf")
         self._camera_reported_at = float("-inf")
@@ -901,6 +910,12 @@ class EyeLinkTracker:
         ``calibrate()``."""
         self._on_calibration_target = hook
 
+    def set_calibration_accept_pays(self, mode: AcceptPays) -> None:
+        """Optional capability (protocol.py). ``press``: as above.
+        ``measured``: an accept sent is not told; its target is told as
+        ``manual`` when the tracker is inferred to have taken it."""
+        self._accept_pays = mode
+
     # ------------------------------------------------------------------
     # The camera image (optional capability, protocol.py)
     # ------------------------------------------------------------------
@@ -1069,6 +1084,7 @@ class EyeLinkTracker:
         n = target_count(self._cfg.calibration_type)
         reader = self._reader = ResultReader(self._tracker, self._pylink)
         self._told_targets, self._told_walk = set(), 0
+        self._sent_targets = set()
         drive = self._drive = CalibrationDrive(
             n,
             self._advance,
@@ -1160,6 +1176,7 @@ class EyeLinkTracker:
         if drive.walks != self._told_walk:
             # A walk started over pays its targets again, once each.
             self._told_walk, self._told_targets = drive.walks, set()
+            self._sent_targets = set()
         for _ in range(drive.take_new_pictures()):
             swap = getattr(graphics, "new_target_picture", None)
             if swap is None or not swap():
@@ -1180,6 +1197,12 @@ class EyeLinkTracker:
                 stop()
             if index in self._told_targets:
                 continue
+            if self._accept_pays != PAYS_AT_PRESS:
+                # ``measured``: the accept is sent and not told; the target
+                # is told, as the experimenter's, when the tracker is
+                # inferred to have taken it.
+                self._sent_targets.add(index)
+                continue
             self._told_targets.add(index)
             log.info(
                 "EyeLink calibration: accept sent for target %d (the experimenter's "
@@ -1199,7 +1222,7 @@ class EyeLinkTracker:
                 continue
             self._told_targets.add(index)
             if hook is not None:
-                hook(index, AUTO)
+                hook(index, MANUAL if index in self._sent_targets else AUTO)
 
     def _drive_keys(self, pressed: list[str]) -> list[str]:
         """What the tracker is sent at one ``get_input_key()`` (calibration.py

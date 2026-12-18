@@ -272,12 +272,21 @@ class TestPrecisionAndDataLoss:
             assert q["n_samples"] == target.n_unique and q["data_loss"] == 0.0
         assert result.quality_note == ""
 
-    def test_a_blink_in_the_window_is_data_loss_on_that_target(self):
+    @pytest.mark.parametrize(
+        ("accept_pays", "blink"),
+        [
+            # The window the first accept (at 0.3 s) starts: the gaze after it.
+            ("measured", (0.32, 0.36)),
+            # The window it commits when paid at the press: the gaze before it.
+            ("press", (0.22, 0.26)),
+        ],
+    )
+    def test_a_blink_in_the_window_is_data_loss_on_that_target(self, accept_pays, blink):
         rig = Rig(validation_min_valid_fraction=0.5)
-        # In the window the first accept (at 0.3 s) commits: the gaze before it.
-        rig.subject.perturb = lambda t: setattr(rig.subject, "blink", 0.22 < t < 0.26) or (0, 0)
+        start, end = blink
+        rig.subject.perturb = lambda t: setattr(rig.subject, "blink", start < t < end) or (0, 0)
         rig.accept_each_target(5)
-        result = rig.validate()
+        result = rig.validate(accept_pays=accept_pays)
         losses = [t.quality["data_loss"] for t in result.targets]
         assert losses[0] > 0 and losses[1:] == [0.0] * 4
 

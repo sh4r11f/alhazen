@@ -84,6 +84,22 @@ class TestThePolicy:
         assert dumped["validation_pays"] == "within_limit"
         assert RewardPolicy.model_validate(dumped) == policy
 
+    def test_an_accept_is_paid_when_measured_unless_the_task_says_at_the_press(self):
+        assert RewardPolicy(on_calibration_target=CAL).accept_pays == "measured"
+        policy = RewardPolicy(on_calibration_target=CAL, accept_pays="press", scale=2.0)
+        dumped = policy.model_dump(mode="json")
+        assert dumped["accept_pays"] == "press"
+        assert RewardPolicy.model_validate(dumped) == policy
+        # Carried by every copy of the policy: a scale, a stage's, a volume's.
+        assert policy.scaled_by(0.5).accept_pays == "press"
+        assert policy.model_copy(update={"scale": 3.0}).accept_pays == "press"
+        in_ul = RewardPolicy(
+            on_calibration_target={"volume_ul": 40.0, "pulse_ms": 50}, accept_pays="press"
+        )
+        assert in_ul.in_pulses(lambda pulse_ms: 20.0).accept_pays == "press"
+        with pytest.raises(ValidationError):
+            RewardPolicy(accept_pays="always")
+
     def test_another_rule_is_refused(self):
         with pytest.raises(ValidationError):
             RewardPolicy(validation_pays="always")
@@ -154,12 +170,85 @@ class TestValidationPaysForTheFixation:
         assert paid == [] and result.n_missed == 5
 
 
+class TestAnAcceptIsPaidWhenMeasured:
+    """``accept_pays: measured``, the default: SPACE is taken on a stable
+    fixation and pays nothing itself; the window after it is measured, and
+    paid then."""
+
+    def test_a_manual_walk_pays_each_target_after_its_window_not_at_the_press(self):
+        rig = Rig(calibration_advance="manual")
+        rig.subject.offset_px = FAR_PX
+        rig.accept_each_target(5, every_s=0.6)
+        result, paid = told(rig)
+        assert [(index, how) for index, how, *_ in paid] == [(i, "manual") for i in range(1, 6)]
+        for (_, _, _, at), press in zip(paid, [0.3 + 0.6 * i for i in range(5)], strict=True):
+            assert at == pytest.approx(press + FAST.sample_s, abs=0.04)
+            assert at > press + FAST.sample_s / 2
+        # Twelve degrees off: measured, paid, and a failed validation.
+        assert len(result.measured) == 5 and result.accepted is False
+
+    def test_within_limit_still_withholds_a_large_error(self):
+        rig = Rig(calibration_advance="manual")
+        rig.subject.offset_px = FAR_PX
+        rig.accept_each_target(5, every_s=0.6)
+        result, paid = told(rig, pays="within_limit")
+        assert paid == [] and len(result.measured) == 5
+
+    def test_an_eye_lost_after_the_press_is_missed_and_not_paid(self):
+        rig = Rig(calibration_advance="manual")
+        rig.experimenter.press(0.3, "space")
+        rig.experimenter.press(1.2, "escape")
+        blink_at = 0.32
+        get_gaze = rig.tracker.get_gaze
+
+        def lost():
+            rig.subject.blink = rig.clock.now() >= blink_at
+            return get_gaze()
+
+        rig.tracker.get_gaze = lost
+        result, paid = told(rig)
+        assert paid == []
+        assert result.n_missed >= 1 and not result.measured
+
+    def test_a_second_space_during_the_window_pays_nothing_more(self):
+        rig = Rig(calibration_advance="manual")
+        rig.experimenter.press(0.3, "space")
+        rig.experimenter.press(0.34, "space")
+        rig.experimenter.press(0.36, "space")
+        rig.experimenter.press(0.9, "escape")
+        result, paid = told(rig)
+        assert [(index, how) for index, how, *_ in paid] == [(1, "manual")]
+        assert len(result.measured) == 1
+
+    def test_a_skipped_target_is_not_paid(self):
+        rig = Rig(calibration_advance="manual")
+        rig.experimenter.press(0.3, "s")
+        rig.experimenter.press(0.6, "escape")
+        result, paid = told(rig)
+        assert paid == [] and result.n_missed == 1
+
+    def test_the_routine_pays_the_same_in_both(self):
+        walks = []
+        for mode in ("measured", "press"):
+            rig = Rig(calibration_advance="auto")
+            walks.append(told(rig, accept_pays=mode)[1])
+        assert walks[0] == walks[1]
+        assert [(index, how) for index, how, *_ in walks[0]] == [(i, "auto") for i in range(1, 6)]
+
+    @pytest.mark.parametrize("mode", ["measured", "press"])
+    def test_a_drift_correction_pays_nothing(self, mode):
+        # It takes no payer at all, whichever the mode.
+        rig = Rig(calibration_advance="manual")
+        with pytest.raises(TypeError):
+            rig.drift_correct(accept_pays=mode)
+
+
 class TestAnAcceptIsPaidAtThePress:
     def test_a_manual_walk_pays_each_target_when_space_is_pressed(self):
         rig = Rig(calibration_advance="manual")
         rig.subject.offset_px = FAR_PX
         rig.accept_each_target(5)
-        result, paid = told(rig)
+        result, paid = told(rig, accept_pays="press")
         assert [(index, how) for index, how, *_ in paid] == [(i, "manual") for i in range(1, 6)]
         # At the press (0.3 s, then every 0.5 s): the fixation was measured
         # before it, so nothing is waited for.
@@ -219,7 +308,7 @@ class TestAnAcceptIsPaidAtThePress:
         rig.experimenter.press(0.72, "space")  # the next target, too early
         rig.experimenter.press(0.9, "escape")
         with caplog.at_level(logging.INFO):
-            result, paid = told(rig)
+            result, paid = told(rig, accept_pays="press")
         assert "accept not taken (the eye is not holding still" in caplog.text
         assert [(index, how) for index, how, *_ in paid] == [(1, "manual")]
         assert paid[0][3] == pytest.approx(0.7, abs=0.03)
@@ -518,7 +607,7 @@ class TestTheRingStopsOnFixation:
         rig = Rig(calibration_advance="manual")
         rig.subject.offset_px = (SCREEN.deg2px(6.0), 0.0)
         rig.accept_each_target(5, first_at=0.4)
-        result, paid, stops = ring_walk(rig)
+        result, paid, stops = ring_walk(rig, accept_pays="press")
         presses = [0.4 + 0.5 * i for i in range(5)]
         # Each press is taken and paid in the same moment, once...
         assert [(index, how) for index, how, _ in paid] == [(i, "manual") for i in range(1, 6)]
