@@ -4,6 +4,7 @@ by the server, sent to run.py, and kept in an immutable launch snapshot."""
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -334,16 +335,78 @@ class TestRefusals:
 
 
 class TestRegistration:
-    def test_registering_again_is_refused_by_register_and_keeps_notes(self, workspace, tmp_path):
+    def test_registering_again_reads_the_folder_afresh_and_keeps_notes(
+        self, workspace, monkeypatch
+    ):
+        """A folder updated to a newer version is loaded by registering it
+        again (it used to be refused as already registered)."""
         project = workspace.projects[0]
         workspace.update_meta(project["id"], {"description": "Saccades", "notes": "line 1\nline 2"})
         workspace.set_archived(project["id"], True)
-        with pytest.raises(ValueError, match="already registered"):
-            workspace.register(project["path"], sys.executable)
-        again = workspace.add(project["path"], sys.executable)  # Project settings → save
+        registered = workspace.project(project["id"])["registered"]
+        workspace._schemas[(project["id"], None)] = ((0, "x"), {"stale": True})
+        real = workspace_module.probe_interpreter
+        monkeypatch.setattr(
+            workspace_module,
+            "probe_interpreter",
+            lambda py, path: {**real(py, path), "alhazen_version": "9.9.9"},
+        )
+        again = workspace.register(project["path"])
+        assert again["id"] == project["id"]
+        assert [p["id"] for p in workspace.projects].count(project["id"]) == 1
+        assert workspace.project(project["id"])["alhazen_version"] == "9.9.9"
         assert again["meta"] == {"description": "Saccades", "notes": "line 1\nline 2"}
         assert again["archived"] is True
-        assert again["registered"]
+        assert workspace.project(project["id"])["registered"] == registered
+        assert (project["id"], None) not in workspace._schemas
+        again = workspace.add(project["path"], sys.executable)  # Project settings → save
+        assert again["meta"] == {"description": "Saccades", "notes": "line 1\nline 2"}
+
+    def test_registering_again_keeps_a_chosen_interpreter(self, workspace, tmp_path):
+        project = workspace.projects[0]
+        chosen = tmp_path / "chosen-python"
+        chosen.symlink_to(sys.executable)
+        workspace.add(project["path"], str(chosen))
+        workspace.register(project["path"])
+        assert workspace.project(project["id"])["python"] == str(chosen.absolute())
+
+    def test_a_gone_interpreter_gives_way_to_the_folders_environment(self, workspace, tmp_path):
+        project = workspace.projects[0]
+        gone = tmp_path / "old-python"
+        gone.symlink_to(sys.executable)
+        workspace.add(project["path"], str(gone))
+        gone.unlink()
+        own = Path(project["path"]) / ".venv" / "bin" / "python"
+        own.parent.mkdir(parents=True, exist_ok=True)
+        own.symlink_to(sys.executable)
+        workspace.register(project["path"])
+        assert workspace.project(project["id"])["python"] == str(own)
+
+    def test_registering_again_waits_for_a_run(self, workspace, people):
+        (Path(people["project"]["path"]) / "run.py").write_text("import time\ntime.sleep(30)\n")
+        run = workspace.start(request_for(workspace, mode="simulate"))
+        try:
+            with pytest.raises(ValueError, match="Wait for this experiment's run to finish"):
+                workspace.register(people["project"]["path"])
+            with pytest.raises(ValueError, match="Stop this experiment's run"):
+                workspace.remove(people["project"]["id"])
+        finally:
+            workspace.stop(run["id"])
+            workspace.worker.join(timeout=40)
+
+    def test_deleting_forgets_caches_and_the_folder_can_come_back(self, workspace):
+        project = workspace.projects[0]
+        workspace._schemas[(project["id"], None)] = ((0, "x"), {"stale": True})
+        workspace.remove(project["id"])
+        assert not workspace.projects and not workspace._schemas
+        back = workspace.register(project["path"])
+        assert back["id"] == project["id"]
+
+    def test_an_unreadable_experiment_can_be_deleted(self, workspace):
+        project = workspace.projects[0]
+        shutil.rmtree(project["path"])  # its folder is gone: nothing of it can be read
+        workspace.remove(project["id"])
+        assert not workspace.projects
 
     @pytest.mark.parametrize(
         "fields", [{"title": "x"}, {"notes": 3}, {"notes": "bad\x00"}, {"notes": "x" * 4001}]
