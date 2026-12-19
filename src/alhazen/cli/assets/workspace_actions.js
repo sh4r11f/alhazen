@@ -69,9 +69,20 @@
     'cfg-update': async (el, c) => { const [kind, name] = el.dataset.arg.split(/:(.*)/);
       if (kind === 'cal') { await cal('update', c.values, {selected: name}); K.tempTarget = null; await again('session_rig'); return; }
       if (kind === 'par') { await task('update', name, c.values); K.tempParams = null; K.drop('/api/config'); await again('experiments'); return; }
-      const r = K.rig(name);
-      try { await api('/api/machine-rigs/save', {id: r.id, values: c.values, sha256: r.sha256}); }
-      catch (e) { if (e.status === 409 || /changed (elsewhere|on disk|since)/.test(e.message || '')) throw new Error(`${r.name} changed since you opened it (here, in another tab or by a sync), so this was not saved. Close and open it again to see the new version; copy anything you want to keep first.`); throw e; } if (K.tempRig && K.tempRig.name === r.name) K.tempRig = null; await again('rig_configs', 'session_rig'); },
+      const r = K.rig(name), ev = K.eventChoices(c.values), chosen = ev.lines.length + ev.diode.length > 0, values = JSON.parse(JSON.stringify(c.values));
+      /* Event choices are never written into a machine's config (machine_rig.strip_events): they are the session's.
+         Checked first as Use for this run checks them, then kept for the next run instead of dropped without a word. */
+      if (chosen) await api('/api/rig-settings', {id: r.id, values, sha256: r.sha256});
+      let out;
+      try { out = await api('/api/machine-rigs/save', {id: r.id, values: c.values, sha256: r.sha256}); }
+      catch (e) { if (e.status === 409 || /changed (elsewhere|on disk|since)/.test(e.message || '')) throw new Error(`${r.name} changed since you opened it (here, in another tab or by a sync), so this was not saved. Close and open it again to see the new version; copy anything you want to keep first.`); throw e; }
+      if (chosen) {
+        K.tempRig = {name: r.name, values};
+        const what = [ev.diode.length ? `photodiode: ${ev.diode.join(', ')}` : '', ev.lines.length ? `event lines: ${ev.lines.join(', ')}` : ''].filter(Boolean).join('; ');
+        const saved = out && Array.isArray(out.saved) ? out.saved.length > 0 : true;
+        c.msg = `${saved ? `Rig config “${r.name}” updated. ` : `Nothing else in rig config “${r.name}” changed. `}The event choices (${what}) are each session’s, so they are kept for the next run, not written into the config.`;
+      } else if (K.tempRig && K.tempRig.name === r.name) K.tempRig = null;
+      await again('rig_configs', 'session_rig'); },
     'cfg-saveas': async (el, c) => { const [kind, name] = el.dataset.arg.split(/:(.*)/), n = el.closest('.popover5, .pop5, dialog').querySelector('[name=saveas-name]').value.trim();
       if (kind === 'cal') { const out = await cal('copy', c.values, {name: n}); K.tempTarget = null; await again('session_rig'); if (out.selected) K.setSetup('preset', out.selected); if (K.rerender) K.rerender(); return; }
       if (kind === 'par') { const out = await task('copy', name, c.values, {name: n}); K.tempParams = null; K.drop('/api/config'); await again('experiments'); if (out.label) K.setSetup('paramSet', out.label); if (K.rerender) K.rerender(); return; }

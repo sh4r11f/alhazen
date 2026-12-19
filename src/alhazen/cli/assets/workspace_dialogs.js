@@ -105,7 +105,10 @@
       primary: done('Use for this run', 'Kept for this run only; the saved config is unchanged', 'primary', 'cfg-use', spec.arg)}, spec); };
   D['rig-settings'] = D['r4-rig'] = (name, view) => { const r = K.rig(name || S().rig);
     if (!r.id) return nothing('Rig config', 'This machine has no rig config yet. Add one in Settings, Rigs.');
-    const f = form('rig', O.rig(), clone(r.values));
+    /* Which events pulse a line or flash the photodiode are each session's, never the saved config's (machine_rig.strip_events).
+       For the session's own rig the editor starts from the choice this run will use: one kept for it here, else the
+       session's carried one, so the picker shows what the next run does rather than the config's empty lists. */
+    const f = form('rig', O.rig(), K.rigStart(r));
     const spec = editorSpec(f, view, {title: `Rig config “${r.name}”`, what: `Changes how alhazen drives this rig. Saved on this machine (${esc(K.machine)}) as <span class="mono">${esc(r.file.split('/').pop())}</span>.`, search: 'Search rig settings…', check: true, kind: 'rig config', copyName: r.name + '-copy', nameRule: 'Letters, digits, “-” and “_”. The copy is listed under Settings, Rigs.', updated: `Rig config “${r.name}” updated`, writes: true, arg: 'rig:' + r.name});
     /* The screen's own drawing size, where the system tells it: the sentence a fullscreen run would refuse with, and the numbers one press away. */
     const dp = r.display && r.display.problem ? r.display : null;

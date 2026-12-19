@@ -120,6 +120,19 @@
   K.loading = (what = 'Reading…') => `<p class="muted" role="status">${esc(what)}</p>`;
   const NORIG = {id: '', name: '', values: {monitor: {}, devices: {}, real_data: false, data_root: ''}, text: '', saves: []};
   K.rig = (name) => K.rigs.find((r) => r.name === name) || K.rigs.find((r) => r.default) || K.rigs[0] || NORIG;
+  /* The event choices in rig settings (devices.sync.event_lines, display.photodiode.events): each session's, not the config's. */
+  K.EVENT_PATHS = [['devices', 'sync', 'event_lines'], ['display', 'photodiode', 'events']];
+  K.getPath = (o, p) => p.reduce((x, k) => (x == null ? undefined : x[k]), o);
+  K.eventChoices = (v) => { const lines = K.getPath(v, K.EVENT_PATHS[0]), diode = K.getPath(v, K.EVENT_PATHS[1]);
+    return {lines: lines && typeof lines === 'object' ? Object.keys(lines) : [], diode: Array.isArray(diode) ? diode.slice() : []}; };
+  /* What a rig's editor starts from: the saved config, with the session's event choices laid over it when it is the
+     session's rig (the one kept for this run first, else the one the session carries from the last). */
+  K.rigStart = (r) => { const v = JSON.parse(JSON.stringify(r.values || {}));
+    if (!r.id || r.name !== (K.setup || {}).rig) return v;
+    const sr = fx.session_rig || {}, own = K.tempRig && K.tempRig.name === r.name ? K.tempRig.values : (sr.config && sr.config.name === r.name ? sr.values : null);
+    if (!own) return v;
+    for (const p of K.EVENT_PATHS) { const x = K.getPath(own, p), parent = K.getPath(v, p.slice(0, -1)); if (x !== undefined && parent && typeof parent === 'object') parent[p[p.length - 1]] = JSON.parse(JSON.stringify(x)); }
+    return v; };
 
   /* The rig's lamps: each a state, a word and the reading it comes from. */
   /* A validation error as the page shows it (workspace_problem.js). For a rig config each

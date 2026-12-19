@@ -27,6 +27,19 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 
 
+## Unreleased
+
+### Fixed
+
+- Dashboard: Update config in a rig's settings no longer drops event choices
+  without a word. Which events flash the photodiode patch and which pulse a
+  sync line are each session's, never written into a machine's rig config, so
+  Update config saved the rest, said "updated" and threw the choice away: the
+  next session flashed nothing. It now saves the rest, keeps the event choice
+  for the next run (as Use for this run does), and says so. The rig's
+  settings, opened for the session's rig, also start from the event choice the
+  next run will use, rather than from the config's empty lists.
+
 ## 4.1.1 - 2026-12-18
 
 ### Fixed
