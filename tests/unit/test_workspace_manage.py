@@ -362,10 +362,12 @@ class TestRegistration:
     def test_register_refuses_duplicates_and_bad_folders(self, http, workspace, tmp_path):
         call, _ = http
         project = workspace.projects[0]
+        # A registered folder is registered again (read afresh), not refused.
         status, out = call(
             "/api/manage/register", {"path": project["path"], "python": sys.executable}
         )
-        assert status == 400 and "already registered" in out["error"]
+        assert status == 200 and out["id"] == project["id"]
+        assert [p["id"] for p in workspace.projects].count(project["id"]) == 1
         status, out = call("/api/manage/register", {"path": str(tmp_path / "nothing")})
         assert status == 400 and "No run.py" in out["error"]
         other = tmp_path / "second"
@@ -388,9 +390,9 @@ class TestRegistration:
             "/api/manage/folder?" + urlencode({"path": path, "python": python})
         )
         status, out = ask(project["path"])
-        assert status == 200 and out["ok"] is False
+        assert status == 200 and out["ok"] is True and out["problem"] is None
         assert out["registered"]["id"] == project["id"]
-        assert "Already registered" in out["problem"]
+        assert "Already registered" in out["note"] and "again" in out["note"]
         status, out = ask(str(tmp_path / "nothing"))
         assert out["ok"] is False and out["problem"] == "No such folder"
         parent = tmp_path / "checkouts"

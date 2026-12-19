@@ -2190,15 +2190,15 @@ class Workspace:
         root = Path(path).expanduser().resolve()
         if not (root / "run.py").is_file():
             raise ValueError(f"No run.py in {root}. Choose an Alhazen experiment folder.")
+        key = hashlib.sha256(str(root).encode()).hexdigest()[:16]
         if python:
             interpreter = Path(python).expanduser().absolute()
             if not interpreter.is_file():
                 raise ValueError(f"Python interpreter does not exist: {interpreter}")
         else:
-            candidates = [root / ".venv/bin/python", root / ".venv/Scripts/python.exe"]
-            interpreter = next((p for p in candidates if p.is_file()), Path(sys.executable))
+            interpreter = self._find_interpreter(root, key)
         project = {
-            "id": hashlib.sha256(str(root).encode()).hexdigest()[:16],
+            "id": key,
             "name": root.name,
             "path": str(root),
             "python": str(interpreter),
@@ -2223,7 +2223,35 @@ class Workspace:
                 project["registered"] = now()
             self.projects = [p for p in self.projects if p["id"] != project["id"]] + [project]
             self._save_projects()
+        # Registering again is how an updated folder is read again (a newer
+        # alhazen pin, other tasks): what was read of its tasks before goes.
+        self._forget_schemas(project["id"])
         return self.describe(project["id"])
+
+    def _find_interpreter(self, root: Path, key: str) -> Path:
+        """The interpreter for a folder registered without one named: the one
+        its record already names (an interpreter chosen in Project settings is
+        kept when the folder is registered again), else the folder's own
+        environment, else the dashboard's. A recorded interpreter that is gone,
+        or that was only the dashboard's fallback, gives way to the folder's
+        environment, so an experiment updated since gets its new .venv."""
+        candidates = [root / ".venv/bin/python", root / ".venv/Scripts/python.exe"]
+        own = next((p for p in candidates if p.is_file()), None)
+        with self.lock:
+            previous = next((p for p in self.projects if p["id"] == key), None)
+        recorded = Path(previous["python"]) if previous and previous.get("python") else None
+        if (
+            recorded is not None
+            and recorded.is_file()
+            and (own is None or recorded != Path(sys.executable))
+        ):
+            return recorded
+        return own or Path(sys.executable)
+
+    def _forget_schemas(self, key: str) -> None:
+        with self._schema_lock:
+            for cached in [entry for entry in self._schemas if entry[0] == key]:
+                del self._schemas[cached]
 
     def recheck_psychopy(self) -> list[str]:
         """Ask again, of each project recorded with no PsychoPy, whether its
@@ -2266,17 +2294,12 @@ class Workspace:
         return changed
 
     def register(self, path: str, python: str = "") -> dict[str, Any]:
-        """Register a new experiment from the Experiments page. A folder that
-        is registered already is refused, naming it, rather than silently
-        re-registered: its settings are where its interpreter changes."""
-        root = Path(path).expanduser().resolve()
-        key = hashlib.sha256(str(root).encode()).hexdigest()[:16]
-        existing = next((p for p in self.projects if p["id"] == key), None)
-        if existing is not None:
-            raise ValueError(
-                f"{root} is already registered as {existing['name']}; open it to change its "
-                "interpreter"
-            )
+        """Register an experiment from the Experiments page or the Overview.
+        A folder that is registered already is registered again: that reads it
+        afresh (its alhazen and PsychoPy versions, its tasks), which is what
+        is wanted after the folder was updated to a newer version. Its notes,
+        whether it is archived and its interpreter (unless another is named
+        here) are kept; a run of it that is active refuses, as add() does."""
         return self.add(path, python)
 
     def check_folder(self, path: str, python: str = "") -> dict[str, Any]:
@@ -2303,8 +2326,11 @@ class Workspace:
             existing = next((p for p in self.projects if p["id"] == key), None)
         if existing is not None:
             answer["registered"] = {"id": existing["id"], "name": existing["name"]}
-            answer["problem"] = f"Already registered as {existing['name']}"
-        elif not root.is_dir():
+            answer["note"] = (
+                f"Already registered as {existing['name']}: registering it again reads it "
+                "afresh (its version, tasks and environment) and keeps its notes and records"
+            )
+        if not root.is_dir():
             answer["problem"] = "No such folder"
         elif not answer["run_py"]:
             answer["problem"] = "No run.py in this folder"
@@ -2321,10 +2347,16 @@ class Workspace:
             if not interpreter.is_file() and answer["problem"] is None:
                 answer["problem"] = "The Python interpreter does not exist"
         elif answer["run_py"]:
+            found = self._find_interpreter(root, key)
             candidates = [root / ".venv/bin/python", root / ".venv/Scripts/python.exe"]
-            found = next((c for c in candidates if c.is_file()), None)
-            answer["python"] = str(found or sys.executable)
-            answer["python_source"] = "venv" if found else "dashboard"
+            answer["python"] = str(found)
+            answer["python_source"] = (
+                "venv"
+                if found in candidates
+                else "registered"
+                if existing is not None and found != Path(sys.executable)
+                else "dashboard"
+            )
         answer["ok"] = answer["problem"] is None
         return answer
 
@@ -2367,10 +2399,8 @@ class Workspace:
                 raise ValueError("Stop this experiment's run before removing it")
             self.projects = [p for p in self.projects if p["id"] != key]
             self._save_projects()
-        with self._schema_lock:
-            # Every task's cached schema goes with the project.
-            for cached in [entry for entry in self._schemas if entry[0] == key]:
-                del self._schemas[cached]
+        # Every task's cached schema goes with the project.
+        self._forget_schemas(key)
 
     def describe(self, key: str) -> dict[str, Any]:
         project = self.project(key)

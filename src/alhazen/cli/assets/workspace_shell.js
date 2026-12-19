@@ -430,10 +430,18 @@
     const sessions = !o ? (reading ? '…' : '–') : o.sessions ? `${o.sessions}, last ${esc(K.date(o.last_session))}` : o.launches ? `None saved, last launch ${esc(K.date(o.last_session))}` : 'None yet';
     const data = !o ? (reading ? '…' : '–') : o.has_results ? 'Data and results' : o.has_data ? 'Data, no results yet' : 'No data yet';
     const mr = x.machine_rig || {}, rig = o && o.rig ? `${esc(o.rig)} <span class="muted">last used</span>` : mr.name ? `${esc(mr.name)} <span class="muted">this machine’s default</span>` : 'None set';
-    return `<a class="xtile" href="${openHref(x)}" title="${esc(K.expTip(x))}"><span class="xt-head"><span class="xt-title">${K.expLabel(x)}</span>${tags ? `<span class="xt-tags">${tags}</span>` : ''}</span>
+    return `<div class="xcell"><a class="xtile" href="${openHref(x)}" title="${esc(K.expTip(x))}"><span class="xt-head"><span class="xt-title">${K.expLabel(x)}</span>${tags ? `<span class="xt-tags">${tags}</span>` : ''}</span>
       <dl class="xt-facts">${x.alhazen_version ? fact('Alhazen', `<span class="mono">${esc(x.alhazen_version)}</span>`) : ''}${fact('Sessions', sessions)}${fact('Data', data)}${fact('Rig config', rig)}</dl>
-      ${why ? `<span class="xt-why">${esc(K.errLine(why))}</span>` : ''}</a>`;
+      ${why ? `<span class="xt-why">${esc(K.errLine(why))}</span>` : ''}</a>${tileMenu(x, live)}</div>`;
   };
+  /* A tile's own actions, beside its link (a menu inside a link is not a control): open, read the
+   * folder again, archive or restore, delete from the dashboard. None needs the experiment opened
+   * first, so an experiment that cannot be read can still be read again or deleted. */
+  const tileMenu = (x, live) => { const arg = `data-arg="${esc(x.id)}"`, t = esc(x.title || x.name || x.id);
+    return window.U5 ? window.U5.rowMenu('xt-' + x.id, x.title || x.name || x.id, [['Open', `href="${openHref(x)}"`],
+      ['Reload from disk', `data-act="do" data-do="reload" ${arg} data-msg="${t} read again"`], '-',
+      x.archived ? ['Restore', `data-act="do" data-do="restore" ${arg} data-msg="Experiment restored"`] : ['Archive…', `${live ? 'disabled ' : ''}data-act="open" data-name="archive" ${arg}`],
+      ['Delete from dashboard…', `class="danger" ${live ? 'disabled ' : ''}data-act="open" data-name="unregister" ${arg}`]]) : ''; };
   pages.overview = () => {
     const {rows, error, reading} = overviewRows(), open = K.projects.filter((x) => !x.archived), archived = K.projects.filter((x) => x.archived);
     const grid = (list) => `<div class="xgrid">${list.map((x) => tile(x, rows[x.id], reading)).join('')}</div>`;

@@ -365,6 +365,10 @@ body.r4 { font-size: 15.5px; }
 .r4 .xgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 14px; }
 .r4 .xtile { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 16px 18px; border-radius: 16px; background: var(--surface); box-shadow: var(--sh-panel); color: var(--ink); text-decoration: none; }
 .r4 .xtile:hover { background: var(--key); box-shadow: var(--sh-key); }
+.r4 .xcell { position: relative; display: flex; min-width: 0; }
+.r4 .xcell > .xtile { flex: 1; }
+.r4 .xcell > .more5 { position: absolute; top: 10px; right: 10px; }
+.r4 .xcell .xt-head { padding-right: 34px; }
 .r4 .xt-head { display: flex; align-items: flex-start; gap: 10px; }
 .r4 .xt-title { flex: 1; min-width: 0; font-size: 17px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .r4 .xt-title .expline { display: flex; flex-wrap: wrap; gap: 2px 8px; min-width: 0; margin-top: 2px; font-size: 13px; font-weight: 400; color: var(--muted); }

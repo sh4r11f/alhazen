@@ -26,6 +26,26 @@ changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
 
+
+## Unreleased
+
+### Fixed
+
+- Dashboard: an experiment can be deleted from the dashboard. Every Overview
+  tile has a menu (Open, Reload from disk, Archive or Restore, Delete from
+  dashboard), and "Unregister" is now called "Delete from dashboard" on the
+  General page and in the Experiments list. None of these needs the
+  experiment opened first, so an experiment that cannot be read can still be
+  deleted. Deleting forgets the registration only: the folder and its data
+  are never touched, and registering the folder again brings it back.
+- Dashboard: registering a folder that is registered already reads it again
+  instead of refusing with "already registered". This is how an experiment
+  updated to a newer version (a new alhazen pin, other tasks, a new
+  environment) is loaded again. Its notes, archive state and chosen
+  interpreter are kept; an interpreter that is gone gives way to the folder's
+  own `.venv`; the cached task schemas are dropped. Reload from disk does the
+  same from a tile or the Experiments list.
+
 ## 4.1.0 - 2026-12-18
 
 ### Added
