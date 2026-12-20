@@ -1444,6 +1444,7 @@ class TestSections:
             "histogram": "Behavior",
             "responses": "Behavior",
             "scatter": "Gaze",
+            "traces": "Gaze",
             "vectors": "Gaze",
         }
 
