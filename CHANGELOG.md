@@ -71,6 +71,11 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   folder…") and ticks nothing, in every dialog that has one; the folders
   already registered are listed under "Registered here". A folder is still
   required.
+- A dialog opened on the dashboard's Overview in the first seconds after the
+  page loaded (Register an experiment) is no longer closed by the first
+  background refresh. Overview's address dropped the part that names the
+  open dialog, so the redraw had nothing to open again; with something typed
+  the dialog stayed but Back no longer closed it.
 - On a DATAPixx3 with no VIEWPixx, a session no longer prints `ERROR:
   Invalid device for current operation` while it starts. The display record
   read the scanning-backlight register, which only a VIEWPixx has; it is now

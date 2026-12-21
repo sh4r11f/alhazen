@@ -22,7 +22,7 @@
   U.CHEV = CHEV;
 
   /* ---- The address: open states live in the hash's query ---- */
-  const KEYS = ['dlg', 'dlgArg', 'dlgView', 'menu'];
+  const KEYS = (window.Boot && window.Boot.OPEN_KEYS) || ['dlg', 'dlgArg', 'dlgView', 'menu'];
   const hashParts = () => { const raw = (location.hash || '#/').slice(1); const i = raw.indexOf('?'); return [i < 0 ? raw : raw.slice(0, i), new URLSearchParams(i < 0 ? '' : raw.slice(i + 1))]; };
   const setUrl = (changes, push) => {
     const [path, q] = hashParts();
