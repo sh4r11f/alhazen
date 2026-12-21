@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -141,6 +142,9 @@ class _Window:
         conn = self.conn
         self.server.close()
         if conn is not None:
+            # shutdown, not only close: a reader blocked in recv keeps a closed socket open.
+            with contextlib.suppress(OSError):
+                conn.shutdown(socket.SHUT_RDWR)
             conn.close()
         self.path.unlink(missing_ok=True)
 
