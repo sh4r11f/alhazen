@@ -14,6 +14,7 @@ import stat
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -1085,7 +1086,8 @@ class TestTheKeyFile:
             return real(source, target)
 
         monkeypatch.setattr(atomic.os, "replace", held)
-        monkeypatch.setattr(atomic.sys, "platform", "win32")
+        # Only the replacement is on Windows here: the rest of the export stays on this platform.
+        monkeypatch.setattr(atomic, "sys", SimpleNamespace(platform="win32"))
         monkeypatch.setattr(atomic.time, "sleep", lambda s: None)
         with pytest.raises(DataError, match="changed while the export ran"):
             export_deidentified(data_root, tmp_path / "export", key_path=key, shuffle=in_order)
