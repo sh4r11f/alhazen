@@ -59,3 +59,13 @@ test('the summary shows no input value and no address; the full text is behind t
   const id = /<pre[^>]* id="([^"]+)"/.exec(hidden)[1];
   assert.ok(hidden.includes(`data-act="copy-from" data-from="${id}"`));
 });
+
+test('a traceback before the list stays in the full error', () => {
+  /* Update config with a required number emptied: the check runs in the experiment's interpreter and its stderr is the answer. */
+  const text = ['Invalid task settings for configs/task.yaml:', 'Traceback (most recent call last):', '  File "C:\exp\workspace_schema.py", line 171, in main', '    cls.params_model.model_validate(json.load(sys.stdin))', '           ^^^^^^^^^^^', 'pydantic_core._pydantic_core.ValidationError: 1 validation error for TaskParams', 'paradigm.n_per_condition', '  Input should be a valid integer [type=int_type, input_value=None, input_type=NoneType]'].join('\n');
+  assert.equal(P.line(text), 'Invalid task settings for configs/task.yaml: 1 setting is missing or invalid');
+  const html = P.html(text), shown = html.slice(0, html.indexOf('<details'));
+  assert.doesNotMatch(shown, /Traceback|model_validate|pydantic_core/);
+  assert.match(shown, /paradigm\.n_per_condition<\/span>: not a whole number/);
+  assert.ok(html.slice(html.indexOf('<details')).includes('Traceback (most recent call last):'));
+});

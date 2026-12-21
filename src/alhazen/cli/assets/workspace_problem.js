@@ -48,7 +48,8 @@ const Problem = (() => {
     const n = p.count, what = `${n} setting${n === 1 ? ' is' : 's are'} missing or invalid`;
     if (subject) return `${subject} does not load: ${what}`;
     /* What the backend said before the list ("booth does not load, so it cannot be measured:") leads; the file path does not. */
-    const lead = p.raw.slice(0, p.at).replace(/invalid config in [^\n]*\s*$/i, '').trim();
+    /* A check run in the experiment's interpreter fails with a traceback, the list at its end: the frames are for the full error. */
+    const lead = p.raw.slice(0, p.at).replace(/Traceback \(most recent call last\):[\s\S]*$/, '').replace(/invalid config in [^\n]*\s*$/i, '').trim();
     return lead ? `${lead} ${what}` : `${what[0].toUpperCase()}${what.slice(1)}`;
   }
   let serial = 0;
