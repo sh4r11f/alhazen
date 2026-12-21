@@ -715,12 +715,14 @@
   const pairsChanged = (el) => { const hit = fieldOf(el); if (!hit) return; setPath(hit.live.form.values, hit.d.path, readPairs(hit.box)); U.sync(hit.live.root, hit.live.form); };
   K.acts['u5-pair-add'] = (el) => { const rows = el.closest('.pairs5').querySelector('.pairs5-rows'); rows.insertAdjacentHTML('beforeend', pairRow(['', ''])); rows.lastElementChild.querySelector('input').focus(); };
   K.acts['u5-pair-del'] = (el) => { const box = el.closest('.pairs5'), row = el.closest('.pairs5-row'), next = row.nextElementSibling || row.previousElementSibling; row.remove(); pairsChanged(box); (next ? next.querySelector('input') : box.querySelector('[data-act="u5-pair-add"]')).focus(); };
-  K.acts['u5-goto'] = (el) => { const live = U.formOf(el); if (!live) return; const d = live.root, fv = d.querySelector('[data-view="fields"]');
+  /* A field is shown where it is: its view, the folds around it, and the first control in it. */
+  U.reveal = (live, path) => { if (!live) return; const d = live.root, fv = d.querySelector('[data-view="fields"]');
     if (fv && fv.hidden) { const tab = d.querySelector('[data-act="u5-view"][data-arg="fields"]'); if (tab) K.acts['u5-view'](tab); if (fv.hidden) return; }
-    const box = d.querySelector(`[data-fld="${CSS.escape(el.dataset.path)}"]`); if (!box) return;
+    const box = d.querySelector(`[data-fld="${CSS.escape(path)}"]`); if (!box) return;
     for (let x = box.closest('details:not([open])'); x; x = x.parentElement.closest('details:not([open])')) x.open = true;
     const c = [...box.querySelectorAll('input:not([type=hidden]), select, textarea, button')].find((x) => !x.closest('.chg5') && x.offsetWidth);
     box.scrollIntoView({block: 'center'}); if (c) c.focus({preventScroll: true}); };
+  K.acts['u5-goto'] = (el) => U.reveal(U.formOf(el), el.dataset.path);
   U.rewrite = (form, root) => { for (const d of defsOf(form)) { const b = root.querySelector(`[data-fld="${CSS.escape(d.path)}"]`); if (b) writeControl(d, b, valOf(d, form.values)); } U.sync(root, form); };
 
   /* ---- YAML, the small subset a config uses: maps, lists, scalars ---- */

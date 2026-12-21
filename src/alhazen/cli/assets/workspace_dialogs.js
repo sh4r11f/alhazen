@@ -18,7 +18,9 @@
     if (l && U.tryForm(el)) { const te = l.root.querySelector('[data-terr]');
       if (te && !te.hidden) { K.toast('Fix the text first: it cannot be read yet'); l.root.querySelector('#u5-text').focus(); return; }
       const bad = l.root.querySelector('.fld5.bad:not([hidden]) :is(input, textarea, .lb5-btn)'); /* Said by the dialog's own header line ("2 fields need fixing"), not by a toast over the footer's keys. */
-      U.closePop(); if (bad) bad.focus(); return; }
+      /* What an earlier attempt was told is not about this one, and a field the Text view hides is shown before it is focused. */
+      const told = l.root.querySelector('.d5-body > .derr'); if (told) told.remove();
+      U.closePop(); if (bad && !bad.offsetWidth) U.reveal(l, bad.closest('[data-fld]').dataset.fld); else if (bad) bad.focus(); return; }
     const shut = () => { if (d && d.tagName === 'DIALOG') { U.settle(); K.close(); } else U.closePop(); };
     /* A key that names an action does it with the form's values; the dialog stays open if it is refused. */
     if (el.dataset.do && window.A) { window.A.run(el.dataset.do, el, window.A.ctx(el, {msg: el.dataset.msg, shut})); return; }

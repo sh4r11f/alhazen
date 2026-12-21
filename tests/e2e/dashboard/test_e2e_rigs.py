@@ -215,6 +215,29 @@ def test_the_text_view_edits_the_same_config(page: Page, dashboard: Dashboard, r
     assert read_yaml(rig_file(dashboard, "bench"))["monitor"]["distance_cm"] == 62
 
 
+def test_a_value_the_text_view_made_wrong_is_shown_in_its_field(
+    page: Page, dashboard: Dashboard, rig: Any
+) -> None:
+    edit(page, "bench")
+    page.act("u5-view", "text", within="#u5dialog")
+    text = page.page.input_value("#u5-text")
+    # The dashboard refuses a setting it does not know, and says so at the top.
+    page.page.fill("#u5-text", text.rstrip() + chr(10) + "bogus: 1" + chr(10))
+    page.page.dispatch_event("#u5-text", "change")
+    page.do("cfg-check")
+    page.wait_text("Unknown setting: bogus", "#u5dialog .derr")
+    # A port no computer has is refused by the page: its field is shown, the old answer goes.
+    page.page.fill("#u5-text", text.replace("port: 0", "port: 70000"))
+    page.page.dispatch_event("#u5-text", "change")
+    page.do("cfg-check")
+    page.settle()
+    assert page.page.locator("#u5dialog .derr").count() == 0
+    assert page.page.is_visible("#u5dialog [data-view=fields]")
+    assert page.page.evaluate("document.activeElement.name") == "live_monitor.port"
+    assert "from 1024 to 65535" in page.refusals()["live_monitor.port"]
+    page.close_dialog()
+
+
 def test_the_file_view_keeps_comments(page: Page, dashboard: Dashboard, rig: Any) -> None:
     page.open(RIGS)
     page.menu("bench", "Edit the file")
