@@ -1467,6 +1467,23 @@ class TestHTTP:
         monkeypatch.undo()
         assert call("/api/state")[0] == 200
 
+    def test_a_page_load_of_connections_all_get_in(self, workspace):
+        # A page opens with some forty requests at once, each its own
+        # connection. With socketserver's backlog of five, Windows refused
+        # the rest (ERR_CONNECTION_REFUSED on a stylesheet, a script or an
+        # API read). Nothing is accepting here, so every connection below
+        # has to fit in the queue.
+        server = DashboardServer(workspace)
+        waiting = []
+        try:
+            for _ in range(40):
+                waiting.append(socket.create_connection(("127.0.0.1", server.server_port), 2))
+        finally:
+            for conn in waiting:
+                conn.close()
+            server.server_close()
+        assert len(waiting) == 40
+
     def test_task_settings_accept_a_mapping_for_a_locally_bound_task_class(self, http, workspace):
         call, _ = http
         project = workspace.projects[0]

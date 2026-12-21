@@ -262,6 +262,11 @@ def workspace_lock(directory: Path) -> Iterator[None]:
 
 class DashboardServer(ThreadingHTTPServer):
     daemon_threads = True
+    # A page opens with some forty requests, each its own connection, and the
+    # socketserver default keeps five waiting. Windows refuses the ones over
+    # that (other systems make them wait), so a stylesheet, a script or a read
+    # of the page was lost at random on every load.
+    request_queue_size = 128
 
     def __init__(self, workspace: Workspace, port: int = 0):
         self.workspace = workspace
