@@ -387,6 +387,23 @@ test('a library the launcher is still reading is said to be read, and asked agai
   assert.equal(asked, then, 'and no more once it is read');
 });
 
+test('a sync still running when the servers are read is asked again until it has ended, so the page says how it went', async () => {
+  const fx = fixture('current');
+  fx.servers.sync = {state: 'synced', connected: true, platform: 'the lab platform', at: null, error: null, syncing: true};
+  let asked = 0; const from = answersFrom(fx);
+  const page = await loadWorkspace({answer: (path, body) => { if (path === '/api/upload/servers') asked++; return from(path, body); }});
+  await page.go('#/settings/servers');
+  const line = () => page.document.querySelector('[data-syncline]').textContent;
+  assert.ok(line().includes('In step with your account'), line());
+  assert.ok(asked > 1, 'asked again by itself: nothing on the page was pressed');
+  Object.assign(fx.servers.sync, {state: 'offline', error: 'timed out', syncing: false});
+  await page.settle();
+  assert.ok(line().includes('cannot be reached'), line());
+  const then = asked; await page.settle();
+  assert.equal(asked, then, 'and no more once it has ended');
+  assert.deepEqual(page.problems(), []);
+});
+
 test('a Refresh the platform does not answer leaves the page saying the library was not reached', async () => {
   const fx = fixture('current'); Object.assign(fx.library, LIB(fx.experiments.projects[0].id));
   const rest = answersFrom(fx, (path, body) => {

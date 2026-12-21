@@ -3,7 +3,9 @@
 It answers the routes a rig's dashboard asks (platform_client/library.py): the
 copies and their archives, an upload, the account summary and the assistant.
 It keeps no rig configs and no upload servers, as an older platform does not,
-so those pages say so. Everything it is asked is kept in ``asked``.
+so those pages say so; ``Platform(store)`` keeps both, by the platform's own
+rules (platform_client/rigsync.py and upload_servers.py). Everything it is
+asked is kept in ``asked``.
 """
 
 from __future__ import annotations
@@ -11,10 +13,18 @@ from __future__ import annotations
 import io
 import json
 import threading
+import time
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
+
+from alhazen.platform_client import rigsync
+from alhazen.platform_client.errors import Conflict, InvalidRequest, NotFound
+from alhazen.platform_client.upload_servers import UploadServers
+
+UID = "u-1"
 
 TOKEN = "stand-in-machine-token"
 PYPROJECT = """[project]
@@ -34,7 +44,11 @@ def archive(files: dict[str, str], top: str) -> bytes:
 
 
 class Platform:
-    def __init__(self) -> None:
+    def __init__(self, store: Path | None = None) -> None:
+        # With a folder to keep them in, it keeps rig configs and upload servers.
+        self.servers = UploadServers(store / "upload_servers.sqlite3") if store else None
+        self.rigs: dict[str, dict[str, Any]] | None = {} if store else None
+        self.lock = threading.Lock()
         self.forks: dict[str, dict[str, Any]] = {}
         self.archives: dict[str, bytes] = {}
         self.asked: list[tuple[str, str]] = []
@@ -173,4 +187,95 @@ class Platform:
             return 200, {"text": f"You asked: {last}"}
         if (method, path) == ("POST", "/api/machines/events"):
             return 200, {}
+        if path.startswith("/api/rigs/machine/") and self.rigs is not None:
+            return self.rig_route(method, path.split("/")[4:], sent)
+        if path.startswith("/api/upload-servers") and self.servers is not None:
+            try:
+                return 200, self.server_route(method, path.split("/")[3:], query, sent)
+            except Conflict as error:
+                return 409, {"error": {"message": str(error)}}
+            except NotFound as error:
+                return 404, {"error": {"message": str(error)}}
+            except InvalidRequest as error:
+                return 400, {"error": {"message": str(error)}}
         return 404, {"error": {"message": "no such route"}}
+
+    # ---- rig configs, as the platform keeps them for one machine ----
+    def rig_route(self, method: str, rest: list[str], sent: bytes) -> tuple[int, Any]:
+        assert self.rigs is not None
+        mid = rest[0]
+        with self.lock:
+            if method == "GET" and len(rest) == 1:
+                return 200, {"record": self.rigs.get(mid)}
+            if method == "POST" and rest[1:] == ["sync"]:
+                try:
+                    record, results = rigsync.apply_push(
+                        self.rigs.get(mid), mid, json.loads(sent), int(time.time())
+                    )
+                except rigsync.RigSyncError as error:
+                    return 400, {"error": {"message": str(error)}}
+                self.rigs[mid] = record
+                return 200, {"record": record, "results": results}
+        return 404, {"error": {"message": "no such route"}}
+
+    def rig_config(self, name: str) -> tuple[str, dict[str, Any]]:
+        """The machine's id and its config of that name, as kept here."""
+        assert self.rigs is not None
+        with self.lock:
+            for mid, record in self.rigs.items():
+                for config in record["configs"].values():
+                    if config["name"] == name and not config["deleted"]:
+                        return mid, json.loads(json.dumps(config))
+        raise KeyError(name)
+
+    def rig_edit(self, name: str, text: str) -> None:
+        """The config's text changed on the platform's own page, from what it holds now."""
+        assert self.rigs is not None
+        mid, config = self.rig_config(name)
+        with self.lock:
+            self.rigs[mid] = rigsync.owner_put(
+                self.rigs[mid],
+                mid,
+                config["id"],
+                name=name,
+                text=text,
+                base=config["revision"],
+                based_on=None,
+                now=int(time.time()),
+            )
+
+    # ---- upload servers, as the platform keeps them for the account ----
+    def server_route(
+        self, method: str, rest: list[str], query: dict[str, list[str]], sent: bytes
+    ) -> Any:
+        assert self.servers is not None
+        by = "stand-in rig"
+        if method == "GET" and not rest:
+            return self.servers.list(UID, secrets="secrets" in query, deleted="deleted" in query)
+        body = json.loads(sent) if sent else {}
+        if method == "PUT" and rest == ["default"]:
+            return self.servers.set_default(UID, body.get("server"), body.get("base"), by=by)
+        if method == "PUT" and len(rest) == 1:
+            return {"server": self.servers.put(UID, rest[0], body, by=by)}
+        if method == "DELETE" and len(rest) == 1:
+            self.servers.delete(UID, rest[0], int(query["base"][0]), by=by)
+            return {}
+        raise NotFound("no such route")
+
+    def account_server(self, name: str) -> dict[str, Any]:
+        """The account's server of that name, with its credentials."""
+        assert self.servers is not None
+        listed = self.servers.list(UID, secrets=True)["servers"]
+        return next(s for s in listed if s["name"] == name)
+
+    def has_server(self, name: str) -> bool:
+        assert self.servers is not None
+        return any(s["name"] == name for s in self.servers.list(UID)["servers"])
+
+    def server_edit(self, name: str, **changes: Any) -> None:
+        """The server changed on the Account page, from what it holds now."""
+        assert self.servers is not None
+        now = self.account_server(name)
+        fields = ("name", "protocol", "host", "port", "basePath", "username", "localPath")
+        body = {k: now.get(k) for k in fields} | changes | {"base": now["revision"]}
+        self.servers.put(UID, now["id"], body, by="the Account page")
