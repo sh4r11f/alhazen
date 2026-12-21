@@ -265,14 +265,23 @@
     if (open) box.querySelector('input').focus(); };
   K.acts['u5-type'] = (el) => { const wrap = el.closest('.path5'); typeLine(wrap, wrap.querySelector('.path5-type').hidden); };
   const BROWSE_HINT_MS = 8000;
-  K.acts['u5-browse'] = async (el) => { const wrap = el.closest('.path5'), sel = wrap.querySelector('select'), note = wrap.querySelector('.path5-why'), word = sel.dataset.pick || 'folder'; if (el.disabled) return;
+  K.acts['u5-browse'] = async (el) => { const wrap = el.closest('.path5'), sel = wrap.querySelector('select'), note = wrap.querySelector('.path5-why'), word = sel.dataset.pick || 'folder', place = el.closest('dialog') || {}; if (el.disabled) return;
+    /* What the address says is open, whatever order it says it in (the first refresh may write it again). */
+    const open = () => (location.hash.split('?')[1] || '').split('&').sort().join('&'), asked = open();
     el.disabled = true; el.setAttribute('aria-busy', 'true'); el.textContent = 'Choosing…';
     typeLine(wrap, false);
     /* The chooser opens in front. Only one that has not answered for a while is said to be open, and where to look for it. */
     const slow = setTimeout(() => { if (el.isConnected && el.getAttribute('aria-busy') === 'true') typeLine(wrap, false, `The ${word} chooser is open on this computer. It can be behind this window.`); }, BROWSE_HINT_MS);
     let a; try { a = await window.Boot.api('/api/manage/choose-path', {kind: word, title: sel.dataset.title || '', start: sel.value || ''}); } catch (x) { a = {available: false, reason: x.message}; }
     clearTimeout(slow); el.disabled = false; el.removeAttribute('aria-busy'); el.textContent = 'Browse…'; note.hidden = true; note.textContent = '';
-    if (!el.isConnected) return;
+    if (!el.isConnected) {
+      /* The page was redrawn behind the chooser (its first refresh, two seconds after it loads), and the dialog with
+       * it: the folder chosen goes to the same field as it is now. Only while the address still names the same dialog:
+       * another one opened in its place (another upload server's) is not given this one's folder. */
+      const now = a && a.path && open() === asked && place.id && document.getElementById(place.id);
+      const to = now && now.open ? [...now.querySelectorAll('.path5 select')].find((x) => x.name === sel.name) : null;
+      if (to) { usePath(to, a.path); (to._lb || to).focus(); }
+      return; }
     if (a && a.path) { usePath(sel, a.path); (sel._lb || el).focus(); }
     else if (a && a.cancelled) el.focus();
     else typeLine(wrap, true, `${(a && a.reason) || `The ${word} chooser is not available here.`} Type the path instead.`); };
