@@ -76,6 +76,13 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   The chosen path is written the way Windows writes it,
   `C:\lab\exp` and not `C:/lab/exp`. tkinter and then PowerShell's dialog
   are still used when Explorer's cannot be opened.
+- A folder or file chosen with **Browse…** in the first seconds after the page
+  loaded is no longer dropped. The page's first refresh, two seconds after it
+  loads, redraws an open dialog; the chooser then answered to a Browse… key
+  that was no longer on the page, and the field stayed empty with nothing
+  said. The answer now goes to the same field of the redrawn dialog. Seen on
+  Windows, where the first Browse… of a session took longer than that; the
+  same on every platform.
 - **Browse… on macOS** opens the usual "choose a folder" panel, in front and
   in the middle of the screen, and active: the first click on a folder
   selects it. It is `osascript`'s own panel (JavaScript for Automation), so

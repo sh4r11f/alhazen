@@ -40,3 +40,26 @@ test('Overview: an address that names no dialog opens none, and other query keys
   assert.equal(t.page.window.Boot.target('#/overview?sort=name').hash, '#/overview');
   assert.equal(t.page.dialog(), '');
 });
+
+/* Browse…'s chooser opened before that refresh answers after it, to a Browse… key the redraw took off the page. */
+test('Overview: a folder chosen while the page was redrawn behind the chooser lands in the field', async () => {
+  let answer; const fx = fixture('current');
+  const page = await loadWorkspace({hash: '#/overview', answer: answersFrom(fx, (path) => {
+    if (path === '/api/manage/choose-path') return new Promise((r) => { answer = r; });
+    throw Object.assign(new Error('Not found'), {status: 404});
+  })});
+  await page.open('register');
+  const d = () => page.document.getElementById('u5dialog'), fld = () => d().querySelector('[data-fld="folder"]');
+  const key = fld().querySelector('[data-act="u5-browse"]');
+  const going = page.window.K.acts['u5-browse'](key);
+  await page.S4.refreshRuns(true); await page.settle();
+  assert.ok(d().open, 'the dialog is still open');
+  const now = fld().querySelector('[data-act="u5-browse"]');
+  answer({available: true, path: '/lab/new-experiment'}); await going; await page.settle();
+  assert.equal(fld().querySelector('select').value, '/lab/new-experiment');
+  assert.equal(fld().querySelector('.lb5-val').textContent, '/lab/new-experiment');
+  assert.equal(page.window.Forms.of(d()).form.values.folder, '/lab/new-experiment', 'the form holds it');
+  assert.equal(now.disabled, false); assert.equal(now.textContent, 'Browse…');
+  assert.equal(fld().querySelector('.path5-type').hidden, true);
+  assert.deepEqual(page.problems(), []);
+});
