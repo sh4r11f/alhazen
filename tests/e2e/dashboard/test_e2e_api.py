@@ -4,6 +4,7 @@ same, so each is asked here and its answer checked against the files."""
 from __future__ import annotations
 
 import hashlib
+import urllib.error
 from pathlib import Path
 from urllib.parse import quote
 
@@ -59,6 +60,23 @@ def test_the_runs_of_a_data_folder_and_what_a_subject_was_shown(
         assert shown["subject"] == "u01" and shown["items"] == []
         assert shown["exists"] is Path(shown["ledger"]).exists() and shown["n_presentations"] == 0
     assert held >= 1
+    # A file of a run is served as a download; a name outside the run folder is refused.
+    root = next(
+        r for r in roots if dashboard.get(f"/api/data/runs?project={pid}&root={r['id']}")["runs"]
+    )
+    run = dashboard.get(f"/api/data/runs?project={pid}&root={root['id']}")["runs"][0]
+    at = f"/data/download?project={pid}&root={root['id']}&run={quote(run['id'], safe='')}"
+    data, headers = dashboard.raw(at + "&name=manifest.yaml")
+    held_file = next(Path(root["path"]).rglob("manifest.yaml"))
+    assert hashlib.sha256(data).digest() in {
+        hashlib.sha256(m.read_bytes()).digest() for m in Path(root["path"]).rglob("manifest.yaml")
+    }, held_file
+    assert headers["Content-Disposition"].endswith("''manifest.yaml")
+    assert headers["Content-Disposition"].startswith("attachment")
+    for name in ("..%2F..%2Fpyproject.toml", "no-such-file.csv"):
+        with pytest.raises(urllib.error.HTTPError) as gone:
+            dashboard.raw(f"{at}&name={name}")
+        assert gone.value.code in (400, 404), gone.value.code
     with pytest.raises(Refused) as refused:
         dashboard.get(f"/api/data/exposure?project={pid}&root={roots[0]['id']}&subject=")
     assert "Choose a subject" in str(refused.value)

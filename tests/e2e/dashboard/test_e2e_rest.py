@@ -5,16 +5,51 @@ removed, a pop-out closed, and the note about a rig brought over from 3.5.0."""
 
 from __future__ import annotations
 
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
-from dashboard_e2e import Dashboard, Page, read_yaml, wait_for
+import pytest
+from dashboard_e2e import REPO, Dashboard, Page, read_yaml, wait_for
+from playwright.sync_api import Error as PlaywrightError
 from test_e2e_rigs import RIGS, drop, edit, rig_file
 from test_e2e_sessions import launch, put, setup
+
+# What alhazen imports, without the renderer.
+CORE = (
+    "numpy",
+    "pandas",
+    "pyyaml",
+    "pillow",
+    "matplotlib",
+    "pydantic",
+    "paramiko",
+    "cryptography",
+    "keyring",
+)
 
 
 def unfold(page: Page) -> None:
     page.page.evaluate("document.querySelectorAll('main details').forEach(d => { d.open = true })")
+
+
+def put_site(page: Page, name: str, value: str) -> None:
+    """A field of the recording site. The page draws its fold shut again for as long
+    as no site is set, so the fold is opened until the field takes the value."""
+
+    def filled() -> bool:
+        unfold(page)
+        try:
+            page.page.locator(f"main [name={name}]").first.fill(value, timeout=1000)
+        except PlaywrightError:
+            return False
+        return True
+
+    wait_for(filled, f"the recording site's {name}", 30)
+    page.page.locator(f"main [name={name}]").first.dispatch_event("change")
+    page.settle(200)
 
 
 def copied(page: Page) -> str:
@@ -172,11 +207,8 @@ def test_the_site_of_the_last_session_is_used_again(page: Page, dashboard: Dashb
     put(page, "usubject", "s01")
     put(page, "uinitials", "AB")
     put(page, "trials", "1")
-    unfold(page)
-    for name, value in (("site-x", "3.5"), ("site-y", "-2"), ("site-size", "1.5")):
-        put(page, name, value)
-        unfold(page)
-    put(page, "site-area", "V4")
+    for name, value in (("x", "3.5"), ("y", "-2"), ("size", "1.5"), ("area", "V4")):
+        put_site(page, f"site-{name}", value)
     run = dashboard.wait_run(launch(page, dashboard)["id"], 180)
     assert run["status"] == "completed", run["status"]
     page.reload()
@@ -185,6 +217,10 @@ def test_the_site_of_the_last_session_is_used_again(page: Page, dashboard: Dashb
     unfold(page)
     # A site is this launch's alone: a reload empties it, and Use brings the last one back.
     assert page.page.input_value("main [name=site-x]") == ""
+    wait_for(
+        lambda: unfold(page) or page.page.locator("main [data-act=r4-site-last]").is_visible(),
+        "the last site to be offered",
+    )
     page.page.click("main [data-act=r4-site-last]")
     page.settle()
     got = [page.page.input_value(f"main [name=site-{k}]") for k in ("x", "y", "size", "area")]
@@ -281,3 +317,42 @@ def test_a_column_added_to_a_subject_is_removed_again(page: Page, dashboard: Das
     people = dashboard.get(f"/api/manage/people?project={pid}")
     kept = next(s for s in people["subjects"] if s["code"] == "p01")
     assert kept["extra"] == [["cage", "7"]], kept
+
+
+def test_an_interpreter_with_no_psychopy_is_said_and_headless_simulate_is_one_key_away(
+    page: Page, dashboard: Dashboard, tmp_path: Path
+) -> None:
+    # Python 3.12 on Windows is the environment PsychoPy does not install into.
+    uv = shutil.which("uv") or str(Path.home() / ".local" / "bin" / "uv.exe")
+    if not Path(uv).is_file():
+        pytest.skip("uv is needed to build an environment that has alhazen and no PsychoPy")
+    env = tmp_path / "env"
+    bare = env / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    for command in (
+        [uv, "venv", "-q", "--python", "3.12", str(env)],
+        [uv, "pip", "install", "-q", "--python", str(bare), "--no-deps", "-e", str(REPO)],
+        [uv, "pip", "install", "-q", "--python", str(bare), *CORE],
+    ):
+        subprocess.run(command, check=True, capture_output=True, timeout=900)
+    project = dashboard.project("audit_scaffold")
+
+    def interpreter(path: str) -> None:
+        page.open(f"#/settings/experiments?project={project['id']}")
+        page.menu("audit_scaffold", "Project settings")
+        page.fill("python", path)
+        page.done("project-save")
+
+    interpreter(str(bare))
+    try:
+        assert dashboard.project("audit_scaffold")["psychopy_version"] is None
+        setup(page, dashboard, "test")
+        page.wait_text("this experiment’s interpreter has no PsychoPy")
+        page.page.click("main [data-act=r4-headless]")
+        page.settle()
+        assert page.page.input_value("main [name=mode]") == "simulate"
+        assert page.page.locator("main input[name=headless]").is_checked()
+        assert page.page.locator("main [data-act=r4-headless]").count() == 0
+    finally:
+        interpreter(project["python"])
+    assert dashboard.project("audit_scaffold")["psychopy_version"] == project["psychopy_version"]
+    assert project["psychopy_version"]
