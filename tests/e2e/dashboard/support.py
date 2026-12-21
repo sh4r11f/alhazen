@@ -26,6 +26,8 @@ BROWSERS = [
 ]
 ARTIFACTS = Path(os.environ.get("ALHAZEN_E2E_ARTIFACTS", REPO / ".e2e-artifacts"))
 DIALOG = "#u5dialog[open]"
+# A page is up: its heading, or the Live session a running session opens on.
+LOADED = "main h1, main [data-act=r4-stop]"
 
 # What a run of the harness touched, by kind: the page's handlers (acts), its
 # dialog buttons (do), its dialogs, its pages, and the server's routes. The
@@ -97,6 +99,68 @@ def scaffold(into: Path, name: str) -> Path:
         capture_output=True,
     )
     return into / name
+
+
+LADDER = """name: shaping
+title: Shaping
+description: Look, then hold.
+task: ladder-exp
+params: task-monkey.yaml
+stages:
+  - id: look
+    title: Look at the dot
+    overrides: {fix_window_dva: 8.0}
+    success: FIXATED
+  - id: hold
+    title: Hold
+    success: FIXATED
+    criterion: {window: 4, min_trials: 2, promote_when: {success_rate: 0.5}}
+"""
+
+MONKEY = """subject_kind: monkey
+reward:
+  by_outcome:
+    FIXATED: {n_pulses: 1, pulse_ms: 100, inter_pulse_ms: 100}
+fix_window_dva: 4.0
+hold_duration: {ms: 300}
+paradigm:
+  kind: sequence
+  n_per_condition: 3
+"""
+
+
+def ladder_experiment(into: Path) -> Path:
+    """The scaffold with a training ladder: its params take a subject kind,
+    and run.py registers the ladder, as docs/modes.md describes."""
+    root = scaffold(into, "ladder_exp")
+    task = root / "src" / "ladder_exp" / "task.py"
+    text = task.read_text(encoding="utf-8")
+    text = text.replace(
+        "class LadderExpTaskParams(Model):", "class LadderExpTaskParams(SubjectParams):"
+    ).replace(
+        "from alhazen.task import phases\n",
+        "from alhazen.task import phases\nfrom alhazen.task.subject_kind import SubjectParams\n",
+    )
+    assert "SubjectParams)" in text and "import SubjectParams" in text
+    task.write_text(text, encoding="utf-8")
+    run = root / "run.py"
+    text = run.read_text(encoding="utf-8")
+    text = (
+        text.replace("import sys\n", "import sys\nfrom pathlib import Path\n", 1)
+        .replace(
+            'if __name__ == "__main__":',
+            "HERE = Path(__file__).resolve().parent\n"
+            'TASKS = {"ladder-exp": (LadderExpTask, HERE / "configs" / "task.yaml")}\n'
+            'LADDERS = {"Shaping (monkey)": HERE / "configs" / "training-shaping.yaml"}\n\n'
+            'if __name__ == "__main__":',
+        )
+        .replace("task_class=LadderExpTask,", "tasks=TASKS,\n            ladders=LADDERS,")
+    )
+    assert "ladders=LADDERS" in text and "LADDERS = {" in text
+    run.write_text(text, encoding="utf-8")
+    (root / "configs" / "task-monkey.yaml").write_text(MONKEY, encoding="utf-8")
+    (root / "configs" / "training-shaping.yaml").write_text(LADDER, encoding="utf-8")
+    return root
 
 
 def copy_experiment(source: Path, target: Path) -> Path:
@@ -309,7 +373,7 @@ class Page:
         # From a blank tab: the same address with only its fragment changed is no new load.
         self.page.goto("about:blank")
         self.page.goto(self.dashboard.url)
-        self.page.wait_for_selector("main h1")
+        self.page.wait_for_selector(LOADED)
         self.settle()
         self.watch()
         if route:
@@ -343,7 +407,7 @@ class Page:
     def reload(self) -> None:
         self.gather()
         self.page.reload()
-        self.page.wait_for_selector("main h1")
+        self.page.wait_for_selector(LOADED)
         self.settle()
         self.watch()
 

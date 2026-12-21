@@ -17,7 +17,7 @@ ON = os.environ.get("ALHAZEN_E2E") == "1"
 if not ON:
     collect_ignore_glob = ["test_*.py"]
 else:
-    from support import ARTIFACTS, BROWSERS, Dashboard, Page, scaffold
+    from support import ARTIFACTS, BROWSERS, Dashboard, Page, ladder_experiment, scaffold
 
 
 if ON:
@@ -33,6 +33,10 @@ if ON:
     @pytest.fixture(scope="session")
     def experiment(home: Path) -> Path:
         return scaffold(home, "audit_scaffold")
+
+    @pytest.fixture(scope="session")
+    def ladder(home: Path) -> Path:
+        return ladder_experiment(home)
 
     @pytest.fixture(scope="session")
     def examples(home: Path) -> Path:
