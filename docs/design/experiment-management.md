@@ -110,7 +110,7 @@ to the file's bytes and the database revision.
 | Saved monitor page | its own script | served by ticket, CSP `connect-src 'none'`, `form-action 'none'`, opened `noopener`; the API needs a header token it cannot send |
 | Rig save | file changed on disk since opened | 409 by sha256 |
 | Rig save | invalid YAML / settings | validated as a launch would, nothing written |
-| Navigation | unsaved General form | in-page Stay / Discard; `beforeunload` |
+| Navigation | unsaved General form | a dialog: Keep editing / Discard changes; `beforeunload` |
 | Navigation | active run | leaving a page never stops it; the sidebar shows it everywhere |
 
 ## 7. Tests

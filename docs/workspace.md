@@ -197,7 +197,11 @@ The page opens on **Experiments**: every registered experiment with its
 folder, protocol version (its `pyproject.toml` version), environment (Python,
 alhazen, PsychoPy), whether it can run, and its last launch, with a search
 box and the archive below. **Register experiment** adds a folder; a folder
-already registered is refused by name. In the same Settings menu, the
+already registered is refused by name. Its **Browse…** key opens the
+system's own folder chooser on the computer the dashboard runs on (so in a
+browser on another computer, or with no display, it opens the line to type
+the path instead; "Type a path" opens that line at any time). In the same
+Settings menu, the
 **Servers** page holds the upload servers the Data page uploads to (see
 *Upload to an archive*), its **Account** page shows the library's account,
 read only (see *Account*), and its
