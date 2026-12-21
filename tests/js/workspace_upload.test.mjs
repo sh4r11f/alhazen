@@ -116,3 +116,17 @@ test('an upload in progress is drawn where the page watches for it', async () =>
   await settled();
   assert.ok(host.children.length > 0);
 });
+
+test('an upload that was stopped says so, and does not begin its note with a full stop', async () => {
+  const page = load(['workspace_upload.js']);
+  page.server.job = { phase: 'cancelled', project: 'p1', groups: [], error: 'Upload stopped; the next upload resumes where it stopped',
+    results: { [RUN_B]: { status: 'cancelled' } } };
+  const host = page.document.createElement('div');
+  const ctx = { api: page.api, node: page.node, project: 'p1', server: LAB.id, serverName: LAB.name, protocol: 'local' };
+  page.document.body.appendChild(host);
+  page.sandbox.ArchiveUpload.watch(host, ctx, () => {});
+  await settled();
+  const note = host.querySelectorAll('p').find((p) => /A receipt is kept/.test(p.textContent));
+  assert.ok(note, host.textContent);
+  assert.equal(note.textContent, '1 stopped. A receipt is kept with each session.');
+});

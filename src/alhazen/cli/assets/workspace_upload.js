@@ -163,7 +163,8 @@
       if (count('conflict')) parts.push(`${count('conflict')} with files that differ on the server`);
       if (count('incomplete')) parts.push(`${count('incomplete')} incomplete`);
       if (count('failed')) parts.push(`${count('failed')} failed`);
-      box.append(el(ctx, 'p', 'up-note', `${parts.join(' · ')}. A receipt is kept with each session.`));
+      if (count('cancelled')) parts.push(`${count('cancelled')} stopped`);
+      box.append(el(ctx, 'p', 'up-note', `${parts.length ? `${parts.join(' · ')}. ` : ''}A receipt is kept with each session.`));
       // Each session's result, by name (the other files and the registry are counted above).
       const list = el(ctx, 'ul', 'up-results');
       for (const [key, result] of Object.entries(job.results || {})) {

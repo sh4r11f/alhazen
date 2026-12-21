@@ -9,6 +9,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -221,6 +222,62 @@ def test_a_wrong_password_is_said_and_the_right_one_uploads(
     page.pick(f"srv-{sid}", "Test connection")
     wait_for(lambda: "Connected to 127.0.0.1 as alice" in page.said(), "the test's answer", 30)
     assert page.errors == [], page.errors
+
+
+def test_a_second_factor_is_asked_on_the_page_and_an_upload_stops_and_resumes(
+    page: Page, dashboard: Dashboard, experiment: Path, archive: Path
+) -> None:
+    """A host that asks for a code after the saved password: a wrong code is said as
+    such (the password was right), the right one connects. A long copy is stopped
+    part way and the next upload finishes it."""
+    pid = a_session(page, dashboard, experiment)
+    run = next((experiment / "data-rehearsal").rglob("manifest.yaml")).parent
+    big, chunk = run / "big.bin", os.urandom(1 << 20)
+    with big.open("wb") as stream:
+        for _ in range(300):
+            stream.write(chunk)
+    begin = "main [data-act=do][data-do=upload]:visible"
+    box, answer = "main [data-up-box]:visible", "main .up-login input"
+    try:
+        with StandIn(code="246810", password=PASSWORD) as two_step:
+            add_sftp(page, two_step, archive, "Two step", PASSWORD)
+            page.open(f"#/data?project={pid}")
+            page.page.locator(begin).first.click()
+            wait_job(page, "First connection to 127.0.0.1")
+            page.page.get_by_role("button", name="Trust this host").click()
+            wait_job(page, "Second factor")
+            page.page.fill(answer, "000000")
+            page.page.get_by_role("button", name="Continue").click()
+            wait_job(page, "The host refused the answer to")
+            assert "Second factor" in job(page) and "saved password" not in job(page), job(page)
+            page.page.get_by_role("button", name="Connect to 127.0.0.1").click()
+            wait_job(page, "Enter a passcode")
+            page.page.fill(answer, "246810")
+            page.page.get_by_role("button", name="Continue").click()
+            wait_job(page, "to copy.")
+            page.page.get_by_role("button", name="Upload now").click()
+            page.page.wait_for_selector("main .up-stop")
+            page.page.click("main .up-stop")
+            wait_job(page, "the next upload resumes")
+            assert " stopped. A receipt is kept with each session." in job(page), job(page)
+            assert not list(archive.rglob("big.bin"))
+            # Again: it finishes, and what is there is what is here.
+            page.reload()
+            page.go(f"#/data?project={pid}")
+            page.page.locator(begin).first.click()
+            wait_for(
+                lambda: "to copy." in page.page.locator(box).last.inner_text(), "the preview", 60
+            )
+            page.page.get_by_role("button", name="Upload now").click()
+            wait_job(page, "verified", 240)
+            copy = next(archive.rglob("big.bin"))
+            assert (
+                hashlib.sha256(copy.read_bytes()).digest() == hashlib.sha256(chunk * 300).digest()
+            )
+            assert not list(archive.rglob(".alhazen-partial/*"))
+            assert page.errors == [], page.errors
+    finally:
+        big.unlink()
 
 
 def test_a_folder_server_is_the_default_then_removed(

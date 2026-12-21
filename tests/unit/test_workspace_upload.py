@@ -544,6 +544,33 @@ class TestSftpLogin:
             with pytest.raises(UploadError, match="Not connected"):
                 session.transport()
 
+    def test_a_wrong_second_factor_is_not_blamed_on_the_saved_password(self, tmp_path):
+        """The saved password was taken (the host went on to its second question): the
+        failure names that question, not the password, which is right."""
+        with StandIn() as server:
+            session = SftpSession(
+                tmp_path, user_known_hosts=tmp_path / "none", key_files=[], use_agent=False
+            )
+            saved = {"password": server.password}
+            state = session.connect(settings_for(server, tmp_path), saved)
+            state = session.trust(state["fingerprint"])
+            assert state["state"] == "prompt" and state["name"] == "Second factor", state
+            state = session.answer(["000000"])
+            assert state["state"] == "failed", state
+            assert "saved password" not in state["message"], state
+            assert "Second factor" in state["message"], state
+            session.close()
+
+    def test_a_wrong_saved_password_is_said_as_such(self, tmp_path):
+        with StandIn(code=None) as server:
+            session = SftpSession(
+                tmp_path, user_known_hosts=tmp_path / "none", key_files=[], use_agent=False
+            )
+            state = session.connect(settings_for(server, tmp_path), {"password": "not it"})
+            state = session.trust(state["fingerprint"])
+            assert state["state"] == "failed" and "saved password" in state["message"], state
+            session.close()
+
     def test_a_changed_host_key_refuses_the_connection(self, tmp_path):
         with StandIn() as first:
             logged_in(tmp_path, first, tmp_path).close()
