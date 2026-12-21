@@ -355,7 +355,11 @@ class Dashboard:
             if self.process is not None and self.process.poll() is not None:
                 raise AssertionError(f"The dashboard exited at once:\n{self.console()}")
             # The record is written before the port is known, then again with the address.
-            text = record.read_text(encoding="utf-8") if record.exists() else ""
+            # Windows refuses a read for the instant the record is being replaced.
+            try:
+                text = record.read_text(encoding="utf-8")
+            except OSError:
+                return False
             return text != before and '"url"' in text
 
         try:
