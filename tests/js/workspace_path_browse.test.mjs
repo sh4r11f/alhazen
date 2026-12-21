@@ -191,6 +191,40 @@ test('Browse… asks for the system’s folder chooser, is busy while it is open
   clean(t);
 });
 
+test('a path the chooser returned is never changed: a folder whose name ends in a space lands exactly; a pasted one is still cleaned', async () => {
+  const sent = []; const fx = fixture('current');
+  const page = await loadWorkspace({answer: answersFrom(fx, (path, body) => {
+    if (path === '/api/manage/choose-path') return {available: true, path: '/Users/x/Data '};
+    if (body !== undefined) { sent.push([path, body]); return {ok: true}; }
+    throw Object.assign(new Error('Not found'), {status: 404});
+  })});
+  await page.open('register');
+  const d = page.document.querySelector('#u5dialog'), box = d.querySelector('[data-fld="folder"]'), inp = box.querySelector('input');
+  const ev = (type, more = {}) => inp.dispatchEvent({type, preventDefault() {}, stopPropagation() {}, ...more});
+  const values = () => page.window.Forms.of(d).form.values;
+  await page.window.K.acts['u5-browse'](box.querySelector('[data-act="u5-browse"]')); await page.settle();
+  assert.equal(inp.value, '/Users/x/Data ', 'the field shows the chooser’s path as it is');
+  assert.equal(values().folder, '/Users/x/Data ', 'the form holds it with its space');
+  ev('change'); ev('focusout', {relatedTarget: null}); await page.settle();
+  const now = d.querySelector('[data-fld="folder"] input');
+  assert.equal(now.value, '/Users/x/Data ', 'leaving the field does not cut it'); assert.equal(values().folder, '/Users/x/Data ');
+  await page.act(d.querySelector('[data-do="register"]'));
+  const post = sent.find(([path]) => path === '/api/manage/register');
+  assert.ok(post, 'a register request went out'); assert.equal(post[1].path, '/Users/x/Data ');
+});
+
+test('a path pasted over the chooser’s is cleaned as any pasted path is', async () => {
+  const t = await load(() => ({available: true, path: '/Users/x/Data '})); await t.page.open('register');
+  const box = t.fld('folder'), inp = box.querySelector('input');
+  await t.page.window.K.acts['u5-browse'](box.querySelector('[data-act="u5-browse"]')); await t.page.settle();
+  assert.equal(inp.value, '/Users/x/Data ');
+  t.type(inp, '"/Users/x/Data"', 'insertFromPaste'); await t.page.settle();
+  assert.equal(inp.value, '/Users/x/Data'); assert.equal(t.values().folder, '/Users/x/Data');
+  t.type(inp, ' /Users/x/Data  '); await t.page.settle(); assert.equal(t.values().folder, '/Users/x/Data', 'typed: trimmed');
+  t.leave(inp); assert.equal(inp.value, '/Users/x/Data');
+  clean(t);
+});
+
 /* The system's chooser takes the keyboard from the browser's window, and the key is disabled while it waits: both take the
  * focus out of the field, which is not the person leaving it. */
 test('Browse… does not say the folder is required: not while the chooser is open, not after it is cancelled', async () => {

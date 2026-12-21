@@ -255,13 +255,16 @@
   /* What was typed or pasted, as the path it names: Explorer's "Copy as path" puts it in quotes. */
   const cleanPath = (s) => { let t = String(s ?? '').trim(); const q = t[0]; if (t.length > 1 && (q === '"' || q === "'") && t.at(-1) === q) t = t.slice(1, -1).trim(); return t; };
   U.cleanPath = cleanPath;
+  /* The path a field holds. One the page wrote (the chooser's answer, a suggestion, the saved value) is that path as it is:
+   * a folder's name can end in a space. Only what a person typed or pasted is cleaned. */
+  const pathOf = (inp) => (inp.dataset.exact !== undefined && inp.dataset.exact === inp.value ? inp.value : cleanPath(inp.value));
   /* Why this page has no chooser (a browser on another computer, no display), once the dashboard has said so. */
   let noChooser = '';
   const pathNote = (wrap, why = '') => { const note = wrap.querySelector('.path5-why'); note.hidden = !why; note.textContent = why; };
   const chooserOff = (wrap) => { const why = noChooser, b = wrap.querySelector('[data-act=u5-browse]'); if (!why) return; b.disabled = true; b.title = why; pathNote(wrap, why); };
   /* The field is written by the page here (Browse…, a suggestion taken): its suggestions stay shut. */
   let quiet5 = false;
-  const usePath = (inp, v, focus) => { quiet5 = true; try { inp.value = v ?? ''; inp.dispatchEvent(new Event('input', {bubbles: true})); inp.dispatchEvent(new Event('change', {bubbles: true})); if (focus) inp.focus(); } finally { quiet5 = false; } };
+  const usePath = (inp, v, focus) => { quiet5 = true; try { inp.value = v ?? ''; inp.dataset.exact = inp.value; inp.dispatchEvent(new Event('input', {bubbles: true})); inp.dispatchEvent(new Event('change', {bubbles: true})); if (focus) inp.focus(); } finally { quiet5 = false; } };
   /* Suggestions (the interpreters found, the folders in use): a list under the field, open while it has the keyboard. */
   const sugOf = (inp) => (inp && inp.matches && inp.matches('.path5 input[role=combobox]') ? inp.closest('.path5').querySelector('.path5-list') : null);
   const sugMark = (inp, li) => { const list = sugOf(inp); $$('li.on', list).forEach((x) => x.classList.remove('on')); if (li) { li.classList.add('on'); inp.setAttribute('aria-activedescendant', li.id); if (li.scrollIntoView) li.scrollIntoView({block: 'nearest'}); } else inp.removeAttribute('aria-activedescendant'); };
@@ -270,7 +273,7 @@
     list.style.left = r.left + 'px'; list.style.width = r.width + 'px'; list.style.top = (up ? Math.max(8, r.top - 6 - h) : r.bottom + 6) + 'px'; };
   const sugClose = (inp) => { const list = sugOf(inp); if (!list) return; list.hidden = true; inp.setAttribute('aria-expanded', 'false'); sugMark(inp, null); };
   /* Every one, or with `typed` the ones that hold what is in the field. The one already in the field is not a suggestion. */
-  const sugOpen = (inp, typed) => { const list = sugOf(inp); if (!list || quiet5) return; const has = cleanPath(inp.value), q = typed ? has.toLowerCase() : ''; let n = 0;
+  const sugOpen = (inp, typed) => { const list = sugOf(inp); if (!list || quiet5) return; const has = pathOf(inp), q = typed ? has.toLowerCase() : ''; let n = 0;
     for (const li of $$('li[role=option]', list)) { const hit = li.dataset.val !== has && li.dataset.val.toLowerCase().includes(q); li.hidden = !hit; n += hit; }
     if (!n) { sugClose(inp); return; } list.hidden = false; sugPlace(inp, list); inp.setAttribute('aria-expanded', 'true'); sugMark(inp, null); };
   const sugTake = (inp, li) => { sugClose(inp); usePath(inp, li.dataset.val, true); };
@@ -280,7 +283,7 @@
     /* A pasted path is shown as the path it is at once; a typed one when the field is left. */
     if (e.inputType === 'insertFromPaste' && inp.value !== cleanPath(inp.value)) inp.value = cleanPath(inp.value);
     sugOpen(inp, true); }, true);
-  document.addEventListener('change', (e) => { const inp = e.target; if (inp.matches && inp.matches('.path5 input') && inp.value !== cleanPath(inp.value)) inp.value = cleanPath(inp.value); }, true);
+  document.addEventListener('change', (e) => { const inp = e.target; if (inp.matches && inp.matches('.path5 input') && inp.value !== pathOf(inp)) inp.value = cleanPath(inp.value); }, true);
   document.addEventListener('pointerdown', (e) => { if (e.target.closest && e.target.closest('.path5-list')) e.preventDefault(); });
   /* The page or the dialog scrolled under an open list: it is shut, not left where the field was. */
   const sugShut = (e) => { const list = document.querySelector('.path5-list:not([hidden])'); if (list && !(e.target && e.target.closest && e.target.closest('.path5-list'))) sugClose(list.closest('.path5').querySelector('input')); };
@@ -301,7 +304,7 @@
     pathNote(wrap);
     /* The chooser opens in front. Only one that has not answered for a while is said to be open, and where to look for it. */
     const slow = setTimeout(() => { if (el.isConnected && el.getAttribute('aria-busy') === 'true') pathNote(wrap, `The ${word} chooser is open on this computer. It can be behind this window.`); }, BROWSE_HINT_MS);
-    let a; try { a = await window.Boot.api('/api/manage/choose-path', {kind: word, title: inp.dataset.title || '', start: cleanPath(inp.value)}); } catch (x) { a = {failed: x.message, available: x.status === 404 ? false : undefined}; }
+    let a; try { a = await window.Boot.api('/api/manage/choose-path', {kind: word, title: inp.dataset.title || '', start: pathOf(inp)}); } catch (x) { a = {failed: x.message, available: x.status === 404 ? false : undefined}; }
     clearTimeout(slow); el.disabled = false; el.removeAttribute('aria-busy'); el.textContent = 'Browse…'; pathNote(wrap);
     /* No chooser here (the dashboard says why; one too old to have it does not): Browse… is off in every field of this
      * page, and the fields stay to be typed in. */
@@ -513,7 +516,7 @@
   function pathControl(d, v, a, id) {
     const opts = (d.options || []).filter((o) => o[0] !== ''), word = pathWord(d), title = d.label.replace(/\s*\(optional\)$/, ''), off = noChooser;
     const list = opts.length ? `<ul role="listbox" class="path5-list" id="${id}-sug" aria-label="${esc(title)}: suggestions" hidden>${opts.map(([val, , desc], i) => `<li role="option" id="${id}-sug-${i}" data-val="${esc(val)}"><span class="l mono">${esc(val)}</span>${desc ? `<span class="d">${esc(desc)}</span>` : ''}</li>`).join('')}</ul>` : '';
-    return `<span class="path5"><input ${a} class="mono" type="text" autocomplete="off" spellcheck="false" data-pick="${word}" data-title="${esc(title)}" aria-describedby="${id}-why" placeholder="${esc(d.placeholder || `Choose or paste a ${word}…`)}" value="${esc(v ?? '')}"${opts.length ? ` role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${id}-sug"` : ''}><button type="button" data-act="u5-browse"${off ? ` disabled title="${esc(off)}"` : ''}>Browse…</button>${list}<span class="fhint path5-why" id="${id}-why" role="status"${off ? '' : ' hidden'}>${esc(off)}</span></span>`;
+    return `<span class="path5"><input ${a} class="mono" type="text" autocomplete="off" spellcheck="false" data-pick="${word}" data-title="${esc(title)}" aria-describedby="${id}-why" placeholder="${esc(d.placeholder || `Choose or paste a ${word}…`)}" value="${esc(v ?? '')}" data-exact="${esc(v ?? '')}"${opts.length ? ` role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${id}-sug"` : ''}><button type="button" data-act="u5-browse"${off ? ` disabled title="${esc(off)}"` : ''}>Browse…</button>${list}<span class="fhint path5-why" id="${id}-why" role="status"${off ? '' : ' hidden'}>${esc(off)}</span></span>`;
   }
   function control(d, v, id) {
     const a = `id="${id}" name="${esc(d.path)}" data-fpath="${esc(d.path)}"`;
@@ -571,7 +574,7 @@
     if (d.type === 'json') { if (el.value.trim() === '') return d.def && typeof d.def === 'object' ? (Array.isArray(d.def) ? [] : {}) : null; try { return JSON.parse(el.value); } catch { return el.value; } }
     if (d.type === 'pairs') return readPairs(box);
     if (d.type === 'static' || d.type === 'file') return undefined;
-    if (d.type === 'path') { const t = cleanPath(el.value); return t === '' && d.nullable ? null : t; }
+    if (d.type === 'path') { const t = pathOf(el); return t === '' && d.nullable ? null : t; }
     return el.value === '' && d.nullable ? null : el.value;
   };
   const writeControl = (d, box, v) => {
