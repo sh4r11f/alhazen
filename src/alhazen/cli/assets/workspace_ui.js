@@ -36,7 +36,10 @@
   /* What a page redraw found open is put back, unless the dialog was closed for good meanwhile: its action ended,
    * and the address names it only until the step back over its history entry lands. */
   /* A menu is put back a task later: its key (a listbox above all) only exists once the redraw has finished. */
-  U.restoreLater = (got) => { if (stays) { stays = false; if (current && got.dlg === current.name) return; } const gone = () => got.dlg && (closing || hashParts()[1].get('dlg') !== got.dlg); if (gone()) return; if (!got.menu) { U.restore(got); return; }
+  U.restoreLater = (got) => { const gone = () => got.dlg && (closing || hashParts()[1].get('dlg') !== got.dlg);
+    /* A dialog left as it stands keeps its menu too: the redraw closed that with the page's own. */
+    if (stays) { stays = false; if (current && got.dlg === current.name) { if (got.menu) setTimeout(() => { if (!pop && !gone()) U.restore({menu: got.menu}); }, 0); return; } }
+    if (gone()) return; if (!got.menu) { U.restore(got); return; }
     /* The dialog itself is put back at once: left closed for that task, its own close event booked a real close and took it out of the address. */
     if (got.dlg) U.restore({dlg: got.dlg, dlgArg: got.dlgArg, dlgView: got.dlgView});
     setTimeout(() => { if (!gone()) U.restore({menu: got.menu}); }, 0); };

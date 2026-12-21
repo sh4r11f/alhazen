@@ -197,3 +197,21 @@ test('a dialog with its Save as new open is still open after the dashboard reads
   assert.match(page.hash, /[?&]dlg=params/, 'and the address still names it');
   assert.deepEqual(page.problems(), []);
 });
+
+test('a dialog that holds edits keeps its Save as new over that redraw as well', async () => {
+  const {page} = await twoTasks();
+  await page.open('params', 'plain');
+  const d = () => page.document.getElementById('u5dialog');
+  const box = d().querySelector('[data-fld="plain_only"] input[data-fpath]');
+  box.value = '9'; for (const e of ['input', 'change']) box.dispatchEvent(new page.window.Event(e, {bubbles: true}));
+  const key = d().querySelector('[data-pop="saveas"]');
+  /* The test page has no clicks: the key's own is the popover it opens. */
+  key.click = () => page.U.popover(key, page.document.getElementById('pop-saveas'), 'saveas');
+  key.click();
+  page.K.rerender(true); await page.settle();
+  assert.ok(d().open);
+  assert.equal(page.window.Forms.of(d()).form.values.plain_only, 9, 'what was typed is still there');
+  assert.match(page.hash, /[?&]menu=saveas/, 'and Save as new is open again');
+  assert.equal(page.document.getElementById('pop-saveas').hidden, false);
+  assert.deepEqual(page.problems(), []);
+});
