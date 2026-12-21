@@ -379,9 +379,19 @@
     t.textContent = msg; t.hidden = false;
     clearTimeout(K._tt); K._tt = setTimeout(() => { t.hidden = true; }, 3200);
   };
+  const act = (el, e) => { if (el && K.acts[el.dataset.act]) { if (el.tagName === 'A') e.preventDefault(); K.acts[el.dataset.act](el, e); } };
+  /* A press whose control a redraw replaced between the button going down and coming up gets no click from the
+   * browser: a field typed in redraws the page as it loses focus, which is the moment Start is pressed. The press
+   * then acts on the same control as it is drawn now, and only on that one. */
+  let pressed = null;
+  const same = (a, b) => a.tagName === b.tagName && JSON.stringify(Object.entries(a.dataset).sort()) === JSON.stringify(Object.entries(b.dataset).sort());
+  document.addEventListener('mousedown', (e) => { pressed = e.button ? null : e.target.closest('[data-act]'); }, true);
+  document.addEventListener('mouseup', (e) => {
+    const was = pressed, el = e.target.closest('[data-act]'); pressed = null;
+    if (was && el && !was.isConnected && !el.disabled && same(was, el)) act(el, e);
+  }, true);
   document.addEventListener('click', (e) => {
-    const el = e.target.closest('[data-act]');
-    if (el && K.acts[el.dataset.act]) { if (el.tagName === 'A') e.preventDefault(); K.acts[el.dataset.act](el, e); }
+    act(e.target.closest('[data-act]'), e);
     document.querySelectorAll('details.menu[open]').forEach((m) => { if (!m.contains(e.target) || e.target.closest('.pop a, .pop button')) m.open = false; });
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('details.menu[open]').forEach((m) => { m.open = false; m.querySelector('summary').focus(); }); });
