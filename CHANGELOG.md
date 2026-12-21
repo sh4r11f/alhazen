@@ -84,7 +84,10 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   can end in a space on macOS and Linux), and the dashboard's server uses a
   path as it is sent: registering, the folder check and a local upload
   server's folder strip the space around it only when nothing is there
-  under the path as sent.
+  under the path as sent. A registered experiment is its recorded folder,
+  exactly: **Reload from disk**, **Re-check environment** and Project
+  settings' Save read that folder and no other, and when it is gone they say
+  "The folder … is no longer there" and change nothing.
 - **Unsaved changes** are asked about in a small dialog of its own, centred
   above the page or the dialog it is about, instead of a strip placed in the
   page: "Unsaved changes", what would be lost, and **Keep editing** (the

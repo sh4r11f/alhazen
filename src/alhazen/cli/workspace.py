@@ -2201,9 +2201,22 @@ class Workspace:
                 return project
         raise ValueError("Experiment is not registered")
 
-    def add(self, path: str, python: str = "") -> dict[str, Any]:
-        path, python = path_as_sent(path), path_as_sent(python)
-        root = Path(path).expanduser().resolve()
+    def add(self, path: str, python: str = "", registered: str = "") -> dict[str, Any]:
+        """Register the experiment in `path`, or with `registered` (its id) read a
+        registered one again. A registered experiment's stored path is its
+        identity: it is used exactly as recorded, never as the text of a new
+        request is (see path_as_sent), and a folder that is gone refuses."""
+        if registered:
+            with self.lock:
+                stored = dict(self.project(registered))
+            root = Path(stored["path"])
+            if not root.is_dir():
+                raise ValueError(f"The folder {root} is no longer there")
+            if python != stored.get("python"):
+                python = path_as_sent(python)
+        else:
+            path, python = path_as_sent(path), path_as_sent(python)
+            root = Path(path).expanduser().resolve()
         if not (root / "run.py").is_file():
             raise ValueError(f"No run.py in {root}. Choose an Alhazen experiment folder.")
         key = hashlib.sha256(str(root).encode()).hexdigest()[:16]
@@ -2309,14 +2322,16 @@ class Workspace:
             changed.append(key)
         return changed
 
-    def register(self, path: str, python: str = "") -> dict[str, Any]:
+    def register(self, path: str, python: str = "", project: str = "") -> dict[str, Any]:
         """Register an experiment from the Experiments page or the Overview.
         A folder that is registered already is registered again: that reads it
         afresh (its alhazen and PsychoPy versions, its tasks), which is what
         is wanted after the folder was updated to a newer version. Its notes,
         whether it is archived and its interpreter (unless another is named
-        here) are kept; a run of it that is active refuses, as add() does."""
-        return self.add(path, python)
+        here) are kept; a run of it that is active refuses, as add() does.
+        With `project` (Reload from disk, Project settings) it is that
+        experiment's recorded folder that is read, exactly."""
+        return self.add(path, python, project)
 
     def check_folder(self, path: str, python: str = "") -> dict[str, Any]:
         """What registering `path` would find, without registering it or
