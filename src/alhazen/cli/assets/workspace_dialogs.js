@@ -57,8 +57,8 @@
   const num = (v) => (String(v).trim() === '' ? null : Number(v));
   const RULES = {
     sessionNo: (v) => (num(v) >= 1 && Number.isInteger(num(v)) ? '' : O.rules.session.rule),
-    usubject: (v) => (!v || new RegExp(O.rules.subject.pattern).test(v) ? '' : O.rules.subject.rule),
-    uinitials: (v) => (!v || new RegExp(O.rules.initials.pattern).test(v) ? '' : O.rules.initials.rule),
+    usubject: (v) => (!v || new RegExp(O.rules.subject.pattern, 'u').test(v) ? '' : O.rules.subject.rule),
+    uinitials: (v) => (!v || new RegExp(O.rules.initials.pattern, 'u').test(v) ? '' : O.rules.initials.rule),
     uage: (v) => (!v || (/^\d+(\.\d)?$/.test(v) && Number(v) <= O.rules.age.max) ? '' : O.rules.age.rule),
     trials: (v) => (num(v) >= 1 && Number.isInteger(num(v)) ? '' : 'Trials per condition must be a whole number, 1 or more.'),
     seed: (v) => (v === '' || (Number.isInteger(num(v)) && num(v) >= 0) ? '' : 'The seed is a whole number, 0 or more; leave it empty for a new one each run.'),

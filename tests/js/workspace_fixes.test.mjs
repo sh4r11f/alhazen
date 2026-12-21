@@ -69,3 +69,18 @@ test('Experimenters: the edited file can be read back, as the subjects file can'
   const html = page.main() + page.document.body.innerHTML;
   assert.match(html, /data-do="csv-copy"\s+data-arg="experimenters"|data-do="csv-copy" data-arg="experimenters"/);
 });
+
+test('Initials: letters in any script count on the page, as they do for the launcher', async () => {
+  /* config.models.normalize_initials takes any letters; the page held them to A-Z and refused what a run accepts. */
+  const page = await loadWorkspace({answer: answersFrom(fixture('current'), none)});
+  const rule = new RegExp(page.window.O5.rules.initials.pattern, 'u');
+  for (const ok of ['HD', 'hd', 'ÉK', 'ØY', '李明']) assert.ok(rule.test(ok), ok);
+  for (const no of ['', 'H1', 'H.D', 'H D', 'ABCDEF']) assert.ok(!rule.test(no), no);
+  await page.open('subject');
+  const d = page.document.getElementById('u5dialog'), box = d.querySelector('[data-fpath="initials"]');
+  const type = (v) => { box.value = v; for (const e of ['input', 'change']) box.dispatchEvent(new page.window.Event(e, {bubbles: true})); };
+  type('ÉK');
+  assert.equal(d.querySelector('[data-fld="initials"] [data-ferr]').hidden, true);
+  type('H1');
+  assert.equal(d.querySelector('[data-fld="initials"] [data-ferr]').hidden, false);
+});

@@ -13,7 +13,7 @@
   /* ---- Lists ---- */
   O.sexes = {src: M + '1754, labels here', options: [['female', 'Female'], ['male', 'Male'], ['other', 'Other'], ['prefer_not_to_say', 'Prefer not to say']]};
   O.rules = {
-    initials: {src: M + '1730', pattern: '^[A-Za-z]{1,5}$', rule: 'Initials must be 1 to 5 letters, such as HD.'},
+    initials: {src: M + '1730', pattern: '^\\p{L}{1,5}$', rule: 'Initials must be 1 to 5 letters, such as HD.'},
     age: {src: M + '1759', min: 0, max: 120, step: 0.1, rule: 'Age must be a number of years from 0 to 120, with at most one decimal.'},
     subject: {src: M + '1834', pattern: '^[A-Za-z0-9]+$', rule: 'The subject ID must be letters and digits only (it becomes part of a file name).'},
     session: {src: M + '1837', min: 1, rule: 'Session must be 1 or more.'},

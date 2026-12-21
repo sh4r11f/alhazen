@@ -464,7 +464,7 @@
       if (d.max != null && v > d.max) return says(`Must be ${d.max}${u} or less.`);
       if (d.xmax != null && !(v < d.xmax)) return says(`Must be less than ${d.xmax}${u}.`);
     }
-    if (d.pattern && typeof v === 'string' && !new RegExp(d.pattern).test(v)) return says('Not in the expected form.');
+    if (d.pattern && typeof v === 'string' && !new RegExp(d.pattern, 'u').test(v)) return says('Not in the expected form.');
     if (d.maxlength && String(v).length > d.maxlength) return says(`At most ${d.maxlength} characters.`);
     return '';
   };
