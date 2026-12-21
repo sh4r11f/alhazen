@@ -382,10 +382,23 @@ def test_each_asset_comes_with_its_sha256_and_together_they_are_the_page(world):
     base = f'<script>const API_BASE = "/api/runs/{RUN}/monitor";</script>\n'
     assert whole.replace("<script>const STATIC_STATE", base + "<script>const STATIC_STATE") == page
     assert "@font-face" not in got["live_monitor.css"] and "@font-face" in got["fonts.css"]
+    assert not any(entry["too_large"] for entry in listed)
     assert "async function api(path, options)" in got["live_monitor.js"]
     refused = window.call("asset", {"run_id": RUN, "name": "../secret"})
     assert refused["ok"] is False and "No asset of that name" in refused["error"]
     assert window.call("nothing")["ok"] is False
+
+
+def test_an_asset_over_the_bound_is_listed_as_too_large_and_refused(world, monkeypatch):
+    window = world.window
+    window.joined()
+    monkeypatch.setattr(terminal_link, "ASSET_MAX", 50_000)
+    listed = window.call("assets", {"run_id": RUN})["result"]["assets"]
+    large = [entry["name"] for entry in listed if entry["too_large"]]
+    assert "live_monitor.js" in large and "index.html" not in large
+    reply = window.call("asset", {"run_id": RUN, "name": "live_monitor.js"})
+    assert reply["ok"] is False and "larger than 50000 bytes" in reply["error"]
+    assert window.call("asset", {"run_id": RUN, "name": "index.html"})["ok"] is True
 
 
 def test_a_reply_too_long_for_one_line_is_refused_not_dropped(world, monkeypatch):

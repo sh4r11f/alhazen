@@ -80,6 +80,9 @@ STREAMS_EVERY_S = 1.0
 # The window refuses a line longer than 1 MiB; a reply or publication that would not fit
 # is not sent (the call is answered with an error instead).
 LINE_MAX = 1_000_000
+# The most of one page asset `asset` hands over (the terminal's line limit, less room for the
+# JSON around it). A larger one is listed with ``too_large`` and refused by name.
+ASSET_MAX = 700_000
 RUNS_LISTED = 20
 RETRY_S = 1.0
 # Longer than the monitor holds a quiet state request (15 s) and the proxy's own limit.
@@ -343,6 +346,7 @@ class Rig:
                     "content_type": ASSET_TYPES[name],
                     "size": len(text.encode("utf-8")),
                     "sha256": _sha256(text),
+                    "too_large": len(text.encode("utf-8")) > ASSET_MAX,
                 }
                 for name, text in self.parts(run_id).items()
             ],
@@ -353,6 +357,8 @@ class Rig:
         if name not in parts:
             raise LinkError("No asset of that name; there are " + ", ".join(parts))
         text = parts[name]
+        if len(text.encode("utf-8")) > ASSET_MAX:
+            raise LinkError(f"{name} is larger than {ASSET_MAX} bytes, the most this sends")
         answer: dict[str, Any] = {
             "run_id": run_id,
             "name": name,

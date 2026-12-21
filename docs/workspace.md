@@ -991,7 +991,8 @@ runs, a run's monitor page and the monitor's channels through
   stream switches), `assets(run_id)` and `asset(run_id, name)` (the parts of the monitor
   page this dashboard shows for the run: `index.html`, `live_monitor.css`,
   `live_monitor.js`, `fonts.css`, each with its sha256, so the remote view runs the
-  monitor code of this machine);
+  monitor code of this machine; a part over 700 000 bytes is listed as `too_large` and
+  not sent);
 - topics, one per channel: `gaze`, `trial`, `trial_state`, `commands`, `state`,
   `streams`. Each publication is `{run_id, seq, body}`: the JSON the channel answered and
   the number the page would send back; `{run_id, ended: true}` when the run ends. A
