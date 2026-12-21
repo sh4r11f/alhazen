@@ -77,7 +77,7 @@ from alhazen.devices.eyetracker.procedures import (
 )
 from alhazen.devices.eyetracker.protocol import (
     AUTO,
-    PAYS_MEASURED,
+    PAYS_AT_PRESS,
     AcceptedHow,
     AcceptPays,
     CalibrationResult,
@@ -728,7 +728,7 @@ class EyeTrackerMonitor:
         # When an experimenter's accept is paid (the task's
         # ``reward.accept_pays``): when the target is measured, or at the
         # press.
-        self.accept_pays: AcceptPays = PAYS_MEASURED
+        self.accept_pays: AcceptPays = PAYS_AT_PRESS
         # The live monitor's guide to the procedure running now, or to the
         # last one if it failed or was stopped and nobody has resumed since
         # (``procedure``, ``dismiss_procedure``); None otherwise.

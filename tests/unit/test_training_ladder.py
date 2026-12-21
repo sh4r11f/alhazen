@@ -52,7 +52,13 @@ from alhazen.modes.simulation import Simulation
 from alhazen.paradigms.base import SimpleSequence
 from alhazen.training.criteria import decide
 from alhazen.training.history import ladder_history, recommendation, stage_tally
-from alhazen.training.ladder import find_ladder, load_ladder, resolve_stage, training_root
+from alhazen.training.ladder import (
+    _stage_reward,
+    find_ladder,
+    load_ladder,
+    resolve_stage,
+    training_root,
+)
 from alhazen.training.stages import StageCriteria
 from support import MONITOR, RunForFrames
 
@@ -268,7 +274,8 @@ class TestResolve:
         assert task.reward.pulses_for("HELD") is None
         assert task.reward.pulses_for("LANDED") is not None
 
-    def test_the_stage_keeps_the_files_target_rewards(self, tmp_path):
+    @pytest.mark.parametrize("mode", ["press", "measured"])
+    def test_the_stage_keeps_the_files_target_rewards(self, tmp_path, mode):
         folder = tmp_path / "targets"
         path = write_ladder(folder)
         write_params(
@@ -279,14 +286,18 @@ class TestResolve:
                 "on_calibration_target": {"n_pulses": 2, "pulse_ms": 100},
                 "on_validation_target": {"n_pulses": 1, "pulse_ms": 80},
                 "validation_pays": "within_limit",
-                "accept_pays": "press",
+                "accept_pays": mode,
             },
         )
         policy = resolve_stage(path, "saccade", TASKS).params.reward
         assert policy.on_calibration_target.n_pulses == 2
         assert policy.on_validation_target.pulse_ms == 80
         assert policy.validation_pays == "within_limit"
-        assert policy.accept_pays == "press"
+        assert policy.accept_pays == mode
+
+    def test_a_stage_without_a_base_policy_uses_the_press_default(self, tmp_path):
+        stage = load_ladder(write_ladder(tmp_path)).stage("saccade")
+        assert _stage_reward(stage, None, "stage saccade").accept_pays == "press"
 
     def test_a_stage_without_its_own_delivery_takes_the_files(self, tmp_path):
         resolved = resolve_stage(write_ladder(tmp_path), "hold", TASKS)

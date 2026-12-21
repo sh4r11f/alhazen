@@ -120,7 +120,6 @@ from alhazen.devices.eyetracker.protocol import (
     AUTO,
     MANUAL,
     PAYS_AT_PRESS,
-    PAYS_MEASURED,
     STOPPED_ACCEPTED,
     STOPPED_ON_TARGET,
     AcceptedHow,
@@ -719,7 +718,7 @@ class _Walk:
         pays: ValidationPays = "fixation",
         limit_deg: float = math.inf,
         accept_commits: bool = False,
-        accept_pays: AcceptPays = PAYS_MEASURED,
+        accept_pays: AcceptPays = PAYS_AT_PRESS,
     ) -> None:
         # Paying: the caller's hook, what is paid for, the error limit
         # ``within_limit`` holds a target to, the targets already paid in
@@ -1328,7 +1327,7 @@ def validate(
     progress: ProgressHook | None = None,
     on_target_accepted: Callable[[int, AcceptedHow], bool | None] | None = None,
     pays: ValidationPays = "fixation",
-    accept_pays: AcceptPays = PAYS_MEASURED,
+    accept_pays: AcceptPays = PAYS_AT_PRESS,
     timing: ProcedureTiming = DEFAULT_TIMING,
     task_points_deg: Sequence[tuple[float, float]] = (),
 ) -> ValidationResult:
@@ -1347,8 +1346,8 @@ def validate(
     returned, not acted on: the caller decides what a failed validation means.
     ``on_target_accepted(index, how)`` fires once per target that is paid
     (the module doc). An experimenter's accept (``"manual"``) is taken only
-    on a stable fixation before the press; with ``accept_pays`` ``"press"``
-    that fixation is the measurement and is paid at the press, with
+    on a stable fixation before the press; with the default ``accept_pays``
+    ``"press"`` that fixation is the measurement and is paid at the press, with
     ``"measured"`` the window after the press is, and is paid when it has
     been measured. The automated routine's (``"auto"``) is paid when it has
     measured the target. With ``pays``

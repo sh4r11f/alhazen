@@ -1116,10 +1116,10 @@ class TestCalibrationWalk:
     @pytest.mark.parametrize(
         ("accept_pays", "told"),
         [
-            # Told once the device has sampled the target (the default).
+            # Told once the device has sampled the target.
             ("measured", [(1, 1), (2, 2), (3, 4), (4, 5), (5, 6)]),
-            # Told at its SPACE, before the device samples it.
-            ("press", [(1, 0), (2, 1), (3, 3), (4, 4), (5, 5)]),
+            # By default, told at its SPACE, before the device samples it.
+            (None, [(1, 0), (2, 1), (3, 3), (4, 4), (5, 5)]),
         ],
     )
     def test_redo_steps_back_to_the_previous_target(
@@ -1129,7 +1129,7 @@ class TestCalibrationWalk:
         # they just accepted, not the one still on screen.
         tracker = calibrating(fake_pypixxlib, fake_psychopy, calibration_type="HV5")
         accepted = []
-        if accept_pays == "press":
+        if accept_pays is not None:
             tracker.set_calibration_accept_pays(accept_pays)
         tracker.set_calibration_target_hook(
             lambda index, how: accepted.append((index, len(fake_pypixxlib.calibration_points)))

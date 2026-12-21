@@ -29,17 +29,15 @@ from test_devices_eyelink import (  # noqa: F401 - fixtures
 from alhazen import RewardPolicy, RewardPulses
 from alhazen.config.models import EyeTrackerConfig
 from alhazen.devices.eyetracker.eyelink import EyeLinkTracker
+from alhazen.devices.eyetracker.protocol import AcceptPays
 from alhazen.devices.reward import SimulatedReward
 from alhazen.errors import RewardLatchedError, SessionError
 from alhazen.testing import FakeClock
 from support import SCREEN, FakeDisplay, SessionHarness
 
 TARGET_PAY = RewardPulses(n_pulses=1, pulse_ms=100, inter_pulse_ms=0)
-# An accept paid at the press: what most of this file is about. The default,
-# paid when the tracker is inferred to have taken the target, is
-# TestAnAcceptPaidWhenMeasured's.
-TARGET_POLICY = RewardPolicy(on_calibration_target=TARGET_PAY, accept_pays="press")
-MEASURED_POLICY = RewardPolicy(on_calibration_target=TARGET_PAY)
+TARGET_POLICY = RewardPolicy(on_calibration_target=TARGET_PAY)
+MEASURED_POLICY = RewardPolicy(on_calibration_target=TARGET_PAY, accept_pays="measured")
 
 
 def hooked(
@@ -676,18 +674,19 @@ class TestTheSessionPaysEachTarget:
 
 def hows(
     fake_pylink,  # noqa: F811
-    accept_pays: str = "press",
+    accept_pays: AcceptPays | None = None,
     **cfg: Any,
 ) -> tuple[EyeLinkTracker, FakeEyeLink, list[tuple[int, str]]]:
     tracker, connection, _ = configured(fake_pylink, **{"calibration_type": "HV5", **cfg})
-    tracker.set_calibration_accept_pays(accept_pays)
+    if accept_pays is not None:
+        tracker.set_calibration_accept_pays(accept_pays)
     told: list[tuple[int, str]] = []
     tracker.set_calibration_target_hook(lambda index, how: told.append((index, how)))
     return tracker, connection, told
 
 
 class TestSpaceIsPaidAtThePress:
-    def test_each_accept_is_told_as_manual_and_the_inference_adds_nothing(
+    def test_each_accept_is_told_as_manual_sent_by_default_and_the_inference_adds_nothing(
         self,
         fake_pylink,  # noqa: F811
         fake_psychopy,  # noqa: F811
@@ -1009,10 +1008,6 @@ class TestAnAcceptPaidWhenMeasured:
     """``accept_pays: measured``: SPACE goes to the tracker and pays
     nothing; the target is paid when the tracker is inferred to have taken
     it, as before accepts were paid at the press."""
-
-    def test_a_tracker_starts_with_measured(self, fake_pylink, fake_psychopy):  # noqa: F811
-        tracker, _, _ = configured(fake_pylink, calibration_type="HV5")
-        assert tracker._accept_pays == "measured"
 
     def test_each_target_is_told_once_the_tracker_has_gone_on_from_it(
         self,

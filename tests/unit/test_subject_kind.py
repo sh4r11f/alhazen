@@ -839,8 +839,10 @@ class TestCalibrationTargetReward:
         runner.run()
         assert [pay["target_index"] for pay in self.target_rewards(tmp_path)] == [1]
 
-    def test_an_accept_is_paid_when_measured_unless_the_file_says_at_the_press(self, tmp_path):
-        runner, _ = self.target_session(tmp_path, on_calibration_target=JUICE)
+    def test_the_file_can_keep_paying_when_measured(self, tmp_path):
+        runner, _ = self.target_session(
+            tmp_path, on_calibration_target=JUICE, accept_pays="measured"
+        )
         assert runner._eyetracker.accept_pays == "measured"
         runner._eyetracker.validate()
         runner.run()
@@ -848,8 +850,8 @@ class TestCalibrationTargetReward:
         assert len(paid) == 5 and {pay["accept_pays"] for pay in paid} == {"measured"}
         assert card(tmp_path)["reward"]["policy"]["accept_pays"] == "measured"
 
-    def test_at_the_press_reaches_the_walk_the_record_and_the_card(self, tmp_path):
-        runner, _ = self.target_session(tmp_path, on_calibration_target=JUICE, accept_pays="press")
+    def test_the_press_default_reaches_the_walk_the_record_and_the_card(self, tmp_path):
+        runner, _ = self.target_session(tmp_path, on_calibration_target=JUICE)
         assert runner._eyetracker.accept_pays == "press"
         runner._eyetracker.validate()
         runner._eyetracker.drift_correct()

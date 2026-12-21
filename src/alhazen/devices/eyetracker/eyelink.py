@@ -73,7 +73,6 @@ from alhazen.devices.eyetracker.protocol import (
     MANUAL,
     MANUAL_SENT,
     PAYS_AT_PRESS,
-    PAYS_MEASURED,
     TIME_BASE_FIRST_READ,
     AcceptPays,
     CalibrationResult,
@@ -354,7 +353,7 @@ class EyeLinkTracker:
         self._on_calibration_target: TargetAcceptedHook | None = None
         # When an experimenter's accept is told to it
         # (set_calibration_accept_pays).
-        self._accept_pays: AcceptPays = PAYS_MEASURED
+        self._accept_pays: AcceptPays = PAYS_AT_PRESS
         self._target_hook_error: BaseException | None = None
         self._drive_reported_at = float("-inf")
         self._camera_reported_at = float("-inf")

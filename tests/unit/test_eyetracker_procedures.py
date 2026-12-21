@@ -304,12 +304,12 @@ class TestManualValidation:
 
         rig.subject.perturb = leave
         rig.experimenter.press(0.3, "space")
-        result = rig.validate(targets=[(0.0, 0.0)], accept_pays="press")
+        result = rig.validate(targets=[(0.0, 0.0)])
         assert result.targets[0].error_deg == pytest.approx(0.0)
         assert rig.clock.now() == pytest.approx(0.3, abs=2 * FRAME_S)
 
     def test_paid_when_measured_the_window_is_the_sample_after_the_accept(self):
-        # The default (accept_pays: measured): the accept is taken on the
+        # With accept_pays: measured, the accept is taken on the
         # fixation before it, and what is measured, and then paid, is the
         # window of gaze that follows it.
         rig = Rig(calibration_type="HV5")
@@ -323,6 +323,7 @@ class TestManualValidation:
         result = rig.validate(
             targets=[(0.0, 0.0)],
             on_target_accepted=lambda i, how: paid.append((i, how, rig.clock.now())),
+            accept_pays="measured",
         )
         assert result.targets[0].error_deg == pytest.approx(3.0, abs=0.5)
         assert [(i, how) for i, how, _ in paid] == [(1, "manual")]
@@ -337,7 +338,9 @@ class TestManualValidation:
         rig.experimenter.press(0.6, "escape")
         with caplog.at_level(logging.INFO):
             result = rig.validate(
-                targets=[(0.0, 0.0)], on_target_accepted=lambda i, how: paid.append(i)
+                targets=[(0.0, 0.0)],
+                on_target_accepted=lambda i, how: paid.append(i),
+                accept_pays="measured",
             )
         assert "accept not taken (the eye is not holding still" in caplog.text
         assert paid == [] and result.aborted

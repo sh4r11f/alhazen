@@ -80,8 +80,8 @@ today, and must go on doing so without growing methods it has no use for.
   device going on to a new point or giving a good result (the EyeLink,
   eyelink_drive.py). A point paid at a press is not reported again.
 - ``set_calibration_accept_pays(mode: AcceptPays)``: when an experimenter's
-  accept is reported to that hook. ``"press"``: as above. ``"measured"``
-  (what a backend starts with): not at the press, but when the point is
+  accept is reported to that hook. ``"press"`` (the default): as above.
+  ``"measured"``: not at the press, but when the point is
   sampled (the TRACKPixx3) or inferred taken (the EyeLink), still as
   ``"manual"``; the mouse stand-in, which samples nothing,
   reports no manual accept. An automated accept is reported the same way
@@ -605,7 +605,8 @@ MANUAL_SENT: AcceptedHow = "manual_sent"
 
 # When an experimenter's accept is paid (the task's ``reward.accept_pays``).
 # ``measured``: not at the press, but when the device or the walk has sampled
-# or measured the target, as an automated accept is. ``press``: at the press.
+# or measured the target, as an automated accept is. ``press`` (the default):
+# at the press.
 AcceptPays = Literal["measured", "press"]
 PAYS_MEASURED: AcceptPays = "measured"
 PAYS_AT_PRESS: AcceptPays = "press"

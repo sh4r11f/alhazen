@@ -1447,9 +1447,12 @@ class TestAValidationThePageDrives:
         s = session()
         page = PageEvery("resume")
         w = wire(s, page)
-        s.monitor.accept_pays = "press"  # each Resume takes a target as it is pressed
+        assert s.monitor.accept_pays == "press"
+        paid = []
+        s.monitor.on_target_accepted = lambda *args: paid.append(args)
         result = s.monitor.validate(advance="manual")
         assert len(result.measured) == 5 and not result.aborted
+        assert paid == [("validation", i, "manual") for i in range(1, 6)]
         applied = [p for name, p in w["events"] if name == "OPERATOR_COMMAND"]
         assert [p["result"] for p in applied] == ["applied"] * 5
         assert all(p["name"] == "resume" for p in applied)

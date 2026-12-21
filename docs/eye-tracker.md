@@ -531,17 +531,17 @@ EyeLink, the TRACKPixx3 and the mouse stand-in.
 
 | `accept_pays` | An accepted target is paid |
 |---|---|
-| `measured` (the default) | not at the press: once the device or the walk has sampled or measured the target, as it was before 3.24 |
-| `press` | at the press, in the same moment as the accept, so the reward is tied to the instant the experimenter judged the animal to be looking |
+| `press` (the default) | at the press, in the same moment as the accept, so the reward is tied to the instant the experimenter judged the animal to be looking |
+| `measured` | not at the press: once the device or the walk has sampled or measured the target, as it was before 3.24 |
 
 ```yaml
 reward:
   on_calibration_target: {n_pulses: 1, pulse_ms: 100, inter_pulse_ms: 0}
-  accept_pays: press               # measured (the default) · press
+  accept_pays: press               # press (the default) · measured
 ```
 
-On the dashboard it is **Calibration accept pays** (When measured / At the
-press) among a parameter set's reward fields. Nothing else turns it on: no
+On the dashboard it is **Calibration accept pays** (At the press / When
+measured) among a parameter set's reward fields. Nothing else turns it on: no
 subject kind, rig or stage does. The mode changes only when a manual accept
 is paid. **A target the automated routine takes** is paid when it is taken
 in both, and in both a target is paid once, a skipped, missed or refused one
@@ -581,7 +581,7 @@ been measured.
 **A manual accept in a validation is taken only on a stable fixation
 before the press.** While a target is up, the walk keeps the newest window
 of gaze (`sample_s`, after the settle time), and SPACE is taken only when
-that window is a stable fixation. Under `accept_pays: press` that window is
+that window is a stable fixation. By default (`accept_pays: press`) that window is
 the target's measurement and is paid in the same moment: there is no second
 key, no wait after the press and, under `fixation`, no check of the error,
 so a stable fixation far from the target is paid (and still fails the
@@ -613,15 +613,15 @@ reward:
   on_calibration_target: {n_pulses: 1, pulse_ms: 100, inter_pulse_ms: 0}
   on_validation_target: {n_pulses: 1, pulse_ms: 60, inter_pulse_ms: 0}   # optional
   validation_pays: fixation        # fixation · within_limit
-  accept_pays: measured            # measured · press
+  accept_pays: press               # press · measured
 ```
 
 The validation reward is decided target by target, even if another target
 fails. A reward that fails or is refused ends the walk and stops the
 session, in every procedure (`REWARD_FAILED` / `REWARD_CANCELLED`).
 
-**EyeLink calibration: paid on inferred acceptance, or (`press`) at the
-accept alhazen sends.** Under `accept_pays: measured` the SPACE alhazen
+**EyeLink calibration: paid at the accept alhazen sends by default, or on
+inferred acceptance with `measured`.** Under `accept_pays: measured` the SPACE alhazen
 sends pays nothing itself; its target is paid when the Host PC is inferred
 to have taken it (the table below), as `accepted: manual`, and a SPACE the
 Host PC does not act on is never paid. Under `press`, with manual advance,

@@ -73,16 +73,16 @@ class RewardPolicy(Model):
     # error limits either way.
     validation_pays: Literal["fixation", "within_limit"] = "fixation"
     # When a target the experimenter accepts (SPACE, the live monitor's
-    # accept) is paid. `measured` — the default — not at the press: when
+    # accept) is paid. `measured`: not at the press, but when
     # the device has sampled the target (TRACKPixx3), when the Host PC is
     # inferred to have taken it (EyeLink), or, in a validation, when the
-    # fixation that follows the press is measured. `press`: at the press
-    # itself, so the reward marks the moment the experimenter judged the
+    # fixation that follows the press is measured. `press` (the default):
+    # at the press itself, so the reward marks the moment the experimenter judged the
     # subject was looking; in a validation the stable fixation before the
     # press is what is taken and paid (under `validation_pays`). A target
     # the automated routine takes is paid the same way in both, and either
     # way a target is paid once, and a skipped or missed one never.
-    accept_pays: Literal["measured", "press"] = "measured"
+    accept_pays: Literal["measured", "press"] = "press"
     # Multiplier on the pulse count, so a training stage can thin or fatten
     # every delivery at once — `on_fault` included, since a stage that pays
     # half as much for a correct trial should not pay a fault in full. Applied
