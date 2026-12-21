@@ -115,6 +115,10 @@
        For the session's own rig the editor starts from the choice this run will use: one kept for it here, else the
        session's carried one, so the picker shows what the next run does rather than the config's empty lists. */
     const f = form('rig', O.rig(), K.rigStart(r));
+    /* What Use for this run kept is this session's rig: the editor opens on it, each such setting marked against the config's own.
+       Settings, Rigs edits the config itself, so it never opens on a session's draft. */
+    const kept = !/^#\/settings/.test(location.hash) && r.name === S().rig && K.tempRig && K.tempRig.name === r.name ? K.tempRig.values : null;
+    if (kept) { f.values = clone(kept); f.kept = clone(kept); }
     const spec = editorSpec(f, view, {title: `Rig config “${r.name}”`, what: `Changes how alhazen drives this rig. Saved on this machine (${esc(K.machine)}) as <span class="mono">${esc(r.file.split('/').pop())}</span>.`, search: 'Search rig settings…', check: true, kind: 'rig config', copyName: r.name + '-copy', nameRule: 'Letters, digits, “-” and “_”. The copy is listed under Settings, Rigs.', updated: `Rig config “${r.name}” updated`, writes: true, arg: 'rig:' + r.name});
     /* The screen's own drawing size, where the system tells it: the sentence a fullscreen run would refuse with, and the numbers one press away. */
     const dp = r.display && r.display.problem ? r.display : null;
@@ -153,7 +157,7 @@
     if (schema.error || !schema.properties) return nothing(`Task parameters “${ps.label}”`, `The parameter choices of the task ${ps.task} could not be read${schema.error ? ': ' + schema.error : '.'}`);
     const temp = K.tempParams && K.tempParamsOf === ps.label ? K.tempParams : null;
     const f = form('par', O.task(schema), Object.assign(O.taskDefaults(schema), clone(temp || file.values || {})));
-    if (temp) f.saved = Object.assign(O.taskDefaults(schema), clone(file.values || {}));
+    if (temp) { f.kept = clone(f.values); f.saved = Object.assign(O.taskDefaults(schema), clone(file.values || {})); }
     return editorSpec(f, view, {search: 'Search parameters…', writes: !file.error, title: `Task parameters “${ps.label}”`, what: `Changes what the task${ps.task ? ` <span class="mono">${esc(ps.task)}</span>` : ''} runs with, ${ps.params ? `kept in <span class="mono">${esc(ps.params)}</span>` : 'which has no parameter file: these are the defaults written in its code'}. ${K.illus('Values: the task’s defaults')}`, kind: 'parameter set', copyName: ps.label + ' copy', nameRule: 'The name shown in the Task parameters list.', updated: `“${ps.label}” updated`, arg: 'par:' + ps.label}); };
 
   /* ---- Measure rig ---- */

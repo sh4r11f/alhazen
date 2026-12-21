@@ -352,7 +352,8 @@
   const dirtyDialog = () => { const d = document.getElementById('u5dialog'); if (!d || !d.open || settled) return false;
     /* Text that cannot be read yet is not in the form's values, and is an edit all the same. */
     const terr = d.querySelector('[data-terr]'); if (terr && !terr.hidden) return true;
-    const l = window.Forms.of(d); return !!l && !!l.form.saved && JSON.stringify(l.form.values) !== JSON.stringify(l.form.saved); };
+    /* A draft already kept for the run (Use for this run) and opened again is not an edit until it is changed again. */
+    const l = window.Forms.of(d), was = l && (l.form.kept || l.form.saved); return !!was && JSON.stringify(l.form.values) !== JSON.stringify(was); };
   const dirtyPage = () => [...document.querySelectorAll('main textarea, main input[type=text][data-keep]')].some((n) => !n.disabled && !n.readOnly && n.value !== n.defaultValue);
   /* A session's notes typed and not saved are kept through a redraw: still unsaved. */
   const drafts = () => (window.K && window.K.noteDrafts) || {};

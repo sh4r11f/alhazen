@@ -82,3 +82,32 @@ test('Update config says which page saved, so the config’s history names it', 
   await e.press(await e.open(), 'Update config');
   assert.equal(e.posts.find((x) => x.path === '/api/machine-rigs/save').body.by, 'rigs page');
 });
+
+test('The run page\'s editor opens again on what Use for this run kept, marked against the config', async () => {
+  const e = await editor();
+  const {page, rig} = e;
+  await page.go('#/setup');
+  const set = async (box, value) => {
+    const i = box.querySelector('[data-fld="monitor.distance_cm"] input');
+    i.value = value; i.dispatchEvent({type: 'input', target: i}); i.dispatchEvent({type: 'change', target: i}); await page.settle();
+  };
+  const shown = (box) => box.querySelector('[data-fld="monitor.distance_cm"] input').value;
+  await page.open('r4-rig', rig.name);
+  let d = page.document.getElementById('u5dialog');
+  const saved = shown(d);
+  await set(d, '57');
+  await e.press(d, 'Use for this run');
+  assert.equal(page.K.tempRig.values.monitor.distance_cm, 57);
+  await page.open('r4-rig', rig.name);
+  d = page.document.getElementById('u5dialog');
+  assert.equal(shown(d), '57', 'the editor shows what the next run uses');
+  assert.ok(d.querySelector('[data-fld="monitor.distance_cm"]').closest('.changed, [data-changed]') || /1 (setting )?changed|Changed/.test(d.textContent), 'and marks it against the config');
+  assert.equal(page.U.dirty(), false, 'opened again and not touched, it holds no unsaved edit');
+  await set(d, '60'); assert.equal(page.U.dirty(), true); await set(d, '57');
+  /* Settings, Rigs edits the config itself. */
+  page.close(); await page.go('#/settings/rigs');
+  assert.match(page.hash, /^#\/settings\/rigs/);
+  await page.open('rig-settings', rig.name);
+  assert.equal(shown(page.document.getElementById('u5dialog')), saved);
+  assert.deepEqual(page.problems(), []);
+});
