@@ -71,7 +71,11 @@
   const TYPED = 'main textarea[name], main input[type=text][data-keep][name]';
   const typed = () => { const seen = {}; return [...document.querySelectorAll(TYPED)].map((n) => { const i = (seen[n.name] = (seen[n.name] || 0) + 1) - 1; return n.disabled || n.readOnly || n.value === n.defaultValue ? null : {name: n.name, i, value: n.value, focus: n === document.activeElement, a: n.selectionStart, b: n.selectionEnd, top: n.scrollTop}; }).filter(Boolean); };
   const retype = (was) => { for (const t of was) { const n = [...document.querySelectorAll(TYPED)].filter((x) => x.name === t.name)[t.i]; if (!n || n.disabled || n.readOnly || n.value !== n.defaultValue) continue; n.value = t.value; n.scrollTop = t.top; if (t.focus && !document.querySelector('dialog[open]')) { n.focus({preventScroll: true}); try { n.setSelectionRange(t.a, t.b); } catch { /* not a text control */ } } } };
-  const rerender = (bg) => { K._nav = false; const was = typed(); K._bg = bg === true; try { window.dispatchEvent(new HashChangeEvent('hashchange')); } finally { K._bg = false; } retype(was); };
+  /* Nor is what an upload is asking (trust this host, a code, the preview's Upload now): its box, with its keys, goes back where the redraw left an empty one. */
+  const UPBOX = 'main [data-up-box]';
+  const asking = () => [...document.querySelectorAll(UPBOX)].filter((n) => n.dataset.upBox && n.firstChild);
+  const reask = (was) => { for (const old of was) { const n = [...document.querySelectorAll(UPBOX)].find((x) => x.dataset.upBox === old.dataset.upBox); if (n && n !== old && !n.firstChild) n.replaceWith(old); } };
+  const rerender = (bg) => { K._nav = false; const was = typed(), asked = asking(); K._bg = bg === true; try { window.dispatchEvent(new HashChangeEvent('hashchange')); } finally { K._bg = false; } retype(was); reask(asked); };
   const replaceHash = (href) => { if (location.hash === href) rerender(); else location.replace(href); };
   const quiet = (href) => { try { history.replaceState(null, '', href); } catch { /* file:// in some browsers */ } const p = parse(); ctx.q = p.q; if (onRun(ctx.p0) && run.state !== 'ready') run.href = hashNow(); };
   const mmss = (s) => { s = Math.max(0, Math.floor(s)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };

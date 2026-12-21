@@ -135,3 +135,34 @@ test('A session no launch here started shows how its own record says it ended, a
   /* A card from before it kept them: the day, and nothing said against its having finished. */
   assert.deepEqual([of(c).status, of(c).started], ['completed', c.date || '']);
 });
+
+test('What an upload is asking stays where it was when the page is drawn again', async () => {
+  const fx = fixture('current');
+  fx.servers.servers = [{id: 'srv1', name: 'bench', protocol: 'local', localPath: '/archive'}];
+  fx.servers.default = 'srv1';
+  const posted = [];
+  const page = await loadWorkspace({hash: '#/data', answer: answersFrom(fx, (path, body) => {
+    if (body === undefined && path.startsWith('/api/upload/job')) return {job: null};
+    if (body === undefined) throw Object.assign(new Error('Not found'), {status: 404});
+    if (path.startsWith('/api/upload/')) posted.push(path);
+    if (path === '/api/upload/preview') return {groups: []};
+    return {ok: true};
+  })});
+  /* The session's own panel, below the table; the same key in a row's menu asks in the table's panel. */
+  const key = () => page.document.querySelectorAll('main .c6 [data-act=do][data-do=upload]')[0];
+  const box = () => page.document.querySelector(`main [data-up-box="${key().dataset.arg}"]`);
+  assert.ok(key() && box(), 'the Data page has no upload for one session');
+  await page.act(key());
+  assert.deepEqual(posted, ['/api/upload/preview']);
+  const asked = box(), go = () => [...box().querySelectorAll('button')].find((b) => /Upload now/.test(b.textContent));
+  assert.ok(go(), asked.textContent);
+  // Something read arrives, a run ends: the page is drawn again, and the question is still there, with its keys.
+  page.K.rerender(true); await page.settle();
+  assert.equal(box(), asked);
+  assert.ok(page.document.getElementById('main').contains(asked));
+  go().fire ? go().fire('click') : go().dispatchEvent({type: 'click', target: go()});
+  await page.settle();
+  assert.deepEqual(posted, ['/api/upload/preview', '/api/upload/start']);
+  assert.equal(box().firstChild, null);
+  assert.deepEqual(page.problems(), []);
+});
