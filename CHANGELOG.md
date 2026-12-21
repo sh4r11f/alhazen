@@ -80,6 +80,11 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   browser on another computer, a dashboard with no display, no chooser
   installed), Browse… is switched off with the reason as its tooltip and in
   a line under the field, and the field is still typed in.
+  A path the chooser or a suggestion wrote is never changed (a folder's name
+  can end in a space on macOS and Linux), and the dashboard's server uses a
+  path as it is sent: registering, the folder check and a local upload
+  server's folder strip the space around it only when nothing is there
+  under the path as sent.
 - **Unsaved changes** are asked about in a small dialog of its own, centred
   above the page or the dialog it is about, instead of a strip placed in the
   page: "Unsaved changes", what would be lost, and **Keep editing** (the

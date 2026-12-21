@@ -137,10 +137,24 @@ class UploadSettings(BaseModel):
             )
         return value
 
-    @field_validator("control_path", "ssh_command", "local_path")
+    @field_validator("control_path", "ssh_command")
     @classmethod
     def _strip(cls, value: str) -> str:
         return value.strip()
+
+    @field_validator("local_path")
+    @classmethod
+    def _local_path(cls, value: str) -> str:
+        """A folder that is there under the text exactly as sent (a name can
+        end in a space) is that folder; otherwise the space around it goes."""
+        stripped = value.strip()
+        if value == stripped:
+            return value
+        try:
+            there = Path(value).expanduser().exists()
+        except (OSError, RuntimeError, ValueError):
+            there = False
+        return value if there else stripped
 
     def remote_folder(self, folder: str) -> str:
         """``<base path>/<folder>`` on the host; refused while unset."""

@@ -2106,6 +2106,21 @@ def _reward_calibration_summary(rig_path: Path) -> dict[str, Any] | str | None:
     }
 
 
+def path_as_sent(text: str) -> str:
+    """The path a request names. The dashboard sends a path exactly as its
+    chooser returned it, and a folder's name can end in a space, so the text
+    is used as it is when something is there; only when nothing is does the
+    space around it go (a caller that sent stray whitespace)."""
+    stripped = text.strip()
+    if text == stripped:
+        return text
+    try:
+        there = Path(text).expanduser().exists()
+    except (OSError, RuntimeError, ValueError):
+        there = False
+    return text if there else stripped
+
+
 class Workspace:
     def __init__(self, directory: Path):
         self.directory = directory.expanduser().resolve()
@@ -2187,6 +2202,7 @@ class Workspace:
         raise ValueError("Experiment is not registered")
 
     def add(self, path: str, python: str = "") -> dict[str, Any]:
+        path, python = path_as_sent(path), path_as_sent(python)
         root = Path(path).expanduser().resolve()
         if not (root / "run.py").is_file():
             raise ValueError(f"No run.py in {root}. Choose an Alhazen experiment folder.")
@@ -2308,7 +2324,7 @@ class Workspace:
         is typed. `problem` is why it cannot be registered (None when it
         can); `nearby` names the folders directly inside that are Alhazen
         experiments, for a path that stops one level short."""
-        text = path.strip()
+        text, python = path_as_sent(path), path_as_sent(python)
         if not text:
             return {"path": "", "ok": False, "problem": None}
         root = Path(text).expanduser().resolve()
@@ -2341,8 +2357,8 @@ class Workspace:
             with self.lock:
                 known = {p["path"] for p in self.projects}
             answer["nearby"] = [str(c) for c in children if str(c) not in known][:5]
-        if python.strip():
-            interpreter = Path(python.strip()).expanduser().absolute()
+        if python:
+            interpreter = Path(python).expanduser().absolute()
             answer["python"], answer["python_source"] = str(interpreter), "given"
             if not interpreter.is_file() and answer["problem"] is None:
                 answer["problem"] = "The Python interpreter does not exist"
