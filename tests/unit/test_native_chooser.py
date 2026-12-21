@@ -743,7 +743,8 @@ class TestTheRoute:
             "/api/manage/choose-path", {"kind": "folder", "title": "Experiment folder"}
         )
         assert status == 200
-        assert answer == {"available": True, "path": str(tmp_path)}
+        # A Windows chooser: Tk's slashes are Windows' own, on whatever this test runs on.
+        assert answer == {"available": True, "path": str(tmp_path).replace("/", "\\")}
         assert run.calls[0][0][3:5] == ["folder", "Experiment folder"]
 
     def test_it_needs_the_token_like_every_action(self, http):
