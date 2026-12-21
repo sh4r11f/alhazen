@@ -95,3 +95,23 @@ test('A rig config’s line says its own screen and tracker, not those of the pr
   assert.ok(page.main().includes('1920 × 1080 px · 120 Hz · mouse_sim · rehearsal data only'), page.main().slice(0, 600));
   assert.deepEqual(page.problems(), []);
 });
+
+test('Name this machine: the page says the new name at once, with no reload', async () => {
+  /* The name was read once as the page loaded, so Rigs kept saying the old one after Save name. */
+  const fx = fixture('current');
+  fx.rig_configs.machine = {label: 'old-name', hostname: 'box'};
+  const base = answersFrom(fx, none);
+  let named = null;
+  const page = await loadWorkspace({answer: (path, body) => {
+    if (path === '/api/machine-rigs/machine-name') { named = body.name; return {ok: true}; }
+    const out = base(path, body);
+    return named && path === '/api/machine-rigs' ? {...out, machine: {label: named, hostname: 'box'}} : out;
+  }, hash: '#/settings/rigs'});
+  assert.ok(page.main().includes('old-name'));
+  await page.open('machine-name');
+  const d = page.document.getElementById('u5dialog'), box = d.querySelector('[data-fpath="name"]');
+  box.value = 'bench-2'; for (const e of ['input', 'change']) box.dispatchEvent(new page.window.Event(e, {bubbles: true}));
+  await page.act(d.querySelector('[data-do="machine-name"]'));
+  assert.ok(page.main().includes('bench-2'), page.main().slice(0, 300));
+  assert.ok(!page.main().includes('old-name'));
+});

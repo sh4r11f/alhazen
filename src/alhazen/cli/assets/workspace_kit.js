@@ -23,7 +23,8 @@
   fillProj();
   /* Every registered experiment, as last read. */
   Object.defineProperty(K, 'projects', {get: () => fx.experiments.projects || [], enumerable: true});
-  K.machine = (fx.rig_configs.machine && fx.rig_configs.machine.label) || fx.system.machine || 'this computer';
+  /* This machine's name as last read: Name this machine changes it while the page is open. */
+  Object.defineProperty(K, 'machine', {get: () => (fx.rig_configs.machine && fx.rig_configs.machine.label) || fx.system.machine || 'this computer', enumerable: true});
   /* The experiment's short name: the breadcrumb chip and the launch summary. */
   K.short = proj.title;
   /* What other modules put back to its start when another experiment is opened (K.reopen). */
