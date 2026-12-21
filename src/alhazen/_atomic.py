@@ -62,6 +62,17 @@ def replace_file(
 _replace = replace_file
 
 
+def _line_ending(path: Path) -> str:
+    """The line ending ``path`` has now: that of its first line, LF for a
+    file that is not there, cannot be read or has no line end yet."""
+    try:
+        with path.open("rb") as f:
+            first = f.readline()
+    except OSError:
+        return "\n"
+    return "\r\n" if first.endswith(b"\r\n") else "\n"
+
+
 def replace_atomically(path: Path, text: str, *, newline: str | None = None) -> None:
     """Replace ``path`` with ``text`` so a reader sees the old file or the new
     one, never half of either.
@@ -72,10 +83,16 @@ def replace_atomically(path: Path, text: str, *, newline: str | None = None) -> 
     well as on POSIX. On Windows the rename is retried for about two seconds
     while another process holds the target open (see `replace_file`).
 
-    ``newline`` is passed to `open` as it is: None translates ``\\n`` to the
-    platform's line ending, and ``""`` writes ``text`` byte for byte — what
+    Line endings: with ``newline`` None the file keeps its own. A file that
+    ends its lines with CRLF is written with CRLF again and one with LF with
+    LF, whatever the platform, so a config under version control is not
+    rewritten whole by one save; a new file gets LF. Any other ``newline``
+    is passed to `open` as it is: ``""`` writes ``text`` byte for byte — what
     csv output needs, since it carries its own line endings already.
     """
+    if newline is None:
+        newline = _line_ending(path)
+        text = text.replace("\r\n", "\n")
     temporary = path.with_name(f"{path.name}.tmp")
     try:
         with temporary.open("w", encoding="utf-8", newline=newline) as f:
