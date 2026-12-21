@@ -2183,6 +2183,20 @@ class TestCalibrationTargetChoice:
         )
         command = workspace._command(request, workspace.directory / "job")
         assert command[-2:] == ["--calibration-preset", "cyan"]
+        # The page sends its menu's preset with every launch that calibrates.
+        # Extras that stand in for the tracker calibrate nothing, and run.py
+        # refused the preset beside them, so no such launch could start.
+        for extras in ("--simulate tracker --gaze mouse", "--simulate=all --gaze autopilot"):
+            simulated = workspace._command(
+                request.model_copy(update={"extra_args": extras}), workspace.directory / "job"
+            )
+            assert "--calibration-preset" not in simulated
+            assert simulated[-len(extras.split()) :] == extras.split()
+        kept = workspace._command(
+            request.model_copy(update={"extra_args": "--simulate reward"}),
+            workspace.directory / "job",
+        )
+        assert "--calibration-preset" in kept
         with pytest.raises(ValueError, match="unknown calibration preset.*large-amber-dot"):
             workspace._command(
                 request.model_copy(update={"calibration_preset": "large-amber-dot"}),

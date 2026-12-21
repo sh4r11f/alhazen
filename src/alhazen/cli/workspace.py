@@ -1446,6 +1446,31 @@ MODE_FLAGS = frozenset(
 SCRIPT_FLAGS = frozenset({"--out", "--rig", "--params", "--task-config"})
 
 
+def _simulates_the_tracker(extra_args: str) -> bool:
+    """Whether a launch's extra arguments stand in for the rig's eye tracker
+    (``--simulate tracker``, ``--simulate all``).
+
+    Such a launch calibrates nothing, and run.py refuses a calibration-target
+    flag beside it. The page always sends its Calibration menu's preset — the
+    menu has no "none" — so with these extras every launch was refused for a
+    flag the operator never chose and could not take away; the launcher
+    leaves the preset out instead. A ``--simulate`` it cannot read is left to
+    run.py, which says what is wrong with it.
+    """
+    try:
+        tokens = _extra_arguments(extra_args, frozenset())
+    except ValueError:
+        return False
+    named = None
+    for at, token in enumerate(tokens):
+        if token == "--simulate" and at + 1 < len(tokens):
+            named = tokens[at + 1]
+        elif token.startswith("--simulate="):
+            named = token.split("=", 1)[1]
+    names = {name.strip().lower() for name in (named or "").split(",")}
+    return bool(names & {"tracker", "all"})
+
+
 def _extra_arguments(text: str, reserved: frozenset[str]) -> list[str]:
     """The free-form arguments as argv, with any flag the launcher owns refused by name.
 
@@ -1671,6 +1696,8 @@ def _mode_command(
     flag renamed there fails here rather than in a child's console; the
     extras ride behind it, untouched, for the experiment's run.py to read.
     """
+    if request.calibration_preset is not None and _simulates_the_tracker(request.extra_args):
+        request = request.model_copy(update={"calibration_preset": None})
     refusal = flag_refusal(
         mode,
         headless=request.headless,
