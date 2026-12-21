@@ -405,3 +405,20 @@ def test_training_on_a_stand_in_names_the_machines_rig_and_takes_simulate(
     if ended["status"] == "failed":
         assert "stable refresh rate" in ended["log"], ended["log"][-1500:]
     no_children(dashboard)
+
+
+def test_a_finished_session_fits_a_narrow_window(browser: object, dashboard: Dashboard) -> None:
+    """With a session to show, Live session's status line (one line, cut
+    short) and the recent runs pushed the page 45 px wider than a phone."""
+    pid = dashboard.project("audit_scaffold")["id"]
+    assert any(r["status"] == "completed" for r in dashboard.runs())
+    narrow = Page(browser, dashboard, 390, 800)
+    try:
+        for route in ("#/live", "#/setup", "#/sessions", "#/results"):
+            narrow.go(f"{route}?project={pid}")
+            wider = narrow.page.evaluate(
+                "document.documentElement.scrollWidth - document.documentElement.clientWidth"
+            )
+            assert wider <= 1, f"{route} is {wider} px wider than the window"
+    finally:
+        narrow.close()
