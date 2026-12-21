@@ -133,8 +133,11 @@
     return spec; };
   D.params = D['r4-params'] = (label, view) => { const ps = proj.parameter_sets.find((p) => p.label === (label || S().paramSet)) || proj.parameter_sets[0];
     if (!ps) return nothing('Task parameters', 'This experiment declares no task parameters.');
-    /* The file's own values over the task's defaults; what was changed for this run comes first. */
-    const file = ps.params ? K.need(`/api/config?project=${encodeURIComponent(proj.id)}&path=${encodeURIComponent(ps.params)}`) : {values: {}};
+    /* The file's own values over the task's defaults; what was changed for this run comes first. A set with no file
+     * is the task's own defaults (run.py's default_params= or the task's default file), read in the experiment's
+     * interpreter: the schema's bare defaults leave out what that file sets, and then fail the task's own check. */
+    const coded = ps.params ? null : K.need('/api/task-settings', {action: 'defaults', project: proj.id, selected: ps.label});
+    const file = ps.params ? K.need(`/api/config?project=${encodeURIComponent(proj.id)}&path=${encodeURIComponent(ps.params)}`) : coded && {values: coded.values || {}};
     if (!file) return {waits: true, title: `Task parameters “${ps.label}”`, what: 'Reading the parameter file…', wide: true, body: '<p class="muted">Reading the parameter file…</p>', right: [cancel('Close')]};
     /* The fields are the chosen set's own task's: the page was loaded with the schema of the experiment's default
      * task only, so a set of another task asks for that task's schema and never draws or saves the default task's fields. */
@@ -145,7 +148,7 @@
     const temp = K.tempParams && K.tempParamsOf === ps.label ? K.tempParams : null;
     const f = form('par', O.task(schema), Object.assign(O.taskDefaults(schema), clone(temp || file.values || {})));
     if (temp) f.saved = Object.assign(O.taskDefaults(schema), clone(file.values || {}));
-    return editorSpec(f, view, {search: 'Search parameters…', writes: !file.error, title: `Task parameters “${ps.label}”`, what: `Changes what the task <span class="mono">${esc(ps.task)}</span> runs with, kept in <span class="mono">${esc(ps.params)}</span>. ${K.illus('Values: the task’s defaults')}`, kind: 'parameter set', copyName: ps.label + ' copy', nameRule: 'The name shown in the Task parameters list.', updated: `“${ps.label}” updated`, arg: 'par:' + ps.label}); };
+    return editorSpec(f, view, {search: 'Search parameters…', writes: !file.error, title: `Task parameters “${ps.label}”`, what: `Changes what the task${ps.task ? ` <span class="mono">${esc(ps.task)}</span>` : ''} runs with, ${ps.params ? `kept in <span class="mono">${esc(ps.params)}</span>` : 'which has no parameter file: these are the defaults written in its code'}. ${K.illus('Values: the task’s defaults')}`, kind: 'parameter set', copyName: ps.label + ' copy', nameRule: 'The name shown in the Task parameters list.', updated: `“${ps.label}” updated`, arg: 'par:' + ps.label}); };
 
   /* ---- Measure rig ---- */
   D.measure = (name) => { const r = K.rig(name || S().rig), groups = [...new Set(proj.measurements.map((m) => m.group))];

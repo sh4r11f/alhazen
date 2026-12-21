@@ -110,10 +110,12 @@
    * (undefined while it is being read) and draws the page again when the
    * answer arrives; K.drop(prefix) forgets answers a change made stale. ---- */
   const known = new Map();
-  K.need = (path) => {
+  K.need = (path, body) => {
+    /* A read the server takes as a POST (a task's defaults) is kept under its path and what was asked. */
+    const call = path; if (body) path = `${path} ${JSON.stringify(body)}`;
     if (known.has(path)) return known.get(path);
     known.set(path, undefined);
-    Boot.api(path).then((v) => window.Safe.answer(path, v), (e) => ({error: e.message})).then((v) => { if (!known.has(path)) return; known.set(path, v); if (path.startsWith('/api/runs/') && v && v.status === 'failed') K.build(); if (K.rerender) K.rerender(true); if (K.arrived) K.arrived(); });
+    Boot.api(call, body).then((v) => window.Safe.answer(path, v), (e) => ({error: e.message})).then((v) => { if (!known.has(path)) return; known.set(path, v); if (path.startsWith('/api/runs/') && v && v.status === 'failed') K.build(); if (K.rerender) K.rerender(true); if (K.arrived) K.arrived(); });
     return undefined;
   };
   K.drop = (prefix = '') => { for (const k of [...known.keys()]) if (k.startsWith(prefix)) known.delete(k); };

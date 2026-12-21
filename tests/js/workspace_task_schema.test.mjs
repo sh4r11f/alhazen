@@ -90,3 +90,51 @@ test('a task whose schema cannot be read is said, not drawn with the default tas
   assert.match(page.dialog(), /PaidParams failed to import/);
   assert.equal(page.document.querySelector('[data-do="cfg-update"]'), null);
 });
+
+/* An experiment with no parameter file runs on the defaults written in its code: run.py's default_params= or the
+ * task's own default file. The set's Settings open on those values, read in the experiment's interpreter; the
+ * schema's bare defaults leave out what that file sets (a required field, here), and the task then refuses them. */
+async function noFile({defaults = {values: {plain_only: 1, n_blocks: 3}}} = {}) {
+  const fx = fixture('current');
+  const proj = fx.experiments.projects.find((p) => p.id === fx.experiments.active) || fx.experiments.projects[0];
+  Object.assign(proj, {tasks: [], default_task: null, parameter_sets: [{label: 'Task defaults', task: null, params: null}], default_parameter_set: 'Task defaults', parameter_sets_error: null});
+  fx.task_schema = {properties: {plain_only: {default: 1, title: 'Plain Only', type: 'integer'}, n_blocks: {title: 'N Blocks', type: 'integer'}}, required: ['n_blocks'], title: 'Params', type: 'object'};
+  const posted = [];
+  const answer = answersFrom(fx, (path, body) => {
+    if (path.startsWith('/api/task-settings')) { posted.push(body); if (body.action !== 'defaults') return {values: body.values}; if (defaults instanceof Error) throw defaults; return defaults; }
+    throw Object.assign(new Error('Not found'), {status: 404});
+  });
+  const page = await loadWorkspace({answer, project: proj.id});
+  assert.deepEqual(page.problems(), []);
+  return {page, posted, proj};
+}
+
+test('a set with no file opens on the task’s own defaults, not the schema’s bare ones', async () => {
+  const {page, posted, proj} = await noFile();
+  await page.open('params', 'Task defaults');
+  assert.deepEqual(posted.filter((b) => b.action === 'defaults'), [{action: 'defaults', project: proj.id, selected: 'Task defaults'}]);
+  assert.doesNotMatch(page.dialog(), /kept in <span class="mono"><\/span>/);
+  assert.match(page.dialog(), /no parameter file/);
+  await page.act(page.document.querySelector('[data-do="cfg-use"]'));
+  const use = posted.find((b) => b.action === 'use');
+  assert.ok(use, 'Use for this run was sent');
+  assert.equal(use.values.n_blocks, 3);
+  assert.equal(posted.filter((b) => b.action === 'defaults').length, 1, 'the defaults are read once');
+  assert.deepEqual(page.problems(), []);
+});
+
+test('a task that declares no default file still opens, on the schema’s defaults', async () => {
+  const {page, posted} = await noFile({defaults: {values: null}});
+  await page.open('params', 'Task defaults');
+  await page.act(page.document.querySelector('[data-do="cfg-use"]'));
+  assert.equal(posted.find((b) => b.action === 'use').values.plain_only, 1);
+});
+
+test('the Run page names the task’s own defaults where there is no file to name', async () => {
+  const {page} = await noFile();
+  const line = () => page.document.querySelector('[data-r4=taskline]').innerHTML;
+  assert.equal(line(), 'Runs with the task’s own defaults.');
+  await page.open('params', 'Task defaults');
+  await page.act(page.document.querySelector('[data-do="cfg-use"]'));
+  assert.equal(line(), 'Runs with the task’s own defaults, changed for this run.');
+});

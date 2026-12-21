@@ -652,7 +652,9 @@
     },
     function taskLine() { const s = S();
       const ps = (proj.parameter_sets || []).find((p) => p.label === s.paramSet) || (proj.parameter_sets || [])[0];
-      document.querySelectorAll('[data-r4=taskline]').forEach((n) => { n.innerHTML = !ps ? 'This experiment declares no task parameters.' : K.tempParams ? `Runs with <span class="mono">${esc(ps.params)}</span>, changed for this run.` : ps.task ? `Runs the task <span class="mono">${esc(ps.task)}</span> with <span class="mono">${esc(ps.params)}</span>.` : `Runs with <span class="mono">${esc(ps.params)}</span>.`; });
+      /* A set with no file runs on the defaults written in the task's code: there is no file to name. */
+      const kept = ps && (ps.params ? `<span class="mono">${esc(ps.params)}</span>` : 'the task’s own defaults');
+      document.querySelectorAll('[data-r4=taskline]').forEach((n) => { n.innerHTML = !ps ? 'This experiment declares no task parameters.' : K.tempParams ? `Runs with ${kept}, changed for this run.` : ps.task ? `Runs the task <span class="mono">${esc(ps.task)}</span> with ${kept}.` : `Runs with ${kept}.`; });
     },
     function lastSite() { const who = S4.siteSubject(), last = K.lastSite(who), set = S4.site(), nb = (t) => `<span class="nb">${esc(t)}</span>`;
       /* Each token stays whole (sub-m1:, diameter 4 dva, ses 12); the line breaks between them. */
