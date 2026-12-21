@@ -121,6 +121,7 @@ from alhazen.devices.eyetracker.protocol import (
     AUTO,
     MANUAL,
     PAYS_AT_PRESS,
+    PAYS_MEASURED,
     TIME_BASE_DEVICE_SAMPLE,
     TIME_BASE_READ,
     AcceptPays,
@@ -1954,7 +1955,7 @@ class ViewPixxTracker:
         self._on_calibration_target: TargetAcceptedHook | None = None
         # When an experimenter's accept is told to it
         # (set_calibration_accept_pays).
-        self._accept_pays: AcceptPays = PAYS_AT_PRESS
+        self._accept_pays: AcceptPays = PAYS_MEASURED
         self._targets_taken: frozenset[int] = frozenset()
         # True while calibrate() is walking the targets. The device's own
         # per-target call un-arms the sample ring for the whole walk

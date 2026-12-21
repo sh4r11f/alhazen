@@ -40,6 +40,7 @@ from alhazen.devices.eyetracker.protocol import (
     AUTO,
     MANUAL,
     PAYS_AT_PRESS,
+    PAYS_MEASURED,
     TIME_BASE_READ,
     AcceptPays,
     CalibrationResult,
@@ -128,7 +129,7 @@ class MouseSimTracker:
         self._on_calibration_target: TargetAcceptedHook | None = None
         # When an experimenter's accept is told to it
         # (set_calibration_accept_pays).
-        self._accept_pays: AcceptPays = PAYS_AT_PRESS
+        self._accept_pays: AcceptPays = PAYS_MEASURED
         self._targets_taken: frozenset[int] = frozenset()
         # PsychoPy may hide the OS cursor for fullscreen windows.  In this
         # backend the cursor is the simulated gaze marker, so hiding it makes

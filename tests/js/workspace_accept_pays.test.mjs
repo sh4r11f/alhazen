@@ -9,7 +9,7 @@ import { answersFrom, fixture, loadWorkspace } from './load_workspace.mjs';
 const SCHEMA = {
   $defs: {RewardPolicy: {additionalProperties: false, properties: {
     validation_pays: {default: 'fixation', enum: ['fixation', 'within_limit'], title: 'Validation Pays', type: 'string'},
-    accept_pays: {default: 'press', enum: ['measured', 'press'], title: 'Accept Pays', type: 'string'},
+    accept_pays: {default: null, anyOf: [{enum: ['measured', 'press'], type: 'string'}, {type: 'null'}], title: 'Accept Pays'},
     scale: {default: 1.0, minimum: 0, title: 'Scale', type: 'number'},
   }, title: 'RewardPolicy', type: 'object'}},
   properties: {reward: {$ref: '#/$defs/RewardPolicy', default: {scale: 1.0}}},
@@ -43,16 +43,24 @@ async function editor(reward) {
 }
 
 test('the choice is drawn with At the press first and selected by default', async () => {
-  const {page, box} = await editor({scale: 1.0});
+  const {page, box, save} = await editor({scale: 1.0});
   assert.ok(box, 'reward.accept_pays is drawn');
   const html = box.outerHTML;
   assert.match(html, /Calibration accept pays/);
   assert.match(html, /When measured/);
   assert.match(html, /At the press/);
   assert.match(box.querySelector('.fhint').textContent, /When measured: once the tracker has sampled or measured it\. At the press: the moment SPACE/);
+  assert.match(box.querySelector('.fhint').textContent, /default when targets are paid/);
   assert.deepEqual(radios(box).map((r) => r.value), ['press', 'measured']);
   assert.equal(chosen(box), 'press');
+  assert.equal((await save()).reward.accept_pays, undefined);
   assert.deepEqual(page.problems(), []);
+});
+
+test('a null mode also shows the conditional default without opting in', async () => {
+  const {box, save} = await editor({scale: 1.0, accept_pays: null});
+  assert.equal(chosen(box), 'press');
+  assert.equal((await save()).reward.accept_pays, null);
 });
 
 test('a file that says at the press is shown so', async () => {

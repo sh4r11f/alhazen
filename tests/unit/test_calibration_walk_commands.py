@@ -47,10 +47,11 @@ class Knocks:
         self.plays += 1
 
 
-def run(sdk, backend: str, *, keys, advance="manual", rng=None, accept_pays=None, **target):
+def run(sdk, backend: str, *, keys, advance="manual", rng=None, accept_pays="press", **target):
     """One calibration on ``backend`` with a target hook that records
     (index, how, targets the device had sampled, time). An accept is told
-    at the press unless ``accept_pays`` says "measured"."""
+    at the press unless ``accept_pays`` says "measured" (the default of a
+    backend, TestAnAcceptIsToldWhenMeasured's)."""
     clock = FakeClock()
     display = WalkDisplay(clock, 60.0)
     sdk.state.clock, sdk.state.window = clock, display.window
@@ -74,8 +75,7 @@ def run(sdk, backend: str, *, keys, advance="manual", rng=None, accept_pays=None
     knocks = Knocks()
     if target.get("motion") == "ring_knock":
         tracker.calibration_targets.knock = knocks
-    if accept_pays is not None:
-        tracker.set_calibration_accept_pays(accept_pays)
+    tracker.set_calibration_accept_pays(accept_pays)
     told: list[tuple[int, str, int, float]] = []
     sdk.device.calibration_points.clear()
     tracker.set_calibration_target_hook(
@@ -135,7 +135,16 @@ class TestAnAcceptIsToldAtThePress:
 
 
 class TestAnAcceptIsToldWhenMeasured:
-    """``accept_pays: measured``: an accept is not told at the press."""
+    """``accept_pays: measured``, what a backend starts with: an accept is
+    not told at the press."""
+
+    def test_a_backend_starts_with_measured(self, mouse_sdk):  # noqa: F811
+        clock = FakeClock()
+        display = WalkDisplay(clock, 60.0)
+        tracker = MouseSimTracker(display, SCREEN, clock, mouse_cfg())
+        assert tracker._accept_pays == "measured"
+        cfg = EyeTrackerConfig(backend="viewpixx", calibration_type="HV5")
+        assert ViewPixxTracker(cfg, display, SCREEN, clock)._accept_pays == "measured"
 
     def test_the_trackpixx3_tells_an_accept_once_the_device_has_sampled_it(self, mouse_sdk):  # noqa: F811
         result, told, _ = run(mouse_sdk, "viewpixx", keys=KEYS, accept_pays="measured")

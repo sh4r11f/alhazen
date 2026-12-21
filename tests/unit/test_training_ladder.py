@@ -295,9 +295,11 @@ class TestResolve:
         assert policy.validation_pays == "within_limit"
         assert policy.accept_pays == mode
 
-    def test_a_stage_without_a_base_policy_uses_the_press_default(self, tmp_path):
+    def test_a_stage_without_a_base_policy_leaves_the_mode_for_the_session(self, tmp_path):
         stage = load_ladder(write_ladder(tmp_path)).stage("saccade")
-        assert _stage_reward(stage, None, "stage saccade").accept_pays == "press"
+        policy = _stage_reward(stage, None, "stage saccade")
+        assert policy.accept_pays is None
+        assert policy.on_calibration_target is None and policy.on_validation_target is None
 
     def test_a_stage_without_its_own_delivery_takes_the_files(self, tmp_path):
         resolved = resolve_stage(write_ladder(tmp_path), "hold", TASKS)
@@ -475,6 +477,8 @@ class TestTrainingSession:
         assert card["training"]["stage"] == "saccade"
         assert card["training"]["success"] == "LANDED"
         assert card["training"]["params_file"] == "task-monkey.yaml"
+        assert card["training"]["reward"]["accept_pays"] == "measured"
+        assert card["reward"]["policy"]["accept_pays"] == "measured"
         assert card["reward"]["policy"]["by_outcome"].keys() == {"LANDED"}
         rows = rows_of(built.data_root)
         assert {(r["training_ladder"], r["training_stage"]) for r in rows} == {

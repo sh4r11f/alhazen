@@ -84,9 +84,9 @@ class TestThePolicy:
         assert dumped["validation_pays"] == "within_limit"
         assert RewardPolicy.model_validate(dumped) == policy
 
-    def test_an_accept_is_paid_at_the_press_by_default(self):
-        assert RewardPolicy(on_calibration_target=CAL).accept_pays == "press"
-        assert RewardPolicy.model_json_schema()["properties"]["accept_pays"]["default"] == "press"
+    def test_the_session_can_distinguish_an_unset_mode_from_either_choice(self):
+        assert RewardPolicy(on_calibration_target=CAL).accept_pays is None
+        assert RewardPolicy.model_json_schema()["properties"]["accept_pays"]["default"] is None
 
     @pytest.mark.parametrize("mode", ["press", "measured"])
     def test_copies_keep_the_accept_payment_mode(self, mode):
@@ -252,7 +252,7 @@ class TestAnAcceptIsPaidAtThePress:
         rig = Rig(calibration_advance="manual")
         rig.subject.offset_px = FAR_PX
         rig.accept_each_target(5)
-        result, paid = told(rig)
+        result, paid = told(rig, accept_pays="press")
         assert [(index, how) for index, how, *_ in paid] == [(i, "manual") for i in range(1, 6)]
         # At the press (0.3 s, then every 0.5 s): the fixation was measured
         # before it, so nothing is waited for.

@@ -276,12 +276,13 @@ Alhazen's validation. A drift correction's target is not paid. Each target can p
 walk, including when moving back to redo a target. Omit both entries to
 leave target rewards off. `reward.scale` also applies to these pulses.
 
-- **SPACE accepts and pays in one moment by default: `accept_pays: press`.**
-  In calibration and validation, on every tracker, a target the
-  experimenter accepts (SPACE or ENTER at the rig, Resume on the live
-  monitor) is paid at the press. To keep the previous behaviour and pay
-  once the tracker has sampled or measured the target, set this in the
-  params file:
+- **When targets are paid, SPACE accepts and pays in one moment by
+  default.** With a reward dispenser and `on_calibration_target` or
+  `on_validation_target` set, the experimenter's accept (SPACE or ENTER at
+  the rig, Resume on the live monitor) pays at the press. Sessions with no
+  target rewards are unchanged: a manual validation still measures the gaze
+  window after the press. To keep the previous behaviour in a session that
+  pays for targets, set this in the params file:
 
   ```yaml
   reward:

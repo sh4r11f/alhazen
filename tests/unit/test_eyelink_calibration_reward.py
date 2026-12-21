@@ -674,7 +674,7 @@ class TestTheSessionPaysEachTarget:
 
 def hows(
     fake_pylink,  # noqa: F811
-    accept_pays: AcceptPays | None = None,
+    accept_pays: AcceptPays | None = "press",
     **cfg: Any,
 ) -> tuple[EyeLinkTracker, FakeEyeLink, list[tuple[int, str]]]:
     tracker, connection, _ = configured(fake_pylink, **{"calibration_type": "HV5", **cfg})
@@ -686,7 +686,7 @@ def hows(
 
 
 class TestSpaceIsPaidAtThePress:
-    def test_each_accept_is_told_as_manual_sent_by_default_and_the_inference_adds_nothing(
+    def test_each_accept_is_told_as_manual_sent_and_the_inference_adds_nothing(
         self,
         fake_pylink,  # noqa: F811
         fake_psychopy,  # noqa: F811
@@ -1008,6 +1008,12 @@ class TestAnAcceptPaidWhenMeasured:
     """``accept_pays: measured``: SPACE goes to the tracker and pays
     nothing; the target is paid when the tracker is inferred to have taken
     it, as before accepts were paid at the press."""
+
+    def test_a_tracker_without_a_mode_reports_measured_accepts(self, fake_pylink, fake_psychopy):  # noqa: F811
+        tracker, connection, told = hows(fake_pylink, accept_pays=None)
+        connection.on_turn = take_each_target(fake_psychopy.pressed)
+        assert tracker.calibrate().ok is True
+        assert told == [(i, "manual") for i in range(1, 6)]
 
     def test_each_target_is_told_once_the_tracker_has_gone_on_from_it(
         self,

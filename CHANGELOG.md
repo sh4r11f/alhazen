@@ -29,11 +29,11 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Changed
 
-- Calibration and validation targets accepted by the experimenter now pay at
-  the press (`reward.accept_pays: press`) by default. This changes when rewards
-  are delivered in sessions that relied on the previous default. Set
-  `accept_pays: measured` in the params file's `reward` block to keep paying
-  when the target is measured.
+- When a session pays for calibration or validation targets, the
+  experimenter's accept now pays at the press by default. Set
+  `reward.accept_pays: measured` to keep paying when the target is measured.
+  Sessions that pay for no target are unchanged, including which gaze window
+  a manual validation uses.
 
 ## 4.2.0 - 2026-12-21
 

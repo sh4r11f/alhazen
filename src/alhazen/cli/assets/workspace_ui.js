@@ -484,7 +484,8 @@
   const setPath = (o, p, v) => { const ks = p.split('.'); let x = o; ks.slice(0, -1).forEach((k) => { if (x[k] == null || typeof x[k] !== 'object') x[k] = {}; x = x[k]; }); if (v === undefined) delete x[ks.at(-1)]; else x[ks.at(-1)] = v; };
   U.getPath = getPath; U.setPath = setPath;
   /* A key the config leaves out has the source's default. */
-  const valOf = (d, vals) => { const v = getPath(vals, d.path); return v === undefined ? (d.def === undefined ? null : d.def) : v; };
+  const fieldValue = (d, vals) => { const v = getPath(vals, d.path); return v === null && d.nullUsesDefault ? undefined : v; };
+  const valOf = (d, vals) => { const v = fieldValue(d, vals); return v === undefined ? (d.def === undefined ? null : d.def) : v; };
   /* The rule a value breaks, in words; '' when it is fine. */
   U.check = (d, v) => {
     if (v == null || v === '' || (d.required && Array.isArray(v) && !v.length)) return d.required ? `${d.label} is required.` : '';
@@ -505,7 +506,7 @@
   const visible = (d, vals) => !d.when || d.when(vals);
   /* The reference a field is compared with: the source's default, else the saved value. */
   /* What a field is compared with: its default, or in a config editor what is saved (the default where the file leaves it out). */
-  const savedOf = (d, form) => (form.ref === 'saved' ? getPath(form.saved, d.path) : undefined);
+  const savedOf = (d, form) => (form.ref === 'saved' ? fieldValue(d, form.saved) : undefined);
   const refOf = (d, form) => { const s = savedOf(d, form); return s !== undefined ? s : d.def !== undefined ? d.def : getPath(form.saved, d.path); };
   /* A JSON field with nothing in it (no value, or an empty mapping or list) is an empty box, not "{}". */
   const jsonText = (v) => (v == null || (typeof v === 'object' && !Object.keys(v).length) ? '' : JSON.stringify(v));
