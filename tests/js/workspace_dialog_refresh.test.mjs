@@ -92,3 +92,14 @@ test('Measure rig: what was chosen in the dialog is kept over a background refre
   assert.equal(t.d().querySelector('[data-measure]').dataset.mark, 'chosen', 'the same dialog, not one opened again');
   assert.deepEqual(t.page.problems(), []);
 });
+
+test('Ask AI: a question being typed is kept over a background refresh', async () => {
+  const t = await load();
+  await t.page.open('ai');
+  const q = () => t.d().querySelector('[name=ai-q]');
+  q().value = 'what does this session show?';
+  await t.refresh();
+  assert.ok(t.d().open);
+  assert.equal(q().value, 'what does this session show?');
+  assert.deepEqual(t.page.problems(), []);
+});
