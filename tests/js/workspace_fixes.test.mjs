@@ -115,3 +115,10 @@ test('Name this machine: the page says the new name at once, with no reload', as
   assert.ok(page.main().includes('bench-2'), page.main().slice(0, 300));
   assert.ok(!page.main().includes('old-name'));
 });
+
+test('A session of one trial is said as one trial', async () => {
+  const page = await loadWorkspace({answer: answersFrom(fixture('current'))});
+  const s = Object.assign({}, page.K.sessions.find((x) => x.hasData), {trials: 1});
+  assert.match(page.B.sessionHead(s), / · 1 trial<\/p>/);
+  assert.match(page.B.sessionHead(Object.assign({}, s, {trials: 2})), / · 2 trials<\/p>/);
+});
