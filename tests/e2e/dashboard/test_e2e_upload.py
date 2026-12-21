@@ -10,7 +10,9 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import sys
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -21,6 +23,8 @@ from test_e2e_sessions import launch, put, setup, switch
 
 sys.path.insert(0, str(REPO / "tests" / "unit"))
 from sftp_standin import StandIn, remote_path  # noqa: E402
+
+from alhazen.data.paths import windows_path_limit  # noqa: E402
 
 SERVERS = "#/settings/servers"
 PASSWORD = "correct horse"
@@ -320,6 +324,69 @@ def test_a_folder_server_is_the_default_then_removed(
     dashboard.restart()
     page.open(SERVERS)
     assert "Backup disk" not in page.text() and "First Default" in " ".join(page.text().split())
+    assert page.errors == [], page.errors
+
+
+def test_every_session_not_yet_uploaded_is_copied_at_once(
+    page: Page, dashboard: Dashboard, experiment: Path, tmp_path: Path
+) -> None:
+    pid = dashboard.project("audit_scaffold")["id"]
+    for subject in ("w01", "w02"):
+        setup(page, dashboard, "simulate")
+        put(page, "usubject", subject)
+        put(page, "uinitials", "AB")
+        put(page, "trials", "1")
+        switch(page, "headless", True)
+        done = dashboard.wait_run(launch(page, dashboard)["id"])
+        assert done["status"] == "completed", done["log"][-1500:]
+    # A folder so deep that Windows could not write the copies is refused with the
+    # reason, before anything is written; a folder with room takes every session.
+    deep = tmp_path / "profond"
+    deep = deep.with_name("profond".ljust(200 - len(str(deep)) + 7, "x"))
+    deep.mkdir()
+    folder = Path(tempfile.mkdtemp(prefix="Disque de sauvegarde "))
+    disks = (("Deep disk", deep), ("Backup disk", folder))
+    for name, where in disks:
+        page.open(SERVERS)
+        page.open_dialog("server")
+        page.fill("name", name)
+        page.choose("protocol", "A folder here")
+        page.type_path("localPath", str(where))
+        page.done("server-save")
+    try:
+        for name, where in disks:
+            if where is deep and windows_path_limit() is None:
+                continue
+            # Upload all goes to the default server, which its plan names.
+            sid = named(dashboard, name)["id"]
+            if kept(dashboard)["default"] != sid:
+                page.open(SERVERS)
+                page.pick(f"srv-{sid}", "Use by default")
+                wait_for(lambda s=sid: kept(dashboard)["default"] == s, "the default to change")
+            page.open(f"#/data?project={pid}")
+            page.page.click("main [data-act=do][data-do=upload-all]")
+            wait_job(page, "to copy.")
+            assert name in job(page) or str(where) in job(page), job(page)
+            page.page.get_by_role("button", name="Upload now").click()
+            if where is deep:
+                wait_job(page, "too long for this computer", 120)
+                assert "LongPathsEnabled" in job(page) and "Nothing was copied" in job(page)
+                assert not any(deep.iterdir())
+                continue
+            wait_job(page, "verified", 180)
+            here = experiment / "data-rehearsal"
+            there = folder / "audit_scaffold-rehearsal"
+            for subject in ("w01", "w02"):
+                manifest = next(here.rglob(f"sub-{subject}/**/manifest.yaml"))
+                copy = there / manifest.relative_to(here)
+                assert copy.read_bytes() == manifest.read_bytes()
+            # Nothing is left to upload: the key is gone, here and after a reload.
+            page.reload()
+            page.go(f"#/data?project={pid}")
+            page.wait_text("Uploaded and verified", "main")
+            assert page.page.locator("main [data-do=upload-all]").count() == 0
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
     assert page.errors == [], page.errors
 
 

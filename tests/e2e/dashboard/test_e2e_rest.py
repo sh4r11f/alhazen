@@ -13,6 +13,10 @@ from test_e2e_rigs import RIGS, drop, edit, rig_file
 from test_e2e_sessions import launch, put, setup
 
 
+def unfold(page: Page) -> None:
+    page.page.evaluate("document.querySelectorAll('main details').forEach(d => { d.open = true })")
+
+
 def copied(page: Page) -> str:
     return page.page.evaluate("navigator.clipboard.readText()")
 
@@ -168,15 +172,17 @@ def test_the_site_of_the_last_session_is_used_again(page: Page, dashboard: Dashb
     put(page, "usubject", "s01")
     put(page, "uinitials", "AB")
     put(page, "trials", "1")
+    unfold(page)
     for name, value in (("site-x", "3.5"), ("site-y", "-2"), ("site-size", "1.5")):
         put(page, name, value)
+        unfold(page)
     put(page, "site-area", "V4")
     run = dashboard.wait_run(launch(page, dashboard)["id"], 180)
     assert run["status"] == "completed", run["status"]
     page.reload()
     page.page.wait_for_selector("main [data-act=r4-start]")
-    page.page.evaluate("document.querySelectorAll('main details').forEach(d => { d.open = true })")
     put(page, "usubject", "s01")
+    unfold(page)
     # A site is this launch's alone: a reload empties it, and Use brings the last one back.
     assert page.page.input_value("main [name=site-x]") == ""
     page.page.click("main [data-act=r4-site-last]")
@@ -184,3 +190,94 @@ def test_the_site_of_the_last_session_is_used_again(page: Page, dashboard: Dashb
     got = [page.page.input_value(f"main [name=site-{k}]") for k in ("x", "y", "size", "area")]
     assert got == ["3.5", "-2", "1.5", "V4"], got
     page.page.click("main [data-act=r4-site-clear]")
+
+
+def test_a_group_that_is_no_group_is_said_and_edit_goes_to_its_field(
+    page: Page, dashboard: Dashboard
+) -> None:
+    drop(dashboard, "bench")
+    dashboard.add_rig("alhazen/mac", "bench")
+    try:
+        was = rig_file(dashboard, "bench").read_bytes()
+        page.open(RIGS)
+        page.menu("bench", "Edit as text\u2026")
+        page.page.wait_for_selector("#u5-text:visible")
+        text = page.page.input_value("#u5-text")
+        assert "devices: {}" in text
+        page.page.fill(
+            "#u5-text", text.replace("devices: {}", "devices:" + chr(10) + "  eyetracker: 5")
+        )
+        page.page.dispatch_event("#u5-text", "change")
+        page.do("cfg-check")
+        page.wait_text("devices.eyetracker: not a group of settings", "#u5dialog .derr")
+        page.page.click("#u5dialog .derr [data-act=u5-goto]")
+        page.settle()
+        assert not page.page.locator("#u5-text").is_visible()
+        at = page.page.evaluate("document.activeElement.closest('[data-fld]')?.dataset.fld || ''")
+        assert at.startswith("devices.eyetracker."), at
+        page.close_dialog()
+        assert rig_file(dashboard, "bench").read_bytes() == was
+    finally:
+        drop(dashboard, "bench")
+
+
+def test_a_rig_file_that_does_not_load_is_said_and_edit_opens_its_setting(
+    page: Page, dashboard: Dashboard
+) -> None:
+    drop(dashboard, "bench")
+    dashboard.add_rig("alhazen/mac", "bench")
+    try:
+        file = rig_file(dashboard, "bench")
+        text = file.read_text(encoding="utf-8")
+        assert "distance_cm: 45" in text
+        file.write_text(text.replace("distance_cm: 45", "distance_cm: -3"), encoding="utf-8")
+        page.open(RIGS)
+        page.wait_text("Rig config bench does not load")
+        page.page.click("main [data-act=rig-field]")
+        page.page.wait_for_selector("#u5dialog")
+        page.settle()
+        at = page.page.evaluate("document.activeElement.closest('[data-fld]')?.dataset.fld || ''")
+        # The error names the group, so the editor opens on the group's first setting.
+        assert at.startswith("monitor."), at
+        assert page.value("monitor.distance_cm") in ("-3", "-3.0")
+        page.fill("monitor.distance_cm", "52")
+        page.done("cfg-update")
+        assert read_yaml(file)["monitor"]["distance_cm"] == 52
+        page.reload()
+        page.go(RIGS)
+        assert page.page.locator("main [data-act=rig-field]").count() == 0
+    finally:
+        drop(dashboard, "bench")
+
+
+def test_a_pop_out_is_closed_by_its_own_key_and_the_dialog_stays(
+    page: Page, dashboard: Dashboard
+) -> None:
+    setup(page, dashboard, "simulate")
+    page.open_dialog("r4-params")
+    page.page.click("#u5dialog [data-pop=saveas]")
+    page.page.wait_for_selector("#pop-saveas:visible")
+    page.page.click("#u5dialog [data-act=u5-popclose]:visible")
+    page.settle()
+    assert not page.page.locator("#pop-saveas").is_visible()
+    assert page.dialog_open()
+    page.close_dialog()
+
+
+def test_a_column_added_to_a_subject_is_removed_again(page: Page, dashboard: Dashboard) -> None:
+    pid = dashboard.project("audit_scaffold")["id"]
+    page.open(f"#/general?project={pid}")
+    page.open_dialog("subject")
+    page.fill("code", "p01")
+    for key, value in (("handedness", "left"), ("cage", "7")):
+        page.page.click("#u5dialog [data-act=u5-pair-add]")
+        row = page.page.locator("#u5dialog .pairs5-row").last
+        row.locator("[data-part=k]").fill(key)
+        row.locator("[data-part=v]").fill(value)
+    page.page.locator("#u5dialog .pairs5-row").first.locator("[data-act=u5-pair-del]").click()
+    assert page.page.locator("#u5dialog .pairs5-row").count() == 1
+    page.done("subject-save")
+    page.wait_text("sub-p01")
+    people = dashboard.get(f"/api/manage/people?project={pid}")
+    kept = next(s for s in people["subjects"] if s["code"] == "p01")
+    assert kept["extra"] == [["cage", "7"]], kept

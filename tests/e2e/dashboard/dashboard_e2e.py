@@ -436,6 +436,15 @@ class Dashboard:
     def get(self, path: str) -> Any:
         return self.call(path)
 
+    def raw(self, path: str) -> tuple[bytes, Any]:
+        """What a GET answers that is no JSON: its bytes and its headers."""
+        request = urllib.request.Request(
+            self.origin + path, headers={"X-Alhazen-Token": self.token}
+        )
+        COVER["routes"].add(route_name("GET", path))
+        with urllib.request.urlopen(request, timeout=60) as answer:
+            return answer.read(), answer.headers
+
     def post(self, path: str, body: Any) -> Any:
         return self.call(path, body)
 
@@ -489,16 +498,21 @@ class Page:
             lambda m: self.errors.append(f"console: {m.text}") if m.type == "error" else None,
         )
         self.context.on("response", self._response)
+        # A download has no response the page is told of; what was asked for is counted.
+        self.context.on("request", self._request)
         self.open()
+
+    def _request(self, request: Any) -> None:
+        path = request.url.removeprefix(self.dashboard.origin)
+        if path.startswith("/") and request.url != path:
+            sent = None
+            if request.method == "POST":
+                with contextlib.suppress(Exception):
+                    sent = request.post_data_json
+            COVER["routes"].add(route_name(request.method, path, sent))
 
     def _response(self, response: Any) -> None:
         path = response.url.removeprefix(self.dashboard.origin)
-        if path.startswith("/") and response.url != path:
-            sent = None
-            if response.request.method == "POST":
-                with contextlib.suppress(Exception):
-                    sent = response.request.post_data_json
-            COVER["routes"].add(route_name(response.request.method, path, sent))
         if "/api/" in response.url and response.status >= 400:
             path = response.url.split("/api/", 1)[1]
             self.failed.append((response.request.method, "/api/" + path, response.status))

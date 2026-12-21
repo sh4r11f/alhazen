@@ -47,6 +47,21 @@ def test_the_live_monitor_shows_a_windowed_session_and_its_buttons_reach_it(
     for channel in ("state", "streams"):
         wait_for(lambda c=channel: got("GET", c, 200), f"the {channel} channel", 30)
 
+    # In a narrow window the plots that do not fit the bar are under More.
+    page.page.set_viewport_size({"width": 390, "height": 800})
+    page.page.wait_for_selector("main [data-monbar] .more-tabs5:visible")
+    page.page.click("main [data-monbar] .more-tabs5")
+    under = page.page.locator("#menu-more-panels [data-act=d5-tab]").first
+    tab = under.get_attribute("data-arg")
+    under.click()
+    wait_for(
+        lambda: page.page.get_attribute(f"[id='{tab}']", "aria-selected") == "true",
+        "the plot under More to be chosen",
+    )
+    assert page.page.locator(f"[id='{tab}']").is_visible()
+    page.page.set_viewport_size({"width": 1400, "height": 900})
+    page.page.locator("main [data-monbar] [role=tab]").first.click()
+    frame.wait_for_selector("button[data-command=resume]:visible")
     frame.locator("button[data-command=resume]:visible").first.click()
     wait_for(lambda: got("POST", "command", 202), "Resume to reach the session", 20)
     wait_for(lambda: re.search(r"Trial \d+", frame.locator("body").inner_text()), "a trial", 60)
