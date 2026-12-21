@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from alhazen._atomic import replace_file
 from alhazen.platform_client import bundles
 from alhazen.platform_client.errors import BundleError
 from alhazen.platform_client.safety import is_id
@@ -281,7 +282,7 @@ def _write_private(path: Path, text: str) -> None:
             stream.write(text)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(tmp, path)
+        replace_file(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)

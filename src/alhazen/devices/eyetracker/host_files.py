@@ -52,6 +52,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from alhazen._atomic import replace_file
+
 log = logging.getLogger(__name__)
 
 # Session names count seconds from here (2020-01-01T00:00:00Z) in six
@@ -371,7 +373,7 @@ class HostFileLedger:
         }
         temporary = path.with_name(path.name + ".writing")
         temporary.write_text(json.dumps(record, sort_keys=True) + "\n", encoding="utf-8")
-        os.replace(temporary, path)
+        replace_file(temporary, path)
 
     def clear(self, name: str) -> None:
         """Remove ``name``'s own record, and no other."""

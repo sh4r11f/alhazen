@@ -84,3 +84,33 @@ class TestStatusFileNeverEndsAMeasurement:
         fake = type("R", (), {"records": [], "stopped": False, "report_path": None})()
         StatusFile(path).write(fake, "reward.juice")
         assert json.loads(path.read_text(encoding="utf-8"))["current"] == "reward.juice"
+
+
+class TestTheOwnerOnlyWritersRetryToo:
+    """server.json, the upload servers and the library keep their own
+    owner-only temporary file, and renamed it with a bare os.replace: a
+    dashboard starting while anything read its server.json (a launcher
+    waiting for the address, a second instance, a virus scanner) ended at
+    once with "CANNOT OPEN DASHBOARD: [WinError 5] Access is denied"."""
+
+    @pytest.mark.parametrize(
+        "module, writer",
+        [
+            ("alhazen.cli.dashboard", "_write_owner_only"),
+            ("alhazen.cli.upload_servers", "_write_private"),
+            ("alhazen.platform_client.library", "_write_private"),
+        ],
+    )
+    def test_a_held_target_is_waited_for(self, tmp_path, monkeypatch, module, writer):
+        import importlib
+
+        target = tmp_path / "server.json"
+        target.write_text("old", encoding="utf-8")
+        replace, calls = _flaky_replace(3)
+        monkeypatch.setattr(atomic.os, "replace", replace)
+        monkeypatch.setattr(atomic.sys, "platform", "win32")
+        monkeypatch.setattr(atomic.time, "sleep", lambda s: None)
+        getattr(importlib.import_module(module), writer)(target, "new")
+        assert target.read_text(encoding="utf-8") == "new"
+        assert calls["n"] == 4
+        assert [p.name for p in tmp_path.iterdir()] == ["server.json"]

@@ -22,7 +22,10 @@ _REPLACE_ATTEMPTS = 20
 _REPLACE_PAUSE_S = 0.1
 
 
-def _replace(source: Path, target: Path) -> None:
+def replace_file(source: Path | str, target: Path | str) -> None:
+    """`os.replace`, retried on Windows while another process holds the
+    target open: for a writer that keeps its own temporary file (an
+    owner-only one, say) and needs only the rename."""
     for attempt in range(_REPLACE_ATTEMPTS):
         try:
             os.replace(source, target)
@@ -33,6 +36,9 @@ def _replace(source: Path, target: Path) -> None:
             time.sleep(_REPLACE_PAUSE_S)
 
 
+_replace = replace_file
+
+
 def replace_atomically(path: Path, text: str, *, newline: str | None = None) -> None:
     """Replace ``path`` with ``text`` so a reader sees the old file or the new
     one, never half of either.
@@ -41,7 +47,7 @@ def replace_atomically(path: Path, text: str, *, newline: str | None = None) -> 
     rename is only atomic within one filesystem), then renamed over the
     target with `os.replace`, which replaces an existing file on Windows as
     well as on POSIX. On Windows the rename is retried for about two seconds
-    while another process holds the target open (see `_replace`).
+    while another process holds the target open (see `replace_file`).
 
     ``newline`` is passed to `open` as it is: None translates ``\\n`` to the
     platform's line ending, and ``""`` writes ``text`` byte for byte — what
@@ -55,7 +61,7 @@ def replace_atomically(path: Path, text: str, *, newline: str | None = None) -> 
             # Onto the disk before the rename: otherwise a power cut can
             # leave the real name pointing at data that was never written.
             os.fsync(f.fileno())
-        _replace(temporary, path)
+        replace_file(temporary, path)
     finally:
         # Still there only if something above failed. Removed so a stray,
         # half-written file is never mistaken for the real one; the error

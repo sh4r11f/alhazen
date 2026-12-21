@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from pydantic import ValidationError
 
 from alhazen import __version__
+from alhazen._atomic import replace_file
 from alhazen.cli.console_break import interrupt_on_console_break
 from alhazen.cli.machine_rig_sync import RigSync
 from alhazen.cli.monitor_proxy import GONE, Gone, MonitorProxy, saved_page
@@ -171,7 +172,7 @@ def _write_owner_only(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             stream.write(text)
-        os.replace(tmp, path)
+        replace_file(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)

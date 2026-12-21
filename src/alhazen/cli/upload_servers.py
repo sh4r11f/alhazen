@@ -45,6 +45,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from alhazen._atomic import replace_file
 from alhazen.cli.credential_vault import CredentialVault, VaultUnavailable
 from alhazen.cli.upload_transport import UploadError, UploadSettings, load_settings
 from alhazen.platform_client.errors import InvalidRequest
@@ -85,7 +86,7 @@ def _write_private(path: Path, text: str) -> None:
             stream.write(text)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(tmp, path)
+        replace_file(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
