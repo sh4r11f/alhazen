@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -64,18 +65,108 @@ READ = """() => {
 }"""
 
 
-def route_name(method: str, path: str) -> str:
-    """A request as the inventory names it: no query, no run or config id."""
+# The three routes that do one of several things by the "action" they are sent.
+BY_ACTION = {
+    "/api/manage/people": ("workspace_manage.py", "def people_action"),
+    "/api/upload/servers": ("workspace_upload.py", "def _servers_post"),
+    "/api/upload/login": ("workspace_upload.py", "def login"),
+}
+# A run's own routes, which dashboard.py tells apart by how the path ends.
+OF_A_RUN = [
+    "GET /api/runs/<id>",
+    "GET /api/runs/<id>/live",
+    "GET /api/runs/<id>/monitor",
+    "GET /api/runs/<id>/monitor-page",
+    "GET /api/runs/<id>/monitor/api/*",
+    "POST /api/runs/<id>/monitor/api/*",
+    "GET /media/*",
+    "GET /data-page/*",
+]
+
+
+def route_name(method: str, path: str, body: Any = None) -> str:
+    """A request as the inventory names it: no query, no run or config id,
+    and the action of a route that does several things."""
+    if path.split("?", 1)[0] in BY_ACTION and isinstance(body, dict) and body.get("action"):
+        return f"{method} {path.split('?', 1)[0]} action={body['action']}"
     path = path.split("?", 1)[0]
     parts = path.split("/")
     if path.startswith("/api/runs/") and len(parts) > 3:
         parts[3] = "<id>"
-        parts = parts[:6] if "monitor" in parts[4:5] and len(parts) > 5 else parts
-        if len(parts) > 6:
+        if parts[4:6] == ["monitor", "api"]:
             parts = [*parts[:6], "*"]
     if path.startswith(("/media/", "/data-page/")):
         parts = [*parts[:2], "*"]
     return f"{method} {'/'.join(parts)}"
+
+
+def server_routes() -> list[str]:
+    """Every route the dashboard server answers, read from its source: the
+    paths dashboard.py compares against, and the sub-routes of the manage,
+    upload and data handlers."""
+    cli = REPO / "src" / "alhazen" / "cli"
+    source = (cli / "dashboard.py").read_text(encoding="utf-8")
+    gets, posts = source.index("def do_GET"), source.index("def do_POST")
+    routes = set()
+    for found in re.finditer(r'path (==|\.startswith\(|\.endswith\()\s*"([^"]+)"', source):
+        if found.start() < gets:
+            continue
+        star = "*" if "starts" in found.group(1) else ""
+        routes.add(f"{'GET' if found.start() < posts else 'POST'} {found.group(2)}{star}")
+    under = {
+        "workspace_manage.py": "/api/manage/",
+        "workspace_upload.py": "/api/upload/",
+        "workspace_data.py": "/api/data/",
+    }
+    for name, prefix in under.items():
+        handler = ""
+        text = (cli / name).read_text(encoding="utf-8")
+        for found in re.finditer(r'def (\w+)\(|if route == "([^"]+)"', text):
+            if found.group(1):
+                handler = found.group(1)
+            else:
+                routes.add(f"{'POST' if 'post' in handler else 'GET'} {prefix}{found.group(2)}")
+    for path, (name, handler) in BY_ACTION.items():
+        text = (cli / name).read_text(encoding="utf-8")
+        text = text[text.index(handler) :]
+        text = re.split(r"\r?\n    def ", text)[0]
+        routes.discard(f"POST {path}")
+        routes.update(
+            f"POST {path} action={found.group(1)}"
+            for found in re.finditer(r'action == "([^"]+)"', text)
+        )
+    return sorted(routes | set(OF_A_RUN))
+
+
+def write_coverage(to: Path) -> dict[str, Any]:
+    """Found against exercised, by kind, as the audit's matrix counts them."""
+
+    def reached(route: str) -> bool:
+        if route in COVER["routes"]:
+            return True
+        method, _, path = route.partition(" ")
+        stem = path.rstrip("*")
+        return path.endswith("*") and any(
+            seen.startswith(f"{method} {stem}") for seen in COVER["routes"]
+        )
+
+    routes = server_routes()
+    report: dict[str, Any] = {"pages": sorted(COVER["pages"])}
+    for kind in ("acts", "do", "dialogs"):
+        report[kind] = {
+            "found": len(FOUND[kind]),
+            "exercised": len(COVER[kind] & FOUND[kind]),
+            "not exercised": sorted(FOUND[kind] - COVER[kind]),
+        }
+    report["routes"] = {
+        "found": len(routes),
+        "exercised": sum(reached(route) for route in routes),
+        "not exercised": [route for route in routes if not reached(route)],
+        "also requested": sorted(r for r in COVER["routes"] if r not in routes),
+    }
+    to.parent.mkdir(parents=True, exist_ok=True)
+    to.write_text(json.dumps(report, indent=1), encoding="utf-8")
+    return report
 
 
 def wait_for(check: Any, what: str, timeout: float = 30.0, every: float = 0.1) -> Any:
@@ -293,7 +384,7 @@ class Dashboard:
         if data is not None:
             headers["Content-Type"] = "application/json"
         request = urllib.request.Request(self.origin + path, data=data, headers=headers)
-        COVER["routes"].add(route_name("GET" if data is None else "POST", path))
+        COVER["routes"].add(route_name("GET" if data is None else "POST", path, body))
         try:
             with urllib.request.urlopen(request, timeout=timeout) as answer:
                 return json.loads(answer.read() or b"null")
@@ -364,7 +455,11 @@ class Page:
     def _response(self, response: Any) -> None:
         path = response.url.removeprefix(self.dashboard.origin)
         if path.startswith("/") and response.url != path:
-            COVER["routes"].add(route_name(response.request.method, path))
+            sent = None
+            if response.request.method == "POST":
+                with contextlib.suppress(Exception):
+                    sent = response.request.post_data_json
+            COVER["routes"].add(route_name(response.request.method, path, sent))
         if "/api/" in response.url and response.status >= 400:
             path = response.url.split("/api/", 1)[1]
             self.failed.append((response.request.method, "/api/" + path, response.status))
@@ -511,7 +606,8 @@ class Page:
         """What the page is saying outside its text: toasts and alerts."""
         script = (
             "[...document.querySelectorAll('[role=alert], [role=status], .toast5, .toast')]"
-            ".filter(e => e.offsetParent !== null).map(e => e.innerText.trim()).filter(Boolean)"
+            ".filter(e => !e.hidden && e.getClientRects().length)"
+            ".map(e => e.innerText.trim()).filter(Boolean)"
         )
         return " / ".join(self.page.evaluate(script))
 

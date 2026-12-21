@@ -17,7 +17,15 @@ ON = os.environ.get("ALHAZEN_E2E") == "1"
 if not ON:
     collect_ignore_glob = ["test_*.py"]
 else:
-    from support import ARTIFACTS, BROWSERS, Dashboard, Page, ladder_experiment, scaffold
+    from support import (
+        ARTIFACTS,
+        BROWSERS,
+        Dashboard,
+        Page,
+        ladder_experiment,
+        scaffold,
+        write_coverage,
+    )
 
 
 if ON:
@@ -82,6 +90,10 @@ if ON:
         yield opened
         failed = getattr(request.node, "failed", False)
         opened.close(ARTIFACTS / f"{request.node.name}-{browser.engine}" if failed else None)
+
+    def pytest_sessionfinish(session: pytest.Session) -> None:
+        """What the run touched, beside what the page and the server have."""
+        write_coverage(ARTIFACTS / "coverage.json")
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo) -> Iterator[None]:
