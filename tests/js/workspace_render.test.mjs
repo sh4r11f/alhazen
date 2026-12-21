@@ -177,6 +177,22 @@ test('when a run ends the form moves on to the next session number without a rel
   assert.equal(typed.K.setup.sessionNo, '7');
 });
 
+test('the Subject menu is greyed while an unregistered subject is typed, and back when it is cleared', async () => {
+  const page = await loadWorkspace({answer: answersFrom(fixture('current')), hash: '#/setup'});
+  const menu = () => page.document.querySelector('select[data-bind="subject"]'), typed = () => page.document.querySelector('[data-bind="usubject"]');
+  const type = async (v) => { typed().value = v; typed().dispatchEvent(new page.window.Event('input', {bubbles: true})); typed().dispatchEvent(new page.window.Event('change', {bubbles: true})); await page.settle(); };
+  await type(''); assert.equal(menu().disabled, false);
+  await type('s77');
+  assert.equal(menu().disabled, true, 'the typed subject is the one that launches');
+  assert.match(menu().title, /Type an unregistered subject instead/);
+  /* Drawn again (a reload, a background refresh): still greyed. */
+  await page.go('#/general'); await page.go('#/setup');
+  assert.equal(menu().disabled, true);
+  await type('');
+  assert.equal(menu().disabled, false); assert.equal(menu().title, '');
+  assert.deepEqual(page.problems(), []);
+});
+
 test('a launch that wrote no session folder does not use up a session number', async () => {
   /* Refused or failed before a folder was written: the launch is listed, no session on disk belongs to it. */
   const refused = (status) => { const fx = withRun(status); fx.sessions.sessions = []; return fx; };

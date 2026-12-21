@@ -241,13 +241,16 @@
   const sw = (bind, label, whenAttr) => `<label class="sw"${whenAttr ? ` data-when="${whenAttr}"` : ''}><input type="checkbox" role="switch" data-bind="${bind}" name="${bind}"${S()[bind] ? ' checked' : ''}>${label}</label>`;
   const stage = (id, title, body, whenAttr) => `<section class="cstage" aria-labelledby="st-${id}"${whenAttr ? ` data-when="${whenAttr}"` : ''}><h3 class="stage-title" id="st-${id}">${title}</h3>${body}</section>`;
   const SEXES = [['', 'Not recorded'], 'female', 'male', 'other', ['prefer_not_to_say', 'prefer not to say']];
+  /* While a typed subject is in force the Subject menu is not the one that launches: greyed, and it says why. */
+  const SUBJ_TYPED_WHY = 'The subject typed under “Type an unregistered subject instead” launches. Clear it to choose from this menu.';
+  const SUBJ_TYPED = ` disabled title="${SUBJ_TYPED_WHY}"`;
   S4.form = ({cols = 1, end = '', head = ''} = {}) => {
     /* Every stage is drawn on its own, so a stage that fails leaves the others and the launch row. */
     const part = window.Safe.part;
     const s = S(), last = refused() || K.last, presets = K.presets;
     const mode = part('Session setup, mode', () => stage('mode', '<label for="f-mode">Mode</label>', `<select id="f-mode" data-bind="mode" name="mode">${K.opts(K.modes.map((m) => [m.id, m.label]), s.mode)}</select><p class="muted" data-mode-desc aria-live="polite"></p><p class="note modenote" data-mode-caution hidden></p>`));
     const who = part('Session setup, who', () => stage('who', 'Subject &amp; session', `<div class="who-row">
-        ${f('Subject', `<select data-bind="subject" name="subject">${K.opts(K.activeSubjects().length ? K.activeSubjects().map((x) => [x.code, `sub-${x.code}${x.initials ? ' · ' + x.initials : ''}`]) : [['', 'No subject registered']], s.subject)}</select>`)}
+        ${f('Subject', `<select data-bind="subject" name="subject"${s.usubject ? SUBJ_TYPED : ''}>${K.opts(K.activeSubjects().length ? K.activeSubjects().map((x) => [x.code, `sub-${x.code}${x.initials ? ' · ' + x.initials : ''}`]) : [['', 'No subject registered']], s.subject)}</select>`)}
         ${f('Session', `<input class="num" type="number" min="1" data-bind="sessionNo" name="sessionNo" autocomplete="off" value="${esc(s.sessionNo)}">`)}
         ${f('Experimenter', `<select data-bind="experimenter" name="experimenter">${K.opts([['', 'Not recorded']].concat(K.activeExperimenters().map((e) => [e.name, e.name])), s.experimenter)}</select>`)}</div>
       <p class="taskline" data-r4="facts"></p>
@@ -679,6 +682,7 @@
     function subjectFacts() { const s = S();
       const who = K.subjects.find((x) => x.code === s.subject);
       document.querySelectorAll('[data-r4=facts]').forEach((n) => { n.hidden = !!s.usubject; n.textContent = S4.subjectFacts(who, s); });
+      document.querySelectorAll('select[data-bind=subject]').forEach((n) => { n.disabled = !!s.usubject; if (s.usubject) n.title = SUBJ_TYPED_WHY; else n.removeAttribute('title'); });
     });
 
   async function start(m) {
