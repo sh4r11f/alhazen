@@ -281,6 +281,7 @@
   document.addEventListener('focusout', (e) => sugClose(e.target));
   document.addEventListener('input', (e) => { const inp = e.target; if (!inp.matches || !inp.matches('.path5 input')) return;
     /* A pasted path is shown as the path it is at once; a typed one when the field is left. */
+    if (!quiet5) delete inp.dataset.exact;
     if (e.inputType === 'insertFromPaste' && inp.value !== cleanPath(inp.value)) inp.value = cleanPath(inp.value);
     sugOpen(inp, true); }, true);
   document.addEventListener('change', (e) => { const inp = e.target; if (inp.matches && inp.matches('.path5 input') && inp.value !== pathOf(inp)) inp.value = cleanPath(inp.value); }, true);

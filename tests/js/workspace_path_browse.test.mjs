@@ -220,7 +220,7 @@ test('a path pasted over the chooser’s is cleaned as any pasted path is', asyn
   assert.equal(inp.value, '/Users/x/Data ');
   t.type(inp, '"/Users/x/Data"', 'insertFromPaste'); await t.page.settle();
   assert.equal(inp.value, '/Users/x/Data'); assert.equal(t.values().folder, '/Users/x/Data');
-  t.type(inp, ' /Users/x/Data  '); await t.page.settle(); assert.equal(t.values().folder, '/Users/x/Data', 'typed: trimmed');
+  t.type(inp, '/Users/x/Data '); await t.page.settle(); assert.equal(t.values().folder, '/Users/x/Data', 'the same text typed is typed text: trimmed');
   t.leave(inp); assert.equal(inp.value, '/Users/x/Data');
   clean(t);
 });
