@@ -419,13 +419,15 @@
   }, true);
   /* A page redraw takes the dialog down and puts it back from the address (U.close(true)): only a real close is booked. */
   let stays = false, keepPop = false, found = null;
+  /* A file chosen in a dialog and not read yet is in no form's values: a dialog opened again in its place would have none. */
+  const chosen = (d) => [...d.querySelectorAll('input[type=file]')].some((n) => n.files && n.files.length > 0);
   U.close = (redraw = false) => { const d = document.getElementById('u5dialog'); if (!d || !d.open) return;
     /* A redraw nobody asked for leaves a dialog with unsaved edits as it stands: what was typed in it stays. */
     /* So does one that draws itself (stands): what was chosen in it is in the element, not in the address. */
     /* And one with a menu open in it: closed and opened again, the menu is another element, and a press that
      * began on the first one chooses nothing. The menu is left open as well (K.afterRender). */
     const menu = !!(pop && d.contains(pop.anchor));
-    stays = redraw && K._bg === true && (dirtyDialog() || !!(current && current.spec.stands) || menu); keepPop = stays && menu; if (stays) return;
+    stays = redraw && K._bg === true && (dirtyDialog() || !!(current && current.spec.stands) || menu || chosen(d)); keepPop = stays && menu; if (stays) return;
     /* What is typed in a config editor's search is not an edit, and a redraw keeps it all the same (U.open puts it back). */
     const fb = redraw && current && d.querySelector('[data-u5-find]'); found = fb && fb.value ? {name: current.name, arg: current.arg || '', text: fb.value, focus: fb === document.activeElement, a: fb.selectionStart, b: fb.selectionEnd} : null;
     if (!redraw && !passing() && dirtyDialog()) {
