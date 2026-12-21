@@ -25,6 +25,18 @@ newest one always matches `version` in `pyproject.toml`. `Unreleased` collects
 changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
+## Unreleased
+
+### Fixed
+
+- The live monitor's gaze: a trial's last samples reach the page when the
+  trial ends, not with the next trial's first frame. They used to wait through
+  the inter-trial interval (about 530 ms late at an ITI of 500 ms), and the
+  session's last trial never sent its last batch. `TrialEngine` takes a new
+  optional `on_trial_end(trial_index, t)` hook, called right after the flip
+  that takes the trial's last frame off; `GazeFeed.end_trial` is wired to it.
+  The batch interval and the 60 Hz cap are unchanged.
+
 ## 4.3.0 - 2026-12-21
 
 ### Changed

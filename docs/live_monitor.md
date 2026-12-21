@@ -1178,7 +1178,10 @@ to dva, skips a repeated sample (same `gaze_t`), keeps at most 60 a second, and
 sends one gap marker per run of missing samples. About thirty times a second
 it offers what it holds to the live monitor's gaze channel with a
 non-blocking put. When the server child has not collected the last batch, the
-samples stay with the feed and go with the next one. Past 240 waiting samples
+samples stay with the feed and go with the next one. When a trial ends (the
+engine's `on_trial_end`, right after the flip that takes its last frame off)
+the feed offers what it still holds at once, so a trial's last samples reach
+the page at its end and not with the next trial's first frame. Past 240 waiting samples
 (four seconds) the oldest are dropped, so a stalled page loses the start of a
 trail, never the newest point, and never holds up a frame. The feed is wired
 only when the session has both a live monitor and an eye tracker.

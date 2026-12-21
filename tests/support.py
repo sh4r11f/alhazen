@@ -155,6 +155,7 @@ class EngineHarness:
         reward_requests: Any = None,
         clock: FakeClock | None = None,
         on_frame_input: Callable[[int, int, float, InputFrame], None] | None = None,
+        on_trial_end: Callable[[int, float], None] | None = None,
         on_session_command: Callable[[Any], None] | None = None,
         flip_markers: Any = (),
     ) -> None:
@@ -181,6 +182,7 @@ class EngineHarness:
             overlay=overlay,
             reward_requests=reward_requests,
             on_frame_input=on_frame_input,
+            on_trial_end=on_trial_end,
             on_session_command=on_session_command,
             flip_markers=flip_markers,
         )

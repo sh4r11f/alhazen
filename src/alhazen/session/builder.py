@@ -1923,16 +1923,18 @@ def build_session(
             gaze_inputs = GazeInputLog(eyetracker.correction if eyetracker is not None else None)
             on_frame_input = _also_feeding(on_frame_input, gaze_inputs)
         publish_gaze = getattr(live_monitor_controller, "publish_gaze", None)
+        on_trial_end: Callable[[int, float], None] | None = None
         if publish_gaze is not None and tracker is not None:
-            on_frame_input = _also_feeding(
-                on_frame_input,
-                GazeFeed(
-                    publish_gaze,
-                    screen.px_per_deg,
-                    enabled=getattr(live_monitor_controller, "gaze_traces_on", None),
-                    px2deg=None if screen.model == "linear" else screen.px2deg,
-                ),
+            gaze_feed = GazeFeed(
+                publish_gaze,
+                screen.px_per_deg,
+                enabled=getattr(live_monitor_controller, "gaze_traces_on", None),
+                px2deg=None if screen.model == "linear" else screen.px2deg,
             )
+            on_frame_input = _also_feeding(on_frame_input, gaze_feed)
+            # The trial's last batch leaves at its end, not with the next
+            # trial's first frame.
+            on_trial_end = gaze_feed.end_trial
 
         if photodiode_cfg is not None:
             # The patch is told what the upcoming flip carries, so it marks
@@ -2012,6 +2014,7 @@ def build_session(
             # running, by which time the name is bound.
             on_session_command=(lambda command: runner.on_session_command(command)),
             on_frame_input=on_frame_input,
+            on_trial_end=on_trial_end,
             reward_requests=queued_reward,
         )
 

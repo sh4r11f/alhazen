@@ -251,6 +251,7 @@ class TrialEngine:
         overlay: Callable[[TrialContext], None] | None = None,
         on_session_command: Callable[[Command], None] | None = None,
         on_frame_input: Callable[[int, int, float, InputFrame], None] | None = None,
+        on_trial_end: Callable[[int, float], None] | None = None,
         reward_requests: RewardRequestSink | None = None,
         flip_markers: Sequence[FlipMarker] = (),
         queue_manual_reward: Callable[[], Any] | None = None,
@@ -300,6 +301,11 @@ class TrialEngine:
         # (``observe_commands``); None until somebody asks.
         self._command_observer: Callable[[Command, str, bool], None] | None = None
         self._on_frame_input = on_frame_input
+        # Told once per trial, (trial_index, t), right after the flip that
+        # takes the trial's last frame off: whoever batches what
+        # on_frame_input gave it (the live monitor's gaze) hands the rest on
+        # here instead of holding it through the inter-trial interval.
+        self._on_trial_end = on_trial_end
         # Where ctx.request_reward's requests go. None unless the task
         # declared mid_trial_reward (the builder refuses such a task on a rig
         # with no dispenser); with None, a request is a loud error at the call.
@@ -506,6 +512,8 @@ class TrialEngine:
         # When flip() returned for the first frame without the trial's last
         # stimulus frame: session clock, not panel onset.
         ctx.record["t_display_blank"] = blank_t
+        if self._on_trial_end is not None:
+            self._on_trial_end(ctx.trial_index, blank_t)
 
         before_frame_qa: Outcome | None = None
         if self._frame_monitor is not None:

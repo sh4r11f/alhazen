@@ -28,7 +28,8 @@ from alhazen.live_monitor.runtime import (
     LiveMonitorController,
     start_live_streams,
 )
-from support import SessionHarness
+from alhazen.testing import FakeClock
+from support import COMPLETED, EngineHarness, RunForFrames, SessionHarness
 
 
 class _Sink:
@@ -92,6 +93,101 @@ class TestGazeFeedSwitch:
         sink = _Sink()
         GazeFeed(sink, px_per_deg=1.0, flush_s=0.0).note(1, 0, 0.0, _frame(3.0, 0.0))
         assert sink.samples == [(1, 0.0, 3.0, 0.0)]
+
+
+class TestTheTrialsLastSamplesLeaveAtItsEnd:
+    """Measured on a rig (ITI 500 ms): each trial's last batch reached the page
+    about 530 ms late, with the next trial's first samples. A batch left only
+    on a frame of the running trial, so what the last frame kept waited for
+    the next trial's first frame."""
+
+    def test_end_trial_hands_on_what_was_waiting_whatever_flush_s_says(self):
+        sink = _Sink()
+        feed = GazeFeed(sink, px_per_deg=1.0, max_hz=1000.0, flush_s=10.0)
+        feed.note(1, 0, 0.0, _frame(0.0, 0.0))  # the first goes at once
+        feed.note(1, 1, 0.1, _frame(1.0, 0.1))
+        feed.note(1, 2, 0.2, _frame(2.0, 0.2))
+        assert sink.samples == [(1, 0.0, 0.0, 0.0)], "flush_s holds the rest during the trial"
+        feed.end_trial(1, 0.3)
+        assert sink.samples == [(1, 0.0, 0.0, 0.0), (1, 0.1, 1.0, 0.0), (1, 0.2, 2.0, 0.0)]
+
+    def test_end_trial_with_nothing_waiting_sends_nothing(self):
+        sink = _Sink()
+        feed = GazeFeed(sink, px_per_deg=1.0, flush_s=0.0)
+        feed.note(1, 0, 0.0, _frame(0.0, 0.0))
+        feed.end_trial(1, 0.1)
+        assert len(sink.batches) == 1
+
+    def test_a_full_slot_at_trial_end_keeps_the_samples_for_the_next_flush(self):
+        taken: list[list] = []
+        full = [False]
+
+        def sink(batch) -> bool:
+            if full[0]:
+                return False
+            taken.append(batch)
+            return True
+
+        feed = GazeFeed(sink, px_per_deg=1.0, max_hz=1000.0, flush_s=10.0)
+        feed.note(1, 0, 0.0, _frame(0.0, 0.0))
+        feed.note(1, 1, 0.1, _frame(1.0, 0.1))
+        full[0] = True
+        feed.end_trial(1, 0.2)
+        full[0] = False
+        feed.note(2, 0, 0.7, _frame(5.0, 0.7))  # takes trial 1's rest with it, as before
+        feed.end_trial(2, 0.8)
+        assert [s for batch in taken for s in batch] == [
+            (1, 0.0, 0.0, 0.0),
+            (1, 0.1, 1.0, 0.0),
+            (2, 0.7, 5.0, 0.0),
+        ]
+
+    def test_switched_off_the_trials_end_sends_nothing(self):
+        on = [True]
+        sink = _Sink()
+        feed = GazeFeed(sink, px_per_deg=1.0, max_hz=1000.0, flush_s=10.0, enabled=lambda: on[0])
+        feed.note(1, 0, 0.0, _frame(0.0, 0.0))
+        feed.note(1, 1, 0.1, _frame(1.0, 0.1))
+        on[0] = False
+        feed.note(1, 2, 0.2, _frame(2.0, 0.2))
+        feed.end_trial(1, 0.3)
+        assert sink.samples == [(1, 0.0, 0.0, 0.0)]
+
+    def test_the_engine_ends_the_trial_before_the_iti_not_at_the_next_trial(self):
+        """The whole path: every frame the engine showed is with the sink when
+        run_trial returns, and the next trial's first frame brings only its
+        own samples."""
+        sink = _Sink()
+        # flush_s far longer than the trial: only the first frame's batch
+        # leaves on its own.
+        feed = GazeFeed(sink, px_per_deg=1.0, max_hz=1000.0, flush_s=10.0)
+        ends: list[tuple[int, float]] = []
+        shown: list[int] = []
+
+        def on_trial_end(trial_index: int, t: float) -> None:
+            ends.append((trial_index, t))
+            feed.end_trial(trial_index, t)
+
+        clock = FakeClock()
+        harness = EngineHarness(
+            clock=clock,
+            # One new sample per frame.
+            input_provider=lambda: InputFrame(gaze=(1.0, 0.0), gaze_t=clock.now()),
+            on_frame_input=lambda *frame: (shown.append(frame[1]), feed.note(*frame))[1],
+            on_trial_end=on_trial_end,
+        )
+        result = harness.engine.run_trial(harness.ctx(1), [RunForFrames(6, COMPLETED)])
+
+        first = [s for s in sink.samples if s[0] == 1]
+        assert len(shown) > 2, "more frames than the one batch that leaves on its own"
+        assert len(first) == len(shown), "every frame's sample left by the end of the trial"
+        assert ends == [(1, result.record["t_display_blank"])], "once, at the blank flip"
+
+        harness.clock.advance(0.5)  # the inter-trial interval
+        before = len(sink.batches)
+        harness.engine.run_trial(harness.ctx(2), [RunForFrames(1, COMPLETED)])
+        late = [s for batch in sink.batches[before:] for s in batch if s[0] == 1]
+        assert late == [], "nothing of trial 1 waited for trial 2"
 
 
 class TestControllerGating:
@@ -299,6 +395,7 @@ class _CountingController(LiveMonitorController):
     def __init__(self, *, port: int = 0, auto_open: bool = True) -> None:
         super().__init__(port=port, auto_open=auto_open)
         self.gaze_offers = 0
+        self.offered: list = []
         _CountingController.instances.append(self)
 
     def start(self, timeout_s: float = 20.0) -> str:
@@ -313,6 +410,7 @@ class _CountingController(LiveMonitorController):
 
     def publish_gaze(self, samples) -> bool:
         self.gaze_offers += 1
+        self.offered.extend(samples)
         return True
 
 
@@ -332,6 +430,11 @@ class TestTheBuilderStartsTheSwitchesFromTheRig:
 
         _CountingController.instances.clear()
         monkeypatch.setattr(builder_module, "LiveMonitorController", _CountingController)
+        kept: list = []
+        keep = GazeFeed._keep
+        monkeypatch.setattr(
+            GazeFeed, "_keep", lambda feed, sample: (kept.append(sample), keep(feed, sample))[1]
+        )
         clock = FakeClock()
         samples = [(i / 60, GazeSample(gx=960.0 + i, gy=540.0, t=i / 60)) for i in range(120)]
         rig = RigConfig(
@@ -368,5 +471,8 @@ class TestTheBuilderStartsTheSwitchesFromTheRig:
         assert controller.streams() == {GAZE_TRACES: gaze_traces, EYE_CAMERA: False}
         if gaze_traces:
             assert controller.gaze_offers > 0
+            # The session ends each trial for the feed (on_trial_end): the
+            # last trial's last samples have no next trial to carry them.
+            assert kept and controller.offered == kept
         else:
             assert controller.gaze_offers == 0
