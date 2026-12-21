@@ -71,7 +71,7 @@ test('Browse… asks for the system’s folder chooser, is busy while it is open
   const events = []; sel.addEventListener('input', () => events.push('input')); sel.addEventListener('change', () => events.push('change'));
   const going = t.page.window.K.acts['u5-browse'](key);
   assert.equal(key.disabled, true); assert.equal(key.getAttribute('aria-busy'), 'true'); assert.equal(key.textContent, 'Choosing…');
-  assert.match(box.querySelector('.path5-why').textContent, /folder chooser is open on this computer/);
+  assert.equal(box.querySelector('.path5-why').hidden, true, 'the chooser opens in front: nothing is said about it');
   await going; await t.page.settle();
   assert.deepEqual(t.posts, [{kind: 'folder', title: 'Experiment folder', start: ''}]);
   assert.equal(key.disabled, false); assert.equal(key.hasAttribute('aria-busy'), false); assert.equal(key.textContent, 'Browse…');
@@ -84,6 +84,84 @@ test('Browse… asks for the system’s folder chooser, is busy while it is open
   assert.deepEqual(rows.filter(([, ticked]) => ticked), [['/lab/new-experiment', true]]);
   assert.deepEqual(rows[0], ['/lab/new-experiment', true], 'above "Registered here", which it is not');
   assert.equal(sel.querySelector('optgroup option[value="/lab/new-experiment"]'), null);
+  clean(t);
+});
+
+/* The system's chooser takes the keyboard from the browser's window, and the key is disabled while it waits: both take the
+ * focus out of the field, which is not the person leaving it. */
+test('Browse… does not say the folder is required: not while the chooser is open, not after it is cancelled', async () => {
+  let answer; const t = await load(() => new Promise((done) => { answer = done; })); await t.page.open('register');
+  const box = t.fld('folder'), key = box.querySelector('[data-act="u5-browse"]'), lb = box.querySelector('.lb5-btn'), err = box.querySelector('[data-ferr]');
+  const quiet = (why) => { assert.equal(err.hidden, true, why); assert.equal(err.textContent, '', why); };
+  const out = (from, to = null) => from.dispatchEvent({type: 'focusout', relatedTarget: to});
+  quiet('as the dialog opens');
+  /* From the list to Browse…: one of the field's controls for another. */
+  lb.focus(); out(lb, key); key.focus(); quiet('from the list to Browse…');
+  /* The same where a pressed key takes no focus (Safari): the press is in the field. */
+  key.dispatchEvent({type: 'pointerdown'}); out(lb); key.dispatchEvent({type: 'pointerup'});
+  await t.page.settle(); quiet('a press on Browse…');
+  const going = t.page.window.K.acts['u5-browse'](key);
+  assert.equal(key.getAttribute('aria-busy'), 'true');
+  out(key); await t.page.settle(); quiet('while the chooser is open');
+  answer({available: true, cancelled: true}); await going; await t.page.settle();
+  quiet('after it is cancelled'); assert.equal(t.page.document.activeElement, key);
+  /* Leaving the field after that is leaving it: now it says so. */
+  out(key, t.fld('python').querySelector('.lb5-btn')); await t.page.settle();
+  assert.equal(err.hidden, false); assert.equal(err.textContent, 'Experiment folder is required.');
+  clean(t);
+});
+
+/* The chooser opens in front, so nothing says where it is; only one that has not answered for some seconds is said to be open. */
+test('Browse… says the chooser is open only when it has not answered for a while', async () => {
+  let answer; const t = await load(() => new Promise((done) => { answer = done; })); await t.page.open('register');
+  const box = t.fld('folder'), key = box.querySelector('[data-act="u5-browse"]'), why = box.querySelector('.path5-why');
+  const waits = [], set = t.page.window.setTimeout;
+  t.page.window.setTimeout = (fn, ms) => { if (ms >= 3000) { waits.push({fn, ms}); return -1; } return set(fn, ms); };
+  const going = t.page.window.K.acts['u5-browse'](key);
+  assert.equal(why.hidden, true); assert.equal(why.textContent, '');
+  assert.equal(waits.length, 1, 'one wait of some seconds');
+  await t.page.settle(); waits[0].fn();
+  assert.equal(why.hidden, false); assert.match(why.textContent, /folder chooser is open on this computer/);
+  answer({available: true, cancelled: true}); await going; await t.page.settle();
+  assert.equal(why.hidden, true); assert.equal(why.textContent, '');
+  /* Answered before the wait is over: the wait says nothing afterwards. */
+  const again = t.page.window.K.acts['u5-browse'](key);
+  await t.page.settle(); answer({available: true, cancelled: true}); await again; await t.page.settle();
+  waits[1].fn();
+  assert.equal(why.hidden, true); assert.equal(why.textContent, '');
+  t.page.window.setTimeout = set;
+  clean(t);
+});
+
+/* Reset hides itself while it has the keyboard: the browser takes the focus from it with nowhere to go, which is not
+ * the person leaving the field. Seen on a Mac: a folder chosen, Reset, and the field said it was required. */
+test('a folder chosen and then Reset does not say the folder is required, nor does Browse… after it', async () => {
+  let answer; const t = await load(() => new Promise((done) => { answer = done; })); await t.page.open('register');
+  const box = t.fld('folder'), key = box.querySelector('[data-act="u5-browse"]'), lb = box.querySelector('.lb5-btn'), err = box.querySelector('[data-ferr]'), reset = box.querySelector('[data-act="u5-reset"]');
+  const quiet = (why) => { assert.equal(err.hidden, true, why); assert.equal(err.textContent, '', why); };
+  let going = t.page.window.K.acts['u5-browse'](key);
+  await t.page.settle(); answer({available: true, path: '/lab/new-experiment'}); await going; await t.page.settle();
+  assert.equal(reset.hidden, false);
+  lb.dispatchEvent({type: 'focusout', relatedTarget: reset}); reset.focus();
+  await t.page.act(reset);
+  assert.equal(reset.hidden, true); assert.equal(t.values().folder, '');
+  reset.dispatchEvent({type: 'focusout', relatedTarget: null}); await t.page.settle();
+  quiet('after Reset');
+  going = t.page.window.K.acts['u5-browse'](key);
+  key.dispatchEvent({type: 'focusout', relatedTarget: null}); await t.page.settle(); quiet('while the chooser is open again');
+  answer({available: true, cancelled: true}); await going; await t.page.settle(); quiet('after it is cancelled');
+  clean(t);
+});
+
+test('a window that loses the keyboard does not make its fields say they are required', async () => {
+  const t = await load(); await t.page.open('register');
+  const box = t.fld('folder'), lb = box.querySelector('.lb5-btn'), err = box.querySelector('[data-ferr]');
+  t.page.document.hasFocus = () => false;
+  lb.focus(); lb.dispatchEvent({type: 'focusout', relatedTarget: null}); await t.page.settle();
+  assert.equal(err.hidden, true);
+  t.page.document.hasFocus = () => true;
+  lb.dispatchEvent({type: 'focusout', relatedTarget: null}); await t.page.settle();
+  assert.equal(err.hidden, false, 'leaving it for another part of the page does');
   clean(t);
 });
 

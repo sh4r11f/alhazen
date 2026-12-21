@@ -51,9 +51,9 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   dashboard runs on, and the folder chosen is taken; for a Python
   interpreter it is the file chooser. A new route, `POST
   /api/manage/choose-path`, opens it in a short-lived process
-  (`cli/native_chooser.py`): tkinter first on Windows and macOS, with
-  PowerShell's Windows Forms dialog and `osascript` behind it; `kdialog` or
-  `zenity` first on Linux, with tkinter behind them. The line to paste or
+  (`cli/native_chooser.py`): tkinter first on Windows, with PowerShell's
+  Windows Forms dialog behind it; `osascript` first on macOS and `kdialog`
+  or `zenity` first on Linux, with tkinter behind them. The line to paste or
   type a path stays: it opens, with the reason, when the chooser cannot (a
   browser on another computer, a dashboard with no display, no chooser
   installed), and from a new "Type a path" key beside Browse….
@@ -66,6 +66,35 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Fixed
 
+- **Browse… on macOS** opens the usual "choose a folder" panel, in front and
+  in the middle of the screen, and active: the first click on a folder
+  selects it. It is `osascript`'s own panel (JavaScript for Automation), so
+  no other application is asked for anything: macOS shows no "wants access
+  to control" prompt, and there is no Python icon in the Dock. When the panel
+  is answered the browser is made the active application again, so the next
+  click on the page works the first time. tkinter is the fallback. The
+  tkinter panel was hung from a withdrawn window at a corner of the screen,
+  so it opened there, cut off by the screen's edge with its buttons out of
+  reach.
+- The tkinter chooser, on every platform, opens in the middle of the screen:
+  its parent window is one invisible point there, on top, instead of a
+  withdrawn window at a corner. On macOS it is given no parent, so it is a
+  panel of its own and not a sheet.
+- A required path field (Register an experiment's folder) no longer says
+  "… is required." while Browse…'s chooser is open. The chooser takes the
+  keyboard from the browser's window and the Browse… key is disabled while
+  it waits, and both counted as leaving the field. Moving between a field's
+  own controls, or the window losing the keyboard, is no longer leaving it.
+  Neither is Reset, which hides itself while it has the keyboard: a folder
+  chosen and then Reset no longer says the folder is required.
+- The dashboard no longer brings up "Allow Python to find devices on local
+  networks?" as it starts on macOS, nor waits for the answer. Python's HTTP
+  server looked up the name of 127.0.0.1 as it bound (a reverse DNS lookup,
+  for a name the dashboard never reads); the dashboard binds without it, as
+  the live monitor already did.
+- Browse… no longer says "The chooser is open on this computer. It can be
+  behind this window." as it opens, since it opens in front; it says so only
+  when the chooser has not answered after eight seconds.
 - Register an experiment: the folder list no longer has an empty, ticked
   row. A path field with nothing chosen shows a placeholder ("Choose a
   folder…") and ticks nothing, in every dialog that has one; the folders

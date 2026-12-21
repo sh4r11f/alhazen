@@ -11,7 +11,8 @@ request is answered on a worker thread. The pickers, in the order each
 platform tries them:
 
 - Windows: tkinter (the Explorer dialog), then PowerShell's Windows Forms dialog.
-- macOS: tkinter (the Finder panel), then ``osascript``'s ``choose folder``.
+- macOS: ``osascript``'s own ``choose folder`` panel (made active, with the browser made
+  active again afterwards; no other application is asked, so macOS asks no leave), then tkinter.
 - Linux: the desktop's own dialog (``kdialog`` on KDE, else ``zenity``), then tkinter.
 
 A picker that is not installed, or that cannot open, passes to the next. When
@@ -66,15 +67,33 @@ try:
 except Exception:
     sys.exit(3)
 kind, title, start = sys.argv[1:4]
-root.withdraw()
+# The dialog opens where its parent is. A withdrawn root sits at a corner of the
+# screen, and took the dialog there with it: the root is one point in the middle
+# of the screen instead, on top, with nothing of it to see.
+for name, value in (("-alpha", 0.0), ("-topmost", True)):
+    try:
+        root.attributes(name, value)
+    except Exception:
+        pass
 try:
-    root.attributes("-topmost", True)
+    root.overrideredirect(True)
 except Exception:
     pass
+x = max(root.winfo_screenwidth() // 2, 0)
+y = max(root.winfo_screenheight() // 2, 0)
+root.geometry("1x1+%d+%d" % (x, y))
+root.deiconify()
 root.update()
 root.lift()
 root.focus_force()
-options = {"parent": root, "title": title}
+options = {"title": title}
+if sys.platform == "darwin":
+    # A panel with a parent is a sheet hung from that window. Without one it is
+    # the panel every application shows, in the middle of the screen. It has no
+    # title bar, so the title is its message.
+    options["message"] = title
+else:
+    options["parent"] = root
 if start:
     options["initialdir"] = start
 if kind == "folder":
@@ -113,27 +132,43 @@ $owner.Close()
 if ($result -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($chosen) }
 """
 
-# argv: kind, title, start folder.
-OSASCRIPT_LINES = (
-    "on run argv",
-    "set theKind to item 1 of argv",
-    "set theTitle to item 2 of argv",
-    "set theStart to item 3 of argv",
-    "activate",
-    'if theKind is "folder" then',
-    'if theStart is "" then',
-    "return POSIX path of (choose folder with prompt theTitle)",
-    "end if",
-    "return POSIX path of "
-    "(choose folder with prompt theTitle default location (POSIX file theStart))",
-    "end if",
-    'if theStart is "" then',
-    "return POSIX path of (choose file with prompt theTitle)",
-    "end if",
-    "return POSIX path of "
-    "(choose file with prompt theTitle default location (POSIX file theStart))",
-    "end run",
-)
+
+# JavaScript for Automation, run by osascript; argv: kind, title, start folder. The panel
+# is osascript's own (Standard Additions), so no other application is asked for anything
+# and macOS has no leave to ask the person for. osascript makes itself the active
+# application first: the panel is in front of the browser and takes the first click.
+# When it is answered, the application that was in front before (the browser) is made
+# active again, so the next click on the page is a click and not a way back to it.
+# An empty answer is a cancel (-128, "User canceled").
+OSASCRIPT_SCRIPT = """
+ObjC.import('AppKit');
+function giveBack(before) {
+  try {
+    if (before && !before.isNil()) {
+      before.activateWithOptions($.NSApplicationActivateIgnoringOtherApps);
+    }
+  } catch (e) {}
+}
+function run(argv) {
+  var kind = argv[0], title = argv[1], start = argv[2];
+  var before = $.NSWorkspace.sharedWorkspace.frontmostApplication;
+  var app = Application.currentApplication();
+  app.includeStandardAdditions = true;
+  var options = {withPrompt: title};
+  if (start) options.defaultLocation = Path(start);
+  $.NSApplication.sharedApplication.activateIgnoringOtherApps(true);
+  var chosen = null;
+  try {
+    chosen = kind === 'folder' ? app.chooseFolder(options) : app.chooseFile(options);
+  } catch (e) {
+    giveBack(before);
+    if (e.errorNumber === -128) return '';
+    throw e;
+  }
+  giveBack(before);
+  return chosen.toString();
+}
+"""
 
 
 class Unavailable(Exception):
@@ -256,7 +291,7 @@ class NativeChooser:
         if self.platform.startswith("win"):
             return [self._tkinter, self._powershell]
         if self.platform == "darwin":
-            return [self._tkinter, self._osascript]
+            return [self._osascript, self._tkinter]
         desktop = (self.env.get("XDG_CURRENT_DESKTOP") or "").lower()
         own = (
             [self._kdialog, self._zenity]
@@ -325,9 +360,7 @@ class NativeChooser:
         tool = self._which("osascript")
         if not tool:
             raise Unavailable("no osascript")
-        command = [tool]
-        for line in OSASCRIPT_LINES:
-            command += ["-e", line]
+        command = [tool, "-l", "JavaScript", "-e", OSASCRIPT_SCRIPT]
         done = self._call([*command, kind, title, start])
         if done.returncode != 0:
             # -128 is AppleScript's "User canceled".

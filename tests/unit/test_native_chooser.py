@@ -5,7 +5,9 @@ the route over real HTTP. No dialog is ever opened: the processes are faked."""
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
+import sys
 import threading
 
 import pytest
@@ -13,7 +15,9 @@ from tests.unit import test_workspace_manage as manage
 
 from alhazen.cli import native_chooser
 from alhazen.cli.native_chooser import (
+    OSASCRIPT_SCRIPT,
     POWERSHELL_SCRIPT,
+    TK_SCRIPT,
     TK_UNAVAILABLE,
     NativeChooser,
     is_loopback,
@@ -122,11 +126,33 @@ class TestWhoMayAsk:
 
 
 class TestWhichPickerOpens:
-    def test_windows_and_macos_open_tkinter_first(self, tmp_path):
-        for platform in ("win32", "darwin"):
-            made, run = chooser(platform, {"tkinter": tk(str(tmp_path))}, env={})
-            assert ask(made) == {"available": True, "path": str(tmp_path)}
-            assert run.names == ["tkinter"]
+    def test_windows_opens_tkinter_first(self, tmp_path):
+        made, run = chooser("win32", {"tkinter": tk(str(tmp_path))}, env={})
+        assert ask(made) == {"available": True, "path": str(tmp_path)}
+        assert run.names == ["tkinter"]
+
+    def test_macos_opens_osascript_first(self, tmp_path):
+        made, run = chooser(
+            "darwin",
+            {"osascript": (0, "/Volumes/lab/exp/\n", ""), "tkinter": tk("/never")},
+            env={},
+            tools=("osascript",),
+        )
+        body = {"kind": "folder", "title": "Experiment folder", "start": str(tmp_path)}
+        assert ask(made, body) == {"available": True, "path": "/Volumes/lab/exp"}
+        assert run.names == ["osascript"]
+        command, _ = run.calls[0]
+        # What the page sent is the script's arguments, never part of its text.
+        assert command[-3:] == ["folder", "Experiment folder", str(tmp_path)]
+        assert command[1:-3] == ["-l", "JavaScript", "-e", OSASCRIPT_SCRIPT]
+        assert "Experiment folder" not in OSASCRIPT_SCRIPT
+
+    def test_macos_asks_for_a_file_with_the_same_script(self):
+        made, run = chooser(
+            "darwin", {"osascript": (0, "/usr/bin/python3\n", "")}, env={}, tools=("osascript",)
+        )
+        assert ask(made, {"kind": "file"})["path"] == "/usr/bin/python3"
+        assert run.calls[0][0][-3] == "file"
 
     def test_tkinter_is_given_the_kind_the_title_and_the_start_folder(self, tmp_path):
         made, run = chooser("win32", {"tkinter": tk(str(tmp_path))}, env={})
@@ -169,19 +195,160 @@ class TestWhichPickerOpens:
         assert options["env"]["ALHAZEN_CHOOSE_KIND"] == "folder"
         assert "Experiment folder" not in POWERSHELL_SCRIPT
 
-    def test_macos_falls_back_to_osascript(self):
+    @pytest.mark.parametrize(
+        ("answers", "tools", "names"),
+        [
+            # osascript could not show the panel: not -128, so not a cancel.
+            (
+                {"osascript": (1, "", "execution error: (-1743)"), "tkinter": tk("/Volumes/lab")},
+                ("osascript",),
+                ["osascript", "tkinter"],
+            ),
+            ({"tkinter": tk("/Volumes/lab")}, (), ["tkinter"]),
+            (
+                {"osascript": OSError("cannot start"), "tkinter": tk("/Volumes/lab")},
+                ("osascript",),
+                ["osascript", "tkinter"],
+            ),
+        ],
+    )
+    def test_macos_falls_back_to_tkinter_when_osascript_fails(self, answers, tools, names):
+        made, run = chooser("darwin", answers, env={}, tools=tools)
+        assert ask(made) == {"available": True, "path": "/Volumes/lab"}
+        assert run.names == names
+
+    def test_the_macos_script_asks_no_other_application(self):
+        # Another application (System Events, Finder) would make macOS ask the person
+        # whether the terminal may control it. The panel is osascript's own.
+        script = OSASCRIPT_SCRIPT
+        for name in ("System Events", "Finder", 'Application("', "Application('"):
+            assert name not in script
+        assert "Application.currentApplication()" in script
+        assert "includeStandardAdditions = true" in script
+        for call in ("app.chooseFolder(options)", "app.chooseFile(options)"):
+            assert script.count(call) == 1
+        assert "withPrompt: title" in script
+        assert "if (start) options.defaultLocation = Path(start);" in script
+
+    def test_the_macos_script_is_active_while_it_asks_and_gives_the_front_back(self):
+        script = OSASCRIPT_SCRIPT
+        before = script.index("$.NSWorkspace.sharedWorkspace.frontmostApplication")
+        active = script.index("$.NSApplication.sharedApplication.activateIgnoringOtherApps(true)")
+        asked = script.index("app.chooseFolder(options)")
+        # Who was in front is read before osascript takes the front, and it takes it
+        # before the panel opens.
+        assert before < active < asked
+        # Given back on every way out: chosen, cancelled, failed.
+        assert "before.activateWithOptions($.NSApplicationActivateIgnoringOtherApps)" in script
+        after = script[asked:]
+        assert after.count("giveBack(before);") == 2
+        cancelled = after.index("if (e.errorNumber === -128) return '';")
+        assert after.index("giveBack(before);") < cancelled < after.index("throw e;")
+        assert after.rstrip().endswith("return chosen.toString();\n}")
+
+    @pytest.mark.skipif(
+        sys.platform != "darwin" or not shutil.which("osacompile"), reason="needs macOS"
+    )
+    def test_the_macos_script_compiles(self, tmp_path):
+        done = subprocess.run(
+            [
+                "osacompile",
+                "-l",
+                "JavaScript",
+                "-e",
+                OSASCRIPT_SCRIPT,
+                "-o",
+                str(tmp_path / "c.scpt"),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert done.returncode == 0, done.stderr
+
+    def test_an_empty_answer_from_osascript_is_a_cancel(self):
         made, run = chooser(
             "darwin",
-            {"tkinter": (TK_UNAVAILABLE, "", ""), "osascript": (0, "/Volumes/lab/exp/\n", "")},
+            {"osascript": (0, "\n", ""), "tkinter": tk("/never")},
             env={},
             tools=("osascript",),
         )
-        assert ask(made) == {"available": True, "path": "/Volumes/lab/exp"}
-        assert run.names == ["tkinter", "osascript"]
-        command, _ = run.calls[1]
-        assert command[-3] == "folder"
-        assert any("choose folder" in part for part in command)
+        assert ask(made) == {"available": True, "cancelled": True}
+        assert run.names == ["osascript"]
 
+
+class TestTheTkinterDialog:
+    """What the tkinter process is told to do; the script is read, not run."""
+
+    def test_it_compiles(self):
+        compile(TK_SCRIPT, "<tk>", "exec")
+
+    def test_the_root_is_in_the_middle_of_the_screen_and_never_withdrawn(self):
+        assert "root.withdraw" not in TK_SCRIPT
+        assert "root.winfo_screenwidth() // 2" in TK_SCRIPT
+        assert "root.winfo_screenheight() // 2" in TK_SCRIPT
+        assert 'root.geometry("1x1+%d+%d" % (x, y))' in TK_SCRIPT
+        placed = TK_SCRIPT.index("root.geometry(")
+        assert placed < TK_SCRIPT.index("filedialog.askdirectory(")
+        assert placed < TK_SCRIPT.index("filedialog.askopenfilename(")
+
+    def test_the_root_is_on_top_and_shows_nothing(self):
+        assert '("-alpha", 0.0), ("-topmost", True)' in TK_SCRIPT
+        assert "root.overrideredirect(True)" in TK_SCRIPT
+
+    def test_the_title_is_passed_and_macos_gets_a_panel_of_its_own(self):
+        assert 'options = {"title": title}' in TK_SCRIPT
+        mac = TK_SCRIPT.index('if sys.platform == "darwin":')
+        assert TK_SCRIPT.index('options["message"] = title') > mac
+        # No parent on macOS: with one the panel is a sheet hung from the root.
+        assert TK_SCRIPT.index('else:\n    options["parent"] = root') > mac
+
+    def test_the_script_places_the_root_before_it_asks(self, monkeypatch, capsys):
+        """The script run against a fake tkinter: what it does to the root, in order."""
+        import sys
+        import types
+
+        done: list = []
+
+        class Root:
+            def __getattr__(self, name):
+                def call(*args):
+                    done.append((name, *args))
+                    return {"winfo_screenwidth": 1440, "winfo_screenheight": 900}.get(name)
+
+                return call
+
+        def askdirectory(**options):
+            done.append(("askdirectory", options))
+            return "/Volumes/lab"
+
+        dialogs = types.SimpleNamespace(askdirectory=askdirectory)
+        fake = types.ModuleType("tkinter")
+        fake.Tk = Root  # type: ignore[attr-defined]
+        fake.filedialog = dialogs  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "tkinter", fake)
+        monkeypatch.setitem(sys.modules, "tkinter.filedialog", dialogs)
+        monkeypatch.setattr(sys, "argv", ["-c", "folder", "Experiment folder", "/Volumes"])
+        monkeypatch.setattr(sys, "platform", "linux")
+        exec(compile(TK_SCRIPT, "<tk>", "exec"), {})
+        assert json.loads(capsys.readouterr().out) == {"path": "/Volumes/lab"}
+        names = [step[0] for step in done]
+        assert ("geometry", "1x1+720+450") in done
+        assert ("attributes", "-topmost", True) in done and ("attributes", "-alpha", 0.0) in done
+        assert "withdraw" not in names
+        assert names.index("geometry") < names.index("askdirectory") < names.index("destroy")
+        options = done[names.index("askdirectory")][1]
+        assert options["title"] == "Experiment folder" and options["initialdir"] == "/Volumes"
+        assert isinstance(options["parent"], Root) and options["mustexist"] is True
+
+        done.clear()
+        monkeypatch.setattr(sys, "platform", "darwin")
+        exec(compile(TK_SCRIPT, "<tk>", "exec"), {})
+        options = done[[step[0] for step in done].index("askdirectory")][1]
+        assert "parent" not in options and options["message"] == "Experiment folder"
+
+
+class TestWhichPickerOpensElsewhere:
     def test_linux_opens_the_desktops_own_dialog_first(self):
         made, run = chooser(
             "linux", {"zenity": (0, "/data/exp\n", "")}, tools=("zenity", "kdialog")
@@ -250,11 +417,12 @@ class TestCancel:
             (
                 "darwin",
                 {
-                    "tkinter": (TK_UNAVAILABLE, "", ""),
                     "osascript": (1, "", "execution error: User canceled. (-128)"),
+                    "tkinter": tk("/never"),
                 },
                 ("osascript",),
             ),
+            ("darwin", {"tkinter": tk("")}, ()),
             ("linux", {"zenity": (1, "", "")}, ("zenity",)),
             ("linux", {"kdialog": (1, "", "")}, ("kdialog",)),
         ],

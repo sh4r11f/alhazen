@@ -1264,6 +1264,24 @@ class TestBoundaries:
             path_inside(root, "escape.png")
 
 
+def test_the_dashboard_starts_without_a_reverse_dns_lookup(workspace, monkeypatch):
+    """getfqdn("127.0.0.1") is the lookup macOS answers with "Allow Python to find
+    devices on local networks?"; the server binds without it."""
+
+    def asked(*args):
+        raise AssertionError(f"a name server was asked: {args}")
+
+    for name in ("getfqdn", "gethostbyaddr"):
+        monkeypatch.setattr(socket, name, asked)
+    server = DashboardServer(workspace)
+    try:
+        assert server.server_name == "127.0.0.1"
+        assert server.server_port == server.server_address[1] != 0
+        assert server.url.startswith(f"http://127.0.0.1:{server.server_port}/")
+    finally:
+        server.server_close()
+
+
 @pytest.fixture
 def http(workspace):
     server = DashboardServer(workspace)
