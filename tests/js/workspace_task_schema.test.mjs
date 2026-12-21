@@ -102,6 +102,7 @@ async function noFile({defaults = {values: {plain_only: 1, n_blocks: 3}}} = {}) 
   const posted = [];
   const answer = answersFrom(fx, (path, body) => {
     if (path.startsWith('/api/task-settings')) { posted.push(body); if (body.action !== 'defaults') return {values: body.values}; if (defaults instanceof Error) throw defaults; return defaults; }
+    if (path === '/api/projects' && body) return {};
     throw Object.assign(new Error('Not found'), {status: 404});
   });
   const page = await loadWorkspace({answer, project: proj.id});
@@ -240,4 +241,16 @@ test('defaults that could not be read are said, not replaced by the schema’s b
   assert.match(page.dialog(), /The defaults of the task could not be read: run\.py could not be imported/);
   assert.equal(page.document.querySelector('[data-do="cfg-use"]'), null, 'nothing to use or save');
 });
-
+
+test('Re-check environment and a saved interpreter forget the task’s defaults, read in the experiment’s interpreter', async () => {
+  const {page, posted} = await noFile();
+  const reads = () => posted.filter((b) => b.action === 'defaults').length;
+  await page.open('params', 'Task defaults'); assert.equal(reads(), 1);
+  for (const [name, values] of [['recheck', null], ['project-save', {python: ''}]]) {
+    /* The page is read again after either; this fixture answers only the part under test. */
+    const load = page.window.Boot.load; page.window.Boot.load = async () => {};
+    try { await page.window.A.DO[name](page.document.createElement('button'), {values}); } finally { page.window.Boot.load = load; }
+    await page.open('params', 'Task defaults'); await page.settle();
+    assert.equal(reads(), name === 'recheck' ? 2 : 3, name);
+  }
+});
