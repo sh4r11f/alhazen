@@ -367,13 +367,10 @@
 
   /* ---- Actions and bindings (event delegation) ---- */
   K.acts = {
-    theme: () => K.setTheme(K.theme() === 'dark' ? 'light' : 'dark'),
     close: () => K.close(),
     open: (el) => K.open(el.dataset.name, el.dataset.arg),
-    toast: (el) => K.toast(el.dataset.msg),
     'copy-from': async (el) => { const n = document.getElementById(el.dataset.from); if (!n) return; await navigator.clipboard.writeText(n.textContent); K.toast('Copied'); },
     'rig-field': (el) => { K.open('r4-rig', el.dataset.rig); const box = (document.querySelector('dialog[open]') || document).querySelector(`[data-fld="${CSS.escape(el.dataset.path)}"]`); if (!box) return; for (let d = box.closest('details:not([open])'); d; d = d.parentElement.closest('details:not([open])')) d.open = true; const c = [...box.querySelectorAll('input:not([type=hidden]), select, textarea, button')].find((x) => !x.closest('.chg5') && x.offsetWidth); /* after the dialog has taken focus for itself */ setTimeout(() => { box.scrollIntoView({block: 'center'}); if (c) c.focus(); }, 60); },
-    toggle: (el) => { const t = document.getElementById(el.dataset.target); if (t) { t.hidden = !t.hidden; el.setAttribute('aria-expanded', String(!t.hidden)); } },
   };
   /* The page's policy forbids style attributes in markup, so the few computed styles
    * (a preset's dot, a colour swatch) are written as data-css and applied here. */

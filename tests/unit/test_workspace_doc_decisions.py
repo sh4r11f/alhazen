@@ -60,3 +60,13 @@ def test_the_documented_default_state_folder_is_the_one_the_command_uses():
     assert "`~/.alhazen/live_monitor/`" not in doc
     source = (ROOT / "src/alhazen/cli/dashboard.py").read_text(encoding="utf-8")
     assert 'Path.home() / ".alhazen" / "dashboard"' in source
+
+
+def test_the_wired_back_keys_are_documented_where_the_page_draws_them():
+    doc = _doc()
+    assert "**Open the Live monitor in a new tab**" in doc
+    assert 'data-act="r4-monitor">Open the Live monitor in a new tab<' in _asset(
+        "workspace_shell.js"
+    )
+    assert "offer *Cancel upload*" in doc
+    assert "'Cancel upload'" in _asset("workspace_upload.js")

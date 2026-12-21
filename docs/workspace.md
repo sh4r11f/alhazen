@@ -931,7 +931,10 @@ prints its address on the console before trial one (`live monitor: http://127.0.
 and the launcher relays it. **Live session** frames that page large while the
 run is active, so the session's trials, eye-tracker panels and pause menu are
 watched from the workspace without a second browser tab. **Open in new tab**
-in Live session's bar opens the same page on its own. The monitor keeps its own token and its
+in Live session's bar opens the same page on its own. On Session setup, which
+shows only the run's status and Console while a run goes, **Open the Live
+monitor in a new tab** opens the workspace's Live monitor page for the run
+in another tab, so the form and the monitor can be side by side. The monitor keeps its own token and its
 pause-only controls; the workspace adds nothing to them, and the launcher
 passes `--no-live-monitor-browser` so the session does not open a browser of its
 own as well.
@@ -1363,6 +1366,8 @@ server set up, the Data page says so and links to the Servers page. A session wi
 (still being written, or killed before teardown) goes only when the preview's
 box is ticked; the one the active run is writing never does. One upload runs
 at a time; *Stop* keeps what was copied, and the next upload resumes it.
+While another experiment's upload runs, this experiment's upload blocks say
+so and offer *Cancel upload*, which stops it the same way.
 
 **rsync (optional).** Where rsync 3.1+ and OpenSSH master connections exist
 (Linux, macOS), choose *rsync over SSH*: you open the connection once in a

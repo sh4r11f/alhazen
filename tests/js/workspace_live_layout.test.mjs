@@ -259,3 +259,33 @@ test('after the run ends the bar, the right column and Session setup read the sa
   assert.match(get('trials'), /^20 (of \d+ )?done · 3 repeated$/); assert.equal(get('correct'), '20 / 20'); assert.equal(get('reward'), '8.00 s');
   assert.deepEqual(page.problems(), []);
 });
+
+test('Session setup while a run goes: Open the Live monitor in a new tab opens the Live monitor page of this experiment', async () => {
+  const page = await started('simulate', '#/setup');
+  const key = page.document.querySelector('main [data-act="r4-monitor"]');
+  assert.equal(key.textContent.trim(), 'Open the Live monitor in a new tab');
+  const opened = []; page.window.open = (...a) => { opened.push(a); return null; };
+  await page.act(key);
+  assert.equal(opened.length, 1);
+  assert.match(opened[0][0], /#\/monitor\?project=/);
+  assert.deepEqual(opened[0].slice(1), ['_blank', 'noopener']);
+  /* The page it opens frames the live monitor. */
+  await page.go(opened[0][0].slice(opened[0][0].indexOf('#')));
+  assert.match(page.main(), /data-mon-frame|data-mon\b/);
+  /* No run: no key. */
+  const idle = await loadWorkspace({answer: answersFrom(fixture('current'))});
+  assert.equal(idle.document.querySelector('main [data-act="r4-monitor"]'), null);
+});
+
+test('the handlers no page drew a key for are gone, and every key a page draws has its handler', async () => {
+  const page = await started('simulate', '#/setup');
+  for (const name of ['simfirst', 'toast', 'theme', 'toggle', 'r4-dtab']) assert.equal(page.K.acts[name], undefined, name);
+  assert.equal(typeof page.K.acts['r4-simfirst'], 'function');
+  assert.equal(typeof page.K.acts['r4-monitor'], 'function');
+  assert.equal(page.window.TrainingLadder.mount, undefined);
+  assert.equal(typeof page.window.TrainingLadder.historyPanel, 'function');
+  for (const hash of ['#/setup', '#/live', '#/sessions', '#/results', '#/general', '#/data', '#/overview', '#/settings/rigs', '#/settings/servers', '#/settings/experiments']) {
+    await page.go(hash);
+    for (const n of page.document.querySelectorAll('[data-act]')) assert.equal(typeof page.K.acts[n.dataset.act], 'function', `${hash}: ${n.dataset.act}`);
+  }
+});

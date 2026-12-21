@@ -142,7 +142,6 @@
     'notes-save': async (el) => { const s = K.sessions.find((x) => x.id === el.dataset.arg), box = document.querySelector(`[data-notes="${el.dataset.arg}"]`);
       await api('/api/data/notes', {project: pid(), root: s.root, run: s.dataId, text: box.value}); delete K.noteDrafts[s.id]; K.drop('/api/data/notes'); K.toast('Notes saved'); if (K.rerender) K.rerender(); },
     'people-export': async () => { await api('/api/manage/people/export', {project: pid()}); await again('subjects'); },
-    'import-apply': async () => { const path = `/api/manage/participants-plan?project=${encodeURIComponent(pid())}`, plan = K.need(path); await api('/api/manage/people/participants-apply', {project: pid(), digest: plan.digest}); K.drop('/api/manage/'); await again('subjects'); },
     readback: async () => { const plan = K.need(`/api/manage/participants-plan?project=${encodeURIComponent(pid())}`); await api('/api/manage/people/participants-apply', {project: pid(), digest: plan.digest}); K.drop('/api/manage/'); await again('subjects'); },
     /* ---- Rigs ---- */
     'rig-default': async (el) => { await api('/api/machine-rigs/default', {id: el.dataset.arg}); await again('rig_configs', 'session_rig'); follow(el.dataset.arg); },

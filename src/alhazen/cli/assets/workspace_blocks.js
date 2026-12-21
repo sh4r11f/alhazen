@@ -84,7 +84,6 @@
     ${[proj.error, proj.tasks_error, proj.parameter_sets_error, proj.measurements_error, proj.version_error, proj.rigs_note].filter(Boolean).map((x) => `<div class="lampline"><span class="lamp warn" aria-hidden="true"></span><span><b>Experiment</b></span><span class="reading">${esc(K.errLine(x))}</span></div>${window.Problem.read(x) ? K.err(x) : ''}`).join('')}
     <div class="row">${act('Re-check environment', 'recheck')}</div></div>`; };
   B.simulateFirst = () => `<div class="banner"><span class="lamp off" aria-hidden="true"></span><div><b>Safe first run.</b> Simulate runs the whole session with a simulated subject and keeps its data out of the rig’s own. <a href="#" data-act="simfirst">Simulate first</a></div></div>`;
-  K.acts.simfirst = () => { K.setSetup('mode', 'simulate'); document.querySelectorAll('[data-bind=mode]').forEach((n) => { if (n.type === 'radio') n.checked = n.value === 'simulate'; else n.value = 'simulate'; }); K.toast('Mode set to Simulate'); };
   /* Each line of the form is brought up to date on its own, so one that fails leaves the others (K.refresh). */
   (K.onRefresh = K.onRefresh || []).push(
     function modeLine() {
