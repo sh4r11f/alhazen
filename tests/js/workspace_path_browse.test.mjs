@@ -1,6 +1,7 @@
-/* A path field (Register an experiment's folder and interpreter, a local upload server's folder): nothing chosen is a
- * placeholder on the button and never an empty row to tick; Browse… asks the dashboard for the system's own chooser and
- * takes what it gives; the line to type a path opens when the chooser cannot, and from its own "Type a path" key. */
+/* A path field (Register an experiment's folder and interpreter, Project settings' interpreter, a local upload server's
+ * folder): a field that is typed or pasted in, with Browse… beside it. Browse… asks the dashboard for the system's own
+ * chooser and fills the same field; where there is no chooser it is off and says why, and the field is still typed in.
+ * Known paths (the interpreters found) are suggestions under the field. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {loadWorkspace, answersFrom, fixture} from './load_workspace.mjs';
@@ -14,26 +15,31 @@ async function load(choose = () => ({available: true, cancelled: true}), change 
   })});
   const $ = (q) => page.document.querySelector(q), $$ = (q) => [...page.document.querySelectorAll(q)];
   const fld = (name) => $(`#u5dialog [data-fld="${name}"]`);
-  /* The list a field's button opens, as its rows: [text, ticked]; and its group labels. */
-  const list = (name) => { fld(name).querySelector('.lb5-btn').dispatchEvent({type: 'click', preventDefault() {}});
-    const rows = $$('.lb5 li[role=option]').map((li) => [li.querySelector('.l').textContent, li.getAttribute('aria-selected') === 'true']), groups = $$('.lb5 li.g').map((li) => li.textContent);
-    fld(name).querySelector('.lb5-btn').dispatchEvent({type: 'click', preventDefault() {}});
-    return {rows, groups}; };
-  return {page, fx, posts, $, $$, fld, list, values: () => page.window.Forms.of($('#u5dialog')).form.values};
+  const ev = (el, type, more = {}) => el.dispatchEvent({type, preventDefault() {}, stopPropagation() {}, ...more});
+  /* What a person does in a field: types (or pastes) text, and leaves it. */
+  const type = (inp, text, how = 'insertText') => { inp.value = text; ev(inp, 'input', {inputType: how}); };
+  const leave = (inp) => { ev(inp, 'change'); ev(inp, 'focusout', {relatedTarget: null}); };
+  const into = (inp) => { inp.focus(); ev(inp, 'focusin'); };
+  /* The suggestions showing under a field, as their paths. */
+  const shown = (name) => { const list = fld(name).querySelector('.path5-list'); return !list || list.hidden ? [] : [...list.querySelectorAll('li[role=option]')].filter((li) => !li.hidden).map((li) => li.dataset.val); };
+  return {page, fx, posts, $, $$, fld, ev, type, leave, into, shown, values: () => page.window.Forms.of($('#u5dialog')).form.values};
 }
 const clean = (t) => assert.deepEqual(t.page.problems(), []);
 
-test('Register: with no folder chosen the button shows a placeholder and the list has no empty, ticked row', async () => {
+test('Register: the experiment folder is a plain field with Browse… beside it: no list, no "Type a path"', async () => {
   const t = await load(); await t.page.open('register');
-  const box = t.fld('folder'), sel = box.querySelector('select'), val = box.querySelector('.lb5-val');
-  assert.equal(val.textContent, 'Choose a folder…'); assert.ok(val.classList.contains('ph'), 'muted');
-  assert.equal(sel.value, '');
-  const {rows, groups} = t.list('folder');
-  assert.ok(rows.length >= 1, 'the registered folders are listed');
-  assert.ok(rows.every(([text]) => text !== ''), 'no empty row');
-  assert.ok(rows.every(([, ticked]) => !ticked), 'nothing is ticked');
-  assert.deepEqual(groups, ['Registered here'], 'the registered folders are under their own label');
-  assert.deepEqual(rows.map(([text]) => text), t.page.K.projects.map((x) => x.path));
+  const box = t.fld('folder'), inp = box.querySelector('.path5 input');
+  assert.equal(inp.getAttribute('type'), 'text'); assert.equal(inp.value, '');
+  assert.equal(inp.getAttribute('placeholder'), 'Choose or paste a folder…');
+  assert.equal(inp.disabled, false); assert.equal(inp.readOnly, false);
+  assert.equal(box.querySelector('[data-act="u5-browse"]').textContent, 'Browse…');
+  assert.equal(box.querySelector('select'), null); assert.equal(box.querySelector('.lb5-btn'), null);
+  assert.equal(box.querySelector('.path5-list'), null, 'no registered folders are offered');
+  assert.equal(inp.hasAttribute('role'), false);
+  assert.equal(box.querySelector('[data-act="u5-type"]'), null); assert.equal(box.querySelector('.path5-type'), null);
+  assert.equal(t.page.window.K.acts['u5-type'], undefined); assert.equal(t.page.window.K.acts['u5-path'], undefined);
+  assert.equal(box.querySelector('.path5-why').hidden, true);
+  assert.ok(t.$(`#u5dialog label[for="${inp.id}"]`), 'the label names the field');
   clean(t);
 });
 
@@ -45,45 +51,143 @@ test('Register: a folder is still required, and said so when Register is pressed
   assert.ok(t.page.dialog(), 'the dialog stays open');
 });
 
-test('Register: the interpreter’s own empty choice, "Find it in the folder", is listed and ticked', async () => {
+test('typing in the field is the edit: the form holds it, the dialog has unsaved changes, and nothing is said to be required', async () => {
   const t = await load(); await t.page.open('register');
-  assert.equal(t.fld('python').querySelector('.lb5-val').textContent, 'Find it in the folder');
-  assert.equal(t.fld('python').querySelector('.lb5-val').classList.contains('ph'), false);
-  const {rows} = t.list('python');
-  assert.deepEqual(rows[0], ['Find it in the folder', true]);
-  assert.equal(rows.filter(([, ticked]) => ticked).length, 1);
-  /* Another interpreter chosen, then Reset: the empty choice is ticked again, with no second empty row. */
-  await t.page.act(t.fld('python').querySelector('[data-act="u5-type"]'));
-  t.fld('python').querySelector('.path5-type input').value = '/opt/py/bin/python';
-  await t.page.act(t.fld('python').querySelector('[data-act="u5-path"]'));
-  assert.equal(t.values().python, '/opt/py/bin/python');
-  await t.page.act(t.fld('python').querySelector('[data-act="u5-reset"]'));
-  assert.equal(t.values().python, '');
-  const after = t.list('python').rows;
-  assert.deepEqual(after.filter(([text]) => text === 'Find it in the folder'), [['Find it in the folder', true]]);
-  assert.ok(after.every(([text]) => text !== ''));
+  const box = t.fld('folder'), inp = box.querySelector('input'), err = box.querySelector('[data-ferr]');
+  assert.equal(t.page.U.dirty(), false);
+  t.into(inp); t.type(inp, 'C:\\lab\\Experiments ü\\picker test'); await t.page.settle();
+  assert.equal(t.values().folder, 'C:\\lab\\Experiments ü\\picker test', 'spaces and ü as typed');
+  assert.equal(t.page.U.dirty(), true);
+  assert.equal(err.hidden, true);
+  /* Emptied and left: now it is required. */
+  t.type(inp, ''); assert.equal(err.hidden, true, 'not while typing'); t.leave(inp); await t.page.settle();
+  assert.equal(t.values().folder, ''); assert.equal(err.hidden, false); assert.equal(err.textContent, 'Experiment folder is required.');
+  assert.deepEqual(t.posts, [], 'the chooser was never asked');
   clean(t);
 });
 
-test('Browse… asks for the system’s folder chooser, is busy while it is open, and takes the folder it gives', async () => {
-  const t = await load(() => ({available: true, path: '/lab/new-experiment'})); await t.page.open('register');
-  const box = t.fld('folder'), key = box.querySelector('[data-act="u5-browse"]'), sel = box.querySelector('select');
-  const events = []; sel.addEventListener('input', () => events.push('input')); sel.addEventListener('change', () => events.push('change'));
+test('a pasted path loses the quotes of Explorer’s "Copy as path" and the space around it', async () => {
+  const t = await load(); await t.page.open('register');
+  const inp = t.fld('folder').querySelector('input');
+  t.type(inp, '  "C:\\alhazen-test\\Experiments ü\\pickertest"\n', 'insertFromPaste'); await t.page.settle();
+  assert.equal(inp.value, 'C:\\alhazen-test\\Experiments ü\\pickertest', 'the field shows the path itself');
+  assert.equal(t.values().folder, 'C:\\alhazen-test\\Experiments ü\\pickertest');
+  /* Typed with quotes: the form never holds them, and the field drops them when it is left. */
+  t.type(inp, " '/lab/my folder' "); await t.page.settle();
+  assert.equal(inp.value, " '/lab/my folder' ", 'not rewritten under the caret');
+  assert.equal(t.values().folder, '/lab/my folder');
+  t.leave(inp); assert.equal(inp.value, '/lab/my folder');
+  /* A quote that is part of the name stays. */
+  const c = t.page.U.cleanPath;
+  assert.equal(c('/lab/it"s'), '/lab/it"s'); assert.equal(c('"/lab/a'), '"/lab/a'); assert.equal(c('"'), '"'); assert.equal(c('""'), ''); assert.equal(c(null), '');
+  clean(t);
+});
+
+test('Register sends the folder typed, and an empty interpreter as ""', async () => {
+  const sent = []; const fx = fixture('current');
+  const page = await loadWorkspace({answer: answersFrom(fx, (path, body) => { if (body !== undefined) { sent.push([path, body]); return {ok: true}; } throw Object.assign(new Error('Not found'), {status: 404}); })});
+  await page.open('register');
+  const d = page.document.querySelector('#u5dialog'), inp = d.querySelector('[data-fld="folder"] input');
+  inp.value = '"C:\\lab\\Experiments ü\\pickertest"'; inp.dispatchEvent({type: 'input', inputType: 'insertFromPaste'});
+  await page.act(d.querySelector('[data-do="register"]'));
+  const post = sent.find(([path]) => path === '/api/manage/register');
+  assert.ok(post, 'a register request went out');
+  assert.equal(post[1].path, 'C:\\lab\\Experiments ü\\pickertest'); assert.equal(post[1].python, '');
+});
+
+test('Register: the interpreter is an empty field that reads "Find it in the folder", with the interpreters found as suggestions', async () => {
+  const t = await load(); await t.page.open('register');
+  const box = t.fld('python'), inp = box.querySelector('input'), list = box.querySelector('.path5-list');
+  assert.equal(inp.value, ''); assert.equal(inp.getAttribute('placeholder'), 'Find it in the folder'); assert.equal(t.values().python, '');
+  assert.equal(inp.getAttribute('role'), 'combobox'); assert.equal(inp.getAttribute('aria-expanded'), 'false'); assert.equal(inp.getAttribute('aria-controls'), list.id);
+  assert.equal(list.hidden, true);
+  const rows = [...list.querySelectorAll('li')];
+  assert.ok(rows.length >= 1, 'the fixture has an interpreter');
+  assert.ok(rows.every((li) => li.dataset.val !== ''), 'no empty row');
+  assert.ok(rows.every((li) => !li.hasAttribute('aria-selected') && !li.querySelector('.tick')), 'no tick rows');
+  assert.equal(box.querySelector('select'), null);
+  /* An explicit path overrides the default; Reset brings the empty field back. */
+  t.type(inp, '/opt/py/bin/python'); await t.page.settle();
+  assert.equal(t.values().python, '/opt/py/bin/python');
+  await t.page.act(box.querySelector('[data-act="u5-reset"]'));
+  assert.equal(t.values().python, ''); assert.equal(box.querySelector('input').value, '');
+  clean(t);
+});
+
+test('suggestions open when the field takes the keyboard, narrow as it is typed in, and are taken with the arrows and Enter', async () => {
+  const t = await load(undefined, (fx) => { fx.servers.servers = [{id: 'a', name: 'A', protocol: 'local', localPath: '/data/alpha'}, {id: 'b', name: 'B', protocol: 'local', localPath: '/data/beta'}, {id: 'c', name: 'C', protocol: 'local', localPath: '/mnt/gamma'}]; });
+  await t.page.go('#/settings/servers'); await t.page.open('server');
+  const live = t.page.window.Forms.of(t.$('#u5dialog')); live.form.values.protocol = 'local'; t.page.U.sync(live.root, live.form);
+  const box = t.fld('localPath'), inp = box.querySelector('input'), list = box.querySelector('.path5-list');
+  assert.deepEqual(t.shown('localPath'), [], 'shut until the field is used');
+  t.into(inp);
+  assert.equal(inp.value, '/data/alpha', 'a new one starts with the first folder in use');
+  assert.deepEqual(t.shown('localPath'), ['/data/beta', '/mnt/gamma'], 'the others'); assert.equal(inp.getAttribute('aria-expanded'), 'true');
+  assert.equal(list.querySelector('li.on'), null, 'none is marked until an arrow is pressed');
+  t.type(inp, '/DATA'); assert.deepEqual(t.shown('localPath'), ['/data/alpha', '/data/beta'], 'the ones that hold what is typed, in any case');
+  t.type(inp, '/nowhere'); assert.deepEqual(t.shown('localPath'), []); assert.equal(inp.getAttribute('aria-expanded'), 'false');
+  /* Enter with no suggestion marked is not taken by the list. */
+  let stopped = 0; t.ev(inp, 'keydown', {key: 'Enter', stopPropagation() { stopped += 1; }}); assert.equal(stopped, 0);
+  t.type(inp, '/data');
+  t.ev(inp, 'keydown', {key: 'ArrowDown'}); assert.equal(list.querySelector('li.on').dataset.val, '/data/alpha');
+  assert.equal(inp.getAttribute('aria-activedescendant'), list.querySelector('li.on').id);
+  t.ev(inp, 'keydown', {key: 'ArrowDown'}); assert.equal(list.querySelector('li.on').dataset.val, '/data/beta');
+  t.ev(inp, 'keydown', {key: 'ArrowUp'}); t.ev(inp, 'keydown', {key: 'ArrowDown'});
+  t.ev(inp, 'keydown', {key: 'Enter', stopPropagation() { stopped += 1; }}); await t.page.settle();
+  assert.equal(stopped, 1, 'Enter takes the suggestion and does not press the dialog’s key');
+  assert.equal(inp.value, '/data/beta'); assert.equal(t.values().localPath, '/data/beta');
+  assert.deepEqual(t.shown('localPath'), [], 'shut once one is taken'); assert.equal(inp.hasAttribute('aria-activedescendant'), false);
+  assert.equal(t.page.document.activeElement, inp);
+  /* ArrowDown opens it again, without the one already in the field; Escape shuts it and leaves the dialog open. */
+  t.ev(inp, 'keydown', {key: 'ArrowDown'}); assert.deepEqual(t.shown('localPath'), ['/data/alpha', '/mnt/gamma']);
+  t.ev(inp, 'keydown', {key: 'Escape', stopPropagation() { stopped += 1; }}); assert.deepEqual(t.shown('localPath'), []); assert.equal(stopped, 2);
+  assert.ok(t.page.dialog());
+  /* A press on a suggestion takes it; leaving the field shuts the list. */
+  t.into(inp); const row = [...list.querySelectorAll('li')].find((li) => li.dataset.val === '/mnt/gamma');
+  t.ev(row, 'click'); await t.page.settle();
+  assert.equal(t.values().localPath, '/mnt/gamma'); assert.deepEqual(t.shown('localPath'), []);
+  t.into(inp); assert.equal(t.shown('localPath').length, 2); t.leave(inp); assert.deepEqual(t.shown('localPath'), []);
+  clean(t);
+});
+
+test('a local upload server with no folder known is a plain field with no suggestions', async () => {
+  const t = await load(undefined, (fx) => { fx.servers.servers = []; }); await t.page.go('#/settings/servers'); await t.page.open('server');
+  const live = t.page.window.Forms.of(t.$('#u5dialog')); live.form.values.protocol = 'local'; t.page.U.sync(live.root, live.form);
+  const box = t.fld('localPath'), inp = box.querySelector('input');
+  assert.equal(inp.getAttribute('placeholder'), 'Choose or paste a folder…'); assert.equal(box.querySelector('.path5-list'), null); assert.equal(box.querySelector('select'), null);
+  t.type(inp, '/srv/uploads'); await t.page.settle(); assert.equal(t.values().localPath, '/srv/uploads');
+  clean(t);
+});
+
+test('Project settings: the interpreter in use is in the field, and can be typed over', async () => {
+  const t = await load(); await t.page.open('project');
+  const box = t.fld('python'), inp = box.querySelector('.path5 input'), was = t.values().python;
+  assert.ok(was, 'the fixture has an interpreter'); assert.equal(inp.value, was);
+  assert.equal(box.querySelector('select'), null); assert.equal(box.querySelector('[data-act="u5-browse"]').textContent, 'Browse…');
+  t.into(inp); assert.deepEqual(t.shown('python'), [], 'the one in the field is not suggested to itself');
+  assert.equal(t.page.U.dirty(), false);
+  t.type(inp, 'C:\\PyOrg312\\python.exe'); await t.page.settle();
+  assert.equal(t.values().python, 'C:\\PyOrg312\\python.exe'); assert.equal(t.page.U.dirty(), true);
+  assert.deepEqual(t.shown('python'), []); t.type(inp, ''); assert.deepEqual(t.shown('python'), [was], 'emptied: the one found is offered');
+  clean(t);
+});
+
+test('Browse… asks for the system’s folder chooser, is busy while it is open, and fills the field', async () => {
+  const t = await load(() => ({available: true, path: 'C:\\lab\\Experiments ü\\pickertest'})); await t.page.open('register');
+  const box = t.fld('folder'), key = box.querySelector('[data-act="u5-browse"]'), inp = box.querySelector('input');
+  const events = []; inp.addEventListener('input', () => events.push('input')); inp.addEventListener('change', () => events.push('change'));
   const going = t.page.window.K.acts['u5-browse'](key);
   assert.equal(key.disabled, true); assert.equal(key.getAttribute('aria-busy'), 'true'); assert.equal(key.textContent, 'Choosing…');
+  assert.equal(inp.disabled, false, 'the field is not locked');
   assert.equal(box.querySelector('.path5-why').hidden, true, 'the chooser opens in front: nothing is said about it');
   await going; await t.page.settle();
   assert.deepEqual(t.posts, [{kind: 'folder', title: 'Experiment folder', start: ''}]);
   assert.equal(key.disabled, false); assert.equal(key.hasAttribute('aria-busy'), false); assert.equal(key.textContent, 'Browse…');
-  assert.equal(sel.value, '/lab/new-experiment'); assert.equal(box.querySelector('.lb5-val').textContent, '/lab/new-experiment');
-  assert.equal(box.querySelector('.lb5-val').classList.contains('ph'), false);
+  assert.equal(inp.value, 'C:\\lab\\Experiments ü\\pickertest');
   assert.deepEqual(events, ['input', 'change']);
-  assert.equal(t.values().folder, '/lab/new-experiment', 'the form holds it');
-  assert.equal(box.querySelector('.path5-type').hidden, true, 'no line to type in'); assert.equal(box.querySelector('.path5-why').hidden, true);
-  const {rows} = t.list('folder');
-  assert.deepEqual(rows.filter(([, ticked]) => ticked), [['/lab/new-experiment', true]]);
-  assert.deepEqual(rows[0], ['/lab/new-experiment', true], 'above "Registered here", which it is not');
-  assert.equal(sel.querySelector('optgroup option[value="/lab/new-experiment"]'), null);
+  assert.equal(t.values().folder, 'C:\\lab\\Experiments ü\\pickertest', 'the form holds it');
+  assert.equal(t.page.U.dirty(), true);
+  assert.equal(box.querySelector('.path5-why').hidden, true); assert.equal(t.page.document.activeElement, inp);
   clean(t);
 });
 
@@ -91,14 +195,14 @@ test('Browse… asks for the system’s folder chooser, is busy while it is open
  * focus out of the field, which is not the person leaving it. */
 test('Browse… does not say the folder is required: not while the chooser is open, not after it is cancelled', async () => {
   let answer; const t = await load(() => new Promise((done) => { answer = done; })); await t.page.open('register');
-  const box = t.fld('folder'), key = box.querySelector('[data-act="u5-browse"]'), lb = box.querySelector('.lb5-btn'), err = box.querySelector('[data-ferr]');
+  const box = t.fld('folder'), key = box.querySelector('[data-act="u5-browse"]'), inp = box.querySelector('input'), err = box.querySelector('[data-ferr]');
   const quiet = (why) => { assert.equal(err.hidden, true, why); assert.equal(err.textContent, '', why); };
   const out = (from, to = null) => from.dispatchEvent({type: 'focusout', relatedTarget: to});
   quiet('as the dialog opens');
-  /* From the list to Browse…: one of the field's controls for another. */
-  lb.focus(); out(lb, key); key.focus(); quiet('from the list to Browse…');
+  /* From the field to Browse…: one of the field's controls for another. */
+  inp.focus(); out(inp, key); key.focus(); quiet('from the field to Browse…');
   /* The same where a pressed key takes no focus (Safari): the press is in the field. */
-  key.dispatchEvent({type: 'pointerdown'}); out(lb); key.dispatchEvent({type: 'pointerup'});
+  key.dispatchEvent({type: 'pointerdown'}); out(inp); key.dispatchEvent({type: 'pointerup'});
   await t.page.settle(); quiet('a press on Browse…');
   const going = t.page.window.K.acts['u5-browse'](key);
   assert.equal(key.getAttribute('aria-busy'), 'true');
@@ -106,7 +210,7 @@ test('Browse… does not say the folder is required: not while the chooser is op
   answer({available: true, cancelled: true}); await going; await t.page.settle();
   quiet('after it is cancelled'); assert.equal(t.page.document.activeElement, key);
   /* Leaving the field after that is leaving it: now it says so. */
-  out(key, t.fld('python').querySelector('.lb5-btn')); await t.page.settle();
+  out(key, t.fld('python').querySelector('input')); await t.page.settle();
   assert.equal(err.hidden, false); assert.equal(err.textContent, 'Experiment folder is required.');
   clean(t);
 });
@@ -137,14 +241,14 @@ test('Browse… says the chooser is open only when it has not answered for a whi
  * the person leaving the field. Seen on a Mac: a folder chosen, Reset, and the field said it was required. */
 test('a folder chosen and then Reset does not say the folder is required, nor does Browse… after it', async () => {
   let answer; const t = await load(() => new Promise((done) => { answer = done; })); await t.page.open('register');
-  const box = t.fld('folder'), key = box.querySelector('[data-act="u5-browse"]'), lb = box.querySelector('.lb5-btn'), err = box.querySelector('[data-ferr]'), reset = box.querySelector('[data-act="u5-reset"]');
+  const box = t.fld('folder'), key = box.querySelector('[data-act="u5-browse"]'), inp = box.querySelector('input'), err = box.querySelector('[data-ferr]'), reset = box.querySelector('[data-act="u5-reset"]');
   const quiet = (why) => { assert.equal(err.hidden, true, why); assert.equal(err.textContent, '', why); };
   let going = t.page.window.K.acts['u5-browse'](key);
   await t.page.settle(); answer({available: true, path: '/lab/new-experiment'}); await going; await t.page.settle();
   assert.equal(reset.hidden, false);
-  lb.dispatchEvent({type: 'focusout', relatedTarget: reset}); reset.focus();
+  inp.dispatchEvent({type: 'focusout', relatedTarget: reset}); reset.focus();
   await t.page.act(reset);
-  assert.equal(reset.hidden, true); assert.equal(t.values().folder, '');
+  assert.equal(reset.hidden, true); assert.equal(t.values().folder, ''); assert.equal(inp.value, '');
   reset.dispatchEvent({type: 'focusout', relatedTarget: null}); await t.page.settle();
   quiet('after Reset');
   going = t.page.window.K.acts['u5-browse'](key);
@@ -155,75 +259,82 @@ test('a folder chosen and then Reset does not say the folder is required, nor do
 
 test('a window that loses the keyboard does not make its fields say they are required', async () => {
   const t = await load(); await t.page.open('register');
-  const box = t.fld('folder'), lb = box.querySelector('.lb5-btn'), err = box.querySelector('[data-ferr]');
+  const box = t.fld('folder'), inp = box.querySelector('input'), err = box.querySelector('[data-ferr]');
   t.page.document.hasFocus = () => false;
-  lb.focus(); lb.dispatchEvent({type: 'focusout', relatedTarget: null}); await t.page.settle();
+  inp.focus(); inp.dispatchEvent({type: 'focusout', relatedTarget: null}); await t.page.settle();
   assert.equal(err.hidden, true);
   t.page.document.hasFocus = () => true;
-  lb.dispatchEvent({type: 'focusout', relatedTarget: null}); await t.page.settle();
+  inp.dispatchEvent({type: 'focusout', relatedTarget: null}); await t.page.settle();
   assert.equal(err.hidden, false, 'leaving it for another part of the page does');
   clean(t);
 });
 
-test('Browse… for the interpreter asks for a file, starting from the one chosen', async () => {
+test('Browse… for the interpreter asks for a file, starting from the one in the field', async () => {
   const t = await load(() => ({available: true, path: '/opt/py/bin/python3'})); await t.page.open('register');
-  await t.page.act(t.fld('python').querySelector('[data-act="u5-browse"]'));
+  const box = t.fld('python');
+  await t.page.act(box.querySelector('[data-act="u5-browse"]'));
   assert.deepEqual(t.posts, [{kind: 'file', title: 'Python interpreter', start: ''}]);
-  assert.equal(t.values().python, '/opt/py/bin/python3');
-  await t.page.act(t.fld('python').querySelector('[data-act="u5-browse"]'));
-  assert.equal(t.posts[1].start, '/opt/py/bin/python3');
+  assert.equal(t.values().python, '/opt/py/bin/python3'); assert.equal(box.querySelector('input').value, '/opt/py/bin/python3');
+  assert.deepEqual(t.shown('python'), [], 'the suggestions stay shut when Browse… fills the field');
+  /* What was typed since, quotes and all, is where the chooser starts. */
+  t.type(box.querySelector('input'), ' "/opt/other/python" ');
+  await t.page.act(box.querySelector('[data-act="u5-browse"]'));
+  assert.equal(t.posts[1].start, '/opt/other/python');
   clean(t);
 });
 
 test('a cancelled chooser changes nothing', async () => {
   const t = await load(() => ({available: true, cancelled: true})); await t.page.open('register');
-  const box = t.fld('folder');
-  await t.page.act(box.querySelector('[data-act="u5-browse"]'));
-  assert.equal(box.querySelector('select').value, ''); assert.equal(box.querySelector('.lb5-val').textContent, 'Choose a folder…');
-  assert.equal(box.querySelector('.path5-type').hidden, true); assert.equal(box.querySelector('.path5-why').hidden, true);
-  assert.equal(t.values().folder, '');
+  const box = t.fld('folder'), inp = box.querySelector('input'), key = box.querySelector('[data-act="u5-browse"]');
+  t.type(inp, '/lab/typed'); await t.page.settle();
+  await t.page.act(key);
+  assert.equal(inp.value, '/lab/typed'); assert.equal(t.values().folder, '/lab/typed');
+  assert.equal(key.disabled, false); assert.equal(key.textContent, 'Browse…');
+  assert.equal(box.querySelector('.path5-why').hidden, true); assert.equal(box.querySelector('[data-ferr]').hidden, true);
   clean(t);
 });
 
-test('when the chooser cannot open, the line to type a path opens with the dashboard’s reason', async () => {
-  const t = await load(() => ({available: false, reason: 'The dashboard runs without a display, so no window can be opened.'})); await t.page.open('register');
-  const box = t.fld('folder');
-  await t.page.act(box.querySelector('[data-act="u5-browse"]'));
-  assert.equal(box.querySelector('.path5-type').hidden, false);
-  assert.equal(box.querySelector('.path5-why').hidden, false);
-  assert.equal(box.querySelector('.path5-why').textContent, 'The dashboard runs without a display, so no window can be opened. Type the path instead.');
-  assert.equal(t.page.document.activeElement, box.querySelector('.path5-type input'));
-  box.querySelector('.path5-type input').value = '  /lab/typed  ';
-  await t.page.act(box.querySelector('[data-act="u5-path"]'));
-  assert.equal(t.values().folder, '/lab/typed'); assert.equal(box.querySelector('.path5-type').hidden, true); assert.equal(box.querySelector('.path5-why').hidden, true);
+test('where the chooser cannot open, Browse… is off with the dashboard’s reason, in every path field, and the field is still typed in', async () => {
+  const why = 'The dashboard runs without a display, so no window can be opened.';
+  const t = await load(() => ({available: false, reason: why})); await t.page.open('register');
+  const box = t.fld('folder'), key = box.querySelector('[data-act="u5-browse"]'), inp = box.querySelector('input');
+  assert.equal(key.disabled, false, 'not known until it is asked');
+  await t.page.act(key);
+  assert.equal(key.disabled, true); assert.equal(key.getAttribute('title'), why); assert.equal(key.textContent, 'Browse…'); assert.equal(key.hasAttribute('aria-busy'), false);
+  assert.equal(box.querySelector('.path5-why').hidden, false); assert.equal(box.querySelector('.path5-why').textContent, why);
+  assert.equal(inp.getAttribute('aria-describedby'), box.querySelector('.path5-why').id);
+  assert.equal(inp.disabled, false); assert.equal(t.page.document.activeElement, inp, 'the keyboard goes to the field');
+  assert.equal(box.querySelector('[data-ferr]').hidden, true, 'and it is not said to be required');
+  t.type(inp, '  /lab/typed  '); await t.page.settle();
+  assert.equal(t.values().folder, '/lab/typed');
+  /* The interpreter's Browse… is off as well, without being pressed. */
+  const other = t.fld('python');
+  assert.equal(other.querySelector('[data-act="u5-browse"]').disabled, true); assert.equal(other.querySelector('.path5-why').textContent, why);
+  assert.equal(other.querySelector('input').disabled, false);
+  /* And in a dialog opened afterwards. */
+  await t.page.act(t.$('#u5dialog .d5-foot [data-act="close"]')); const stay = t.$('[data-act="u5-discard"]'); if (stay) await t.page.act(stay);
+  await t.page.open('project');
+  const later = t.fld('python');
+  assert.equal(later.querySelector('[data-act="u5-browse"]').disabled, true); assert.equal(later.querySelector('[data-act="u5-browse"]').getAttribute('title'), why);
+  assert.equal(later.querySelector('.path5-why').hidden, false); assert.equal(later.querySelector('input').disabled, false);
+  assert.equal(t.posts.length, 1, 'asked once');
   clean(t);
 });
 
-test('a dashboard that has no chooser route (an older one) opens the line too', async () => {
+test('a dashboard that has no chooser route (an older one) turns Browse… off too', async () => {
   const t = await load(() => { throw Object.assign(new Error('Not found'), {status: 404}); }); await t.page.open('register');
   const box = t.fld('folder');
   await t.page.act(box.querySelector('[data-act="u5-browse"]'));
-  assert.equal(box.querySelector('.path5-type').hidden, false);
-  assert.match(box.querySelector('.path5-why').textContent, /Type the path instead\.$/);
+  assert.equal(box.querySelector('[data-act="u5-browse"]').disabled, true);
+  assert.match(box.querySelector('.path5-why').textContent, /chooser is not available here/);
+  assert.equal(box.querySelector('input').disabled, false);
 });
 
-test('"Type a path" opens and closes the line without asking for the chooser', async () => {
-  const t = await load(); await t.page.open('register');
-  const box = t.fld('folder'), link = box.querySelector('[data-act="u5-type"]');
-  assert.equal(link.textContent, 'Type a path'); assert.equal(box.querySelector('.path5-type').hidden, true);
-  await t.page.act(link);
-  assert.equal(box.querySelector('.path5-type').hidden, false); assert.equal(link.getAttribute('aria-expanded'), 'true'); assert.equal(box.querySelector('.path5-why').hidden, true);
-  await t.page.act(link);
-  assert.equal(box.querySelector('.path5-type').hidden, true); assert.equal(link.getAttribute('aria-expanded'), 'false');
-  assert.deepEqual(t.posts, []);
-  clean(t);
-});
-
-test('a local upload server with no folder known shows the placeholder, not an empty row', async () => {
-  const t = await load(undefined, (fx) => { fx.servers.servers = []; }); await t.page.go('#/settings/servers'); await t.page.open('server');
-  const live = t.page.window.Forms.of(t.$('#u5dialog')); live.form.values.protocol = 'local'; t.page.U.sync(live.root, live.form);
-  const box = t.fld('localPath');
-  assert.equal(box.querySelector('.lb5-val').textContent, 'Choose a folder…');
-  const {rows, groups} = t.list('localPath');
-  assert.deepEqual(rows, []); assert.deepEqual(groups, ['No folder listed yet: use Browse…']);
+test('a chooser that fails for another reason says so and leaves Browse… on', async () => {
+  const t = await load(() => { throw Object.assign(new Error('The dashboard did not answer'), {status: 500}); }); await t.page.open('register');
+  const box = t.fld('folder');
+  await t.page.act(box.querySelector('[data-act="u5-browse"]'));
+  assert.equal(box.querySelector('[data-act="u5-browse"]').disabled, false);
+  assert.equal(box.querySelector('.path5-why').textContent, 'The dashboard did not answer. Type or paste the path instead.');
+  assert.equal(t.page.document.activeElement, box.querySelector('input'));
 });

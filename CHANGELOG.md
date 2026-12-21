@@ -53,10 +53,22 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   /api/manage/choose-path`, opens it in a short-lived process
   (`cli/native_chooser.py`): tkinter first on Windows, with PowerShell's
   Windows Forms dialog behind it; `osascript` first on macOS and `kdialog`
-  or `zenity` first on Linux, with tkinter behind them. The line to paste or
-  type a path stays: it opens, with the reason, when the chooser cannot (a
+  or `zenity` first on Linux, with tkinter behind them.
+- **A path is a field you type or paste in**, with **Browse…** beside it, in
+  every place the dashboard asks for a folder or a file (Register an
+  experiment's folder and interpreter, Project settings' interpreter, a local
+  upload server's folder). The field shows the whole path; Browse… fills the
+  same field. A pasted path loses the space around it and the quotes of File
+  Explorer's "Copy as path" (`"C:\lab\my experiment"`). The list the field used to be is
+  gone, and with it the separate line to type a path: the experiment folder
+  no longer lists the folders already registered (reading one again is the
+  Overview card's **Reload from disk**), and the interpreters found are
+  suggestions under the field, opened by focus or typing and taken with the
+  arrow keys and Enter. An empty interpreter field reads "Find it in the
+  folder" and still means that. Where the system's chooser cannot open (a
   browser on another computer, a dashboard with no display, no chooser
-  installed), and from a new "Type a path" key beside Browse….
+  installed), Browse… is switched off with the reason as its tooltip and in
+  a line under the field, and the field is still typed in.
 - **Unsaved changes** are asked about in a small dialog of its own, centred
   above the page or the dialog it is about, instead of a strip placed in the
   page: "Unsaved changes", what would be lost, and **Keep editing** (the
