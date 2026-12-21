@@ -137,3 +137,17 @@ test('Register: the field someone stands in is still the one they stand in after
   assert.equal(t.page.document.activeElement.name, name, 'what is typed next goes where they were, not into the first box');
   assert.deepEqual(t.page.problems(), []);
 });
+
+test('Ask AI: a question being typed is kept while a library transfer is followed', async () => {
+  const t = await load();
+  await t.page.open('ai');
+  const q = () => t.d().querySelector('[name=ai-q]');
+  q().value = 'what does this session show?';
+  t.page.window.FX.library.uploads = [{status: 'running'}];
+  const timers = [], st = t.page.window.setTimeout; t.page.window.setTimeout = (fn) => { timers.push(fn); return timers.length; };
+  try { t.page.K.followUpload(); assert.equal(timers.length, 1); await timers.shift()(); } finally { t.page.window.setTimeout = st; }
+  await t.page.settle();
+  assert.ok(t.d().open);
+  assert.equal(q().value, 'what does this session show?');
+  assert.deepEqual(t.page.problems(), []);
+});
