@@ -138,3 +138,29 @@ test('the Run page names the task’s own defaults where there is no file to nam
   await page.act(page.document.querySelector('[data-do="cfg-use"]'));
   assert.equal(line(), 'Runs with the task’s own defaults, changed for this run.');
 });
+
+test('a duration is sent with its one unit, and typed back to the saved value is not a change', async () => {
+  /* Editing a duration wrote {ms: 750, frames: null} into the file, and 500 typed back over a saved {ms: 500} still read Changed. */
+  const fx = fixture('current');
+  const proj = fx.experiments.projects.find((p) => p.id === fx.experiments.active) || fx.experiments.projects[0];
+  Object.assign(proj, {tasks: [{name: 'timed', params: 'configs/task.yaml'}], default_task: 'timed', parameter_sets: [{label: 'timed', task: 'timed', params: 'configs/task.yaml'}], default_parameter_set: 'timed', parameter_sets_error: null});
+  fx.task_schema = {$defs: {Duration: {properties: {ms: {anyOf: [{type: 'number'}, {type: 'null'}], default: null}, frames: {anyOf: [{type: 'integer'}, {type: 'null'}], default: null}}, title: 'Duration', type: 'object'}}, properties: {iti: {$ref: '#/$defs/Duration', default: {ms: 500}}}, title: 'TimedParams', type: 'object', 'x-alhazen-task': 'timed'};
+  const posted = [];
+  const page = await loadWorkspace({project: proj.id, answer: answersFrom(fx, (path, body) => {
+    if (path.startsWith('/api/config')) return {text: 'iti: {ms: 500}\n', values: {iti: {ms: 500}}, sha256: 'sha'};
+    if (path.startsWith('/api/task-settings')) { posted.push(body); return {values: body.values, label: body.selected}; }
+    throw Object.assign(new Error('Not found'), {status: 404});
+  })});
+  await page.open('params', 'timed');
+  const d = page.document.getElementById('u5dialog'), fld = d.querySelector('[data-fld="iti"]');
+  assert.ok(fld && fld.querySelector('[data-part=n]'), `iti is drawn as a duration: ${page.dialog().slice(0, 400)}`);
+  const type = (v) => { const box = fld.querySelector('[data-part=n]'); box.value = v; for (const e of ['input', 'change']) box.dispatchEvent(new page.window.Event(e, {bubbles: true})); };
+  type('750');
+  assert.equal(fld.querySelector('[data-fchg]').hidden, false);
+  type('500');
+  assert.equal(fld.querySelector('[data-fchg]').hidden, true, 'the saved value typed back is not a change');
+  type('750');
+  await page.act(page.document.querySelector('[data-do="cfg-update"]'));
+  assert.deepEqual(posted[0].values.iti, {ms: 750});
+  assert.deepEqual(page.problems(), []);
+});

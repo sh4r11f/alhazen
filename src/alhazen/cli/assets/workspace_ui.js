@@ -539,7 +539,7 @@
     if (d.type === 'enum') { const val = d.seg ? (box.querySelector('input:checked') || {}).value ?? '' : el.value; if (val === '' && d.nullable) return null; const o = d.options.find((x) => String(x[0]) === val); return o ? o[0] : val; }
     if (d.type === 'multi') return [...el.selectedOptions].map((o) => o.value);
     if (d.type === 'number' || d.type === 'int') return el.value.trim() === '' ? null : Number(el.value);
-    if (d.type === 'duration') { const n = el.value.trim() === '' ? null : Number(el.value), u = (box.querySelector('[data-part=u]:checked') || {}).value || 'ms'; return u === 'frames' ? {ms: null, frames: n} : {ms: n, frames: null}; }
+    if (d.type === 'duration') { const n = el.value.trim() === '' ? null : Number(el.value), u = (box.querySelector('[data-part=u]:checked') || {}).value || 'ms'; /* One key, as config.models.Duration is written: a null beside it went into the file, and a value typed back to the saved one still read Changed. */ return u === 'frames' ? {frames: n} : {ms: n}; }
     if (d.type === 'list') { const parts = el.value.split(',').map((x) => x.trim()).filter(Boolean); return d.numbers ? parts.map(Number) : parts; }
     if (d.type === 'json') { if (el.value.trim() === '') return d.def && typeof d.def === 'object' ? (Array.isArray(d.def) ? [] : {}) : null; try { return JSON.parse(el.value); } catch { return el.value; } }
     if (d.type === 'pairs') return readPairs(box);
