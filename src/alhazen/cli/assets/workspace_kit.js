@@ -202,11 +202,14 @@
   K.activeSubjects = () => K.subjects.filter((x) => x.status !== 'archived');
   K.assigned = (id) => (fx.subjects.assigned || []).some((x) => (x && x.id ? x.id === id && x.assignment_status !== 'archived' : x === id));
   K.activeExperimenters = () => K.experimenters.filter((x) => x.status !== 'archived' && K.assigned(x.id));
+  /* The number the next session gets: one more than the last session that wrote a session folder. A launch that
+   * failed or was refused before it wrote one does not use up a number. */
+  K.nextSessionNo = () => { const w = K.sessions.find((x) => x.hasData && Number(x.ses)); return String(w ? Number(w.ses) + 1 : 1); };
   const defaults = () => { const subs = K.activeSubjects(), exps = K.activeExperimenters(), L = K.last || {}, sets = proj.parameter_sets || []; return {
     experiment: proj.id, rig: L.rig && K.rigs.some((r) => r.name === L.rig) ? L.rig : K.rig().name, subject: (subs.some((x) => x.code === L.subject) ? L.subject : (subs[0] || {}).code) || '',
     experimenter: (exps.some((x) => x.name === L.experimenter) ? L.experimenter : (exps[0] || {}).name) || '', mode: K.modes.some((m) => m.id === L.mode) ? L.mode : 'simulate',
     paramSet: (sets.some((p) => p.label === L.paramSet) ? L.paramSet : proj.default_parameter_set) || (sets[0] || {}).label || '', trials: '2', seed: '', preset: presets()[0] || '', autoCal: false, rewardCal: false,
-    sessionNo: String(K.last && Number(K.last.ses) ? Number(K.last.ses) + 1 : 1), headless: true, mouseGaze: false, windowed: false,
+    sessionNo: K.nextSessionNo(), headless: true, mouseGaze: false, windowed: false,
     gazeTraces: (fx.session_rig.live_streams || {}).gaze_traces !== false, camera: (fx.session_rig.live_streams || {}).camera !== false,
     extra: '', species: '', usubject: K.last && K.last.subject && !K.subjects.some((x) => x.code === K.last.subject) ? String(K.last.subject) : '', uinitials: '', uage: '', usex: '',
     /* Not in the prototype's form: Record movies' own options, Training's ladder and stage. */

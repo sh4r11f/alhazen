@@ -177,6 +177,23 @@ test('when a run ends the form moves on to the next session number without a rel
   assert.equal(typed.K.setup.sessionNo, '7');
 });
 
+test('a launch that wrote no session folder does not use up a session number', async () => {
+  /* Refused or failed before a folder was written: the launch is listed, no session on disk belongs to it. */
+  const refused = (status) => { const fx = withRun(status); fx.sessions.sessions = []; return fx; };
+  let fx = withRun('running');
+  const page = await loadWorkspace({answer: (path, body) => answersFrom(fx)(path, body)});
+  page.K.setup.sessionNo = '1';
+  fx = refused('failed');
+  await page.S4.refreshRuns(true); await page.settle();
+  assert.equal(page.K.setup.sessionNo, '1', 'the next try keeps the number');
+  /* After a reload too: the number offered follows the last session that was written, not the last launch. */
+  const again = await loadWorkspace({answer: answersFrom(refused('failed'))});
+  assert.equal(again.K.setup.sessionNo, '1');
+  assert.equal(again.K.nextSessionNo(), '1');
+  const written = await loadWorkspace({answer: answersFrom(withRun('failed'))});
+  assert.equal(written.K.setup.sessionNo, '2', 'a run that failed after it wrote its folder used its number');
+});
+
 test('Stop asks with its own words, and says Stopping while the run is being stopped', async () => {
   let fx = withRun('running');
   const page = await loadWorkspace({answer: (path, body) => (path === '/api/stop' ? {ok: true} : answersFrom(fx)(path, body))});
