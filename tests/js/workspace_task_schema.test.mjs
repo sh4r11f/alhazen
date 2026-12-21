@@ -245,12 +245,17 @@ test('defaults that could not be read are said, not replaced by the schema’s b
 test('Re-check environment and a saved interpreter forget the task’s defaults, read in the experiment’s interpreter', async () => {
   const {page, posted} = await noFile();
   const reads = () => posted.filter((b) => b.action === 'defaults').length;
+  const OTHER = '/api/schema?project=x&task=other';
   await page.open('params', 'Task defaults'); assert.equal(reads(), 1);
   for (const [name, values] of [['recheck', null], ['project-save', {python: ''}]]) {
     /* The page is read again after either; this fixture answers only the part under test. */
-    const load = page.window.Boot.load; page.window.Boot.load = async () => {};
+    const load = page.window.Boot.load, again = []; page.window.Boot.load = async (...keys) => { again.push(...keys.flat()); };
+    page.K.need(OTHER); await page.settle(); const schemas = () => page.asked.filter((p) => p === OTHER).length, was = schemas();
     try { await page.window.A.DO[name](page.document.createElement('button'), {values}); } finally { page.window.Boot.load = load; }
     await page.open('params', 'Task defaults'); await page.settle();
     assert.equal(reads(), name === 'recheck' ? 2 : 3, name);
+    /* The parameter choices the new defaults are checked against are read again with them: the page's own, and another task's. */
+    assert.ok(again.includes('task_schema'), name);
+    page.K.need(OTHER); await page.settle(); assert.equal(schemas(), was + 1, name);
   }
 });

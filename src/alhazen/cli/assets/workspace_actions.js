@@ -92,11 +92,11 @@
       const made = K.rigs.find((x) => x.id === out.created); if (made) K.setSetup('rig', made.name); await again('session_rig'); },
     /* ---- Experiments ---- */
     'open-project': async (el) => { Boot.open(el.dataset.arg); },
-    /* A task's defaults are read in the experiment's interpreter: another one, or a changed environment, may answer others. */
-    recheck: async () => { await api('/api/projects', {project: proj.id, path: proj.path, python: proj.python || ''}); K.drop('/api/task-settings'); await again('experiments', 'system'); },
+    /* A task's defaults and its parameter choices are read in the experiment's interpreter: another one, or a changed environment, may answer others. */
+    recheck: async () => { await api('/api/projects', {project: proj.id, path: proj.path, python: proj.python || ''}); K.drop('/api/task-settings'); K.drop('/api/schema'); await again('experiments', 'system', 'task_schema'); },
     'check-folder': async (el, c) => { const v = c.values || {}; const a = await api(`/api/manage/folder?path=${encodeURIComponent(v.folder || '')}&python=${encodeURIComponent(v.python || '')}`); c.keep = true; c.msg = a.error || a.problem || a.note || a.message || (a.ok === false ? 'This folder cannot be registered.' : `Found ${a.title || a.name || 'an experiment'}${a.alhazen_version ? ` · alhazen ${a.alhazen_version}` : ''}.`); },
     register: async (el, c) => { const p = await api('/api/manage/register', {path: c.values.folder, python: c.values.python || ''}); K.drop('/api/manage/overview'); if (p && p.id === Boot.project) { K.drop('/api/config'); K.drop('/api/task-settings'); } await Boot.load(['experiments']); if (p && p.id) { if (p.id === Boot.project) await again('system'); Boot.open(p.id); } },
-    'project-save': async (el, c) => { await api('/api/projects', {project: proj.id, path: proj.path, python: c.values.python || ''}); K.drop('/api/task-settings'); await again('experiments', 'system'); },
+    'project-save': async (el, c) => { await api('/api/projects', {project: proj.id, path: proj.path, python: c.values.python || ''}); K.drop('/api/task-settings'); K.drop('/api/schema'); await again('experiments', 'system', 'task_schema'); },
     /* Delete (unregister) the experiment named by the button, not only the open one. The open one goes to
      * Overview; deleting another keeps this page, in place. */
     unregister: async (el) => { const id = (el && el.dataset.arg) || pid(); await api('/api/projects/remove', {id}); K.drop('/api/manage/overview'); if (id === Boot.project) { await Boot.load(['experiments']); Boot.open(''); } else await again('experiments'); },
