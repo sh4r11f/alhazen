@@ -102,11 +102,15 @@
   /* ---- Listbox: the look and keys of a select, with a second line per option ---- */
   let uid = 0;
   const optText = (o) => o.textContent.trim();
+  /* The option a select holds while nothing is chosen: its words are on the button, and the list never shows it. */
+  const isPh = (o) => o.dataset.ph != null;
   const optDesc = (sel, o) => o.dataset.desc || (U.describe[sel.name] ? U.describe[sel.name](o.value, o) || '' : '');
   function syncButton(sel) {
     const b = sel._lb; if (!b) return;
     const chosen = [...sel.selectedOptions];
-    b.querySelector('.lb5-val').textContent = sel.multiple ? (chosen.length ? (chosen.length <= 2 ? chosen.map(optText).join(', ') : `${chosen.length} chosen`) : sel.dataset.none || 'None chosen') : chosen[0] ? optText(chosen[0]) : '';
+    const val = b.querySelector('.lb5-val'), none = !sel.multiple && (!chosen[0] || isPh(chosen[0]));
+    val.textContent = sel.multiple ? (chosen.length ? (chosen.length <= 2 ? chosen.map(optText).join(', ') : `${chosen.length} chosen`) : sel.dataset.none || 'None chosen') : none ? sel.dataset.ph || '' : optText(chosen[0]);
+    val.classList.toggle('ph', none && !!sel.dataset.ph);
     b.disabled = sel.disabled;
   }
   U.enhance = (root = document) => {
@@ -134,8 +138,10 @@
     let html = '', i = 0;
     for (const c of sel.children) {
       if (c.tagName === 'OPTGROUP') { html += `<li role="presentation" class="g">${esc(c.label)}</li>`; for (const o of c.children) html += row(o, i++); }
+      else if (isPh(c)) i++;
       else html += row(c, i++);
     }
+    if (!html) html = `<li role="presentation" class="g">${esc(sel.dataset.empty || 'Nothing listed yet.')}</li>`;
     const name = b.getAttribute('aria-label') || (b.closest('label, .f') ? b.closest('label, .f').querySelector('span, .flabel')?.textContent.trim() : '') || 'Options';
     el.innerHTML = `${search ? `<div class="lb5-search"><input type="search" role="combobox" aria-expanded="true" aria-controls="${id}" aria-autocomplete="list" aria-label="Search ${esc(name)}" placeholder="Type to search…" autocomplete="off" spellcheck="false" data-native></div>` : ''}<ul role="listbox" id="${id}" tabindex="-1" aria-label="${esc(name)}"${sel.multiple ? ' aria-multiselectable="true"' : ''}>${html}</ul><p class="lb5-none" hidden>No option matches.</p>`;
     const list = el.querySelector('ul'), input = el.querySelector('input'), focusEl = input || list;
@@ -245,12 +251,31 @@
     const p = document.getElementById('pop-' + b.dataset.pop); if (p) U.popover(b, p, b.dataset.pop);
   });
   K.acts['u5-popclose'] = () => closePop();
-  /* A browser cannot hand a page a folder's full path, so Browse… opens a line to paste or type one; it joins the list, chosen. */
-  K.acts['u5-browse'] = (el) => { const box = el.parentElement.querySelector('.path5-type'); box.hidden = !box.hidden; el.setAttribute('aria-expanded', String(!box.hidden)); if (!box.hidden) box.querySelector('input').focus(); };
-  K.acts['u5-path'] = (el) => { const box = el.parentElement, wrap = box.parentElement, sel = wrap.querySelector('select'), v = box.querySelector('input').value.trim(); if (!v) return;
-    if (![...sel.options].some((o) => o.value === v)) { const o = document.createElement('option'); o.value = v; o.textContent = v; sel.append(o); }
-    sel.value = v; box.hidden = true; wrap.querySelector('[data-act=u5-browse]').setAttribute('aria-expanded', 'false');
-    sel.dispatchEvent(new Event('input', {bubbles: true})); sel.dispatchEvent(new Event('change', {bubbles: true})); sel.focus(); };
+  /* ---- Path: Browse… opens the system's own chooser on the computer the dashboard runs on ---- */
+  const PH_OPTION = '<option value="" data-ph hidden selected></option>';
+  /* The select holds this path: listed when it was not; nothing ('' with no option of that value) is the placeholder. */
+  const setPathValue = (sel, v) => { const want = v ?? '', opts = [...sel.options];
+    let o = opts.find((x) => x.value === want && !isPh(x)) || (want === '' ? opts.find(isPh) : null);
+    if (!o) { if (want === '') sel.insertAdjacentHTML('afterbegin', PH_OPTION); else { o = document.createElement('option'); o.value = want; o.textContent = want; sel.append(o); } }
+    sel.value = want; syncButton(sel); };
+  const usePath = (sel, v) => { setPathValue(sel, v); sel.dispatchEvent(new Event('input', {bubbles: true})); sel.dispatchEvent(new Event('change', {bubbles: true})); };
+  /* The line to paste or type a path: asked for, or opened with the reason the chooser could not be. */
+  const typeLine = (wrap, open, why = '') => { const box = wrap.querySelector('.path5-type'), note = wrap.querySelector('.path5-why');
+    box.hidden = !open; wrap.querySelector('[data-act=u5-type]').setAttribute('aria-expanded', String(open)); note.hidden = !why; note.textContent = why;
+    if (open) box.querySelector('input').focus(); };
+  K.acts['u5-type'] = (el) => { const wrap = el.closest('.path5'); typeLine(wrap, wrap.querySelector('.path5-type').hidden); };
+  K.acts['u5-browse'] = async (el) => { const wrap = el.closest('.path5'), sel = wrap.querySelector('select'), note = wrap.querySelector('.path5-why'), word = sel.dataset.pick || 'folder'; if (el.disabled) return;
+    el.disabled = true; el.setAttribute('aria-busy', 'true'); el.textContent = 'Choosing…';
+    typeLine(wrap, false, `The ${word} chooser is open on this computer. It can be behind this window.`);
+    let a; try { a = await window.Boot.api('/api/manage/choose-path', {kind: word, title: sel.dataset.title || '', start: sel.value || ''}); } catch (x) { a = {available: false, reason: x.message}; }
+    el.disabled = false; el.removeAttribute('aria-busy'); el.textContent = 'Browse…'; note.hidden = true; note.textContent = '';
+    if (!el.isConnected) return;
+    if (a && a.path) { usePath(sel, a.path); (sel._lb || el).focus(); }
+    else if (a && a.cancelled) el.focus();
+    else typeLine(wrap, true, `${(a && a.reason) || `The ${word} chooser is not available here.`} Type the path instead.`); };
+  document.addEventListener('keydown', (e) => { if (e.key !== 'Enter' || !e.target.closest || !e.target.closest('.path5-type')) return; e.preventDefault(); K.acts['u5-path'](e.target); });
+  K.acts['u5-path'] = (el) => { const wrap = el.closest('.path5'), sel = wrap.querySelector('select'), v = wrap.querySelector('.path5-type input').value.trim(); if (!v) return;
+    typeLine(wrap, false); usePath(sel, v); (sel._lb || sel).focus(); };
 
   /* ---- Dialog: title, what it changes, a body that scrolls, a footer ---- */
   let opener = null, current = null, pushed = false, closing = false;
@@ -304,7 +329,7 @@
     const was = found, fb = d.querySelector('[data-u5-find]'); found = null;
     if (was && fb && was.name === name && was.arg === (arg || '')) { fb.value = was.text; fb.dispatchEvent(new Event('input', {bubbles: true})); if (was.focus) { fb.focus({preventScroll: true}); try { fb.setSelectionRange(was.a, was.b); } catch { /* a search box without a caret */ } } }
   };
-  /* ---- Unsaved edits: leaving a page or a dialog that holds them asks first (Stay / Discard and leave) ---- */
+  /* ---- Unsaved edits: leaving a page or a dialog that holds them asks first, in a small dialog of its own (Keep editing / Discard changes) ---- */
   let pass = 0, settled = false;
   const dirtyDialog = () => { const d = document.getElementById('u5dialog'); if (!d || !d.open || settled) return false;
     /* Text that cannot be read yet is not in the form's values, and is an edit all the same. */
@@ -316,19 +341,29 @@
   U.dirty = () => dirtyDialog() || dirtyPage() || Object.keys(drafts()).length > 0;
   /* The dialog's edits were saved or used: closing it now asks nothing. */
   U.settle = () => { settled = true; };
-  const unask = () => document.querySelectorAll('.leave5').forEach((n) => n.remove());
-  const ask = (inDialog, leave, stay) => { unask();
-    const bar = document.createElement('div'); bar.className = 'leave5'; bar.setAttribute('role', 'alertdialog'); bar.setAttribute('aria-label', 'Unsaved changes');
-    bar.innerHTML = `<span>You have unsaved changes ${inDialog ? 'in this dialog' : 'on this page'}.</span><button type="button" data-leave="stay">Stay</button><button type="button" class="danger" data-leave="go">Discard and leave</button>`;
-    bar.addEventListener('click', (e) => { const b = e.target.closest('[data-leave]'); if (!b) return; e.stopPropagation(); bar.remove(); if (b.dataset.leave === 'go') { pass = Date.now(); if (!inDialog) { const d = drafts(); Object.keys(d).forEach((k) => delete d[k]); } leave(); } else if (stay) stay(); });
-    const d = document.getElementById('u5dialog'), host = inDialog && d ? d.querySelector('.d5-foot') : document.querySelector('main');
-    if (!host) { leave(); return; } if (inDialog) host.before(bar); else host.prepend(bar);
-    bar.querySelector('[data-leave=stay]').focus(); };
+  /* The question is a modal dialog above whatever is open. Keep editing is the default: Escape, the backdrop and a close
+   * nobody answered all mean it. Discard changes lets the leaving through for a moment (pass) and does it. */
+  let asking = null;
+  const askEl = () => { let m = document.getElementById('u5leave'); if (m) return m;
+    m = document.createElement('dialog'); m.id = 'u5leave'; m.className = 'dlg5 small leave5'; m.setAttribute('role', 'alertdialog'); m.setAttribute('aria-labelledby', 'u5l-title'); m.setAttribute('aria-describedby', 'u5l-text');
+    document.body.append(m);
+    const answer = (go) => { const q = asking; asking = null; if (m.open) m.close(); if (!q) return;
+      if (go) { pass = Date.now(); if (!q.inDialog) { const d = drafts(); Object.keys(d).forEach((k) => delete d[k]); } q.leave(); }
+      else if (q.stay) q.stay(); else if (q.from && q.from.isConnected) q.from.focus(); };
+    m.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-leave]'); if (!b && e.target !== m) return; e.stopPropagation(); answer(!!b && b.dataset.leave === 'go'); });
+    m.addEventListener('cancel', (e) => { e.preventDefault(); answer(false); });
+    m.addEventListener('close', () => { if (!m.open) answer(false); });
+    return m; };
+  const ask = (inDialog, leave, stay) => { const m = askEl(), a = document.activeElement;
+    asking = {inDialog, leave, stay, from: asking ? asking.from : a && a !== document.body ? a : null};
+    m.innerHTML = `<header class="d5-head"><div class="d5-titles"><h2 id="u5l-title">Unsaved changes</h2></div></header><div class="d5-body"><p id="u5l-text">You have unsaved changes ${inDialog ? 'in this dialog' : 'on this page'}. If you leave now they will be lost.</p></div><footer class="d5-foot"><div class="d5-right"><button type="button" data-leave="stay" autofocus>Keep editing</button><button type="button" class="danger" data-leave="go">Discard changes</button></div></footer>`;
+    closePop(false); if (!m.open) m.showModal();
+    m.querySelector('[data-leave=stay]').focus(); };
   const passing = () => Date.now() - pass < 1500;
   /* The page an address names, without what it selects on that page.
    * Another experiment's page of the same name is another page. */
   const pageOf = (hash) => { const [path, qs] = hash.split('?'); const id = new URLSearchParams(qs || '').get('project'); return path + (id ? '?project=' + id : ''); };
-  /* A link to another page, pressed over unsaved edits: asked before the address changes; "Discard and leave" presses it again. */
+  /* A link to another page, pressed over unsaved edits: asked before the address changes; "Discard changes" presses it again. */
   window.addEventListener('click', (e) => {
     const a = e.target.closest && e.target.closest('a[href^="#/"]'); if (!a || passing() || e.defaultPrevented || !(dirtyPage() || Object.keys(drafts()).length) || pageOf(a.getAttribute('href')) === pageOf(location.hash)) return;
     if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -423,6 +458,16 @@
   /* One row of a list of named values (a subject's other columns): its name, its value, and a key that takes it out. A value the file leaves out is shown as missing and stays so until typed in. */
   const pairRow = ([name, value]) => `<div class="pairs5-row"><input class="mono" data-fpath data-part="k" aria-label="Column" placeholder="column" autocomplete="off" spellcheck="false" value="${esc(name ?? '')}"><input data-fpath data-part="v" aria-label="Value" autocomplete="off" placeholder="${value === null ? '(missing)' : 'value'}"${value === null ? ' data-missing="1"' : ''} value="${esc(value ?? '')}"><button type="button" class="key small icon" data-act="u5-pair-del" aria-label="Remove column${name ? ` ${esc(name)}` : ''}">×</button></div>`;
   const readPairs = (box) => $$('.pairs5-row', box).map((r) => { const k = r.querySelector('[data-part=k]'), c = r.querySelector('[data-part=v]'); return [k.value.trim(), c.dataset.missing === '1' && !c.value ? null : c.value]; }).filter(([k]) => k);
+  /* A folder or a file on this computer: the places already known, and Browse… for any other (the system's own chooser).
+   * An option is [path, text, second line, group]. Nothing chosen is a placeholder on the button, never an empty row. */
+  const pathWord = (d) => (d.pick === 'file' ? 'file' : 'folder');
+  function pathControl(d, v, a) {
+    const opts = d.options.filter((o) => o[0] !== '' || o[1]), word = pathWord(d), none = v == null || v === '', has = opts.some((o) => o[0] === (v ?? ''));
+    const one = ([val, t, desc]) => `<option value="${esc(val)}"${(v ?? '') === val ? ' selected' : ''}${desc ? ` data-desc="${esc(desc)}"` : ''}>${esc(t || val)}</option>`;
+    const groups = []; for (const o of opts) { const g = o[3] || '', last = groups.at(-1); if (last && last[0] === g) last[1].push(o); else groups.push([g, [o]]); }
+    const ph = d.placeholder || `Choose a ${word}…`;
+    return `<span class="path5"><select ${a} class="mono" data-ph="${esc(ph)}" data-empty="No ${word} listed yet: use Browse…" data-pick="${word}" data-title="${esc(d.label.replace(/\s*\(optional\)$/, ''))}">${has ? '' : none ? PH_OPTION : `<option value="${esc(v)}" selected>${esc(v)}</option>`}${groups.map(([g, os]) => (g ? `<optgroup label="${esc(g)}">${os.map(one).join('')}</optgroup>` : os.map(one).join(''))).join('')}</select><button type="button" data-act="u5-browse">Browse…</button><button type="button" class="link5" data-act="u5-type" aria-expanded="false">Type a path</button><span class="fhint path5-why" role="status" hidden></span><span class="path5-type" hidden><input class="mono" type="text" autocomplete="off" spellcheck="false" aria-label="Full path" placeholder="Paste or type the full path…"><button type="button" data-act="u5-path">Use this path</button></span></span>`;
+  }
   function control(d, v, id) {
     const a = `id="${id}" name="${esc(d.path)}" data-fpath="${esc(d.path)}"`;
     if (d.type === 'present') { const ch = d.choices || ['Not used', 'Used']; return `<div class="seg" role="radiogroup" aria-labelledby="${id}-l">${ch.map((t, i) => `<label><input type="radio" name="${esc(d.path)}" data-fpath="${esc(d.path)}" value="${i}"${!!v === !!i ? ' checked' : ''}>${esc(t)}</label>`).join('')}</div>`; }
@@ -440,7 +485,7 @@
     if (d.type === 'duration') { const fr = v && v.frames != null;
       return `<span class="dur5"><input class="num" type="number" ${a} data-part="n" min="0" step="${fr ? 1 : 'any'}" autocomplete="off" value="${v ? (fr ? v.frames : v.ms) ?? '' : ''}" aria-label="${esc(d.label)}, amount"><span class="seg" role="radiogroup" aria-label="${esc(d.label)}, unit">${['ms', 'frames'].map((u) => `<label><input type="radio" name="${esc(d.path)}-u" data-fpath="${esc(d.path)}" data-part="u" value="${u}"${(fr ? 'frames' : 'ms') === u ? ' checked' : ''}>${u}</label>`).join('')}</span></span>`; }
     if (d.type === 'color') return `<span class="color5"><span class="sw5" data-swatch data-css="background:${esc(v || '#000000')}" aria-hidden="true"></span><input class="mono" ${a} autocomplete="off" spellcheck="false" maxlength="7" value="${esc(v ?? '')}"></span>`;
-    if (d.type === 'path') return `<span class="path5"><select ${a} class="mono">${d.options.map(([val, t, desc]) => `<option value="${esc(val)}"${v === val ? ' selected' : ''}${desc ? ` data-desc="${esc(desc)}"` : ''}>${esc(t || val)}</option>`).join('')}${d.options.some((o) => o[0] === v) || v == null ? '' : `<option value="${esc(v)}" selected>${esc(v)}</option>`}</select><button type="button" data-act="u5-browse" aria-expanded="false">Browse…</button><span class="path5-type" hidden><input class="mono" type="text" autocomplete="off" spellcheck="false" aria-label="Full path" placeholder="Paste or type the full path…"><button type="button" data-act="u5-path">Use this path</button></span></span>`;
+    if (d.type === 'path') return pathControl(d, v, a);
     if (d.type === 'list') return `<input class="mono" ${a} autocomplete="off" spellcheck="false" value="${esc((v || []).join(', '))}" placeholder="${esc(d.placeholder || 'Comma separated…')}">`;
     if (d.type === 'json') return `<input class="mono" ${a} autocomplete="off" spellcheck="false" value="${esc(jsonText(v))}" placeholder="None">`;
     if (d.type === 'area') return `<textarea ${a} autocomplete="off"${d.mono ? ' class="mono" spellcheck="false"' : ''} rows="${d.rows || 3}" placeholder="${esc(d.placeholder || '')}">${esc(v ?? '')}</textarea>`;
@@ -491,7 +536,7 @@
     else if (d.type === 'list') el.value = (v || []).join(', ');
     else if (d.type === 'pairs') el.querySelector('.pairs5-rows').innerHTML = (v || []).map(pairRow).join('');
     else if (d.type === 'json') el.value = jsonText(v);
-    else if (d.type === 'path') { if (![...el.options].some((o) => o.value === v) && v != null) el.add(new Option(v, v)); el.value = v ?? ''; }
+    else if (d.type === 'path') setPathValue(el, v);
     else el.value = v ?? '';
     if (el.tagName === 'SELECT') syncButton(el);
   };
