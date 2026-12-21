@@ -84,25 +84,29 @@ class TestThePolicy:
         assert dumped["validation_pays"] == "within_limit"
         assert RewardPolicy.model_validate(dumped) == policy
 
-    def test_an_accept_is_paid_when_measured_unless_the_task_says_at_the_press(self):
-        assert RewardPolicy(on_calibration_target=CAL).accept_pays == "measured"
-        policy = RewardPolicy(on_calibration_target=CAL, accept_pays="press", scale=2.0)
+    def test_the_session_can_distinguish_an_unset_mode_from_either_choice(self):
+        assert RewardPolicy(on_calibration_target=CAL).accept_pays is None
+        assert RewardPolicy.model_json_schema()["properties"]["accept_pays"]["default"] is None
+
+    @pytest.mark.parametrize("mode", ["press", "measured"])
+    def test_copies_keep_the_accept_payment_mode(self, mode):
+        policy = RewardPolicy(on_calibration_target=CAL, accept_pays=mode, scale=2.0)
         dumped = policy.model_dump(mode="json")
-        assert dumped["accept_pays"] == "press"
+        assert dumped["accept_pays"] == mode
         assert RewardPolicy.model_validate(dumped) == policy
         # Carried by every copy of the policy: a scale, a stage's, a volume's.
-        assert policy.scaled_by(0.5).accept_pays == "press"
-        assert policy.model_copy(update={"scale": 3.0}).accept_pays == "press"
+        assert policy.scaled_by(0.5).accept_pays == mode
+        assert policy.model_copy(update={"scale": 3.0}).accept_pays == mode
         in_ul = RewardPolicy(
-            on_calibration_target={"volume_ul": 40.0, "pulse_ms": 50}, accept_pays="press"
+            on_calibration_target={"volume_ul": 40.0, "pulse_ms": 50}, accept_pays=mode
         )
-        assert in_ul.in_pulses(lambda pulse_ms: 20.0).accept_pays == "press"
-        with pytest.raises(ValidationError):
-            RewardPolicy(accept_pays="always")
+        assert in_ul.in_pulses(lambda pulse_ms: 20.0).accept_pays == mode
 
     def test_another_rule_is_refused(self):
         with pytest.raises(ValidationError):
             RewardPolicy(validation_pays="always")
+        with pytest.raises(ValidationError):
+            RewardPolicy(accept_pays="always")
 
     def test_a_volume_is_asked_for_and_converted(self):
         policy = RewardPolicy(on_validation_target={"volume_ul": 40.0, "pulse_ms": 50})
@@ -171,7 +175,7 @@ class TestValidationPaysForTheFixation:
 
 
 class TestAnAcceptIsPaidWhenMeasured:
-    """``accept_pays: measured``, the default: SPACE is taken on a stable
+    """``accept_pays: measured``: SPACE is taken on a stable
     fixation and pays nothing itself; the window after it is measured, and
     paid then."""
 
@@ -179,7 +183,7 @@ class TestAnAcceptIsPaidWhenMeasured:
         rig = Rig(calibration_advance="manual")
         rig.subject.offset_px = FAR_PX
         rig.accept_each_target(5, every_s=0.6)
-        result, paid = told(rig)
+        result, paid = told(rig, accept_pays="measured")
         assert [(index, how) for index, how, *_ in paid] == [(i, "manual") for i in range(1, 6)]
         for (_, _, _, at), press in zip(paid, [0.3 + 0.6 * i for i in range(5)], strict=True):
             assert at == pytest.approx(press + FAST.sample_s, abs=0.04)
@@ -191,7 +195,7 @@ class TestAnAcceptIsPaidWhenMeasured:
         rig = Rig(calibration_advance="manual")
         rig.subject.offset_px = FAR_PX
         rig.accept_each_target(5, every_s=0.6)
-        result, paid = told(rig, pays="within_limit")
+        result, paid = told(rig, pays="within_limit", accept_pays="measured")
         assert paid == [] and len(result.measured) == 5
 
     def test_an_eye_lost_after_the_press_is_missed_and_not_paid(self):
@@ -206,7 +210,7 @@ class TestAnAcceptIsPaidWhenMeasured:
             return get_gaze()
 
         rig.tracker.get_gaze = lost
-        result, paid = told(rig)
+        result, paid = told(rig, accept_pays="measured")
         assert paid == []
         assert result.n_missed >= 1 and not result.measured
 
@@ -216,7 +220,7 @@ class TestAnAcceptIsPaidWhenMeasured:
         rig.experimenter.press(0.34, "space")
         rig.experimenter.press(0.36, "space")
         rig.experimenter.press(0.9, "escape")
-        result, paid = told(rig)
+        result, paid = told(rig, accept_pays="measured")
         assert [(index, how) for index, how, *_ in paid] == [(1, "manual")]
         assert len(result.measured) == 1
 
@@ -224,7 +228,7 @@ class TestAnAcceptIsPaidWhenMeasured:
         rig = Rig(calibration_advance="manual")
         rig.experimenter.press(0.3, "s")
         rig.experimenter.press(0.6, "escape")
-        result, paid = told(rig)
+        result, paid = told(rig, accept_pays="measured")
         assert paid == [] and result.n_missed == 1
 
     def test_the_routine_pays_the_same_in_both(self):

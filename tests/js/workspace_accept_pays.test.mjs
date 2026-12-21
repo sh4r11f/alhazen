@@ -9,7 +9,7 @@ import { answersFrom, fixture, loadWorkspace } from './load_workspace.mjs';
 const SCHEMA = {
   $defs: {RewardPolicy: {additionalProperties: false, properties: {
     validation_pays: {default: 'fixation', enum: ['fixation', 'within_limit'], title: 'Validation Pays', type: 'string'},
-    accept_pays: {default: 'measured', enum: ['measured', 'press'], title: 'Accept Pays', type: 'string'},
+    accept_pays: {default: null, anyOf: [{enum: ['measured', 'press'], type: 'string'}, {type: 'null'}], title: 'Accept Pays'},
     scale: {default: 1.0, minimum: 0, title: 'Scale', type: 'number'},
   }, title: 'RewardPolicy', type: 'object'}},
   properties: {reward: {$ref: '#/$defs/RewardPolicy', default: {scale: 1.0}}},
@@ -42,21 +42,36 @@ async function editor(reward) {
   return {page, box, save};
 }
 
-test('the choice is drawn with its label, both options and their help', async () => {
-  const {page, box} = await editor({scale: 1.0});
+test('the choice is drawn with At the press first and selected by default', async () => {
+  const {page, box, save} = await editor({scale: 1.0});
   assert.ok(box, 'reward.accept_pays is drawn');
   const html = box.outerHTML;
   assert.match(html, /Calibration accept pays/);
   assert.match(html, /When measured/);
   assert.match(html, /At the press/);
   assert.match(box.querySelector('.fhint').textContent, /When measured: once the tracker has sampled or measured it\. At the press: the moment SPACE/);
-  assert.equal(chosen(box), 'measured');
+  assert.match(box.querySelector('.fhint').textContent, /default when targets are paid/);
+  assert.deepEqual(radios(box).map((r) => r.value), ['press', 'measured']);
+  assert.equal(chosen(box), 'press');
+  assert.equal((await save()).reward.accept_pays, undefined);
   assert.deepEqual(page.problems(), []);
+});
+
+test('a null mode also shows the conditional default without opting in', async () => {
+  const {box, save} = await editor({scale: 1.0, accept_pays: null});
+  assert.equal(chosen(box), 'press');
+  assert.equal((await save()).reward.accept_pays, null);
 });
 
 test('a file that says at the press is shown so', async () => {
   const {box} = await editor({scale: 1.0, accept_pays: 'press'});
   assert.equal(chosen(box), 'press');
+});
+
+test('a file that explicitly says when measured keeps that choice', async () => {
+  const {box, save} = await editor({scale: 1.0, accept_pays: 'measured'});
+  assert.equal(chosen(box), 'measured');
+  assert.equal((await save()).reward.accept_pays, 'measured');
 });
 
 test('choosing at the press saves it, and choosing when measured saves that', async () => {

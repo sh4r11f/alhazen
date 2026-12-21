@@ -255,7 +255,7 @@ reward:
   on_calibration_target: {n_pulses: 1, pulse_ms: 100, inter_pulse_ms: 0}  # optional
   on_validation_target: {n_pulses: 1, pulse_ms: 60, inter_pulse_ms: 0}    # optional
   validation_pays: fixation                                               # fixation · within_limit
-  accept_pays: measured                                                   # measured · press
+  accept_pays: press                                                       # press · measured
 ```
 
 The rig file says which line the juice goes out on (`devices.reward`:
@@ -276,20 +276,21 @@ Alhazen's validation. A drift correction's target is not paid. Each target can p
 walk, including when moving back to redo a target. Omit both entries to
 leave target rewards off. `reward.scale` also applies to these pulses.
 
-- **SPACE can accept and pay in one moment: `accept_pays: press`.** By
-  default (`accept_pays: measured`) a target the experimenter accepts (SPACE
-  or ENTER at the rig, Resume on the live monitor) is paid once the tracker
-  has sampled or measured it, as before 3.24. To deliver the reward at the
-  press itself, in a calibration and a validation, on every tracker, set it
-  in the params file:
+- **When targets are paid, SPACE accepts and pays in one moment by
+  default.** With a reward dispenser and `on_calibration_target` or
+  `on_validation_target` set, the experimenter's accept (SPACE or ENTER at
+  the rig, Resume on the live monitor) pays at the press. Sessions with no
+  target rewards are unchanged: a manual validation still measures the gaze
+  window after the press. To keep the previous behaviour in a session that
+  pays for targets, set this in the params file:
 
   ```yaml
   reward:
     on_calibration_target: {n_pulses: 1, pulse_ms: 100, inter_pulse_ms: 0}
-    accept_pays: press
+    accept_pays: measured
   ```
 
-  or choose **Calibration accept pays: At the press** in the parameter
+  or choose **Calibration accept pays: When measured** in the parameter
   set's fields on the dashboard. A target the automated routine takes is
   paid when it is taken, either way. The `REWARD` event says how the target
   was taken (`accepted: manual`, `manual_sent` or `auto`) and the mode

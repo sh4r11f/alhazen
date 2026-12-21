@@ -48,6 +48,7 @@ import sys
 import time
 from collections import Counter, deque
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -85,7 +86,12 @@ from alhazen.data.percents import threshold_percent
 from alhazen.devices.device_status import device_status
 from alhazen.devices.eyetracker import EyeTracker, HostShape
 from alhazen.devices.eyetracker.camera_setup import CameraRequest
-from alhazen.devices.eyetracker.protocol import CameraFrame
+from alhazen.devices.eyetracker.protocol import (
+    PAYS_AT_PRESS,
+    PAYS_MEASURED,
+    AcceptPays,
+    CameraFrame,
+)
 from alhazen.devices.recording import RecordingSystem
 from alhazen.devices.reward import (
     ZERO_WIDTH,
@@ -366,6 +372,36 @@ class SessionRunner:
                 "SessionRunner needs identity=RunIdentity(experiment=...): the experiment "
                 "version the run's data is filed under. build_session supplies it."
             )
+        self._pays_for_targets = (
+            reward is not None
+            and reward_policy is not None
+            and (
+                reward_policy.on_calibration_target is not None
+                or reward_policy.on_validation_target is not None
+            )
+        )
+        configured_accept_pays = reward_policy.accept_pays if reward_policy is not None else None
+        self._accept_pays: AcceptPays = configured_accept_pays or (
+            PAYS_AT_PRESS if self._pays_for_targets else PAYS_MEASURED
+        )
+        params_reward = cfg.task_params.get("reward")
+        if isinstance(params_reward, dict):
+            cfg = cfg.model_copy(
+                update={
+                    "task_params": {
+                        **cfg.task_params,
+                        "reward": {**params_reward, "accept_pays": self._accept_pays},
+                    }
+                }
+            )
+        if identity.training is not None and isinstance(identity.training.get("reward"), dict):
+            identity = replace(
+                identity,
+                training={
+                    **identity.training,
+                    "reward": {**identity.training["reward"], "accept_pays": self._accept_pays},
+                },
+            )
         self._identity = identity
         self._cfg = cfg
         kind = subject_kind_of(cfg.task_params)
@@ -540,11 +576,12 @@ class SessionRunner:
         self._payer = RewardPayer(reward, reward_policy, display, self._emit)
         if reward_policy is not None and reward_policy.pay_recycled_once:
             _refuse_pay_once_without_a_plan(source)
-        if eyetracker is not None and reward is not None:
-            eyetracker.on_target_accepted = self._pay_procedure_target
-            if reward_policy is not None:
-                eyetracker.validation_pays = reward_policy.validation_pays
-                eyetracker.accept_pays = reward_policy.accept_pays
+        if eyetracker is not None:
+            eyetracker.accept_pays = self._accept_pays
+            if reward is not None:
+                eyetracker.on_target_accepted = self._pay_procedure_target
+                if reward_policy is not None:
+                    eyetracker.validation_pays = reward_policy.validation_pays
         # The curriculum, if this session runs under one. It owns the task's
         # current parameters; the runner only asks it what to stamp on a
         # record, tells it how each trial went, and applies its transitions
@@ -849,6 +886,8 @@ class SessionRunner:
             if self._subject_kind is not None:
                 log.info("subject kind: %s", self._subject_kind)
             log.info("devices: %s", self._devices_line())
+            if not self._pays_for_targets:
+                log.info("accept_pays: %s (no target rewards)", self._accept_pays)
             for note in self.setup_notes:
                 log.info("setup: %s", note)
             # What the tracker was asked for and what it reports, into
@@ -1923,7 +1962,7 @@ class SessionRunner:
             "procedure": procedure,
             "target_index": target_index,
             "accepted": accepted,
-            "accept_pays": policy.accept_pays,
+            "accept_pays": self._accept_pays,
             "pulses": pulses.model_dump(mode="json"),
         }
         if delivers_nothing(pulses):
