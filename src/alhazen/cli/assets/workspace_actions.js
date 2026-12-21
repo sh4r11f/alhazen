@@ -204,7 +204,7 @@
   K.followUpload();
   /* A change here is sent to the platform in the background: the rig configs and the servers are read again until that sync has ended, so the page says how it went. */
   K.followSync = () => { clearTimeout(K._sync); const parts = () => ['rig_configs', 'servers'].filter((k) => ((fx[k] || {}).sync || {}).syncing);
-    const step = async () => { const keys = parts(); if (!keys.length) return; if (window.U5 && window.U5.dirty && window.U5.dirty()) { K._sync = setTimeout(step, 1500); return; } try { await Boot.load(keys); K.build(); if (K.rerender) K.rerender(true); } catch (e) { /* asked again on the next step */ } if (parts().length) K._sync = setTimeout(step, 1500); }; if (parts().length) K._sync = setTimeout(step, 1500); };
+    const step = async () => { const keys = parts(); if (!keys.length) return; if (window.U5 && window.U5.dirty && window.U5.dirty()) { K._sync = setTimeout(step, 1500); return; } const said = () => JSON.stringify(keys.map((k) => fx[k]), (k, v) => (k === 'syncing' ? undefined : v)), was = said(); try { await Boot.load(keys); /* A sync that found nothing new draws nothing again. */ if (said() !== was) { K.build(); if (K.rerender) K.rerender(true); } } catch (e) { /* asked again on the next step */ } if (parts().length) K._sync = setTimeout(step, 1500); }; if (parts().length) K._sync = setTimeout(step, 1500); };
   K.followSync();
   A.ctx = (el, more = {}) => { const l = window.U5 && window.U5.formOf(el); return Object.assign({values: l ? l.form.values : null, form: l ? l.form : null}, more); };
   K.acts.do = (el) => A.run(el.dataset.do, el, A.ctx(el));

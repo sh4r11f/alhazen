@@ -103,3 +103,28 @@ test('Ask AI: a question being typed is kept over a background refresh', async (
   assert.equal(q().value, 'what does this session show?');
   assert.deepEqual(t.page.problems(), []);
 });
+
+test('Ask AI: New conversation is offered once there is one, with no redraw of the page', async () => {
+  const fx = fixture('current'); fx.ai = Object.assign({}, fx.ai, {available: true});
+  const page = await loadWorkspace({hash: '#/overview', answer: answersFrom(fx, (path, body) => { if (path === '/api/ai/chat') return {text: 'An answer.'}; throw Object.assign(new Error('Not found'), {status: 404}); })});
+  const t = {page, d: () => page.document.getElementById('u5dialog')};
+  await t.page.open('ai');
+  const fresh = () => t.d().querySelector('[data-act="ai-new"]');
+  assert.equal(fresh().hidden, true, 'nothing to start again yet');
+  t.d().querySelector('[name=ai-q]').value = 'what is this?';
+  await t.page.act(t.d().querySelector('[data-act="ai-ask"]'));
+  assert.equal(fresh().hidden, false);
+  assert.deepEqual(t.page.problems(), []);
+});
+
+test('Import from a file: a file chosen and not read yet is still chosen after a background refresh', async () => {
+  const t = await load('#/general');
+  await t.page.open('import-csv', 'subjects');
+  const box = t.d().querySelector('input[type=file]');
+  assert.ok(box, 'the dialog asks for a file');
+  Object.defineProperty(box, 'files', {value: [{name: 'subjects.csv'}]});
+  t.page.K.rerender(true); await t.page.settle();
+  assert.ok(t.d().open);
+  assert.equal(t.d().querySelector('input[type=file]'), box, 'the same box, with its file');
+  assert.deepEqual(t.page.problems(), []);
+});
