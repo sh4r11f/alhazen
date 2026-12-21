@@ -119,7 +119,7 @@
        Settings, Rigs edits the config itself, so it never opens on a session's draft. */
     const kept = !/^#\/settings/.test(location.hash) && r.name === S().rig && K.tempRig && K.tempRig.name === r.name ? K.tempRig.values : null;
     if (kept) { f.values = clone(kept); f.kept = clone(kept); }
-    const spec = editorSpec(f, view, {title: `Rig config “${r.name}”`, what: `Changes how alhazen drives this rig. Saved on this machine (${esc(K.machine)}) as <span class="mono">${esc(r.file.split('/').pop())}</span>.`, search: 'Search rig settings…', check: true, kind: 'rig config', copyName: r.name + '-copy', nameRule: 'Letters, digits, “-” and “_”. The copy is listed under Settings, Rigs.', updated: `Rig config “${r.name}” updated`, writes: true, arg: 'rig:' + r.name});
+    const spec = editorSpec(f, view, {title: `Rig config “${r.name}”`, what: `Changes how alhazen drives this rig. Saved on this machine (${esc(K.machine)}) as <span class="mono">${esc(r.file.split(/[\\/]/).pop())}</span>.`, search: 'Search rig settings…', check: true, kind: 'rig config', copyName: r.name + '-copy', nameRule: 'Letters, digits, “-” and “_”. The copy is listed under Settings, Rigs.', updated: `Rig config “${r.name}” updated`, writes: true, arg: 'rig:' + r.name});
     /* The screen's own drawing size, where the system tells it: the sentence a fullscreen run would refuse with, and the numbers one press away. */
     const dp = r.display && r.display.problem ? r.display : null;
     if (dp) spec.body = `<div class="banner warn" data-size-fix><span class="lamp warn" aria-hidden="true"></span><div>${esc(dp.problem)} On a Retina or HiDPI screen, Width and Height are the panel’s native pixels. <button type="button" class="key small" data-act="rig-use-size" data-w="${dp.surface[0]}" data-h="${dp.surface[1]}">Use ${dp.surface[0]} x ${dp.surface[1]}</button></div></div>${spec.body}`;
@@ -310,7 +310,7 @@
       right: [cancel('Close')]}; };
   /* The config's file as written, comments and all (v3.10.0's "Edit as YAML"): Save sends the text itself, so nothing in it is rewritten. */
   D['rig-file'] = (name) => { const r = K.rig(name);
-    const f = form('rigfile', [{title: '', cols: 1, fields: [{path: 'text', label: String(r.file || 'The file').split('/').pop(), type: 'area', mono: true, rows: 22, required: true, free: true, wide: true}]}], {text: r.text || ''});
+    const f = form('rigfile', [{title: '', cols: 1, fields: [{path: 'text', label: String(r.file || 'The file').split(/[\\/]/).pop(), type: 'area', mono: true, rows: 22, required: true, free: true, wide: true}]}], {text: r.text || ''});
     return simple(f, {title: `The file of rig config “${r.name}”`, what: 'The YAML file as it is written, with its comments. Check reads it as Save would; Save writes this text as it stands.', right: [cancel(), done('Check', '', '', 'rig-file-check', r.id)], primary: done('Save the file', `Rig config “${r.name}” saved`, 'primary', 'rig-file-save', r.id)}); };
   D['rig-rename'] = (name) => { const r = K.rig(name);
     const f = form('ren', [{title: '', cols: 1, fields: [{path: 'name', label: 'New name', type: 'text', mono: true, required: true, free: true, pattern: '^[a-z0-9][a-z0-9_-]*$', rule: 'Lower-case letters, digits, “-” and “_”, starting with a letter or digit.', check: (v) => (v !== r.name && K.rigs.some((x) => x.name === v) ? `A rig config named “${v}” is already on this machine.` : '')}]}], {name: r.name});

@@ -179,7 +179,7 @@
     ${s.launch ? `<details class="fold" data-need-launch="${esc(s.launch)}"><summary>Command and log</summary>${B.launchLog(s)}</details>` : ''}`; };
   /* A launch's command and the end of its console (GET /api/runs/<id>). */
   B.launchLog = (s) => { const d = K.need(`/api/runs/${s.launch}`); if (!d) return K.loading('Reading the log…'); if (d.error) return `<div class="muted">${K.err(d.error)}</div>`;
-    return `<div class="display log h260 flush" tabindex="0"><div>${esc((d.command || []).map((c, i) => (i ? c : c.split('/').pop())).join(' '))}</div><div>&nbsp;</div>${K.consoleHtml(d, 12)}</div>`; };
+    return `<div class="display log h260 flush" tabindex="0"><div>${esc((d.command || []).map((c, i) => (i ? c : c.split(/[\\/]/).pop())).join(' '))}</div><div>&nbsp;</div>${K.consoleHtml(d, 12)}</div>`; };
   /* The dashboard keeps no notes of a session: the experiment's own notes are on General. */
   /* A session's notes are a file beside its run folder (GET/POST /api/data/notes). What is typed and not yet saved is kept through a redraw. */
   const drafts = (K.noteDrafts = K.noteDrafts || {});
