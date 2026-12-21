@@ -31,7 +31,6 @@ from alhazen.cli.machine_rig_sync import RigSync
 from alhazen.cli.monitor_proxy import GONE, Gone, MonitorProxy, saved_page
 from alhazen.cli.native_chooser import NativeChooser
 from alhazen.cli.people import Conflict
-from alhazen.cli.terminal_link import OwnedLink, link_enabled
 from alhazen.cli.workspace import (
     MEDIA_TYPES,
     Launch,
@@ -311,9 +310,6 @@ class DashboardServer(ThreadingHTTPServer):
         # Set once the page asked to shut down (request_shutdown); a launch
         # arriving after that is refused rather than started and then stopped.
         self.shutting_down = False
-        # The live monitor for a terminal window on this computer (terminal_link.py):
-        # off until _serve starts it, so a server built without serving runs none.
-        self.terminal_link = OwnedLink(workspace.directory, enabled=False)
         # When this server started, for the report it sends its library on
         # closing (the sessions run since then), and why it closed.
         self.started = now()
@@ -496,11 +492,7 @@ class Handler(BaseHTTPRequestHandler):
             path, query = self._request()
             workspace = self.server.workspace
             if path == "/api/state":
-                # The workspace's state, and whether this dashboard's link has a
-                # terminal window: {"enabled", "attached", "window"}.
-                self._json(
-                    {**workspace.state(), "terminal_link": self.server.terminal_link.status()}
-                )
+                self._json(workspace.state())
             elif path == "/api/schema":
                 self._json(
                     workspace.schema(
@@ -985,12 +977,6 @@ def _serve(args: argparse.Namespace, directory: Path) -> int:
     record_holder(workspace.directory, url=server.url)
     server.rig_sync.start()
     server.uploads.server_sync.start()
-    # After the holder record has the address: the link reads the dashboard through it.
-    # A thread of this process, never of a session's.
-    server.terminal_link = OwnedLink(
-        workspace.directory, enabled=link_enabled(bool(getattr(args, "no_link", False)))
-    )
-    server.terminal_link.start()
     print(
         f"Alhazen dashboard: {with_rig_config(server.url, getattr(args, 'rig_config', None))}",
         flush=True,
@@ -1012,7 +998,6 @@ def _serve(args: argparse.Namespace, directory: Path) -> int:
         # a crash to the person who just asked it to stop.
         server.close_reason = "interrupted (Ctrl+C)"
     finally:
-        server.terminal_link.close()
         server.rig_sync.close()
         server.server_close()
         server.uploads.close()
