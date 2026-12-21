@@ -1,5 +1,5 @@
 /* What alhazen v3.10.0's dashboard did and this one does again: a session's rig changes and event lines, the question
- * before unsaved edits are left, the choice of what a library upload sends, the command that opens an rsync server's
+ * before unsaved edits are left (a small dialog: Keep editing / Discard changes), the choice of what a library upload sends, the command that opens an rsync server's
  * connection, and whether the experiment's alhazen writes the experimenter, age and sex in session.json. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -36,18 +36,22 @@ test('a session record says what its rig changed from the machine’s config, an
   assert.equal(t.page.B.rigOrigin(null), '', 'a session of an alhazen that records no origin shows neither line');
 });
 
-test('unsaved edits on a page: another page asks first, Stay keeps them, Discard and leave goes', async () => {
+test('unsaved edits on a page: another page asks first, Keep editing keeps them, Discard changes goes', async () => {
   const t = await load(); await t.page.go('#/general');
   const box = t.$('[name="exp-desc"]'); box.value = 'typed, not saved';
   assert.equal(t.page.U.dirty(), true);
   await t.page.go('#/sessions');
   assert.equal(t.page.window.location.hash.split('?')[0], '#/general', 'the page is not left');
-  const bar = t.$('.leave5'); assert.ok(bar, 'the question is shown');
-  assert.deepEqual([...bar.querySelectorAll('button')].map((b) => b.textContent), ['Stay', 'Discard and leave']);
+  const bar = t.$('#u5leave'); assert.ok(bar && bar.open, 'the question is shown');
+  assert.equal(bar.tagName, 'DIALOG'); assert.equal(bar.parentNode, t.page.document.body, 'a dialog of its own, not a strip in the page');
+  assert.equal(bar.querySelector('h2').textContent, 'Unsaved changes');
+  assert.equal(bar.querySelector('p').textContent, 'You have unsaved changes on this page. If you leave now they will be lost.');
+  assert.deepEqual([...bar.querySelectorAll('button')].map((b) => b.textContent), ['Keep editing', 'Discard changes']);
+  assert.equal(t.page.document.activeElement, bar.querySelector('[data-leave="stay"]'), 'Keep editing is the default');
   bar.dispatchEvent({type: 'click', target: bar.querySelector('[data-leave="stay"]'), stopPropagation() {}});
-  assert.equal(t.$('.leave5'), null); assert.equal(t.$('[name="exp-desc"]').value, 'typed, not saved');
+  assert.equal(bar.open, false); assert.equal(t.$('[name="exp-desc"]').value, 'typed, not saved');
   await t.page.go('#/sessions');
-  const again = t.$('.leave5');
+  const again = t.$('#u5leave'); assert.ok(again.open);
   again.dispatchEvent({type: 'click', target: again.querySelector('[data-leave="go"]'), stopPropagation() {}}); await t.page.settle();
   assert.equal(t.page.window.location.hash.split('?')[0], '#/sessions');
   assert.equal(t.page.U.dirty(), false);
@@ -73,10 +77,45 @@ test('unsaved edits in a dialog: closing it asks first; a dialog nothing was typ
   const k = Object.keys(live.form.values)[0]; live.form.values[k] = 'zz9';
   t.page.close();
   assert.ok(t.page.dialog(), 'still open');
-  const bar = t.$('#u5dialog .leave5'); assert.ok(bar);
+  const bar = t.$('#u5leave'); assert.ok(bar.open); assert.equal(t.$('#u5dialog .leave5'), null, 'nothing is put into the dialog it asks about');
   assert.match(bar.textContent, /unsaved changes in this dialog/);
   bar.dispatchEvent({type: 'click', target: bar.querySelector('[data-leave="go"]'), stopPropagation() {}}); await t.page.settle();
   assert.equal(t.page.dialog(), '');
+  assert.deepEqual(t.page.problems(), []);
+});
+
+test('the unsaved-changes dialog: Escape, the backdrop and a close nobody answered all keep editing, and focus goes back', async () => {
+  const t = await load(); await t.page.go('#/general');
+  await t.page.open('subject');
+  const d = t.$('#u5dialog'), live = t.page.window.Forms.of(d);
+  const k = Object.keys(live.form.values)[0]; live.form.values[k] = 'zz9';
+  const field = d.querySelector('.d5-body input'); field.focus();
+  const asks = () => { t.page.close(); const m = t.$('#u5leave'); assert.ok(m.open, 'it asks'); assert.ok(d.open, 'above the dialog, which stays open'); return m; };
+  /* Escape */
+  let m = asks(), prevented = false;
+  for (const f of m.listeners.cancel) f({type: 'cancel', target: m, preventDefault() { prevented = true; }});
+  assert.equal(prevented, true); assert.equal(m.open, false); assert.ok(d.open); assert.equal(live.form.values[k], 'zz9');
+  assert.equal(t.page.document.activeElement, field, 'focus is back where it was');
+  /* Escape as the key itself: on the dialog it asks, on the question it keeps editing, as often as it is pressed */
+  const esc = (target) => { let stopped = false; target.dispatchEvent({type: 'keydown', key: 'Escape', preventDefault() { stopped = true; }, stopPropagation() {}}); return stopped; };
+  for (let i = 0; i < 3; i++) {
+    assert.equal(esc(field), true); m = t.$('#u5leave'); assert.ok(m.open, 'Escape on the dialog asks'); assert.ok(d.open);
+    assert.equal(esc(m.querySelector('[data-leave="stay"]')), true); assert.equal(m.open, false, 'Escape on the question keeps editing'); assert.ok(d.open, `the dialog is still open after Escape ${i + 1}`);
+  }
+  /* the backdrop: a click on the dialog element itself */
+  m = asks(); m.dispatchEvent({type: 'click', target: m, stopPropagation() {}});
+  assert.equal(m.open, false); assert.ok(d.open);
+  /* a click inside it that is on neither key answers nothing */
+  m = asks(); m.dispatchEvent({type: 'click', target: m.querySelector('p'), stopPropagation() {}});
+  assert.equal(m.open, true);
+  /* closed by the browser without an answer */
+  m.close(); await t.page.settle();
+  assert.ok(d.open, 'still editing'); assert.equal(t.page.U.dirty(), true);
+  /* asked twice, there is one question */
+  asks(); asks(); assert.equal(t.$$('#u5leave').length, 1); assert.equal(t.$$('[data-leave]').length, 2);
+  m = t.$('#u5leave'); m.dispatchEvent({type: 'click', target: m.querySelector('[data-leave="go"]'), stopPropagation() {}}); await t.page.settle();
+  assert.equal(t.page.dialog(), '', 'Discard changes closes the dialog');
+  assert.equal(m.open, false);
   assert.deepEqual(t.page.problems(), []);
 });
 
@@ -318,7 +357,7 @@ test('text in a config editor that cannot be read yet is an unsaved edit: closin
   const box = t.$('#u5-text'); assert.ok(box, 'the text view is open');
   box.value = 'display: [not closed'; box.dispatchEvent({type: 'input', target: box, bubbles: true}); await t.page.settle();
   t.page.close();
-  assert.ok(t.page.dialog(), 'still open'); assert.ok(t.$('#u5dialog .leave5'), 'and it asks');
+  assert.ok(t.page.dialog(), 'still open'); assert.ok(t.$('#u5leave').open, 'and it asks');
 });
 
 test('text typed on a page is kept, with what is unsaved in a dialog, when the page is drawn again as its data arrives', async () => {

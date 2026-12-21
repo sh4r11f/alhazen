@@ -122,10 +122,15 @@ dialog.dlg5.small { width: min(520px, calc(100vw - 24px)); }
 .dur5 .seg { padding: 3px; flex-wrap: nowrap; } .dur5 .seg label { min-height: 30px; padding: 4px 10px; font-size: 14px; }
 .color5 { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 8px; }
 .sw5 { height: 38px; border-radius: 10px; border: 1px solid var(--field-border); }
-.path5 { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.path5 { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; }
 .path5 button { min-height: 38px; border: 1px solid var(--line-strong); }
+.path5 button.link5 { min-height: 22px; }
+.path5 button[aria-busy=true] { cursor: progress; }
+.path5-why { grid-column: 1 / -1; margin: 0; }
+.path5-why[hidden] { display: none; }
 .path5-type { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .path5-type[hidden] { display: none; }
+.lb5-val.ph { color: var(--muted); }
 .chips5 { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip5 { min-height: 28px; padding: 3px 12px; border: 1px solid var(--line-strong); background: transparent; box-shadow: none; font: 500 13.5px/1.2 var(--sans); color: var(--ink-2); }
 .chip5[aria-pressed=true] { background: var(--accent-soft); border-color: var(--run-line); color: var(--ink); font-weight: 600; }
@@ -249,9 +254,12 @@ img[data-large]:focus-visible { outline: 2px solid var(--focus); outline-offset:
 .libopt > span { display: grid; gap: 2px; }
 .libopt input { margin-top: 3px; }
 /* Unsaved edits: the question stands at the top of the page, or above a dialog's keys, until it is answered. */
-.leave5 { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; margin: 0 0 12px; border: 1px solid var(--warn, #b26a00); border-radius: 4px; background: var(--surface, #fff); position: sticky; top: 8px; z-index: 5; }
-.leave5 > span { flex: 1 1 200px; font-weight: 600; }
-.dlg5 .leave5 { margin: 0; border-width: 1px 0 0; border-radius: 0; position: static; }
+/* The unsaved-changes question: a small dialog of its own, centred above the page or the dialog it asks about. */
+dialog.dlg5.leave5 { width: min(440px, calc(100vw - 24px)); max-width: calc(100vw - 24px); margin: auto; border-radius: 18px; }
+.leave5 .d5-head { border-bottom: 0; padding-bottom: 0; }
+.leave5 .d5-body { padding-top: 8px; }
+.leave5 .d5-body p { margin: 0; }
+.leave5 .d5-right > * { flex: 0 0 auto; }
 .conf5 { max-height: 260px; overflow: auto; white-space: pre-wrap; } .conf5 mark { background: var(--run-bg); color: inherit; }
 .row.top { align-items: flex-start; }
 .conf5 { margin: 0; padding: 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--field); font-size: 12px; }

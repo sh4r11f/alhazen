@@ -148,6 +148,7 @@
     const x = FX.experiments || {}, act = x.active && (x.runs || []).find((r) => r.id === x.active);
     return (act && act.project) || '';
   };
+  const OPEN_KEYS = Boot.OPEN_KEYS = ['dlg', 'dlgArg', 'dlgView', 'menu'];
   Boot.target = (hash = location.hash) => {
     const raw = (hash || '#/').slice(1) || '/', i = raw.indexOf('?');
     let path = i < 0 ? raw : raw.slice(0, i), query = i < 0 ? '' : raw.slice(i + 1);
@@ -158,8 +159,12 @@
     const pinned = act || (here && Boot.hold && Boot.hold() ? here : '');
     query = query.split('&').filter((kv) => kv && kv.split('=')[0] !== 'project').join('&');
     let project;
+    /* Overview takes nothing from the query but what is open on it (a dialog, a menu: workspace_ui.js keeps those
+     * there). Dropping them made the first redraw after the page loaded close a dialog opened on Overview. */
+    const openOnly = () => query.split('&').filter((kv) => OPEN_KEYS.includes(kv.split('=')[0])).join('&');
     if (!p0) { project = act; path = act ? `/${Boot.pages.live}` : '/overview'; query = ''; }
-    else if (p0 === 'overview' || (named && !known(named))) { project = ''; path = '/overview'; query = ''; }
+    else if (p0 === 'overview') { project = ''; path = '/overview'; query = openOnly(); }
+    else if (named && !known(named)) { project = ''; path = '/overview'; query = ''; }
     else if (named) project = named;
     else if (p0 === 'settings') project = here;
     else { const open = all.filter((p) => !p.archived); project = here || act || (open.find((p) => p.id === remembered()) || open[0] || all[0] || {}).id || ''; }

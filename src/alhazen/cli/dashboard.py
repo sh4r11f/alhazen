@@ -25,6 +25,7 @@ from alhazen import __version__
 from alhazen.cli.console_break import interrupt_on_console_break
 from alhazen.cli.machine_rig_sync import RigSync
 from alhazen.cli.monitor_proxy import GONE, Gone, MonitorProxy, saved_page
+from alhazen.cli.native_chooser import NativeChooser
 from alhazen.cli.people import Conflict
 from alhazen.cli.workspace import (
     MEDIA_TYPES,
@@ -267,6 +268,8 @@ class DashboardServer(ThreadingHTTPServer):
         self.data = DataView(workspace)
         # The management pages' reads and writes (workspace_manage.py).
         self.manage = Management(workspace, self.data)
+        # Browse…: the system's folder and file chooser (native_chooser.py).
+        self.chooser = NativeChooser()
         # The Run page's duration estimate (workspace_estimate.py).
         self.estimates = DurationEstimator(workspace)
         # Live session's reports, read from a session's own live monitor
@@ -727,6 +730,15 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/data/notes":
                 # The operator's notes on a saved session (workspace_data.py).
                 self._json(self.server.data.save_notes(body))
+            elif path == "/api/manage/choose-path":
+                # Browse…: the system's own folder or file chooser, opened on this
+                # computer for a page that is open on it (native_chooser.py). The
+                # request waits while the chooser is open.
+                self._json(
+                    self.server.chooser.choose(
+                        body, client=self.client_address[0], headers=self.headers
+                    )
+                )
             elif path.startswith("/api/manage/"):
                 self._json(self.server.manage.post(path.removeprefix("/api/manage/"), body))
             elif path.startswith("/api/upload/"):

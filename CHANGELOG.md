@@ -44,8 +44,38 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   frame loop. In the saved `figures/live_monitor.html` too, with hover, a
   table and figure export like the other panels.
 
+### Changed
+
+- **Browse…** in the dashboard opens the operating system's own folder
+  chooser (File Explorer, Finder, the desktop's dialog) on the computer the
+  dashboard runs on, and the folder chosen is taken; for a Python
+  interpreter it is the file chooser. A new route, `POST
+  /api/manage/choose-path`, opens it in a short-lived process
+  (`cli/native_chooser.py`): tkinter first on Windows and macOS, with
+  PowerShell's Windows Forms dialog and `osascript` behind it; `kdialog` or
+  `zenity` first on Linux, with tkinter behind them. The line to paste or
+  type a path stays: it opens, with the reason, when the chooser cannot (a
+  browser on another computer, a dashboard with no display, no chooser
+  installed), and from a new "Type a path" key beside Browse….
+- **Unsaved changes** are asked about in a small dialog of its own, centred
+  above the page or the dialog it is about, instead of a strip placed in the
+  page: "Unsaved changes", what would be lost, and **Keep editing** (the
+  default; Escape and a click outside do the same) or **Discard changes**.
+  When it asks is unchanged: a link to another page, Back and Forward, a
+  dialog's close and Escape, and the browser's own question on a reload.
+
 ### Fixed
 
+- Register an experiment: the folder list no longer has an empty, ticked
+  row. A path field with nothing chosen shows a placeholder ("Choose a
+  folder…") and ticks nothing, in every dialog that has one; the folders
+  already registered are listed under "Registered here". A folder is still
+  required.
+- A dialog opened on the dashboard's Overview in the first seconds after the
+  page loaded (Register an experiment) is no longer closed by the first
+  background refresh. Overview's address dropped the part that names the
+  open dialog, so the redraw had nothing to open again; with something typed
+  the dialog stayed but Back no longer closed it.
 - On a DATAPixx3 with no VIEWPixx, a session no longer prints `ERROR:
   Invalid device for current operation` while it starts. The display record
   read the scanning-backlight register, which only a VIEWPixx has; it is now
