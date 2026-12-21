@@ -157,6 +157,7 @@ class _Rig:
         self.requests: list[tuple[str, str]] = []
         self.active: str | None = RUN
         self.ended = False
+        self.starting = False  # the run is going, its monitor is not up yet
         self.revision = 1
         self.streams = {"gaze": True, "camera": False}
         self.samples: list[list[float]] = []
@@ -256,7 +257,7 @@ def _dashboard(rig: _Rig) -> ThreadingHTTPServer:
                 page = monitors.page(path.split("/")[3])
                 return self._send(200, page.encode(), "text/html; charset=utf-8")
             if "/monitor/api/" in path:
-                if rig.ended:
+                if rig.ended or rig.starting:
                     return self._send(204, b"", "text/plain", {"X-Alhazen-Monitor": "gone"})
                 status, body, headers = rig.channel(path.rsplit("/", 1)[1], query)
                 if rig.ended:
@@ -265,7 +266,10 @@ def _dashboard(rig: _Rig) -> ThreadingHTTPServer:
                     return self._send(204, b"", "application/json")
                 return self._json(body, 200, headers)
             if path.startswith("/api/runs/"):
-                return self._json({**rig.runs[0], **rig.detail(path.split("/")[3]), "log": "x"})
+                detail = {**rig.runs[0], **rig.detail(path.split("/")[3]), "log": "x"}
+                if rig.ended:
+                    detail["status"] = "completed"
+                return self._json(detail)
             return self._json({"error": "Not found"}, 404)
 
         def do_POST(self):
@@ -539,6 +543,30 @@ def test_the_run_ending_mid_stream_is_said_once_and_the_next_run_flows(world):
     rig.change(ended=False, samples=[[1, 0.2, 7.0, 7.0]], active=new)
     pub = window.next_pub("gaze", test=lambda m: m["data"]["run_id"] == new)
     assert pub["data"]["seq"] == 1 and pub["data"]["body"]["samples"] == [[1, 0.2, 7.0, 7.0]]
+
+
+def test_a_run_whose_monitor_is_not_up_yet_is_waited_for_not_called_ended(world):
+    window, rig = world.window, world.rig
+    rig.change(starting=True)
+    window.joined()
+    window.say({"t": "sub", "topic": "gaze"})
+    time.sleep(0.5)
+    assert window.pubs("gaze") == []
+    rig.change(starting=False, samples=[[1, 0.1, 2.0, 2.0]])
+    assert window.next_pub("gaze")["data"]["body"]["samples"] == [[1, 0.1, 2.0, 2.0]]
+
+
+def test_a_run_that_finished_between_two_asks_is_still_said_to_have_ended(world):
+    window, rig = world.window, world.rig
+    window.joined()
+    window.say({"t": "sub", "topic": "gaze"})
+    rig.add_gaze([1, 0.1, 1.0, 1.0])
+    window.next_pub("gaze")
+    rig.change(active=None)  # the dashboard has no run any more; the monitor never said gone
+    ended = window.next_pub("gaze", test=lambda m: m["data"].get("ended"))
+    assert ended["data"] == {"run_id": RUN, "ended": True}
+    time.sleep(0.4)
+    assert len([m for m in window.pubs("gaze") if m["data"].get("ended")]) == 1
 
 
 def test_with_no_run_nothing_is_asked_of_a_monitor(world):

@@ -282,6 +282,21 @@ class Rig:
         with self._lock:
             self._active = (0.0, None)
 
+    def in_progress(self, run_id: str) -> bool:
+        """Whether the dashboard still has this run going (its monitor may not be up yet)."""
+        try:
+            detail = self.json(f"/api/runs/{run_id}", timeout=10)
+        except LinkError:
+            return False
+        return isinstance(detail, dict) and detail.get("status") in ("running", "stopping")
+
+    def answers(self) -> bool:
+        try:
+            self.json("/api/state", timeout=10)
+        except LinkError:
+            return False
+        return True
+
     def runs(self) -> dict[str, Any]:
         state = self.json("/api/state", timeout=10)
         active = state.get("active")
@@ -494,6 +509,14 @@ class Link:
         while not stop.is_set() and not self.stopped.is_set():
             active = self.rig.active()
             if active != run_id:
+                if run_id is not None:
+                    # The run finished between two asks: say so, unless it is only the
+                    # dashboard that did not answer.
+                    if active is None and not self.rig.answers():
+                        stop.wait(self.retry_s)
+                        continue
+                    number += 1
+                    self._publish(sock, topic, number, {"run_id": run_id, "ended": True})
                 run_id, last, shown = active, 0, None
             if run_id is None:
                 stop.wait(self.retry_s)
@@ -511,6 +534,10 @@ class Link:
             if stop.is_set():
                 return
             if headers.get(GONE) == "gone":
+                if self.rig.in_progress(run_id):
+                    # Started, its monitor not up yet: the same answer as a finished run.
+                    stop.wait(self.retry_s)
+                    continue
                 number += 1
                 self._publish(sock, topic, number, {"run_id": run_id, "ended": True})
                 # The same run is not asked again; another one starts the feed anew.
