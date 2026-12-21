@@ -27,7 +27,7 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 
 
-## Unreleased
+## 4.2.0 - 2026-12-21
 
 ### Added
 
