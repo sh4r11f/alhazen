@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import hmac
 import json
 import os
@@ -268,6 +269,11 @@ class DashboardServer(ThreadingHTTPServer):
     # that (other systems make them wait), so a stylesheet, a script or a read
     # of the page was lost at random on every load.
     request_queue_size = 128
+    # On Windows SO_REUSEADDR lets a second server bind a port another one is
+    # listening on, and the two then share its connections at random: there
+    # `--port` of a port in use started a dashboard nobody could reach. Without
+    # it Windows refuses the bind, as other systems do with it.
+    allow_reuse_address = sys.platform != "win32"
 
     def __init__(self, workspace: Workspace, port: int = 0):
         self.workspace = workspace
@@ -318,7 +324,16 @@ class DashboardServer(ThreadingHTTPServer):
         that lookup is what brings up "Allow Python to find devices on local
         networks?" as the dashboard starts, and the start waits for the answer.
         """
-        socketserver.TCPServer.server_bind(self)
+        try:
+            socketserver.TCPServer.server_bind(self)
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE:
+                raise
+            port = self.server_address[1]
+            raise OSError(
+                f"Port {port} is in use by another program. Leave --port out for a free one, "
+                "or give another."
+            ) from exc
         self.server_name = "127.0.0.1"
         self.server_port = self.server_address[1]
 

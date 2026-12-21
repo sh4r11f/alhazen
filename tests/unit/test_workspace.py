@@ -1282,6 +1282,18 @@ def test_the_dashboard_starts_without_a_reverse_dns_lookup(workspace, monkeypatc
         server.server_close()
 
 
+def test_a_port_another_program_listens_on_is_refused(workspace):
+    """Windows let a second server bind a port in use (SO_REUSEADDR means that
+    there), so `--port` of a taken port started a dashboard that shared the
+    port's connections with the other program."""
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        port = other.getsockname()[1]
+        with pytest.raises(OSError, match=f"Port {port} is in use by another program"):
+            DashboardServer(workspace, port)
+
+
 @pytest.fixture
 def http(workspace):
     server = DashboardServer(workspace)
