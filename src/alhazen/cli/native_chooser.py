@@ -37,9 +37,16 @@ import sys
 import threading
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from alhazen.cli.people import Conflict
+
+
+class Headers(Protocol):
+    """A request's headers, read by name: http.server's own, or a dict."""
+
+    def get(self, name: str, /) -> Any: ...
+
 
 KINDS = ("folder", "file")
 # A chooser nobody answers is taken down after this long, as if it was cancelled.
@@ -202,7 +209,7 @@ class NativeChooser:
         body: Mapping[str, Any],
         *,
         client: str,
-        headers: Mapping[str, Any] | None = None,
+        headers: Headers | None = None,
     ) -> dict[str, Any]:
         """POST /api/manage/choose-path: {kind: 'folder'|'file', title, start}."""
         kind = body.get("kind", "folder")
