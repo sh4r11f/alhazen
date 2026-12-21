@@ -120,3 +120,18 @@ test('The session record lists what the dashboard kept of the launch, each reada
   assert.match(asked[0], new RegExp(`run=${d.launch}&name=run.json`));
   assert.ok(page.dialog().includes('{\n  &quot;id&quot;: &quot;f7&quot;\n}'));
 });
+
+test('A session no launch here started shows how its own record says it ended, and when', async () => {
+  const fx = fixture('current'), [a, b, c] = fx.sessions.sessions;
+  fx.sessions.launches = [];
+  for (const d of fx.sessions.sessions) { d.launch = null; delete d.status; delete d.started; delete d.ended; }
+  Object.assign(a, {status: 'stopped', started: '2026-11-26T10:00:05+00:00', ended: '2026-11-26T10:02:00+00:00'});
+  Object.assign(b, {status: 'failed', started: '2026-11-25T09:00:00+00:00', ended: '2026-11-25T09:00:30+00:00'});
+  const page = await loadWorkspace({answer: answersFrom(fx)});
+  const of = (d) => page.K.sessions.find((s) => s.dataId === d.id && s.root === d.root);
+  assert.deepEqual([of(a).status, of(a).started, of(a).finished, of(a).seconds], ['stopped', a.started, a.ended, 115]);
+  assert.match(page.K.statusTag(of(a)), /Stopped/);
+  assert.match(page.K.statusTag(of(b)), /Failed/);
+  /* A card from before it kept them: the day, and nothing said against its having finished. */
+  assert.deepEqual([of(c).status, of(c).started], ['completed', c.date || '']);
+});

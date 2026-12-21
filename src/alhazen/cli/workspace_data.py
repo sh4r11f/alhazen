@@ -367,6 +367,12 @@ def _summary(root: Path, folder: Path, found: RunFolder) -> dict[str, Any]:
         "task": found.task,
         "mode": None,
         "date": None,
+        # How the run stands and when it began and ended, as its card says
+        # (session.json's status, started and ended): None on a card from
+        # before it kept them.
+        "status": None,
+        "started": None,
+        "ended": None,
         "rig": None,
         "trials": None,
         "trials_counted": None,
@@ -386,6 +392,9 @@ def _summary(root: Path, folder: Path, found: RunFolder) -> dict[str, Any]:
         stamp = card.get("date")
         if isinstance(stamp, str) and len(stamp) == 8 and stamp.isdigit():
             row["date"] = f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:]}"
+        for key in ("status", "started", "ended"):
+            if isinstance(card.get(key), str):
+                row[key] = card[key]
         rig = card.get("rig") or {}
         if isinstance(rig, dict):
             row["rig"] = rig.get("name") or (

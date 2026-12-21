@@ -66,6 +66,8 @@
   const hash53 = (text) => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
     a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
     return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36); };
+  /* session.json's status (session/identity.py RUN_STATUSES) as the page's: a card still "running" with no launch here is a session elsewhere, or one that died. */
+  const FROM_CARD = {complete: 'completed', recovered: 'completed', stopped: 'stopped', cancelled: 'cancelled', failed: 'failed', running: 'running'};
   K.build = () => {
     /* The experiment as last read: pages hold this one object, so what was saved is what they draw next. */
     const fresh = proj.id ? fx.experiments.projects.find((p) => p.id === proj.id) : null; if (fresh) Object.assign(proj, fresh);
@@ -86,7 +88,9 @@
     const rows = (fx.sessions.launches || []).map((l) => row(l, dataRows[l.id] || null));
     /* Sessions on disk that no launch here started (run from a terminal, or copied in). */
     for (const d of (fx.sessions.sessions || []).filter((x) => !x.launch || !rows.some((r) => r.launch === x.launch))) {
-      rows.push(Object.assign(row({id: 'data-' + d.id, subject: d.subject, initials: d.initials, session: d.session, mode: d.mode, status: 'completed', started: d.date || d.started || '', finished: d.date || d.started || '', rig: d.rig}, d), {id: 'd' + hash53(d.root + '/' + d.id), launch: null}));
+      /* How it ended and when are the card's (session.json): a run stopped or failed elsewhere is not "Completed", and its time is not midnight. A card from before it kept them has the day only. */
+      const began = d.started || d.date || '';
+      rows.push(Object.assign(row({id: 'data-' + d.id, subject: d.subject, initials: d.initials, session: d.session, mode: d.mode, status: FROM_CARD[d.status] || 'completed', started: began, finished: d.ended || began, rig: d.rig}, d), {id: 'd' + hash53(d.root + '/' + d.id), launch: null}));
     }
     fill(K.sessions, rows.sort((x, y) => (x.started < y.started ? 1 : -1)));
     K.last = K.sessions[0] || null;
