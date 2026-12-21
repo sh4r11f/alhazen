@@ -595,10 +595,16 @@
   /* A field left by a press of the mouse says "Required" only once the press is over: its line makes the form taller, and a form
    * that moves between the press and the release puts the release on another element, so the click never reaches what was pressed. */
   let held = false, afterPress = null;
-  document.addEventListener('pointerdown', () => { held = true; }, true);
+  let pressed = null;
+  document.addEventListener('pointerdown', (e) => { held = true; pressed = e.target; }, true);
   const released = () => { held = false; const run = afterPress; afterPress = null; if (run) setTimeout(run, 0); };
   document.addEventListener('pointerup', released, true); document.addEventListener('pointercancel', released, true);
-  document.addEventListener('focusout', (e) => { const hit = e.target.closest && fieldOf(e.target); if (!hit || !(hit.d.required || hit.d.soft)) return; const live = hit.live; (live.form.touched = live.form.touched || new Set()).add(hit.d.path);
+  document.addEventListener('focusout', (e) => { const hit = e.target.closest && fieldOf(e.target); if (!hit || !(hit.d.required || hit.d.soft)) return;
+    /* Leaving one of a field's controls for another of its own (the list for Browse…) is not leaving the field, and neither is
+     * the window losing the keyboard to the system's chooser while Browse… waits for it: nothing is said to be required yet. */
+    const box = hit.box, inBox = (el) => !!el && typeof el.nodeType === 'number' && box.contains(el);
+    if (inBox(e.relatedTarget) || (held && inBox(pressed)) || box.querySelector('[aria-busy=true]') || (document.hasFocus && !document.hasFocus())) return;
+    const live = hit.live; (live.form.touched = live.form.touched || new Set()).add(hit.d.path);
     const show = () => { if (live.root.isConnected) U.sync(live.root, live.form); };
     if (held) afterPress = show; else show(); });
   /* The primary key was pressed with fields still wrong: show every error and go to the first. */

@@ -87,6 +87,42 @@ test('Browse… asks for the system’s folder chooser, is busy while it is open
   clean(t);
 });
 
+/* The system's chooser takes the keyboard from the browser's window, and the key is disabled while it waits: both take the
+ * focus out of the field, which is not the person leaving it. */
+test('Browse… does not say the folder is required: not while the chooser is open, not after it is cancelled', async () => {
+  let answer; const t = await load(() => new Promise((done) => { answer = done; })); await t.page.open('register');
+  const box = t.fld('folder'), key = box.querySelector('[data-act="u5-browse"]'), lb = box.querySelector('.lb5-btn'), err = box.querySelector('[data-ferr]');
+  const quiet = (why) => { assert.equal(err.hidden, true, why); assert.equal(err.textContent, '', why); };
+  const out = (from, to = null) => from.dispatchEvent({type: 'focusout', relatedTarget: to});
+  quiet('as the dialog opens');
+  /* From the list to Browse…: one of the field's controls for another. */
+  lb.focus(); out(lb, key); key.focus(); quiet('from the list to Browse…');
+  /* The same where a pressed key takes no focus (Safari): the press is in the field. */
+  key.dispatchEvent({type: 'pointerdown'}); out(lb); key.dispatchEvent({type: 'pointerup'});
+  await t.page.settle(); quiet('a press on Browse…');
+  const going = t.page.window.K.acts['u5-browse'](key);
+  assert.equal(key.getAttribute('aria-busy'), 'true');
+  out(key); await t.page.settle(); quiet('while the chooser is open');
+  answer({available: true, cancelled: true}); await going; await t.page.settle();
+  quiet('after it is cancelled'); assert.equal(t.page.document.activeElement, key);
+  /* Leaving the field after that is leaving it: now it says so. */
+  out(key, t.fld('python').querySelector('.lb5-btn')); await t.page.settle();
+  assert.equal(err.hidden, false); assert.equal(err.textContent, 'Experiment folder is required.');
+  clean(t);
+});
+
+test('a window that loses the keyboard does not make its fields say they are required', async () => {
+  const t = await load(); await t.page.open('register');
+  const box = t.fld('folder'), lb = box.querySelector('.lb5-btn'), err = box.querySelector('[data-ferr]');
+  t.page.document.hasFocus = () => false;
+  lb.focus(); lb.dispatchEvent({type: 'focusout', relatedTarget: null}); await t.page.settle();
+  assert.equal(err.hidden, true);
+  t.page.document.hasFocus = () => true;
+  lb.dispatchEvent({type: 'focusout', relatedTarget: null}); await t.page.settle();
+  assert.equal(err.hidden, false, 'leaving it for another part of the page does');
+  clean(t);
+});
+
 test('Browse… for the interpreter asks for a file, starting from the one chosen', async () => {
   const t = await load(() => ({available: true, path: '/opt/py/bin/python3'})); await t.page.open('register');
   await t.page.act(t.fld('python').querySelector('[data-act="u5-browse"]'));

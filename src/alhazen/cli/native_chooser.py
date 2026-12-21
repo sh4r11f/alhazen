@@ -11,7 +11,7 @@ request is answered on a worker thread. The pickers, in the order each
 platform tries them:
 
 - Windows: tkinter (the Explorer dialog), then PowerShell's Windows Forms dialog.
-- macOS: tkinter (the Finder panel), then ``osascript``'s ``choose folder``.
+- macOS: ``osascript``'s ``choose folder`` (the Finder panel, brought to the front), then tkinter.
 - Linux: the desktop's own dialog (``kdialog`` on KDE, else ``zenity``), then tkinter.
 
 A picker that is not installed, or that cannot open, passes to the next. When
@@ -66,15 +66,33 @@ try:
 except Exception:
     sys.exit(3)
 kind, title, start = sys.argv[1:4]
-root.withdraw()
+# The dialog opens where its parent is. A withdrawn root sits at a corner of the
+# screen, and took the dialog there with it: the root is one point in the middle
+# of the screen instead, on top, with nothing of it to see.
+for name, value in (("-alpha", 0.0), ("-topmost", True)):
+    try:
+        root.attributes(name, value)
+    except Exception:
+        pass
 try:
-    root.attributes("-topmost", True)
+    root.overrideredirect(True)
 except Exception:
     pass
+x = max(root.winfo_screenwidth() // 2, 0)
+y = max(root.winfo_screenheight() // 2, 0)
+root.geometry("1x1+%d+%d" % (x, y))
+root.deiconify()
 root.update()
 root.lift()
 root.focus_force()
-options = {"parent": root, "title": title}
+options = {"title": title}
+if sys.platform == "darwin":
+    # A panel with a parent is a sheet hung from that window. Without one it is
+    # the panel every application shows, in the middle of the screen. It has no
+    # title bar, so the title is its message.
+    options["message"] = title
+else:
+    options["parent"] = root
 if start:
     options["initialdir"] = start
 if kind == "folder":
@@ -113,25 +131,54 @@ $owner.Close()
 if ($result -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($chosen) }
 """
 
-# argv: kind, title, start folder.
+
+# argv: kind, title, start folder. System Events is asked to show the panel because it can
+# come to the front, so the panel is not left behind the browser; when it may not be asked
+# (macOS wants the person's leave for that), osascript shows the panel itself. -128 is
+# "User canceled", and is passed on. The panel can stay open longer than the two minutes
+# AppleScript waits for another application, hence the timeout.
+def _osascript_ask(indent: str) -> tuple[str, ...]:
+    return tuple(
+        indent + line
+        for line in (
+            'if theKind is "folder" then',
+            "if theFolder is missing value then",
+            "set theChoice to choose folder with prompt theTitle",
+            "else",
+            "set theChoice to choose folder with prompt theTitle default location theFolder",
+            "end if",
+            "else",
+            "if theFolder is missing value then",
+            "set theChoice to choose file with prompt theTitle",
+            "else",
+            "set theChoice to choose file with prompt theTitle default location theFolder",
+            "end if",
+            "end if",
+        )
+    )
+
+
 OSASCRIPT_LINES = (
     "on run argv",
     "set theKind to item 1 of argv",
     "set theTitle to item 2 of argv",
     "set theStart to item 3 of argv",
+    "set theFolder to missing value",
+    'if theStart is not "" then set theFolder to POSIX file theStart',
+    "set theChoice to missing value",
+    "try",
+    f"with timeout of {TIMEOUT_S + 60} seconds",
+    'tell application "System Events"',
     "activate",
-    'if theKind is "folder" then',
-    'if theStart is "" then',
-    "return POSIX path of (choose folder with prompt theTitle)",
-    "end if",
-    "return POSIX path of "
-    "(choose folder with prompt theTitle default location (POSIX file theStart))",
-    "end if",
-    'if theStart is "" then',
-    "return POSIX path of (choose file with prompt theTitle)",
-    "end if",
-    "return POSIX path of "
-    "(choose file with prompt theTitle default location (POSIX file theStart))",
+    *_osascript_ask(""),
+    "end tell",
+    "end timeout",
+    "on error theMessage number theNumber",
+    "if theNumber is -128 then error number -128",
+    "activate",
+    *_osascript_ask(""),
+    "end try",
+    "return POSIX path of theChoice",
     "end run",
 )
 
@@ -256,7 +303,7 @@ class NativeChooser:
         if self.platform.startswith("win"):
             return [self._tkinter, self._powershell]
         if self.platform == "darwin":
-            return [self._tkinter, self._osascript]
+            return [self._osascript, self._tkinter]
         desktop = (self.env.get("XDG_CURRENT_DESKTOP") or "").lower()
         own = (
             [self._kdialog, self._zenity]
