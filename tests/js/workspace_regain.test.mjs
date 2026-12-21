@@ -63,3 +63,15 @@ test('a dialog with something typed keeps it; the lists are read once it is disc
   assert.ok(t.page.main().includes(name));
   assert.deepEqual(t.page.problems(), []);
 });
+
+test('the rig config chosen for the launch, renamed in another tab, is still the one that launches', async () => {
+  const t = await load('#/setup'), other = structuredClone(t.fx.rig_configs.configs[0]);
+  Object.assign(other, {id: 'rig-other', name: 'second-rig', is_default: false, default: false});
+  t.fx.rig_configs.configs.push(other); await t.focus();
+  t.page.K.setup.rig = 'second-rig'; t.page.K.store.set('setup.' + t.page.window.Boot.project, t.page.K.setup);
+  assert.equal(t.page.window.S4.draft().rig_config, 'rig-other');
+  other.name = 'renamed-elsewhere'; await t.focus();
+  assert.equal(t.page.K.setup.rig, 'renamed-elsewhere');
+  assert.equal(t.page.window.S4.draft().rig_config, 'rig-other', 'not the default config');
+  assert.deepEqual(t.page.problems(), []);
+});

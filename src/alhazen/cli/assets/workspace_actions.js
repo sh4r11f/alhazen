@@ -223,7 +223,11 @@
   /* The lists another tab (or the platform) can change are read again when this tab is come back to: it regains focus or becomes visible. What is typed and not saved (a dialog, a page's draft, a chosen file) is kept: the reading waits until it is saved or discarded. */
   K.REGAIN = ['experiments', 'rig_configs', 'servers', 'subjects', 'sessions', 'session_rig'];
   K.regain = () => { if (document.hidden || K._regain) return K._regain || Promise.resolve();
-    const step = async () => { if (window.U5 && window.U5.dirty && window.U5.dirty()) { await new Promise((r) => { K._regainWait = setTimeout(r, 1500); }); return step(); } const said = () => JSON.stringify(K.REGAIN.map((k) => fx[k])), was = said(); try { await Boot.load(K.REGAIN); /* Nothing new draws nothing again. */ if (said() !== was) { K.build(); if (K.rerender) K.rerender(true); if (K.followSync) K.followSync(); } } catch (e) { /* read again the next time the tab is come back to */ } };
+    const step = async () => { if (window.U5 && window.U5.dirty && window.U5.dirty()) { await new Promise((r) => { K._regainWait = setTimeout(r, 1500); }); return step(); } const said = () => JSON.stringify(K.REGAIN.map((k) => fx[k])), was = said(), held = K.rigs.find((r) => r.name === K.setup.rig); try { await Boot.load(K.REGAIN); /* Nothing new draws nothing again. */ if (said() !== was) { K.build();
+      /* The rig config chosen for the launch, renamed elsewhere, is still the one chosen: a name no longer listed would launch the default instead. */
+      const now = held && held.id && !K.rigs.some((r) => r.name === K.setup.rig) ? K.rigs.find((r) => r.id === held.id) : null;
+      if (now) { if (K.tempRig && K.tempRig.name === held.name) K.tempRig.name = now.name; K.setup.rig = now.name; K.store.set('setup.' + proj.id, K.setup); }
+      if (K.rerender) K.rerender(true); if (K.followSync) K.followSync(); } } catch (e) { /* read again the next time the tab is come back to */ } };
     K._regain = step().finally(() => { K._regain = null; }); return K._regain; };
   window.addEventListener('focus', () => { K.regain(); });
   document.addEventListener('visibilitychange', () => { K.regain(); });
