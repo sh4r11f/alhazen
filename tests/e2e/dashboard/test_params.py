@@ -330,7 +330,10 @@ def test_a_file_with_windows_line_ends_opens_and_saves(editor: Page, task_file: 
 def no_file(home: Path, dashboard: Dashboard) -> Iterator[Path]:
     """An experiment with no configs/task*.yaml: its task names its own
     default file elsewhere, with a setting that has no default in the code."""
-    root = scaffold(home, "own_defaults")
+    # One per browser's dashboard: the folder is rewritten below.
+    into = home / f"sans fichier {len(list(home.glob('sans fichier *'))) + 1}"
+    into.mkdir()
+    root = scaffold(into, "own_defaults")
     task = root / "src" / "own_defaults" / "task.py"
     code = task.read_text(encoding="utf-8")
     assert '"configs" / "task.yaml"' in code and "    fix_size_dva: float" in code
