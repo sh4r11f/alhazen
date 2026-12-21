@@ -39,6 +39,17 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Added
 
+- **`alhazen machine link`**: a running session's live monitor, view only, for a
+  page paired with this computer through a terminal window (Mana Terminal 2.5 or
+  newer; [docs/workspace.md](docs/workspace.md#watching-from-a-paired-page-alhazen-machine-link)).
+  A new long-running command beside `machine agent` (`cli/terminal_link.py`,
+  standard library only). It joins the window over the loopback and offers the
+  calls `runs`, `snapshot`, `assets` and `asset` (the monitor page this dashboard
+  shows for a run, in parts with their sha256) and one topic per monitor channel
+  (`gaze`, `trial`, `trial_state`, `commands`, `state`, `streams`), asked only
+  while subscribed. It reads through the dashboard's loopback API and monitor
+  proxy with GET requests only: no controls and no camera yet. Nothing else in
+  alhazen changes, and nothing is different when it is not running.
 - **Eye traces** in the live monitor ([docs/live_monitor.md](docs/live_monitor.md#eye-traces)):
   a new panel kind, `traces`, and a default "Eye traces" panel in the Gaze
   group of every session with an eye tracker. Each recent trial's gaze path
