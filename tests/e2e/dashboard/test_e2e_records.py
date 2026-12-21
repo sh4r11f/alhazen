@@ -129,10 +129,12 @@ def test_notes_are_kept_beside_the_run_and_emptied_away(
     page.page.wait_for_selector(box)
     assert page.page.input_value(box).strip() == words
     dashboard.restart()
-    page.errors.clear()  # the page asked while the dashboard was down
     page.open(f"#/results/{rid}")
     page.page.wait_for_selector(box)
     assert page.page.input_value(box).strip() == words
+    # The page asked while the dashboard was down, and the browser says so when it likes.
+    page.page.wait_for_timeout(500)
+    page.errors.clear()
 
     # Typed and not saved: nothing changes on disk.
     page.page.fill(box, "never saved")
