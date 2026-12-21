@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import socket
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,7 +23,15 @@ import pytest
 from alhazen.cli import terminal_link
 from alhazen.cli.main import main
 from alhazen.cli.monitor_proxy import MonitorProxy
-from alhazen.cli.terminal_link import CALLS, TOPICS, Link, find_window, page_parts
+from alhazen.cli.terminal_link import (
+    CALLS,
+    TOPICS,
+    Link,
+    OwnedLink,
+    find_window,
+    link_enabled,
+    page_parts,
+)
 
 TOKEN = "t" * 32
 PAGE_TOKEN = "p" * 24
@@ -55,6 +64,9 @@ class _Window:
         self.lines: list[dict] = []
         self.cond = threading.Condition()
         self.calls = 0
+        # What it says to a hello: "ready", "error" (it refuses), or None (nothing at all).
+        self.answer: str | None = "ready"
+        self.hellos = 0
         threading.Thread(target=self._accept, daemon=True).start()
 
     def _accept(self) -> None:
@@ -83,7 +95,11 @@ class _Window:
                         with self.cond:
                             self.hello, self.conn = message, conn
                             self.cond.notify_all()
-                        self.say({"t": "ready", "app": message["app"], "sid": self.sid})
+                        self.hellos += 1
+                        if self.answer == "ready":
+                            self.say({"t": "ready", "app": message["app"], "sid": self.sid})
+                        elif self.answer == "error":
+                            self.say({"t": "error", "error": "no app channel here"})
                         continue
                     with self.cond:
                         self.lines.append(message)
@@ -158,6 +174,8 @@ class _Rig:
         self.active: str | None = RUN
         self.ended = False
         self.starting = False  # the run is going, its monitor is not up yet
+        # What the dashboard says of a link of its own; None for one that says nothing.
+        self.terminal_link: dict | None = None
         self.revision = 1
         self.streams = {"gaze": True, "camera": False}
         self.samples: list[list[float]] = []
@@ -251,8 +269,11 @@ def _dashboard(rig: _Rig) -> ThreadingHTTPServer:
             path = parts.path
             query = {k: v[0] for k, v in parse_qs(parts.query).items()}
             if path == "/api/state":
-                return self._json({"projects": [], "runs": rig.runs, "active": rig.active,
-                                   "directory": "/somewhere/private"})  # fmt: skip
+                state = {"projects": [], "runs": rig.runs, "active": rig.active,
+                         "directory": "/somewhere/private"}  # fmt: skip
+                if rig.terminal_link is not None:
+                    state["terminal_link"] = rig.terminal_link
+                return self._json(state)
             if path.endswith("/monitor-page"):
                 page = monitors.page(path.split("/")[3])
                 return self._send(200, page.encode(), "text/html; charset=utf-8")
@@ -656,3 +677,485 @@ def test_the_link_uses_only_the_standard_library_and_alhazen():
     # It reads; it has no way to send a POST.
     source = Path(terminal_link.__file__).read_text(encoding="utf-8")
     assert 'method="GET"' in source and "data=" not in source
+
+
+# ---------------------------------------------------------------- the dashboard's own link
+@pytest.fixture
+def owned(tmp_path):
+    """A dashboard's state folder, an empty run folder, and the dashboard's own link."""
+    rig = _Rig()
+    server = _dashboard(rig)
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "server.json").write_text(
+        json.dumps({"url": f"http://127.0.0.1:{server.server_address[1]}/#token={PAGE_TOKEN}"})
+    )
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    logged: list[str] = []
+    link = OwnedLink(state, run_dir=run_dir, log=logged.append, retry_s=0.05)
+    windows: list[_Window] = []
+
+    def window(sid: str, **more) -> _Window:
+        made = _Window(run_dir, sid)
+        if more:
+            record = {**json.loads(made.path.read_text()), **more}
+            made.path.write_text(json.dumps({k: v for k, v in record.items() if v is not None}))
+        windows.append(made)
+        return made
+
+    yield argparse.Namespace(rig=rig, state=state, run_dir=run_dir, logged=logged, link=link,
+                             window=window, server=server)  # fmt: skip
+    link.close(5)
+    for made in windows:
+        made.drop()
+    server.shutdown()
+    server.server_close()
+    assert not link.alive()
+    assert {method for method, _ in rig.requests} <= {"GET"}
+
+
+def _waits(owned) -> int:
+    return sum("waiting for one" in line for line in owned.logged)
+
+
+def test_with_no_window_it_waits_saying_so_once_and_joins_one_when_it_comes(owned):
+    owned.link.start()
+    _until(lambda: _waits(owned) == 1)
+    time.sleep(0.5)  # ten looks or so
+    assert owned.logged == ["no terminal window to join; waiting for one"]
+    assert owned.link.status() == {"enabled": True, "attached": False, "window": None}
+
+    window = owned.window("s_first")
+    assert window.joined()["app"] == "alhazen"
+    _until(lambda: owned.link.status()["attached"])
+    assert owned.link.status() == {"enabled": True, "attached": True, "window": "s_first"}
+    assert window.call("runs")["ok"] is True
+
+
+def test_it_joins_the_newest_live_window(owned):
+    old = owned.window("s_old")
+    at = time.time() - 600
+    os.utime(old.path, (at, at))
+    new = owned.window("s_new")
+    owned.link.start()
+    new.joined()
+    time.sleep(0.2)
+    assert old.hello is None
+    assert owned.link.status()["window"] == "s_new"
+
+
+def test_when_its_window_closes_it_joins_another_or_waits_for_a_new_one(owned):
+    other = owned.window("s_other")
+    at = time.time() - 600
+    os.utime(other.path, (at, at))
+    newest = owned.window("s_newest")
+    owned.link.start()
+    newest.joined()
+    newest.drop()
+    assert other.joined()["app"] == "alhazen"
+    _until(lambda: owned.link.status()["window"] == "s_other")
+    other.drop()
+    _until(lambda: _waits(owned) == 1)
+    assert owned.link.status() == {"enabled": True, "attached": False, "window": None}
+    third = owned.window("s_third")
+    third.joined()
+    _until(lambda: owned.link.status()["window"] == "s_third")
+    assert owned.link.alive()
+
+
+def test_a_run_file_left_by_a_window_that_is_gone_does_not_hide_a_live_one(owned):
+    live = owned.window("s_live")
+    at = time.time() - 600
+    os.utime(live.path, (at, at))
+    with socket.create_server(("127.0.0.1", 0)) as closed:
+        port = closed.getsockname()[1]
+    (owned.run_dir / "s_stale.json").write_text(
+        json.dumps({"port": port, "token": TOKEN, "pid": os.getpid()})
+    )
+    owned.link.start()
+    assert live.joined()["app"] == "alhazen"
+    assert not any("stale" in line for line in owned.logged)
+
+
+@pytest.mark.parametrize("version", ["2.4.9", "1.9", "v2.4.0-beta"])
+def test_a_window_of_an_older_terminal_is_not_asked_and_it_waits_quietly(owned, version):
+    old = owned.window("s_old", version=version)
+    owned.link.start()
+    _until(lambda: _waits(owned) == 1)
+    time.sleep(0.4)
+    assert old.hello is None
+    assert owned.logged == ["no terminal window to join; waiting for one"]
+    # The terminal is updated: the same window id, a new run file.
+    old.path.write_text(json.dumps({**json.loads(old.path.read_text()), "version": "2.5.0"}))
+    assert old.joined()["app"] == "alhazen"
+
+
+def test_offers_channel_reads_the_run_file():
+    offers = terminal_link.offers_channel
+    assert offers({"port": 1, "token": "t"})  # 2.5.0 writes no version
+    assert offers({"port": 1, "token": "t", "version": "2.5.0"})
+    assert offers({"port": 1, "token": "t", "version": "3.0"})
+    assert offers({"port": 1, "token": "t", "version": "nightly"})
+    assert not offers({"port": 1, "token": "t", "version": "2.4.12"})
+    assert not offers({"port": 1})  # an older terminal: no app channel, no token
+    assert not offers({"token": "t"})
+    assert not offers({"port": "x", "token": "t"})
+
+
+def test_a_window_that_refuses_is_said_once_and_left_alone(owned):
+    refusing = owned.window("s_refuses")
+    refusing.answer = "error"
+    owned.link.start()
+    _until(lambda: _waits(owned) == 1)
+    time.sleep(0.4)
+    assert refusing.hellos == 1
+    assert owned.logged == [
+        "terminal window s_refuses refused: no app channel here",
+        "no terminal window to join; waiting for one",
+    ]
+    assert owned.link.status()["attached"] is False
+    # The same id with a new port and token is a new window.
+    refusing.drop()
+    again = owned.window("s_refuses")
+    assert again.joined()["app"] == "alhazen"
+
+
+def test_a_window_that_never_answers_the_hello_is_waited_on_quietly(owned):
+    assert owned.link.link is not None
+    owned.link.link.join_s = 0.1
+    silent = owned.window("s_silent")
+    silent.answer = None
+    owned.link.start()
+    _until(lambda: silent.hellos >= 3)
+    assert owned.logged == ["no terminal window to join; waiting for one"]
+    assert owned.link.status() == {"enabled": True, "attached": False, "window": None}
+
+
+def test_another_link_taking_its_window_does_not_end_the_dashboards_link(owned):
+    taken = owned.window("s_taken")
+    owned.link.start()
+    taken.joined()
+    _until(lambda: owned.link.status()["attached"])
+    taken.say({"t": "bye", "reason": "replaced"})
+    _until(lambda: _waits(owned) == 1)
+    time.sleep(0.3)
+    assert taken.hellos == 1  # the two do not take the window from each other in turn
+    assert owned.link.alive()
+    free = owned.window("s_free")
+    assert free.joined()["app"] == "alhazen"
+
+
+def test_closing_ends_the_thread_and_the_connection_at_once(owned):
+    window = owned.window("s_window")
+    owned.link.start()
+    window.joined()
+    window.say({"t": "sub", "topic": "gaze"})
+    before = {thread.name for thread in threading.enumerate()}
+    assert "terminal-link" in before
+    started = time.monotonic()
+    owned.link.close(5)
+    assert time.monotonic() - started < 2
+    assert not owned.link.alive()
+    window.wait(lambda: window.conn is None)
+    owned.link.close()  # twice is fine
+
+
+def test_closing_while_it_waits_for_a_window_does_not_wait_out_the_poll(tmp_path):
+    link = OwnedLink(tmp_path, run_dir=tmp_path / "run", log=lambda text: None, retry_s=60)
+    link.start()
+    time.sleep(0.1)
+    started = time.monotonic()
+    link.close(5)
+    assert time.monotonic() - started < 1 and not link.alive()
+
+
+def test_a_fault_in_the_link_is_one_line_and_the_dashboard_serves_on(owned, monkeypatch):
+    faults = []
+
+    def broken(*args, **kwargs):
+        faults.append(1)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(terminal_link, "find_window", broken)
+    owned.link.start()
+    _until(lambda: len(faults) >= 3)
+    assert owned.logged == ["stopped for a moment (RuntimeError: boom)"]
+    assert owned.link.alive()
+    monkeypatch.undo()
+    assert owned.window("s_after").joined()["app"] == "alhazen"
+
+
+# ---------------------------------------------------------------- opting out
+@pytest.mark.parametrize("value", ["0", "off", "OFF", "no", "false", " False "])
+def test_the_environment_switch_turns_the_dashboards_link_off(value):
+    assert link_enabled(environ={"ALHAZEN_DASHBOARD_LINK": value}) is False
+
+
+@pytest.mark.parametrize("value", [None, "1", "", "on"])
+def test_the_dashboards_link_is_on_unless_switched_off(value):
+    environ = {} if value is None else {"ALHAZEN_DASHBOARD_LINK": value}
+    assert link_enabled(environ=environ) is True
+    assert link_enabled(no_link=True, environ=environ) is False
+
+
+def test_a_link_that_is_off_starts_no_thread_and_asks_no_window(owned):
+    window = owned.window("s_window")
+    off = OwnedLink(owned.state, enabled=False, run_dir=owned.run_dir, log=owned.logged.append)
+    off.start()
+    time.sleep(0.3)
+    assert off.status() == {"enabled": False, "attached": False, "window": None}
+    assert not off.alive() and window.hello is None and owned.logged == []
+    off.close()
+
+
+# ---------------------------------------------------------------- one link for a state folder
+def test_the_command_does_not_start_when_the_dashboard_runs_the_link(world, capsys):
+    world.rig.terminal_link = {"enabled": True, "attached": True, "window": "s_window1"}
+    world.link.stop()
+    world.thread.join(5)
+    world.window.wait(lambda: world.window.conn is None)
+    hellos = world.window.hellos
+    code = main(["machine", "link", "--state-dir", str(world.state),
+                 "--run-dir", str(world.run_dir)])  # fmt: skip
+    assert code == 0
+    said = capsys.readouterr()
+    assert "runs the link itself (joined to terminal window s_window1)" in said.out
+    assert said.err == ""
+    time.sleep(0.2)
+    assert world.window.hellos == hellos  # it never said hello to the window
+
+
+def test_the_command_runs_beside_a_dashboard_started_with_no_link(world):
+    world.rig.terminal_link = {"enabled": False, "attached": False, "window": None}
+    assert world.link.rig.owned_link() is None
+    assert world.window.joined()["app"] == "alhazen"
+
+
+def test_the_command_runs_beside_a_dashboard_that_says_nothing_of_a_link(world):
+    assert world.link.rig.owned_link() is None  # an older dashboard
+
+
+def test_the_commands_link_stops_when_a_dashboard_takes_the_link_over(world):
+    world.window.joined()
+    watcher = threading.Thread(
+        target=terminal_link._yield_to_the_dashboard,
+        args=(world.link, world.state, world.logged.append, 0.05),
+        daemon=True,
+    )
+    watcher.start()
+    time.sleep(0.3)
+    assert world.thread.is_alive()
+    world.rig.terminal_link = {"enabled": True, "attached": False, "window": None}
+    world.thread.join(5)
+    watcher.join(5)
+    assert not world.thread.is_alive() and not watcher.is_alive()
+    assert any("runs the link itself (waiting for a terminal window)" in x for x in world.logged)
+    world.window.wait(lambda: world.window.conn is None)
+
+
+# ---------------------------------------------------------------- Windows
+def test_the_link_starts_no_process_so_no_console_window_can_open():
+    """Every way to start a process from Python; the link uses none of them, on the
+    dashboard's thread or as a command, so there is nothing to flash a console."""
+    source = Path(terminal_link.__file__).read_text(encoding="utf-8")
+    for name in ("subprocess", "multiprocessing", "os.system", "os.popen", "os.spawn",
+                 "os.startfile", "CreateProcess", "ShellExecute"):  # fmt: skip
+        assert name not in source, name
+
+
+def test_the_run_file_is_never_held_open(owned):
+    """The window owns its run file: it must be able to replace and delete it while the
+    link is joined. On Windows an open handle would refuse both."""
+    window = owned.window("s_window")
+    owned.link.start()
+    window.joined()
+    _until(lambda: owned.link.status()["attached"])
+    for _ in range(20):  # while the link looks again and again
+        fresh = window.path.with_suffix(".tmp")
+        fresh.write_text(window.path.read_text())
+        os.replace(fresh, window.path)
+        time.sleep(0.01)
+    renamed = window.path.with_name("moved.json")
+    os.rename(window.path, renamed)
+    os.rename(renamed, window.path)
+    window.path.unlink()
+    assert not window.path.exists()
+    assert owned.link.status()["attached"] is True  # the connection is what joins them
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file locking")
+def test_a_run_file_its_window_has_locked_is_passed_over_and_read_later(owned):
+    import msvcrt
+
+    window = owned.window("s_locked")
+    size = window.path.stat().st_size
+    with open(window.path, "r+b") as held:
+        msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, size)
+        with pytest.raises(OSError):
+            window.path.read_bytes()
+        assert find_window(owned.run_dir) is None
+        owned.link.start()
+        _until(lambda: _waits(owned) == 1)
+        time.sleep(0.3)
+        assert owned.logged == ["no terminal window to join; waiting for one"]
+        assert window.hello is None and owned.link.alive()
+        held.seek(0)
+        msvcrt.locking(held.fileno(), msvcrt.LK_UNLCK, size)
+    assert window.joined()["app"] == "alhazen"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file sharing")
+def test_a_run_file_opened_without_sharing_is_passed_over(tmp_path):
+    import ctypes
+    from ctypes import wintypes
+
+    path = tmp_path / "s_exclusive.json"
+    path.write_text(json.dumps({"port": 5000, "token": "x", "pid": os.getpid()}))
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                   wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                                   wintypes.HANDLE]  # fmt: skip
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.CreateFileW(str(path), 0xC0000000, 0, None, 3, 0x80, None)  # share: none
+    assert handle not in (None, wintypes.HANDLE(-1).value)
+    try:
+        assert find_window(tmp_path) is None
+    finally:
+        kernel.CloseHandle(handle)
+    found = find_window(tmp_path)
+    assert found is not None and found[0] == "s_exclusive"
+
+
+# ---------------------------------------------------------------- the real dashboard
+def _start_dashboard(tmp_path, *more: str, **environ: str):
+    """`alhazen dashboard` as its own process, with a home folder of its own."""
+    import subprocess
+
+    home = tmp_path / "home"
+    (home / ".mana-terminal" / "run").mkdir(parents=True, exist_ok=True)
+    state = tmp_path / "state"
+    env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), **environ}
+    if "ALHAZEN_DASHBOARD_LINK" not in environ:
+        env.pop("ALHAZEN_DASHBOARD_LINK", None)
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "alhazen",
+            "dashboard",
+            "--no-browser",
+            "--port",
+            "0",
+            "--state-dir",
+            str(state),
+            *more,
+        ],  # fmt: skip
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        env=env,
+        cwd=str(tmp_path),
+        creationflags=flags,
+    )
+    return process, state, home / ".mana-terminal" / "run"
+
+
+def _dashboard_state(state: Path) -> dict:
+    import urllib.request
+
+    url = json.loads((state / "server.json").read_text())["url"]
+    origin, token = url.split("/#token=")
+    request = urllib.request.Request(origin + "/api/state", headers={"X-Alhazen-Token": token})
+    with urllib.request.urlopen(request, timeout=10) as response:  # noqa: S310 - loopback
+        return json.loads(response.read())
+
+
+def _has_url(state: Path) -> bool:
+    try:
+        return "url" in json.loads((state / "server.json").read_text())
+    except (OSError, ValueError):
+        return False
+
+
+def _stop(process) -> str:
+    import signal
+
+    if process.poll() is None:
+        process.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGINT)
+    try:
+        output, _ = process.communicate(timeout=60)
+    finally:
+        process.kill()
+    return output
+
+
+def test_the_dashboard_runs_the_link_says_so_and_ends_it_when_it_stops(tmp_path):
+    process, state, run_dir = _start_dashboard(tmp_path)
+    window = _Window(run_dir, "s_real")
+    try:
+        assert window.joined()["app"] == "alhazen"
+        _until(lambda: _dashboard_state(state)["terminal_link"]["attached"], timeout=30)
+        assert _dashboard_state(state)["terminal_link"] == {
+            "enabled": True, "attached": True, "window": "s_real"}  # fmt: skip
+        assert window.call("runs")["ok"] is True
+        # The command finds the dashboard's link and starts none of its own.
+        assert main(["machine", "link", "--state-dir", str(state), "--run-dir", str(run_dir)]) == 0
+        assert window.hellos == 1
+        # The window closes: the dashboard serves on and joins the next one.
+        window.drop()
+        _until(lambda: not _dashboard_state(state)["terminal_link"]["attached"], timeout=30)
+        window = _Window(run_dir, "s_next")
+        window.joined()
+        _until(lambda: _dashboard_state(state)["terminal_link"]["window"] == "s_next", timeout=30)
+        output = _stop(process)
+    finally:
+        process.kill()
+        process.wait(30)
+    # The link was a thread of the dashboard's process: it ended with it, the window's
+    # connection closed, and the state folder is free again.
+    assert process.returncode == 0, output
+    window.wait(lambda: window.conn is None)
+    assert "Terminal link: joined terminal window s_real as app alhazen" in output
+    assert "Traceback" not in output
+    window.drop()
+    lock = state / "server.lock"
+    if lock.exists():
+        lock.unlink()  # Windows refuses this while any process holds it
+
+
+def test_the_dashboards_link_dies_with_a_dashboard_that_is_killed(tmp_path):
+    process, state, run_dir = _start_dashboard(tmp_path)
+    window = _Window(run_dir, "s_real")
+    try:
+        window.joined()
+        process.kill()
+        process.wait(30)
+        window.wait(lambda: window.conn is None)
+        time.sleep(1.0)
+        assert window.hellos == 1  # nothing was left behind to join again
+    finally:
+        process.kill()
+        window.drop()
+
+
+@pytest.mark.parametrize("how", ["flag", "environment"])
+def test_a_dashboard_told_not_to_link_asks_no_window(tmp_path, how):
+    more = ("--no-link",) if how == "flag" else ()
+    environ = {"ALHAZEN_DASHBOARD_LINK": "0"} if how == "environment" else {}
+    process, state, run_dir = _start_dashboard(tmp_path, *more, **environ)
+    window = _Window(run_dir, "s_real")
+    try:
+        _until(lambda: _has_url(state), timeout=60)
+        assert _dashboard_state(state)["terminal_link"] == {
+            "enabled": False, "attached": False, "window": None}  # fmt: skip
+        time.sleep(1.0)
+        assert window.hello is None
+        output = _stop(process)
+    finally:
+        process.kill()
+        window.drop()
+    assert "Terminal link" not in output

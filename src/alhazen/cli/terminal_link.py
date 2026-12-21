@@ -18,8 +18,16 @@ folder: it finds the dashboard by its holder record and asks its loopback API wh
 dashboard's own page asks: ``GET /api/state``, ``GET /api/runs/<id>``,
 ``GET /api/runs/<id>/monitor-page`` and ``GET /api/runs/<id>/monitor/api/<channel>``
 (monitor_proxy.py). It never sends a POST: a remote viewer watches and cannot press
-anything. Controls and the camera are later stages. Nothing in a session or the dashboard
-knows this program exists; without it both work exactly as before.
+anything. Controls and the camera are later stages. Nothing in a session knows this
+program exists.
+
+It runs in one of two places, never in a session's process. ``alhazen dashboard`` starts
+it for its own state folder on a background thread (``OwnedLink``): it joins the newest
+window that offers the app channel, waits quietly while there is none, joins another when
+its window closes, and says in ``GET /api/state`` (``terminal_link``) whether it is joined
+and to which window. ``alhazen machine link`` is the same link as a command of its own,
+for a dashboard started with ``--no-link``; it does not start when the dashboard already
+runs the link, and stops when a dashboard that does takes the state folder.
 
 Calls (all read-only):
 
@@ -54,7 +62,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -85,6 +93,17 @@ LINE_MAX = 1_000_000
 ASSET_MAX = 700_000
 RUNS_LISTED = 20
 RETRY_S = 1.0
+# How often the dashboard's own link looks for a window while it has none.
+POLL_S = 3.0
+# How long a window has to answer the hello; one that says nothing is an older terminal.
+JOIN_S = 10.0
+# The first terminal version whose window offers the app channel.
+MIN_WINDOW = (2, 5, 0)
+# The dashboard's switch, beside `alhazen dashboard --no-link`: any of these values turns
+# its link off.
+LINK_ENV = "ALHAZEN_DASHBOARD_LINK"
+_OFF = {"0", "off", "no", "false"}
+_VERSION = re.compile(r"^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?")
 # Longer than the monitor holds a quiet state request (15 s) and the proxy's own limit.
 GET_TIMEOUT_S = 35.0
 GONE = "X-Alhazen-Monitor"
@@ -151,11 +170,37 @@ def pid_alive(pid: Any) -> bool:
     return True
 
 
+def offers_channel(record: dict[str, Any]) -> bool:
+    """Whether a window's run file is one of a terminal that offers the app channel: a
+    port, a token and, when it states its version, 2.5.0 or newer."""
+    try:
+        int(record["port"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if not isinstance(record.get("token"), str):
+        return False
+    stated = record.get("version")
+    if stated is None:
+        return True
+    numbers = _VERSION.match(str(stated))
+    if numbers is None:
+        return True
+    return tuple(int(part or 0) for part in numbers.groups()) >= MIN_WINDOW
+
+
 def find_window(
-    run_dir: Path, sid: str | None = None, alive: Callable[[Any], bool] = pid_alive
+    run_dir: Path,
+    sid: str | None = None,
+    alive: Callable[[Any], bool] = pid_alive,
+    skip: Collection[str] = (),
 ) -> tuple[str, dict[str, Any]] | None:
     """(session id, run file) of the window to join: the one named by ``sid`` (its id or
-    the start of it), else the newest whose process is alive. None when there is none."""
+    the start of it), else the newest whose process is alive and whose terminal offers the
+    app channel, leaving out those in ``skip``. None when there is none.
+
+    A run file is read and closed at once, never held: its window may replace or delete
+    it at any time. One that cannot be read now (Windows refuses a file its writer has
+    locked; a half-written one is not JSON) is passed over and read again next time."""
     best: tuple[float, str, dict[str, Any]] | None = None
     try:
         names = os.listdir(run_dir)
@@ -165,6 +210,8 @@ def find_window(
         if not name.endswith(".json"):
             continue
         key = name[: -len(".json")]
+        if key in skip:
+            continue
         if sid and not (key.startswith(sid) or key.startswith("s_" + sid)):
             continue
         path = Path(run_dir) / name
@@ -175,11 +222,7 @@ def find_window(
             continue
         if not isinstance(record, dict) or not alive(record.get("pid")):
             continue
-        try:
-            int(record["port"])
-        except (KeyError, TypeError, ValueError):
-            continue
-        if not isinstance(record.get("token"), str):
+        if not offers_channel(record):
             continue
         if best is None or modified > best[0]:
             best = (modified, key, record)
@@ -297,6 +340,16 @@ class Rig:
             return False
         return True
 
+    def owned_link(self) -> dict[str, Any] | None:
+        """What the dashboard says of the link it runs itself (``terminal_link`` in its
+        state), or None when it runs none or does not answer."""
+        try:
+            state = self.json("/api/state", timeout=10)
+        except LinkError:
+            return None
+        said = state.get("terminal_link") if isinstance(state, dict) else None
+        return said if isinstance(said, dict) and said.get("enabled") is True else None
+
     def runs(self) -> dict[str, Any]:
         state = self.json("/api/state", timeout=10)
         active = state.get("active")
@@ -409,8 +462,20 @@ class Link:
         rig: Rig | None = None,
         alive: Callable[[Any], bool] = pid_alive,
         retry_s: float = RETRY_S,
+        stay: bool = False,
     ) -> None:
         self.rig = rig or Rig(state_dir)
+        # The dashboard's own link stays when another alhazen link takes its window: it
+        # leaves that window to the other and joins the next one. The command's ends.
+        self.stay = stay
+        # Windows left alone: taken by another link, or one that refused this one.
+        # Each with the port and token it had then: a window started again under the same
+        # id is a new one.
+        self._away: dict[str, tuple[Any, Any]] = {}
+        self._joined: str | None = None
+        self._serving: tuple[str, dict[str, Any]] | None = None
+        self.join_s = JOIN_S
+        self._was_joined = False
         self.run_dir = Path(run_dir) if run_dir else default_run_dir()
         self.sid = sid
         self.log = log
@@ -448,6 +513,11 @@ class Link:
             feeds, self._feeds = self._feeds, {}
         for stop in feeds.values():
             stop.set()
+
+    def status(self) -> dict[str, Any]:
+        """Whether a window is joined now, and which."""
+        sid = self._joined
+        return {"attached": sid is not None, "window": sid}
 
     def stop(self) -> None:
         self.stopped.set()
@@ -611,8 +681,12 @@ class Link:
         """Join one window and serve it until the connection ends."""
         sock = socket.create_connection(("127.0.0.1", int(record["port"])), timeout=5)
         self._sock = sock
+        if self.stopped.is_set():  # stop() ran while this was connecting
+            sock.close()
+            self._sock = None
+            return
         try:
-            sock.settimeout(None)
+            sock.settimeout(self.join_s)  # until it says ready, then for as long as it lasts
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             hello = {
                 "t": "hello",
@@ -637,9 +711,12 @@ class Link:
                         continue
                     if isinstance(message, dict) and not self._take(sock, sid, message):
                         return
+                if self._joined is not None:
+                    sock.settimeout(None)
         finally:
             self._stop_feeds()
             self._sock = None
+            self._joined = None
             with contextlib.suppress(OSError):
                 sock.close()
 
@@ -647,6 +724,8 @@ class Link:
         """One line from the window. False when it ends the connection."""
         kind = message.get("t")
         if kind == "ready":
+            self._joined = sid
+            self._was_joined = True
             self.log(f"joined terminal window {sid} as app {APP}")
         elif kind == "call":
             threading.Thread(
@@ -662,32 +741,156 @@ class Link:
             self._replaced = message.get("reason") == "replaced"
             return False
         elif kind == "error":
-            self.log("the terminal window refused: " + str(message.get("error"))[:200])
+            # Said once: the window is left alone for as long as its run file is there.
+            self._leave(sid)
+            self.log(f"terminal window {sid} refused: " + str(message.get("error"))[:200])
             return False
         return True
 
+    def _leave(self, sid: str) -> None:
+        record = self._serving[1] if self._serving and self._serving[0] == sid else {}
+        self._away[sid] = (record.get("port"), record.get("token"))
+
+    def _still_away(self) -> set[str]:
+        """The windows still left alone: those whose run file is as it was."""
+        for sid, was in list(self._away.items()):
+            try:
+                text = (Path(self.run_dir) / f"{sid}.json").read_text(encoding="utf-8")
+                record = json.loads(text)
+                same = isinstance(record, dict) and (record.get("port"), record.get("token")) == was
+            except FileNotFoundError:
+                same = False
+            except (OSError, ValueError):
+                same = True  # not readable right now: asked again next time
+            if not same:
+                del self._away[sid]
+        return set(self._away)
+
     def run_forever(self) -> int:
         """Serve the window, joining it again (or the newest one) whenever it restarts.
-        Returns when another link took this one's place in the window, or on ``stop``."""
+        Returns on ``stop``, or (unless ``stay``) when another link took this one's place
+        in the window. While there is no window to join it says so once and looks again
+        every ``retry_s``."""
         waiting = False
+        # Windows that could not be joined on this pass (a run file left by a window that
+        # is gone): the next newest is tried before waiting.
+        tried: set[str] = set()
         while not self.stopped.is_set():
-            found = find_window(self.run_dir, self.sid, self.alive)
+            away = self._still_away()
+            found = find_window(self.run_dir, self.sid, self.alive, skip=away | tried)
             if found is None:
+                tried.clear()
                 if not waiting:
                     self.log("no terminal window to join; waiting for one")
                     waiting = True
                 self.stopped.wait(self.retry_s)
                 continue
-            waiting = False
+            self._replaced = self._was_joined = False
+            self._serving = found
             with contextlib.suppress(OSError):
                 self._serve(*found)
             if self._replaced:
-                self.log("another alhazen link joined this terminal window; this one stops")
-                return 0
-            if not self.stopped.is_set():
-                self.log("the connection to the terminal window ended; joining again")
-                self.stopped.wait(self.retry_s)
+                if not self.stay:
+                    self.log("another alhazen link joined this terminal window; this one stops")
+                    return 0
+                self._leave(found[0])
+                self.log(
+                    f"another alhazen link joined terminal window {found[0]}; "
+                    "it is left to that one"
+                )
+                continue
+            if self.stopped.is_set():
+                break
+            if not self._was_joined:
+                tried.add(found[0])
+                continue
+            tried.clear()
+            waiting = False
+            self.log("the connection to the terminal window ended; joining again")
+            self.stopped.wait(self.retry_s)
         return 0
+
+
+def link_enabled(no_link: bool = False, environ: Mapping[str, str] | None = None) -> bool:
+    """Whether ``alhazen dashboard`` starts its own link: not with ``--no-link``, and not
+    with ``ALHAZEN_DASHBOARD_LINK`` set to 0, off, no or false."""
+    if no_link:
+        return False
+    value = (os.environ if environ is None else environ).get(LINK_ENV, "")
+    return value.strip().lower() not in _OFF
+
+
+class OwnedLink:
+    """The link ``alhazen dashboard`` runs for its own state folder, on a daemon thread
+    of the dashboard's process: started after the server is bound, stopped when it
+    closes. It starts no process, opens no window and asks nobody anything; whatever
+    happens to it is one line on the dashboard's console at most, and the dashboard
+    serves on regardless."""
+
+    def __init__(
+        self,
+        state_dir: Path,
+        *,
+        enabled: bool = True,
+        run_dir: Path | None = None,
+        log: Log | None = None,
+        retry_s: float = POLL_S,
+        rig: Rig | None = None,
+        alive: Callable[[Any], bool] = pid_alive,
+    ) -> None:
+        self.enabled = enabled
+        self._log = log or (lambda text: print("Terminal link: " + text, flush=True))
+        self._retry_s = retry_s
+        self._thread: threading.Thread | None = None
+        self.link: Link | None = None
+        if enabled:
+            self.link = Link(
+                state_dir,
+                run_dir=run_dir,
+                log=self._log,
+                rig=rig,
+                alive=alive,
+                retry_s=retry_s,
+                stay=True,
+            )
+
+    def start(self) -> None:
+        if self.link is None or self._thread is not None:
+            return
+        self._thread = threading.Thread(target=self._run, name="terminal-link", daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        link = self.link
+        assert link is not None
+        failed = False
+        while not link.stopped.is_set():
+            try:
+                link.run_forever()
+            except Exception as error:  # noqa: BLE001 - the dashboard serves on without it
+                if not failed:
+                    self._log(f"stopped for a moment ({type(error).__name__}: {error})")
+                    failed = True
+                link.stopped.wait(self._retry_s)
+
+    def status(self) -> dict[str, Any]:
+        """For the dashboard's state: ``{"enabled", "attached", "window"}``."""
+        joined = self.link.status() if self.link is not None else {}
+        return {
+            "enabled": self.enabled,
+            "attached": bool(joined.get("attached")),
+            "window": joined.get("window"),
+        }
+
+    def close(self, timeout: float = 3.0) -> None:
+        """Leave the window and end the thread; returns within ``timeout`` either way."""
+        if self.link is not None:
+            self.link.stop()
+        if self._thread is not None:
+            self._thread.join(timeout)
+
+    def alive(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -708,6 +911,11 @@ def run(state: Path, args: argparse.Namespace) -> int:
         return EXIT_NO_CONNECTION
     run_dir = Path(args.run_dir).expanduser() if args.run_dir else default_run_dir()
     link = Link(state, run_dir=run_dir, sid=sid, log=log)
+    owned = link.rig.owned_link()
+    if owned is not None:
+        # One link for a state folder: the dashboard's.
+        print(f"LINK: {_owned_note(state, owned)}", flush=True)
+        return 0
     if find_window(run_dir, sid) is None:
         which = f"No terminal window {sid} is" if sid else "No terminal window is"
         print(
@@ -727,8 +935,34 @@ def run(state: Path, args: argparse.Namespace) -> int:
         f"alhazen {__version__} terminal link; dashboard state {state}. View only: it reads "
         "the live monitor and sends nothing to the session. Ctrl+C stops it."
     )
+    threading.Thread(
+        target=_yield_to_the_dashboard, args=(link, state, log), name="link-owner", daemon=True
+    ).start()
     try:
         return link.run_forever()
     except KeyboardInterrupt:
         log("stopped")
         return 0
+    finally:
+        link.stop()
+
+
+def _owned_note(state: Path, said: dict[str, Any]) -> str:
+    where = "waiting for a terminal window"
+    if said.get("attached"):
+        where = f"joined to terminal window {said.get('window')}"
+    return (
+        f"The dashboard for {state} runs the link itself ({where}). Nothing to start; "
+        "this command is for a dashboard started with `alhazen dashboard --no-link`."
+    )
+
+
+def _yield_to_the_dashboard(link: Link, state: Path, log: Log, every_s: float = POLL_S) -> None:
+    """Stop this command's link when a dashboard that runs its own takes the state folder
+    (the dashboard restarted without ``--no-link``): one link for a state folder."""
+    while not link.stopped.wait(every_s):
+        said = link.rig.owned_link()
+        if said is not None:
+            log(_owned_note(state, said))
+            link.stop()
+            return

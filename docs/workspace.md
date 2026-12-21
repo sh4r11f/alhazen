@@ -979,12 +979,37 @@ and show a dialog, and cannot navigate the workspace or open windows from it.
 Running `python run.py` from a terminal is unchanged: the monitor then opens in
 its own browser tab as before.
 
-### Watching from a paired page: `alhazen machine link`
+### Watching from a paired page: the terminal link
 
 A terminal program that pairs this computer with a remote page (Mana Terminal 2.5 or
-newer) lets a program here join its window over the loopback. `alhazen machine link` is
-that program for the live monitor: a remote page can then show a running session's live
+newer) lets a program here join its window over the loopback. The terminal link is that
+program for the live monitor: a remote page can then show a running session's live
 monitor, view only.
+
+**The dashboard runs it.** `alhazen dashboard` starts the link for its own state folder,
+on a background thread of the dashboard's process; it ends when the dashboard stops. It
+is never part of a session's process and starts no process of its own. There is nothing
+to do:
+
+- it joins the newest live terminal window on this computer that offers the app channel
+  (the windows are the run files in `~/.mana-terminal/run/`, each naming its port and
+  token; a file is read and closed, never held);
+- with no such window (none open, or only older terminals) it waits: one line on the
+  dashboard's console, then a look every 3 seconds, no message on the page and no
+  question;
+- when its window closes it joins another, or waits for a new one;
+- a window that refuses the link, or that another alhazen link took (a second dashboard
+  on this computer), is left alone until it is started again.
+
+`GET /api/state` says where it stands in `terminal_link`:
+`{"enabled": true, "attached": true, "window": "s_1a2b"}` (`window` is `null` while it
+waits; `enabled` is `false` when it is switched off).
+
+To switch it off, start the dashboard with `--no-link`, or set
+`ALHAZEN_DASHBOARD_LINK=0` (also `off`, `no`, `false`) in its environment.
+
+**As a command.** `alhazen machine link` is the same link on its own, for a dashboard
+started with `--no-link`, or to name the window:
 
 ```bash
 alhazen machine link                 # joins the newest terminal window; Ctrl+C stops it
@@ -993,7 +1018,11 @@ alhazen machine link --sid s_1a2b    # ... or the window named
 
 Start it after the dashboard (`--state-dir` as for `alhazen dashboard`) and the terminal
 window; it says plainly when either is not running, and joins again by itself when the
-window or the dashboard restarts. Like the machine agent it works only through the
+window or the dashboard restarts. There is one link for a state folder: when the
+dashboard runs the link itself the command says so and exits with code 0 without joining
+anything, and a running command stops when such a dashboard takes the folder over.
+
+Like the machine agent it works only through the
 dashboard: it asks the dashboard's loopback API what the dashboard's own page asks (the
 runs, a run's monitor page and the monitor's channels through
 `/api/runs/<id>/monitor/api/...`), and offers the window:
@@ -1016,7 +1045,7 @@ press a control, switch a stream or move the tracker, and it does not carry the 
 camera. Controls and the camera come in later stages. The session is not touched: the
 link is one more reader of the monitor's own server, which runs in a process of its own,
 beside the session. No path, host name or monitor address leaves the machine. Without the
-link running, the dashboard and sessions work exactly as before.
+link, the dashboard and sessions work exactly as before.
 
 ### Compare two sessions
 
@@ -1395,7 +1424,8 @@ runs/<unique-id>/
 ```
 
 Use `--state-dir PATH` for a different workspace, `--port PORT` for a fixed
-port, or `--no-browser` to print the URL without opening it. One server holds a
+port, `--no-browser` to print the URL without opening it, or `--no-link` to leave
+out the [terminal link](#watching-from-a-paired-page-the-terminal-link). One server holds a
 workspace at a time: a second `alhazen dashboard` on the same workspace is refused,
 and the refusal names the process that has it and the address of its page, so you
 can open that page, stop that process, or start another workspace with
