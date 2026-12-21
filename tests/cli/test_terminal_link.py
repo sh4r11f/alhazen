@@ -14,6 +14,7 @@ import socket
 import sys
 import threading
 import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -45,6 +46,14 @@ def _until(test, timeout: float = 10.0) -> None:
     while not test():
         assert time.monotonic() < deadline, "that did not happen in time"
         time.sleep(0.02)
+
+
+def _where(thread: threading.Thread | None) -> str:
+    """Where a thread that should have ended is: what a failure here needs to say."""
+    frame = sys._current_frames().get(thread.ident or 0) if thread is not None else None
+    if frame is None:
+        return "the thread has ended"
+    return "the link's thread is still in:\n" + "".join(traceback.format_stack(frame))
 
 
 class _Window:
@@ -327,7 +336,7 @@ def world(tmp_path):
     world.window.drop()
     server.shutdown()
     server.server_close()
-    assert not thread.is_alive()
+    assert not thread.is_alive(), _where(thread)
     # Whatever a test did, the link only ever read.
     assert {method for method, _ in rig.requests} <= {"GET"}
 
@@ -711,7 +720,7 @@ def owned(tmp_path):
         made.drop()
     server.shutdown()
     server.server_close()
-    assert not link.alive()
+    assert not link.alive(), _where(link._thread)
     assert {method for method, _ in rig.requests} <= {"GET"}
 
 
