@@ -215,3 +215,21 @@ test('a dialog that holds edits keeps its Save as new over that redraw as well',
   assert.equal(page.document.getElementById('pop-saveas').hidden, false);
   assert.deepEqual(page.problems(), []);
 });
+
+test('a menu open in a dialog is the same menu after that redraw, not one opened in its place', async () => {
+  const {page} = await twoTasks();
+  await page.open('params', 'plain');
+  const d = () => page.document.getElementById('u5dialog');
+  const key = d().querySelector('[data-pop="saveas"]'), el = page.document.getElementById('pop-saveas');
+  let opened = 0;
+  key.click = () => { opened += 1; page.U.popover(key, el, 'saveas'); };
+  key.click();
+  const form = page.window.Forms.of(d()).form;
+  page.K.rerender(true); await page.settle();
+  assert.ok(d().open);
+  assert.equal(page.window.Forms.of(d()).form, form, 'the same dialog');
+  assert.equal(opened, 1, 'the menu was not opened a second time');
+  assert.equal(el.hidden, false); assert.equal(key.getAttribute('aria-expanded'), 'true');
+  assert.match(page.hash, /[?&]menu=saveas/);
+  assert.deepEqual(page.problems(), []);
+});

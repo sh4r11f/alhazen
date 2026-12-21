@@ -418,11 +418,14 @@
     else { pushed = false; closePop(false); U.close(); if (got.menu) U.restore(got); }
   }, true);
   /* A page redraw takes the dialog down and puts it back from the address (U.close(true)): only a real close is booked. */
-  let stays = false, found = null;
+  let stays = false, keepPop = false, found = null;
   U.close = (redraw = false) => { const d = document.getElementById('u5dialog'); if (!d || !d.open) return;
     /* A redraw nobody asked for leaves a dialog with unsaved edits as it stands: what was typed in it stays. */
     /* So does one that draws itself (stands): what was chosen in it is in the element, not in the address. */
-    stays = redraw && K._bg === true && (dirtyDialog() || !!(current && current.spec.stands)); if (stays) return;
+    /* And one with a menu open in it: closed and opened again, the menu is another element, and a press that
+     * began on the first one chooses nothing. The menu is left open as well (K.afterRender). */
+    const menu = !!(pop && d.contains(pop.anchor));
+    stays = redraw && K._bg === true && (dirtyDialog() || !!(current && current.spec.stands) || menu); keepPop = stays && menu; if (stays) return;
     /* What is typed in a config editor's search is not an edit, and a redraw keeps it all the same (U.open puts it back). */
     const fb = redraw && current && d.querySelector('[data-u5-find]'); found = fb && fb.value ? {name: current.name, arg: current.arg || '', text: fb.value, focus: fb === document.activeElement, a: fb.selectionStart, b: fb.selectionEnd} : null;
     if (!redraw && !passing() && dirtyDialog()) {
@@ -439,7 +442,7 @@
   K.close = (redraw) => { U.close(redraw === true); oldClose(); };
   K.open = (name, arg) => U.open(name, arg);
   /* The kit calls this after a route rendered and after its own dialogs. */
-  K.afterRender = (root) => { if (root === document) closePop(false); U.enhance(root); };
+  K.afterRender = (root) => { if (root === document) { if (keepPop && pop && pop.anchor.isConnected) keepPop = false; else closePop(false); } U.enhance(root); };
 
   /* ---- Fields: default, Changed, Reset, and the rule a value breaks ---- */
   const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
