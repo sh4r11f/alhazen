@@ -97,7 +97,10 @@ def test_a_measure_run_takes_the_measurements_that_are_ticked(
     page: Page, dashboard: Dashboard
 ) -> None:
     pid = setup(page, dashboard, "measure")
-    ticked = "[...document.querySelectorAll('main [data-measure]')].filter(b => b.checked).map(b => b.dataset.measure)"
+    ticked = (
+        "[...document.querySelectorAll('main [data-measure]')]"
+        ".filter(b => b.checked).map(b => b.dataset.measure)"
+    )
     was = page.page.evaluate(ticked)
     box = page.page.locator("main [data-measure='input.keys']")
     assert not box.is_checked()
