@@ -1417,7 +1417,7 @@ The answer is read when the page opens and again at most once a minute;
 
 ## Storage and local access
 
-By default, state is under `~/.alhazen/live_monitor/`:
+By default, state is under `~/.alhazen/dashboard/` (`--state-dir` names another folder):
 
 ```text
 projects.json       # registered experiments, their notes and archive flag

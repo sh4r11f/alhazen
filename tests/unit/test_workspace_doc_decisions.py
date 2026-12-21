@@ -52,3 +52,11 @@ def test_the_documented_addresses_are_the_ones_the_page_takes():
     assert old == [], old
     rigs = (ROOT / "docs/rigs.md").read_text(encoding="utf-8")
     assert "?view=" not in rigs
+
+
+def test_the_documented_default_state_folder_is_the_one_the_command_uses():
+    doc = _doc()
+    assert "By default, state is under `~/.alhazen/dashboard/`" in doc
+    assert "`~/.alhazen/live_monitor/`" not in doc
+    source = (ROOT / "src/alhazen/cli/dashboard.py").read_text(encoding="utf-8")
+    assert 'Path.home() / ".alhazen" / "dashboard"' in source
