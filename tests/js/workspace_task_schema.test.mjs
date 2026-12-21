@@ -233,3 +233,11 @@ test('a menu open in a dialog is the same menu after that redraw, not one opened
   assert.match(page.hash, /[?&]menu=saveas/);
   assert.deepEqual(page.problems(), []);
 });
+
+test('defaults that could not be read are said, not replaced by the schema’s bare ones', async () => {
+  const {page} = await noFile({defaults: new Error('run.py could not be imported')});
+  await page.open('params', 'Task defaults');
+  assert.match(page.dialog(), /The defaults of the task could not be read: run\.py could not be imported/);
+  assert.equal(page.document.querySelector('[data-do="cfg-use"]'), null, 'nothing to use or save');
+});
+

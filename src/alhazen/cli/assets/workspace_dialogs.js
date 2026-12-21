@@ -151,6 +151,8 @@
      * is the task's own defaults (run.py's default_params= or the task's default file), read in the experiment's
      * interpreter: the schema's bare defaults leave out what that file sets, and then fail the task's own check. */
     const coded = ps.params ? null : K.need('/api/task-settings', {action: 'defaults', project: proj.id, selected: ps.label});
+    /* Defaults that could not be read are said: the schema's bare ones are not the task's, and would be saved as if they were. */
+    if (coded && coded.error) return nothing(`Task parameters “${ps.label}”`, `The defaults of the task could not be read: ${coded.error}`);
     const file = ps.params ? K.need(`/api/config?project=${encodeURIComponent(proj.id)}&path=${encodeURIComponent(ps.params)}`) : coded && {values: coded.values || {}};
     if (!file) return {waits: true, title: `Task parameters “${ps.label}”`, what: 'Reading the parameter file…', wide: true, body: '<p class="muted">Reading the parameter file…</p>', right: [cancel('Close')]};
     /* The fields are the chosen set's own task's: the page was loaded with the schema of the experiment's default
