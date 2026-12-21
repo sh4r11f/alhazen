@@ -344,6 +344,13 @@ class DashboardServer(ThreadingHTTPServer):
             return None
         return source, self.library._client_factory(source)
 
+    def library_changed(self) -> None:
+        """A library was connected or disconnected: the rig configs and the upload
+        servers sync with it now, so their pages say where they stand with this
+        library rather than with the one before, until the next sync is due."""
+        self.rig_sync.soon()
+        self.uploads.server_sync.soon()
+
     def request_shutdown(self) -> None:
         """Stop serving shortly, unless a session is running (Conflict)."""
         workspace = self.workspace
@@ -807,13 +814,13 @@ class Handler(BaseHTTPRequestHandler):
                 ):
                     raise ValueError("A platform address and a token are expected")
                 label = body.get("label")
-                self._json(
-                    self.server.library.connect(
-                        body["url"],
-                        body.get("token", ""),
-                        label if isinstance(label, str) else None,
-                    )
+                answer = self.server.library.connect(
+                    body["url"],
+                    body.get("token", ""),
+                    label if isinstance(label, str) else None,
                 )
+                self.server.library_changed()
+                self._json(answer)
             elif path == "/api/library/upload":
                 # Upload a registered experiment into the connected library: a private
                 # listing in the account, a new version of it when uploaded before.
@@ -826,7 +833,9 @@ class Handler(BaseHTTPRequestHandler):
                     202,
                 )
             elif path == "/api/library/disconnect":
-                self._json(self.server.library.disconnect())
+                answer = self.server.library.disconnect()
+                self.server.library_changed()
+                self._json(answer)
             elif path == "/api/library/download":
                 if not isinstance(body.get("id"), str) or not isinstance(
                     body.get("replace", False), bool

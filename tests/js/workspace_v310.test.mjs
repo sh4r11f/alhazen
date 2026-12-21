@@ -253,6 +253,15 @@ test('the sync with the platform is said in a sentence, and each config says its
   assert.ok(t.$('[data-syncline]').textContent.startsWith('Mana keeps no upload servers. '));
 });
 
+test('a library connected but not synced yet is not said to be no connection', async () => {
+  const t = await load((fx) => { fx.rig_configs.sync = {connected: true, state: 'not-synced', platform: null}; });
+  await t.page.go('#/settings/rigs');
+  assert.equal(t.$('[data-syncline]').textContent, 'Connected to the platform; syncing…');
+  const off = await load((fx) => { fx.rig_configs.sync = {connected: false, state: 'not-connected'}; });
+  await off.page.go('#/settings/rigs');
+  assert.ok(off.$('[data-syncline]').textContent.startsWith('Not connected to a platform:'));
+});
+
 test('a .json record is shown indented, and one that is not valid JSON is shown as written and said to be', async () => {
   const t = await load();
   assert.ok(t.page.B.fileText('run.json', {text: '{"a":1}'}).includes('{\n  &quot;a&quot;: 1\n}'));
@@ -349,6 +358,50 @@ test('what an upload would send is read again each time the dialog is opened, an
   await t.page.act(key()); await t.page.settle(); const first = reads; t.page.close();
   await t.page.act(key()); await t.page.settle();
   assert.ok(reads > first, 'read again');
+});
+
+test('an upload’s progress and result reach the page: the launcher answers them by experiment, not as a list', async () => {
+  const fx = fixture('current'), pid = fx.experiments.projects[0].id;
+  Object.assign(fx.library, LIB(pid), {uploads: {[pid]: {status: 'done', stage: 'done', message: 'Uploaded to the lab platform as v1.2.0. Only you can see it.'}}});
+  const page = await loadWorkspace({answer: answersFrom(fx)});
+  assert.equal(page.window.FX.library.uploads[pid].status, 'done');
+  assert.equal(JSON.stringify(page.window.Safe.source('library', {configured: true}).uploads), '{}');
+  await page.go('#/settings/experiments');
+  assert.ok(page.document.querySelector('main').textContent.includes('Uploaded to the lab platform as v1.2.0. Only you can see it.'));
+});
+
+test('a library the launcher is still reading is said to be read, and asked again until it is', async () => {
+  const fx = fixture('current'), pid = fx.experiments.projects[0].id;
+  Object.assign(fx.library, LIB(pid), {local: {}, fetched: null, refreshing: true});
+  let asked = 0; const from = answersFrom(fx);
+  const page = await loadWorkspace({answer: (path, body) => { if (path === '/api/library') asked++; return from(path, body); }});
+  await page.go('#/settings/experiments');
+  const text = () => page.document.querySelector('main').textContent;
+  assert.ok(text().includes('Library copiesReading the library…'), text());
+  assert.ok(!text().includes('None yet'));
+  assert.ok(asked > 1, 'asked again by itself: nothing on the page was pressed');
+  Object.assign(fx.library, {fetched: 1, refreshing: false, local: {[pid]: {state: 'local'}}});
+  await page.settle();
+  assert.ok(text().includes('Only on this machine'), text());
+  const then = asked; await page.settle();
+  assert.equal(asked, then, 'and no more once it is read');
+});
+
+test('a Refresh the platform does not answer leaves the page saying the library was not reached', async () => {
+  const fx = fixture('current'); Object.assign(fx.library, LIB(fx.experiments.projects[0].id));
+  const rest = answersFrom(fx, (path, body) => {
+    if (path === '/api/library/refresh') { fx.library.error = 'The library cannot be reached: timed out'; throw Object.assign(new Error(fx.library.error), {status: 400}); }
+    if (body !== undefined) return {ok: true};
+    throw Object.assign(new Error('Not found'), {status: 404});
+  });
+  /* Each read of the library is an answer of its own, as the server's is. */
+  const page = await loadWorkspace({answer: (path, body) => (path === '/api/library' && body === undefined ? JSON.parse(JSON.stringify(fx.library)) : rest(path, body))});
+  await page.go('#/settings/experiments');
+  const main = () => page.document.querySelector('main').textContent;
+  assert.ok(main().includes('Connected to the lab platform'));
+  await page.act(page.document.querySelector('main [data-do="library-refresh"]')); await page.settle();
+  assert.ok(main().includes('Not reached to the lab platform'), main().slice(-500));
+  assert.ok(main().includes('The library cannot be reached: timed out'));
 });
 
 test('text in a config editor that cannot be read yet is an unsaved edit: closing asks first', async () => {

@@ -294,8 +294,9 @@ class Refused(AssertionError):
 class Dashboard:
     """``alhazen dashboard`` as a user starts it, on a state folder of its own."""
 
-    def __init__(self, state: Path) -> None:
+    def __init__(self, state: Path, env: dict[str, str] | None = None) -> None:
         self.state = state
+        self.env = dict(env or {})
         self.process: subprocess.Popen[bytes] | None = None
         self.url = ""
         self.token = ""
@@ -308,7 +309,7 @@ class Dashboard:
         self.state.mkdir(parents=True, exist_ok=True)
         record = self.state / "server.json"
         before = record.read_text(encoding="utf-8") if record.exists() else None
-        env = dict(os.environ, PYTHONUNBUFFERED="1")
+        env = dict(os.environ, PYTHONUNBUFFERED="1", **self.env)
         with self.log.open("ab") as out:
             self.process = subprocess.Popen(
                 [

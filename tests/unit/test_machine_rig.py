@@ -714,6 +714,38 @@ class TestASimulatedSession:
 
 
 class TestTheDashboardRoutes:
+    def test_connecting_or_leaving_a_library_syncs_at_once(self, workspace, monkeypatch):
+        """The pages said "Not connected" (rigs) and "syncing…" (servers) for up to a
+        minute after a library was connected, and "Synced" after it was disconnected:
+        nothing synced until the next sync was due."""
+        server = DashboardServer(workspace)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        asked: list[str] = []
+        monkeypatch.setattr(server.library, "connect", lambda *a: {"configured": True})
+        monkeypatch.setattr(server.library, "disconnect", lambda: {"configured": False})
+        monkeypatch.setattr(server.rig_sync, "soon", lambda: asked.append("rigs"))
+        monkeypatch.setattr(server.uploads.server_sync, "soon", lambda: asked.append("servers"))
+        try:
+            for path, body in (
+                ("/api/library/connect", {"url": "https://lab.example", "token": "t"}),
+                ("/api/library/disconnect", {}),
+            ):
+                conn = HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+                conn.request(
+                    "POST",
+                    path,
+                    json.dumps(body),
+                    {"X-Alhazen-Token": server.token, "Content-Type": "application/json"},
+                )
+                assert conn.getresponse().status == 200
+                conn.close()
+                assert asked == ["rigs", "servers"]
+                asked.clear()
+        finally:
+            server.shutdown()
+            server.server_close()
+
     def test_the_pages_api_adds_edits_renames_defaults_and_deletes(self, workspace):
         server = DashboardServer(workspace)
         thread = threading.Thread(target=server.serve_forever, daemon=True)

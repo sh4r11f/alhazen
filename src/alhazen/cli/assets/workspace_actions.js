@@ -16,7 +16,8 @@
   const again = async (...keys) => { if (keys.length) await Boot.load(keys); K.build(); if (K.rerender) K.rerender(); };
   A.again = again;
   /* While the library uploads an experiment in the background, read it again until the job ends, so the page says how it went. */
-  K.followUpload = () => { clearTimeout(K._up); const busy = () => Object.values(fx.library.uploads || {}).concat((fx.library.items || []).map((x) => x.job)).some((j) => j && j.status === 'running');
+  /* Followed too while the launcher reads the library itself (after it starts, or a connection changes): its first answer holds no copy yet. */
+  K.followUpload = () => { clearTimeout(K._up); const busy = () => !!fx.library.refreshing || Object.values(fx.library.uploads || {}).concat((fx.library.items || []).map((x) => x.job)).some((j) => j && j.status === 'running');
     /* Unsaved edits are not drawn over: it asks again once they are saved or left. */
     const step = async () => { if (window.U5 && window.U5.dirty && window.U5.dirty()) { K._up = setTimeout(step, 1500); return; } try { await again('library'); } catch (e) { /* asked again on the next step */ } if (busy()) K._up = setTimeout(step, 1500); }; if (busy()) K._up = setTimeout(step, 1500); };
   /* What an action answers: in a dialog, the one alert at the top of its body (U.say); elsewhere a toast. */
@@ -169,7 +170,7 @@
     'upload-all': async (el) => { upBegin(el, K.sessions.filter((s) => s.hasData && !s.upload)); },
     'upload-cancel': async () => { await api('/api/upload/cancel', {}); K.drop('/api/upload/'); await again(); },
     /* ---- Library and account ---- */
-    'library-refresh': async () => { await api('/api/library/refresh', {}); K.drop('/api/library/upload'); await again('library'); },
+    'library-refresh': async () => { try { await api('/api/library/refresh', {}); } finally { K.drop('/api/library/upload'); await again('library'); } },
     /* What an upload would send is read each time it is asked for: the folder may have changed since. */
     'library-upload-open': async () => { K.drop('/api/library/upload'); K.open('library-upload'); },
     /* A platform that does not answer is said in a sentence; what the system said of it (a resolver's or a socket's error) is kept under Details. The typed address stays. */
@@ -177,8 +178,8 @@
       try { await api('/api/library/connect', {url: c.values.url, token: c.values.token, label: String(c.values.label || '').trim()}); }
       catch (e) { const m = /cannot be reached: ([\s\S]+)$/.exec(e.message || ''); if (!m) throw e;
         throw Object.assign(new Error(`The platform at ${c.values.url} cannot be reached. Check the address and that this machine is online.`), {detail: m[1]}); }
-      await again('library', 'account', 'ai', 'servers'); },
-    'library-disconnect': async () => { await api('/api/library/disconnect', {}); await again('library', 'account', 'ai', 'servers'); },
+      await again('library', 'account', 'ai', 'servers', 'rig_configs'); },
+    'library-disconnect': async () => { await api('/api/library/disconnect', {}); await again('library', 'account', 'ai', 'servers', 'rig_configs'); },
     /* The dialog's choice: the last commit, or the folder with its uncommitted changes. */
     'library-upload': async (el) => { const d = el && el.closest('dialog'), pick = d && d.querySelector('input[name="lib-what"]:checked'); await api('/api/library/upload', {project: pid(), uncommitted: !!pick && pick.value === '1'}); K.drop('/api/library/upload'); await again('library'); K.followUpload(); },
     'library-download': async (el) => { await api('/api/library/download', {id: el.dataset.arg, replace: el.dataset.replace === '1'}); await again('library', 'experiments'); K.followUpload(); },
@@ -199,6 +200,8 @@
     finally { if (el.isConnected) { el.disabled = was; el.removeAttribute('aria-busy'); } }
   };
   /* A key inside a dialog acts on that dialog's own form. */
+  /* A transfer or a read under way when the page is opened is followed as one started from it is. */
+  K.followUpload();
   A.ctx = (el, more = {}) => { const l = window.U5 && window.U5.formOf(el); return Object.assign({values: l ? l.form.values : null, form: l ? l.form : null}, more); };
   K.acts.do = (el) => A.run(el.dataset.do, el, A.ctx(el));
   /* Import from a file starts at the file chooser each time it is opened from a menu. */

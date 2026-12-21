@@ -673,6 +673,29 @@ def test_a_public_listing_is_published_and_a_downloaded_copy_is_found_by_its_mar
     assert "Not available with this library" in page["upload"]["reason"]
 
 
+def test_an_upload_is_done_only_once_its_place_is_read(uploading):  # type: ignore[no-untyped-def]
+    """The page asks until the upload is done, then stops: an upload said to be done
+    before the library was read again left the experiment "Only on this machine"."""
+    lib, ws, client, tmp = uploading
+    local_experiment(ws, tmp / "dots")
+    lib.refresh()
+    seen: list[str] = []
+    read = client.library
+
+    def library():  # type: ignore[no-untyped-def]
+        if client.sent:
+            seen.append(lib.get()["uploads"]["p-local"]["status"])
+        return read()
+
+    client.library = library
+    lib.upload("p-local")
+    wait(lib)
+    assert seen == ["running"]
+    page = lib.get()
+    assert page["uploads"]["p-local"]["status"] == "done"
+    assert page["local"]["p-local"]["state"] == "library"
+
+
 def test_a_library_without_uploads_refuses_one(tmp_path: Path):
     state = tmp_path / "state"
     state.mkdir()

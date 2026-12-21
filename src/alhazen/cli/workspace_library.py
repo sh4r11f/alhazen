@@ -631,6 +631,10 @@ class Library:
             ),
         }.get(str(answer.get("status")), f"Uploaded to {source.label}.")
         withheld = answer.get("withheld") or []
+        # The list now holds the new copy, so the experiment's place changes. Read before
+        # the upload is said to be done: the page stops asking once it is.
+        with contextlib.suppress(LibraryError):
+            self.refresh()
         self._upload_stage(
             pid,
             status="done",
@@ -644,9 +648,6 @@ class Library:
                 + [w for w in withheld if isinstance(w, dict)]
             )[:50],
         )
-        # The list now holds the new copy, so the experiment's place changes.
-        with contextlib.suppress(LibraryError):
-            self.refresh()
 
     # ------------------------------------------------------------------ connecting
     def connect(self, url: str, token: str, label: str | None = None) -> dict[str, Any]:

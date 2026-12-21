@@ -32,7 +32,9 @@ export const fixture = (version) => JSON.parse(readFileSync(new URL(`fixtures/wo
 /* Answers from a table of FX sources; any other address gets `other(path)` (by default: nothing there). */
 export const answersFrom = (fx, other = () => { throw Object.assign(new Error('Not found'), {status: 404}); }) => (path, body) => {
   const key = BY_PATH[path.split('?')[0]];
-  return key && body === undefined ? fx[key] : other(path, body);
+  /* The library is asked again by the page itself while a transfer or a read is under way: a copy, as an
+   * answer read over HTTP is (the page empties its own object before it fills it again). */
+  return key && body === undefined ? (key === 'library' ? JSON.parse(JSON.stringify(fx[key])) : fx[key]) : other(path, body);
 };
 
 /* What a page's own promise chain throws belongs to the page that was loaded last. */
