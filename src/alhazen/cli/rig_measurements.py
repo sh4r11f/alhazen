@@ -760,6 +760,8 @@ class RigMeasureRuns:
             self._save(run)
             env = dict(os.environ)
             env["PYTHONUNBUFFERED"] = "1"
+            # The console log is read as UTF-8 (see workspace._child_env).
+            env["PYTHONIOENCODING"] = "utf-8"
             try:
                 with (run_dir / "console.log").open("wb") as log:
                     self.process = subprocess.Popen(

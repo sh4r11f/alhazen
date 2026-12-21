@@ -240,6 +240,11 @@ def _child_env(project: dict[str, Any]) -> dict[str, str]:
     env["PYTHONPATH"] = os.pathsep.join(
         [str(root / "src"), str(root)] + ([inherited] if inherited else [])
     )
+    # What the child prints is read here as UTF-8 (its answers, its errors,
+    # the console log of a run). Left alone, a Python on Windows writes a
+    # pipe or a file in the ANSI code page: an "é" in a path, or the dash in
+    # a message, then arrives as a byte that is not UTF-8.
+    env["PYTHONIOENCODING"] = "utf-8"
     return env
 
 
@@ -264,6 +269,7 @@ def probe_interpreter(python: str, project_path: str) -> dict[str, Any]:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            errors="replace",
             timeout=CHILD_TIMEOUT_S,
         )
     except OSError as exc:
@@ -648,6 +654,7 @@ def _read_schema(project: dict[str, Any], task: str | None = None) -> dict[str, 
             capture_output=True,
             text=True,
             encoding="utf-8",
+            errors="replace",
             timeout=CHILD_TIMEOUT_S,
         )
     except subprocess.TimeoutExpired as exc:
@@ -2592,6 +2599,7 @@ class Workspace:
                 input=text,
                 capture_output=True,
                 encoding="utf-8",
+                errors="replace",
                 timeout=CHILD_TIMEOUT_S,
             )
         except subprocess.TimeoutExpired as exc:

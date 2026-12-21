@@ -12,6 +12,7 @@ import secrets
 import socketserver
 import sys
 import threading
+import traceback
 import webbrowser
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -419,6 +420,17 @@ class Handler(BaseHTTPRequestHandler):
         with contextlib.suppress(ConnectionError):
             self._json({"error": str(reason)}, status)
 
+    def _fault(self, exc: Exception) -> None:
+        """Answer a request that met an error nothing above expected.
+
+        Left to escape, it closes the connection with no answer: the page
+        can then say only "Failed to fetch", and the reason is a traceback in
+        a console nobody at the rig is reading. The traceback is still
+        printed there; the page is told what went wrong and stays usable.
+        """
+        traceback.print_exc()
+        self._refuse(500, f"The dashboard met an error it did not expect: {exc!r}")
+
     def _request(self) -> tuple[str, dict[str, list[str]]]:
         host = f"127.0.0.1:{self.server.server_port}"
         if self.headers.get("Host") != host:
@@ -641,6 +653,8 @@ class Handler(BaseHTTPRequestHandler):
             self._refuse(404, exc)
         except (ValueError, OSError, AlhazenError, LibraryError) as exc:
             self._refuse(400, exc)
+        except Exception as exc:
+            self._fault(exc)
 
     def _body(self) -> dict[str, Any]:
         """Read exactly the declared JSON body before dispatching an action."""
@@ -830,6 +844,8 @@ class Handler(BaseHTTPRequestHandler):
             self._refuse(502, exc)
         except (ValueError, OSError, AlhazenError, ValidationError) as exc:
             self._refuse(400, exc)
+        except Exception as exc:
+            self._fault(exc)
 
     def _file(
         self,

@@ -1417,6 +1417,56 @@ class TestHTTP:
         assert call(route, {**body, "action": "update", "values": values})[0] == 400
         assert yaml.safe_load(original.read_text(encoding="utf-8")) == {"levels": [4]}
 
+    def test_task_settings_refusal_survives_text_that_is_not_utf8(self, http, workspace):
+        # The experiment's interpreter on Windows wrote its traceback in the
+        # ANSI code page; a path with an accented letter in it then was not UTF-8, the read
+        # of the child's stderr died, and the refusal was built from None.
+        call, _ = http
+        project = workspace.projects[0]
+        (Path(project["path"]) / "run.py").write_text(
+            "import sys\n"
+            "sys.stderr.buffer.write(b'in Exp' + bytes([0xE9]) + b'riences/run.py' + bytes([10]))\n"
+            "sys.stderr.buffer.flush()\n"
+            "raise SystemExit('speed must be positive')\n",
+            encoding="utf-8",
+        )
+        code, _, result = call(
+            "/api/task-settings",
+            {"project": project["id"], "selected": "task", "action": "use", "values": {}},
+        )
+        assert code == 400, result
+        error = json.loads(result)["error"]
+        assert "speed must be positive" in error and "riences" in error
+
+    def test_a_child_writes_utf8_whatever_the_code_page(self, workspace):
+        project = workspace.projects[0]
+        assert workspace_module._child_env(project)["PYTHONIOENCODING"] == "utf-8"
+        said = subprocess.run(
+            [sys.executable, "-c", "print('Exp\u00e9riences \u2014 done')"],
+            env=workspace_module._child_env(project),
+            capture_output=True,
+            check=True,
+        ).stdout
+        assert said.decode("utf-8").strip() == "Expériences — done"
+
+    def test_an_unexpected_error_is_answered(self, http, workspace, monkeypatch, capsys):
+        # An exception no handler names used to escape do_GET/do_POST: the
+        # connection closed with no answer and the page said "Failed to fetch".
+        call, _ = http
+
+        def broken(*args, **kwargs):
+            raise TypeError("'NoneType' object is not subscriptable")
+
+        monkeypatch.setattr(workspace, "state", broken)
+        monkeypatch.setattr(workspace, "task_settings", broken)
+        for path, body in (("/api/state", None), ("/api/task-settings", {"project": "x"})):
+            code, _, result = call(path, body)
+            assert code == 500, result
+            assert "NoneType" in json.loads(result)["error"]
+        assert "Traceback" in capsys.readouterr().err
+        monkeypatch.undo()
+        assert call("/api/state")[0] == 200
+
     def test_task_settings_accept_a_mapping_for_a_locally_bound_task_class(self, http, workspace):
         call, _ = http
         project = workspace.projects[0]
