@@ -9,6 +9,7 @@ import json
 import os
 import re
 import secrets
+import socketserver
 import sys
 import threading
 import webbrowser
@@ -301,6 +302,18 @@ class DashboardServer(ThreadingHTTPServer):
         self.started = now()
         self.close_reason = "stopped"
         super().__init__(("127.0.0.1", port), Handler)
+
+    def server_bind(self) -> None:
+        """Bind without asking a name server who 127.0.0.1 is.
+
+        ``HTTPServer.server_bind`` calls ``socket.getfqdn(host)`` for a
+        ``server_name`` this server never reads: a reverse DNS lookup. On macOS
+        that lookup is what brings up "Allow Python to find devices on local
+        networks?" as the dashboard starts, and the start waits for the answer.
+        """
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = "127.0.0.1"
+        self.server_port = self.server_address[1]
 
     def _rig_connection(self) -> Any:
         """The library's connection and a client for it, or None when none is set up."""

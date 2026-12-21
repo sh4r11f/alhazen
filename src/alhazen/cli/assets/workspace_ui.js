@@ -264,11 +264,14 @@
     box.hidden = !open; wrap.querySelector('[data-act=u5-type]').setAttribute('aria-expanded', String(open)); note.hidden = !why; note.textContent = why;
     if (open) box.querySelector('input').focus(); };
   K.acts['u5-type'] = (el) => { const wrap = el.closest('.path5'); typeLine(wrap, wrap.querySelector('.path5-type').hidden); };
+  const BROWSE_HINT_MS = 8000;
   K.acts['u5-browse'] = async (el) => { const wrap = el.closest('.path5'), sel = wrap.querySelector('select'), note = wrap.querySelector('.path5-why'), word = sel.dataset.pick || 'folder'; if (el.disabled) return;
     el.disabled = true; el.setAttribute('aria-busy', 'true'); el.textContent = 'Choosing…';
-    typeLine(wrap, false, `The ${word} chooser is open on this computer. It can be behind this window.`);
+    typeLine(wrap, false);
+    /* The chooser opens in front. Only one that has not answered for a while is said to be open, and where to look for it. */
+    const slow = setTimeout(() => { if (el.isConnected && el.getAttribute('aria-busy') === 'true') typeLine(wrap, false, `The ${word} chooser is open on this computer. It can be behind this window.`); }, BROWSE_HINT_MS);
     let a; try { a = await window.Boot.api('/api/manage/choose-path', {kind: word, title: sel.dataset.title || '', start: sel.value || ''}); } catch (x) { a = {available: false, reason: x.message}; }
-    el.disabled = false; el.removeAttribute('aria-busy'); el.textContent = 'Browse…'; note.hidden = true; note.textContent = '';
+    clearTimeout(slow); el.disabled = false; el.removeAttribute('aria-busy'); el.textContent = 'Browse…'; note.hidden = true; note.textContent = '';
     if (!el.isConnected) return;
     if (a && a.path) { usePath(sel, a.path); (sel._lb || el).focus(); }
     else if (a && a.cancelled) el.focus();
@@ -603,7 +606,9 @@
     /* Leaving one of a field's controls for another of its own (the list for Browse…) is not leaving the field, and neither is
      * the window losing the keyboard to the system's chooser while Browse… waits for it: nothing is said to be required yet. */
     const box = hit.box, inBox = (el) => !!el && typeof el.nodeType === 'number' && box.contains(el);
-    if (inBox(e.relatedTarget) || (held && inBox(pressed)) || box.querySelector('[aria-busy=true]') || (document.hasFocus && !document.hasFocus())) return;
+    /* A control that went away under the keyboard (Reset hides itself, a key is disabled) was not left by the person. */
+    const gone = e.target.hidden || e.target.disabled || e.target.isConnected === false;
+    if (gone || inBox(e.relatedTarget) || (held && inBox(pressed)) || box.querySelector('[aria-busy=true]') || (document.hasFocus && !document.hasFocus())) return;
     const live = hit.live; (live.form.touched = live.form.touched || new Set()).add(hit.d.path);
     const show = () => { if (live.root.isConnected) U.sync(live.root, live.form); };
     if (held) afterPress = show; else show(); });

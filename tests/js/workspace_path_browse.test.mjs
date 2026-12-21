@@ -71,7 +71,7 @@ test('Browse… asks for the system’s folder chooser, is busy while it is open
   const events = []; sel.addEventListener('input', () => events.push('input')); sel.addEventListener('change', () => events.push('change'));
   const going = t.page.window.K.acts['u5-browse'](key);
   assert.equal(key.disabled, true); assert.equal(key.getAttribute('aria-busy'), 'true'); assert.equal(key.textContent, 'Choosing…');
-  assert.match(box.querySelector('.path5-why').textContent, /folder chooser is open on this computer/);
+  assert.equal(box.querySelector('.path5-why').hidden, true, 'the chooser opens in front: nothing is said about it');
   await going; await t.page.settle();
   assert.deepEqual(t.posts, [{kind: 'folder', title: 'Experiment folder', start: ''}]);
   assert.equal(key.disabled, false); assert.equal(key.hasAttribute('aria-busy'), false); assert.equal(key.textContent, 'Browse…');
@@ -108,6 +108,48 @@ test('Browse… does not say the folder is required: not while the chooser is op
   /* Leaving the field after that is leaving it: now it says so. */
   out(key, t.fld('python').querySelector('.lb5-btn')); await t.page.settle();
   assert.equal(err.hidden, false); assert.equal(err.textContent, 'Experiment folder is required.');
+  clean(t);
+});
+
+/* The chooser opens in front, so nothing says where it is; only one that has not answered for some seconds is said to be open. */
+test('Browse… says the chooser is open only when it has not answered for a while', async () => {
+  let answer; const t = await load(() => new Promise((done) => { answer = done; })); await t.page.open('register');
+  const box = t.fld('folder'), key = box.querySelector('[data-act="u5-browse"]'), why = box.querySelector('.path5-why');
+  const waits = [], set = t.page.window.setTimeout;
+  t.page.window.setTimeout = (fn, ms) => { if (ms >= 3000) { waits.push({fn, ms}); return -1; } return set(fn, ms); };
+  const going = t.page.window.K.acts['u5-browse'](key);
+  assert.equal(why.hidden, true); assert.equal(why.textContent, '');
+  assert.equal(waits.length, 1, 'one wait of some seconds');
+  await t.page.settle(); waits[0].fn();
+  assert.equal(why.hidden, false); assert.match(why.textContent, /folder chooser is open on this computer/);
+  answer({available: true, cancelled: true}); await going; await t.page.settle();
+  assert.equal(why.hidden, true); assert.equal(why.textContent, '');
+  /* Answered before the wait is over: the wait says nothing afterwards. */
+  const again = t.page.window.K.acts['u5-browse'](key);
+  await t.page.settle(); answer({available: true, cancelled: true}); await again; await t.page.settle();
+  waits[1].fn();
+  assert.equal(why.hidden, true); assert.equal(why.textContent, '');
+  t.page.window.setTimeout = set;
+  clean(t);
+});
+
+/* Reset hides itself while it has the keyboard: the browser takes the focus from it with nowhere to go, which is not
+ * the person leaving the field. Seen on a Mac: a folder chosen, Reset, and the field said it was required. */
+test('a folder chosen and then Reset does not say the folder is required, nor does Browse… after it', async () => {
+  let answer; const t = await load(() => new Promise((done) => { answer = done; })); await t.page.open('register');
+  const box = t.fld('folder'), key = box.querySelector('[data-act="u5-browse"]'), lb = box.querySelector('.lb5-btn'), err = box.querySelector('[data-ferr]'), reset = box.querySelector('[data-act="u5-reset"]');
+  const quiet = (why) => { assert.equal(err.hidden, true, why); assert.equal(err.textContent, '', why); };
+  let going = t.page.window.K.acts['u5-browse'](key);
+  await t.page.settle(); answer({available: true, path: '/lab/new-experiment'}); await going; await t.page.settle();
+  assert.equal(reset.hidden, false);
+  lb.dispatchEvent({type: 'focusout', relatedTarget: reset}); reset.focus();
+  await t.page.act(reset);
+  assert.equal(reset.hidden, true); assert.equal(t.values().folder, '');
+  reset.dispatchEvent({type: 'focusout', relatedTarget: null}); await t.page.settle();
+  quiet('after Reset');
+  going = t.page.window.K.acts['u5-browse'](key);
+  key.dispatchEvent({type: 'focusout', relatedTarget: null}); await t.page.settle(); quiet('while the chooser is open again');
+  answer({available: true, cancelled: true}); await going; await t.page.settle(); quiet('after it is cancelled');
   clean(t);
 });
 

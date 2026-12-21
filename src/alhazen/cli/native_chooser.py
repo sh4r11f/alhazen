@@ -11,7 +11,8 @@ request is answered on a worker thread. The pickers, in the order each
 platform tries them:
 
 - Windows: tkinter (the Explorer dialog), then PowerShell's Windows Forms dialog.
-- macOS: ``osascript``'s ``choose folder`` (the Finder panel, brought to the front), then tkinter.
+- macOS: ``osascript``'s own ``choose folder`` panel (made active, with the browser made
+  active again afterwards; no other application is asked, so macOS asks no leave), then tkinter.
 - Linux: the desktop's own dialog (``kdialog`` on KDE, else ``zenity``), then tkinter.
 
 A picker that is not installed, or that cannot open, passes to the next. When
@@ -132,55 +133,42 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write(
 """
 
 
-# argv: kind, title, start folder. System Events is asked to show the panel because it can
-# come to the front, so the panel is not left behind the browser; when it may not be asked
-# (macOS wants the person's leave for that), osascript shows the panel itself. -128 is
-# "User canceled", and is passed on. The panel can stay open longer than the two minutes
-# AppleScript waits for another application, hence the timeout.
-def _osascript_ask(indent: str) -> tuple[str, ...]:
-    return tuple(
-        indent + line
-        for line in (
-            'if theKind is "folder" then',
-            "if theFolder is missing value then",
-            "set theChoice to choose folder with prompt theTitle",
-            "else",
-            "set theChoice to choose folder with prompt theTitle default location theFolder",
-            "end if",
-            "else",
-            "if theFolder is missing value then",
-            "set theChoice to choose file with prompt theTitle",
-            "else",
-            "set theChoice to choose file with prompt theTitle default location theFolder",
-            "end if",
-            "end if",
-        )
-    )
-
-
-OSASCRIPT_LINES = (
-    "on run argv",
-    "set theKind to item 1 of argv",
-    "set theTitle to item 2 of argv",
-    "set theStart to item 3 of argv",
-    "set theFolder to missing value",
-    'if theStart is not "" then set theFolder to POSIX file theStart',
-    "set theChoice to missing value",
-    "try",
-    f"with timeout of {TIMEOUT_S + 60} seconds",
-    'tell application "System Events"',
-    "activate",
-    *_osascript_ask(""),
-    "end tell",
-    "end timeout",
-    "on error theMessage number theNumber",
-    "if theNumber is -128 then error number -128",
-    "activate",
-    *_osascript_ask(""),
-    "end try",
-    "return POSIX path of theChoice",
-    "end run",
-)
+# JavaScript for Automation, run by osascript; argv: kind, title, start folder. The panel
+# is osascript's own (Standard Additions), so no other application is asked for anything
+# and macOS has no leave to ask the person for. osascript makes itself the active
+# application first: the panel is in front of the browser and takes the first click.
+# When it is answered, the application that was in front before (the browser) is made
+# active again, so the next click on the page is a click and not a way back to it.
+# An empty answer is a cancel (-128, "User canceled").
+OSASCRIPT_SCRIPT = """
+ObjC.import('AppKit');
+function giveBack(before) {
+  try {
+    if (before && !before.isNil()) {
+      before.activateWithOptions($.NSApplicationActivateIgnoringOtherApps);
+    }
+  } catch (e) {}
+}
+function run(argv) {
+  var kind = argv[0], title = argv[1], start = argv[2];
+  var before = $.NSWorkspace.sharedWorkspace.frontmostApplication;
+  var app = Application.currentApplication();
+  app.includeStandardAdditions = true;
+  var options = {withPrompt: title};
+  if (start) options.defaultLocation = Path(start);
+  $.NSApplication.sharedApplication.activateIgnoringOtherApps(true);
+  var chosen = null;
+  try {
+    chosen = kind === 'folder' ? app.chooseFolder(options) : app.chooseFile(options);
+  } catch (e) {
+    giveBack(before);
+    if (e.errorNumber === -128) return '';
+    throw e;
+  }
+  giveBack(before);
+  return chosen.toString();
+}
+"""
 
 
 class Unavailable(Exception):
@@ -372,9 +360,7 @@ class NativeChooser:
         tool = self._which("osascript")
         if not tool:
             raise Unavailable("no osascript")
-        command = [tool]
-        for line in OSASCRIPT_LINES:
-            command += ["-e", line]
+        command = [tool, "-l", "JavaScript", "-e", OSASCRIPT_SCRIPT]
         done = self._call([*command, kind, title, start])
         if done.returncode != 0:
             # -128 is AppleScript's "User canceled".

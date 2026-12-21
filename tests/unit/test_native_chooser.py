@@ -5,7 +5,9 @@ the route over real HTTP. No dialog is ever opened: the processes are faked."""
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
+import sys
 import threading
 
 import pytest
@@ -13,7 +15,7 @@ from tests.unit import test_workspace_manage as manage
 
 from alhazen.cli import native_chooser
 from alhazen.cli.native_chooser import (
-    OSASCRIPT_LINES,
+    OSASCRIPT_SCRIPT,
     POWERSHELL_SCRIPT,
     TK_SCRIPT,
     TK_UNAVAILABLE,
@@ -142,8 +144,8 @@ class TestWhichPickerOpens:
         command, _ = run.calls[0]
         # What the page sent is the script's arguments, never part of its text.
         assert command[-3:] == ["folder", "Experiment folder", str(tmp_path)]
-        assert command[1:-3] == [part for line in OSASCRIPT_LINES for part in ("-e", line)]
-        assert "Experiment folder" not in "\n".join(OSASCRIPT_LINES)
+        assert command[1:-3] == ["-l", "JavaScript", "-e", OSASCRIPT_SCRIPT]
+        assert "Experiment folder" not in OSASCRIPT_SCRIPT
 
     def test_macos_asks_for_a_file_with_the_same_script(self):
         made, run = chooser(
@@ -215,21 +217,64 @@ class TestWhichPickerOpens:
         assert ask(made) == {"available": True, "path": "/Volumes/lab"}
         assert run.names == names
 
-    def test_the_macos_script_brings_the_panel_to_the_front_and_passes_a_cancel_on(self):
-        script = list(OSASCRIPT_LINES)
-        events = script.index('tell application "System Events"')
-        assert script[events + 1] == "activate"
-        own = script.index("activate", events + 2)
-        # Asked of System Events first; shown by osascript itself only when that fails,
-        # and never after a cancel.
-        assert script.index("on error theMessage number theNumber") < own
-        assert script[own - 1] == "if theNumber is -128 then error number -128"
-        for kind in ("folder", "file"):
-            lines = [line for line in script if f"choose {kind} with prompt theTitle" in line]
-            assert len(lines) == 4
-            assert sum("default location theFolder" in line for line in lines) == 2
-        assert script[-2:] == ["return POSIX path of theChoice", "end run"]
-        assert any(line.startswith("with timeout of ") for line in script)
+    def test_the_macos_script_asks_no_other_application(self):
+        # Another application (System Events, Finder) would make macOS ask the person
+        # whether the terminal may control it. The panel is osascript's own.
+        script = OSASCRIPT_SCRIPT
+        for name in ("System Events", "Finder", 'Application("', "Application('"):
+            assert name not in script
+        assert "Application.currentApplication()" in script
+        assert "includeStandardAdditions = true" in script
+        for call in ("app.chooseFolder(options)", "app.chooseFile(options)"):
+            assert script.count(call) == 1
+        assert "withPrompt: title" in script
+        assert "if (start) options.defaultLocation = Path(start);" in script
+
+    def test_the_macos_script_is_active_while_it_asks_and_gives_the_front_back(self):
+        script = OSASCRIPT_SCRIPT
+        before = script.index("$.NSWorkspace.sharedWorkspace.frontmostApplication")
+        active = script.index("$.NSApplication.sharedApplication.activateIgnoringOtherApps(true)")
+        asked = script.index("app.chooseFolder(options)")
+        # Who was in front is read before osascript takes the front, and it takes it
+        # before the panel opens.
+        assert before < active < asked
+        # Given back on every way out: chosen, cancelled, failed.
+        assert "before.activateWithOptions($.NSApplicationActivateIgnoringOtherApps)" in script
+        after = script[asked:]
+        assert after.count("giveBack(before);") == 2
+        cancelled = after.index("if (e.errorNumber === -128) return '';")
+        assert after.index("giveBack(before);") < cancelled < after.index("throw e;")
+        assert after.rstrip().endswith("return chosen.toString();\n}")
+
+    @pytest.mark.skipif(
+        sys.platform != "darwin" or not shutil.which("osacompile"), reason="needs macOS"
+    )
+    def test_the_macos_script_compiles(self, tmp_path):
+        done = subprocess.run(
+            [
+                "osacompile",
+                "-l",
+                "JavaScript",
+                "-e",
+                OSASCRIPT_SCRIPT,
+                "-o",
+                str(tmp_path / "c.scpt"),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert done.returncode == 0, done.stderr
+
+    def test_an_empty_answer_from_osascript_is_a_cancel(self):
+        made, run = chooser(
+            "darwin",
+            {"osascript": (0, "\n", ""), "tkinter": tk("/never")},
+            env={},
+            tools=("osascript",),
+        )
+        assert ask(made) == {"available": True, "cancelled": True}
+        assert run.names == ["osascript"]
 
 
 class TestTheTkinterDialog:
