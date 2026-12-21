@@ -397,6 +397,18 @@ class TestSessions:
         with pytest.raises(ValueError, match="this machine's rig \\(booth\\) is a development"):
             workspace.start(Launch(project=pid, mode="run", subject="s01", initials="AB"))
 
+    def test_a_stand_in_is_refused_naming_the_machines_file_not_the_sessions_copy(
+        self, workspace
+    ):
+        # It named rig-booth.yaml in the run folder, which the refusal itself
+        # removes: "fix the rig" pointed at a file that no longer existed.
+        set_up(workspace)
+        pid = workspace.projects[0]["id"]
+        with pytest.raises(ValueError, match="is a stand-in in the rig file") as refused:
+            workspace.start(Launch(project=pid, mode="run", subject="s01", initials="AB"))
+        assert f"in the rig file {workspace.machine.require().path}:" in str(refused.value)
+        assert str(workspace.directory / "runs") not in str(refused.value)
+
     def test_measure_runs_the_machines_file_and_refuses_changes(self, workspace):
         set_up(workspace)
         pid = workspace.projects[0]["id"]
