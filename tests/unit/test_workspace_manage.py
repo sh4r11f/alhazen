@@ -638,13 +638,19 @@ class TestHistory:
         lines = "filed under v1/ (from pyproject)\nrunning t: sub-01 ses-003 run-01\n"
         done = f"session complete \u2014 data under {once}\n"
         console.write_text(lines + done, encoding="utf-8")
-        assert _console_wrote_elsewhere(console)
+        assert _console_wrote_elsewhere(console, tmp_path)
         console.write_text(lines, encoding="utf-8")  # no folder named: not known
-        assert not _console_wrote_elsewhere(console)
+        assert not _console_wrote_elsewhere(console, tmp_path)
+        # Stopped after it began: the folder it said its data was going to, relative or not.
+        for going in ("data: once", f"data: {once}  (NOT the rig's data root)"):
+            console.write_text(f"{going}\n{lines}", encoding="utf-8")
+            assert _console_wrote_elsewhere(console, tmp_path)
+        console.write_text(f"data: other\n{lines}", encoding="utf-8")
+        assert not _console_wrote_elsewhere(console, tmp_path)
         # A number whose folder was never written (a refused launch).
         console.write_text(lines.replace("ses-003", "ses-004") + done, encoding="utf-8")
-        assert not _console_wrote_elsewhere(console)
-        assert not _console_wrote_elsewhere(tmp_path / "none.log")
+        assert not _console_wrote_elsewhere(console, tmp_path)
+        assert not _console_wrote_elsewhere(tmp_path / "none.log", tmp_path)
 
     def test_history_names_what_it_cannot_read(self, http, workspace):
         call, _ = http
