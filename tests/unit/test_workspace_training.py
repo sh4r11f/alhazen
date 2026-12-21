@@ -141,6 +141,17 @@ class TestCommand:
         assert args.sub == "m01" and args.initials == "MK"
         assert not args.headless
 
+    def test_a_rehearsal_needs_no_initials_and_a_training_session_does(self, workspace):
+        # The run record held a rehearsal to training's rule after its
+        # command had been built without them: "Subject initials are
+        # required for training mode", for a simulated subject.
+        rehearsal = launch(workspace, rehearse=True, initials="")
+        command = workspace._command(rehearsal, workspace.directory / "job")
+        assert "--initials" not in command
+        assert workspace_module._run_identity(rehearsal)["initials"] is None
+        with pytest.raises(ValueError, match="required for training mode"):
+            workspace_module._run_identity(launch(workspace, initials=""))
+
     def test_a_rehearsal_is_a_simulation_of_the_stage_in_a_window(self, workspace):
         # In a window unless asked otherwise: it used to be headless always,
         # so there was no way to watch a stage without a monkey.

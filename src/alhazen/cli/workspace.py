@@ -1562,6 +1562,10 @@ def _run_identity(request: Launch) -> dict[str, Any]:
     mode = Mode(request.mode)
     if not mode.runs_trials:
         return {}
+    if mode is Mode.TRAINING and request.rehearse:
+        # A rehearsed stage is launched as simulate mode, which needs no
+        # initials; held to training's rule here, it was refused for none.
+        mode = Mode.SIMULATE
     return {
         "subject": request.subject.strip() or None,
         "session": request.session,
@@ -2793,7 +2797,9 @@ class Workspace:
             refusal = stand_in_refusal(
                 request.mode,
                 device_identities(checked),
-                rig_file=str(ref.path),
+                # This machine's own file, the one to fix: `ref` is the
+                # session's copy, in a run folder this refusal never keeps.
+                rig_file=str(launch_rig.machine.path if launch_rig.machine else ref.path),
                 chosen=simulates,
             )
             if refusal is not None:
