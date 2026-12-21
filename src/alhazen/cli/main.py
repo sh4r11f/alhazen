@@ -127,6 +127,12 @@ def main(argv: list[str] | None = None) -> int:
         "--no-browser", action="store_true", help="print the URL without opening it"
     )
     dashboard.add_argument(
+        "--no-link",
+        action="store_true",
+        help="do not join a Mana Terminal window on this computer to show it the live "
+        "monitor (also: ALHAZEN_DASHBOARD_LINK=0)",
+    )
+    dashboard.add_argument(
         "--rig-config",
         default=None,
         metavar="NAME",
