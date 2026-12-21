@@ -14,7 +14,7 @@ platform tries them:
   by the browser's window: in front of it, in its middle, active, with no taskbar button,
   and the browser is active again when it closes. Then tkinter, then PowerShell's Windows
   Forms dialog.
-- macOS: ``osascript``'s own ``choose folder`` panel (made active, with the browser made
+- macOS: ``osascript``'s own open panel (made active, with the browser made
   active again afterwards; no other application is asked, so macOS asks no leave), then tkinter.
 - Linux: the desktop's own dialog (``kdialog`` on KDE, else ``zenity``), then tkinter.
 
@@ -294,13 +294,22 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write(
 """
 
 
-# JavaScript for Automation, run by osascript; argv: kind, title, start folder. The panel
-# is osascript's own (Standard Additions), so no other application is asked for anything
-# and macOS has no leave to ask the person for. osascript makes itself the active
-# application first: the panel is in front of the browser and takes the first click.
-# When it is answered, the application that was in front before (the browser) is made
-# active again, so the next click on the page is a click and not a way back to it.
-# An empty answer is a cancel (-128, "User canceled").
+# JavaScript for Automation, run by osascript; argv: kind, title, start folder, and the
+# name of the file in it that the field holds ('' for none). The panel is an NSOpenPanel
+# of osascript's own, so no other application is asked for anything and macOS has no
+# leave to ask the person for.
+# - resolvesAliases is off: the answer is the path that was picked. A virtual
+#   environment's python is a symbolic link, and the panel would otherwise answer with
+#   the interpreter it points to, which is not that environment. (Standard Additions'
+#   choose file, used before, always resolves.)
+# - osascript makes itself the active application first (as an accessory: no Dock icon),
+#   and the panel is ordered to the front: it is in front of the browser, in the middle
+#   of the screen, and takes the first click.
+# - The file the field holds is selected as the panel opens, by its name in the folder
+#   (runModalForDirectory:file:), which does not follow a link as a file URL would.
+# - When it is answered, the application that was in front before (the browser) is made
+#   active again, so the next click on the page is a click and not a way back to it.
+# An empty answer is a cancel.
 OSASCRIPT_SCRIPT = """
 ObjC.import('AppKit');
 function giveBack(before) {
@@ -310,24 +319,40 @@ function giveBack(before) {
     }
   } catch (e) {}
 }
+function ask(panel, start, selected) {
+  if (start && selected) {
+    try { return panel.runModalForDirectoryFile(start, selected); } catch (e) {}
+  }
+  return panel.runModal;
+}
 function run(argv) {
-  var kind = argv[0], title = argv[1], start = argv[2];
+  var kind = argv[0], title = argv[1], start = argv[2], selected = argv[3];
   var before = $.NSWorkspace.sharedWorkspace.frontmostApplication;
-  var app = Application.currentApplication();
-  app.includeStandardAdditions = true;
-  var options = {withPrompt: title};
-  if (start) options.defaultLocation = Path(start);
-  $.NSApplication.sharedApplication.activateIgnoringOtherApps(true);
-  var chosen = null;
+  var app = $.NSApplication.sharedApplication;
+  var panel = $.NSOpenPanel.openPanel;
+  panel.canChooseFiles = kind !== 'folder';
+  panel.canChooseDirectories = kind === 'folder';
+  panel.canCreateDirectories = kind === 'folder';
+  panel.allowsMultipleSelection = false;
+  panel.resolvesAliases = false;
+  panel.message = title;
+  panel.prompt = 'Choose';
+  if (start) panel.directoryURL = $.NSURL.fileURLWithPathIsDirectory(start, true);
+  app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+  app.activateIgnoringOtherApps(true);
+  panel.level = $.NSModalPanelWindowLevel;
+  panel.center;
+  panel.orderFrontRegardless;
+  var answer;
   try {
-    chosen = kind === 'folder' ? app.chooseFolder(options) : app.chooseFile(options);
+    answer = ask(panel, start, selected);
   } catch (e) {
     giveBack(before);
-    if (e.errorNumber === -128) return '';
     throw e;
   }
   giveBack(before);
-  return chosen.toString();
+  if (answer != $.NSModalResponseOK) return '';
+  return ObjC.unwrap(panel.URL.path);
 }
 """
 
@@ -363,20 +388,22 @@ def no_display_reason(platform: str, env: Mapping[str, str]) -> str:
     return ""
 
 
-def _start_folder(start: str) -> str:
-    """Where the chooser opens: the given folder (a file's folder), else the home folder."""
+def _start_place(start: str) -> tuple[str, str]:
+    """Where the chooser opens, and the file selected there: the given folder, or a
+    file's folder and its name, else the home folder. Nothing is resolved: a link's
+    folder is the one it is in, not the one its target is in."""
     for candidate in (start, str(Path.home())):
         if not candidate:
             continue
         try:
             path = Path(candidate).expanduser()
             if path.is_file():
-                path = path.parent
+                return str(path.parent), path.name
             if path.is_dir():
-                return str(path)
+                return str(path), ""
         except OSError:
             continue
-    return ""
+    return "", ""
 
 
 class NativeChooser:
@@ -431,14 +458,19 @@ class NativeChooser:
         if not self._open.acquire(blocking=False):
             raise Conflict("A chooser is already open on this computer. Answer it first.")
         try:
-            return self._choose(kind, title, _start_folder(start))
+            return self._choose(kind, title, *_start_place(start))
         finally:
             self._open.release()
 
-    def _choose(self, kind: str, title: str, start: str) -> dict[str, Any]:
+    def _choose(self, kind: str, title: str, start: str, selected: str = "") -> dict[str, Any]:
+        """The first picker that can open answers. Its answer is the path that was picked,
+        as it was picked: it is never resolved, so a link stays the link."""
         for picker in self.pickers():
             try:
-                chosen = picker(kind, title, start)
+                if picker == self._osascript:
+                    chosen = self._osascript(kind, title, start, selected)
+                else:
+                    chosen = picker(kind, title, start)
             except Unavailable:
                 continue
             chosen = chosen.strip("\r\n")
@@ -528,12 +560,12 @@ class NativeChooser:
             raise Unavailable(f"PowerShell exited {done.returncode}")
         return done.stdout
 
-    def _osascript(self, kind: str, title: str, start: str) -> str:
+    def _osascript(self, kind: str, title: str, start: str, selected: str = "") -> str:
         tool = self._which("osascript")
         if not tool:
             raise Unavailable("no osascript")
         command = [tool, "-l", "JavaScript", "-e", OSASCRIPT_SCRIPT]
-        done = self._call([*command, kind, title, start])
+        done = self._call([*command, kind, title, start, selected if kind == "file" else ""])
         if done.returncode != 0:
             # -128 is AppleScript's "User canceled".
             if "-128" in done.stderr:

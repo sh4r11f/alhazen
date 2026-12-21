@@ -4,6 +4,7 @@ rig files, registration and history, with the server's own access checks."""
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 import threading
 from http.client import HTTPConnection
@@ -380,6 +381,77 @@ class TestRegistration:
         status, out = call("/api/manage/register", {"path": str(other), "python": sys.executable})
         assert status == 200 and out["name"] == "second"
         assert [p["id"] for p in workspace.projects][0] == project["id"]  # kept, first
+
+    @pytest.mark.skipif(
+        sys.platform == "win32", reason="Windows has no folder name ending in a space"
+    )
+    def test_a_folder_whose_name_ends_in_a_space_is_registered_as_itself(
+        self, http, workspace, tmp_path
+    ):
+        """The page sends the chooser's path exactly; the server does not cut it,
+        not even when the folder the cut path names is there too."""
+        call, _ = http
+        for name in ("Data ", "Data"):
+            (tmp_path / "x" / name).mkdir(parents=True)
+            (tmp_path / "x" / name / "run.py").write_text("print('x')\n")
+        spaced = str(tmp_path / "x" / "Data ")
+        status, out = call("/api/manage/folder?" + urlencode({"path": spaced}))
+        assert status == 200 and out["path"] == str(Path(spaced).resolve())
+        assert out["run_py"] is True and out["problem"] is None
+        status, out = call("/api/manage/register", {"path": spaced, "python": sys.executable})
+        assert status == 200 and out["name"] == "Data "
+        assert workspace.project(out["id"])["path"] == str(Path(spaced).resolve())
+
+    def test_stray_space_around_a_path_is_dropped_when_nothing_is_there_with_it(
+        self, http, workspace, tmp_path
+    ):
+        """A caller that sent ' /tmp/x/Data': no such folder, so the stripped one."""
+        call, _ = http
+        folder = tmp_path / "x" / "Data"
+        folder.mkdir(parents=True)
+        (folder / "run.py").write_text("print('x')\n")
+        sent = " " + str(folder)
+        status, out = call("/api/manage/folder?" + urlencode({"path": sent}))
+        assert status == 200 and out["path"] == str(folder.resolve())
+        assert out["run_py"] is True and out["problem"] is None
+        status, out = call("/api/manage/register", {"path": sent, "python": f" {sys.executable}\n"})
+        assert status == 200 and out["name"] == "Data"
+        project = workspace.project(out["id"])
+        assert project["path"] == str(folder.resolve())
+        assert Path(project["python"]) == Path(sys.executable).absolute()
+
+    @pytest.mark.skipif(
+        sys.platform == "win32", reason="Windows has no folder name ending in a space"
+    )
+    def test_reload_refuses_when_the_registered_folder_is_gone(self, http, workspace, tmp_path):
+        """A registered experiment's stored path is its identity: 'Data ' deleted
+        is gone, and the experiment in 'Data' beside it is not read in its place."""
+        call, _ = http
+        for name in ("Data ", "Data"):
+            (tmp_path / "x" / name).mkdir(parents=True)
+            (tmp_path / "x" / name / "run.py").write_text("print('x')\n")
+        spaced = tmp_path / "x" / "Data "
+        status, out = call("/api/manage/register", {"path": str(spaced), "python": sys.executable})
+        assert status == 200 and out["name"] == "Data "
+        key, before = out["id"], json.dumps(workspace.projects, sort_keys=True)
+        shutil.rmtree(spaced)
+        reload = {"project": key, "path": str(spaced), "python": ""}
+        for route in ("/api/manage/register", "/api/projects"):
+            status, out = call(route, reload)
+            assert status == 400
+            assert out["error"] == f"The folder {spaced.resolve()} is no longer there"
+            assert json.dumps(workspace.projects, sort_keys=True) == before
+        assert all(p["name"] != "Data" for p in workspace.projects)
+
+    def test_reload_reads_the_registered_folder_by_its_stored_path(self, http, workspace):
+        call, _ = http
+        project = workspace.projects[0]
+        status, out = call(
+            "/api/manage/register", {"project": project["id"], "path": "", "python": ""}
+        )
+        assert status == 200 and out["id"] == project["id"]
+        status, out = call("/api/manage/register", {"project": "nope", "path": "", "python": ""})
+        assert status == 400 and "not registered" in out["error"]
 
     def test_the_folder_check_says_what_registering_would_find(self, http, workspace, tmp_path):
         """GET /api/manage/folder: the registration dialog's check as the

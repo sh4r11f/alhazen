@@ -93,7 +93,7 @@ test('Reload from disk registers the folder again without opening it', async () 
   const reload = item(menuOf(page, L.B), 'Reload from disk');
   const before = page.asked.length;
   await page.act(reload);
-  assert.deepEqual(L.posted.filter(([p]) => p === '/api/manage/register'), [['/api/manage/register', {path: '/lab/experiments/bbbb000000000002', python: ''}]]);
+  assert.deepEqual(L.posted.filter(([p]) => p === '/api/manage/register'), [['/api/manage/register', {project: 'bbbb000000000002', path: '/lab/experiments/bbbb000000000002', python: ''}]]);
   assert.ok(page.asked.slice(before).some((p) => bare(p) === '/api/manage/overview'), 'the tiles are read again');
   assert.equal(page.hash, '#/overview');
   clean(page, 'reload');

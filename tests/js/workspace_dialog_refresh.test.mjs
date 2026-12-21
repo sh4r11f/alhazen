@@ -56,11 +56,10 @@ test('Overview: a folder chosen while the page was redrawn behind the chooser la
   assert.ok(d().open, 'the dialog is still open');
   const now = fld().querySelector('[data-act="u5-browse"]');
   answer({available: true, path: '/lab/new-experiment'}); await going; await page.settle();
-  assert.equal(fld().querySelector('select').value, '/lab/new-experiment');
-  assert.equal(fld().querySelector('.lb5-val').textContent, '/lab/new-experiment');
+  assert.equal(fld().querySelector('input').value, '/lab/new-experiment');
   assert.equal(page.window.Forms.of(d()).form.values.folder, '/lab/new-experiment', 'the form holds it');
   assert.equal(now.disabled, false); assert.equal(now.textContent, 'Browse…');
-  assert.equal(fld().querySelector('.path5-type').hidden, true);
+  assert.equal(fld().querySelector('.path5-why').hidden, true);
   assert.deepEqual(page.problems(), []);
 });
 
@@ -74,9 +73,9 @@ test('Overview: an interpreter chosen for a dialog is not put in another dialog 
   const d = () => page.document.getElementById('u5dialog'), fld = () => d().querySelector('[data-fld="python"]');
   const going = page.window.K.acts['u5-browse'](fld().querySelector('[data-act="u5-browse"]'));
   await page.act(d().querySelector('.d5-foot [data-act="close"]')); await page.open('project');
-  assert.match(page.dialog(), /Project settings/); const was = fld().querySelector('select').value; const held = page.window.Forms.of(d()).form.values.python;
+  assert.match(page.dialog(), /Project settings/); const was = fld().querySelector('input').value; const held = page.window.Forms.of(d()).form.values.python;
   answer({available: true, path: '/opt/other/bin/python'}); await going; await page.settle();
-  assert.equal(fld().querySelector('select').value, was);
+  assert.equal(fld().querySelector('input').value, was);
   assert.equal(page.window.Forms.of(d()).form.values.python, held);
   assert.deepEqual(page.problems(), []);
 });

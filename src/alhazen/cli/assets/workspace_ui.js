@@ -257,43 +257,77 @@
     const p = document.getElementById('pop-' + b.dataset.pop); if (p) U.popover(b, p, b.dataset.pop);
   });
   K.acts['u5-popclose'] = () => closePop();
-  /* ---- Path: Browse… opens the system's own chooser on the computer the dashboard runs on ---- */
-  const PH_OPTION = '<option value="" data-ph hidden selected></option>';
-  /* The select holds this path: listed when it was not; nothing ('' with no option of that value) is the placeholder. */
-  const setPathValue = (sel, v) => { const want = v ?? '', opts = [...sel.options];
-    let o = opts.find((x) => x.value === want && !isPh(x)) || (want === '' ? opts.find(isPh) : null);
-    if (!o) { if (want === '') sel.insertAdjacentHTML('afterbegin', PH_OPTION); else { o = document.createElement('option'); o.value = want; o.textContent = want; const g = sel.querySelector('optgroup'); if (g) sel.insertBefore(o, g); else sel.append(o); } }
-    sel.value = want; syncButton(sel); };
-  const usePath = (sel, v) => { setPathValue(sel, v); sel.dispatchEvent(new Event('input', {bubbles: true})); sel.dispatchEvent(new Event('change', {bubbles: true})); };
-  /* The line to paste or type a path: asked for, or opened with the reason the chooser could not be. */
-  const typeLine = (wrap, open, why = '') => { const box = wrap.querySelector('.path5-type'), note = wrap.querySelector('.path5-why');
-    box.hidden = !open; wrap.querySelector('[data-act=u5-type]').setAttribute('aria-expanded', String(open)); note.hidden = !why; note.textContent = why;
-    if (open) box.querySelector('input').focus(); };
-  K.acts['u5-type'] = (el) => { const wrap = el.closest('.path5'); typeLine(wrap, wrap.querySelector('.path5-type').hidden); };
+  /* ---- Path: a field to type or paste a path in, and Browse… for the system's own chooser on the computer the dashboard runs on ---- */
+  /* What was typed or pasted, as the path it names: Explorer's "Copy as path" puts it in quotes. */
+  const cleanPath = (s) => { let t = String(s ?? '').trim(); const q = t[0]; if (t.length > 1 && (q === '"' || q === "'") && t.at(-1) === q) t = t.slice(1, -1).trim(); return t; };
+  U.cleanPath = cleanPath;
+  /* The path a field holds. One the page wrote (the chooser's answer, a suggestion, the saved value) is that path as it is:
+   * a folder's name can end in a space. Only what a person typed or pasted is cleaned. */
+  const pathOf = (inp) => (inp.dataset.exact !== undefined && inp.dataset.exact === inp.value ? inp.value : cleanPath(inp.value));
+  /* Why this page has no chooser (a browser on another computer, no display), once the dashboard has said so. */
+  let noChooser = '';
+  const pathNote = (wrap, why = '') => { const note = wrap.querySelector('.path5-why'); note.hidden = !why; note.textContent = why; };
+  const chooserOff = (wrap) => { const why = noChooser, b = wrap.querySelector('[data-act=u5-browse]'); if (!why) return; b.disabled = true; b.title = why; pathNote(wrap, why); };
+  /* The field is written by the page here (Browse…, a suggestion taken): its suggestions stay shut. */
+  let quiet5 = false;
+  const usePath = (inp, v, focus) => { quiet5 = true; try { inp.value = v ?? ''; inp.dataset.exact = inp.value; inp.dispatchEvent(new Event('input', {bubbles: true})); inp.dispatchEvent(new Event('change', {bubbles: true})); if (focus) inp.focus(); } finally { quiet5 = false; } };
+  /* Suggestions (the interpreters found, the folders in use): a list under the field, open while it has the keyboard. */
+  const sugOf = (inp) => (inp && inp.matches && inp.matches('.path5 input[role=combobox]') ? inp.closest('.path5').querySelector('.path5-list') : null);
+  const sugMark = (inp, li) => { const list = sugOf(inp); $$('li.on', list).forEach((x) => x.classList.remove('on')); if (li) { li.classList.add('on'); inp.setAttribute('aria-activedescendant', li.id); if (li.scrollIntoView) li.scrollIntoView({block: 'nearest'}); } else inp.removeAttribute('aria-activedescendant'); };
+  /* Under the field, or above it where the window has no room below; over the dialog's edge, not cut off by its scrolling body. */
+  const sugPlace = (inp, list) => { const r = inp.getBoundingClientRect(), h = Math.min(list.scrollHeight || 0, 240), below = (window.innerHeight || 0) - r.bottom - 12, up = h > below && r.top - 12 > below;
+    list.style.left = r.left + 'px'; list.style.width = r.width + 'px'; list.style.top = (up ? Math.max(8, r.top - 6 - h) : r.bottom + 6) + 'px'; };
+  const sugClose = (inp) => { const list = sugOf(inp); if (!list) return; list.hidden = true; inp.setAttribute('aria-expanded', 'false'); sugMark(inp, null); };
+  /* Every one, as a list of choices is: the one already in the field is among them, marked as the current one.
+   * With `typed`, the ones that hold what is in the field. */
+  const sugOpen = (inp, typed) => { const list = sugOf(inp); if (!list || quiet5) return; const has = pathOf(inp), q = typed ? has.toLowerCase() : ''; let n = 0;
+    for (const li of $$('li[role=option]', list)) { const hit = li.dataset.val.toLowerCase().includes(q); li.hidden = !hit; n += hit; li.setAttribute('aria-selected', String(li.dataset.val === has)); }
+    if (!n) { sugClose(inp); return; } list.hidden = false; sugPlace(inp, list); inp.setAttribute('aria-expanded', 'true'); sugMark(inp, null); };
+  const sugTake = (inp, li) => { sugClose(inp); usePath(inp, li.dataset.val, true); };
+  document.addEventListener('focusin', (e) => sugOpen(e.target, false));
+  document.addEventListener('focusout', (e) => sugClose(e.target));
+  document.addEventListener('input', (e) => { const inp = e.target; if (!inp.matches || !inp.matches('.path5 input')) return;
+    /* A pasted path is shown as the path it is at once; a typed one when the field is left. */
+    if (!quiet5) delete inp.dataset.exact;
+    if (e.inputType === 'insertFromPaste' && inp.value !== cleanPath(inp.value)) inp.value = cleanPath(inp.value);
+    sugOpen(inp, true); }, true);
+  document.addEventListener('change', (e) => { const inp = e.target; if (inp.matches && inp.matches('.path5 input') && inp.value !== pathOf(inp)) inp.value = cleanPath(inp.value); }, true);
+  document.addEventListener('pointerdown', (e) => { if (e.target.closest && e.target.closest('.path5-list')) e.preventDefault(); });
+  /* The page or the dialog scrolled under an open list: it is shut, not left where the field was. */
+  const sugShut = (e) => { const list = document.querySelector('.path5-list:not([hidden])'); if (list && !(e.target && e.target.closest && e.target.closest('.path5-list'))) sugClose(list.closest('.path5').querySelector('input')); };
+  document.addEventListener('scroll', sugShut, true); window.addEventListener('resize', sugShut);
+  document.addEventListener('click', (e) => { if (!e.target.closest) return; const li = e.target.closest('.path5-list li[role=option]');
+    if (li) sugTake(li.closest('.path5').querySelector('input'), li);
+    else { const list = sugOf(e.target); if (list && list.hidden) sugOpen(e.target, false); } });
+  document.addEventListener('keydown', (e) => { const inp = e.target, list = sugOf(inp); if (!list) return;
+    const rows = $$('li[role=option]:not([hidden])', list), on = list.querySelector('li.on');
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (list.hidden) { sugOpen(inp, false); return; } sugMark(inp, move(rows, on, e.key)); }
+    else if (e.key === 'Enter' && !list.hidden && on) { e.preventDefault(); e.stopPropagation(); sugTake(inp, on); }
+    else if (e.key === 'Escape' && !list.hidden) { e.preventDefault(); e.stopPropagation(); sugClose(inp); } }, true);
   const BROWSE_HINT_MS = 8000;
-  K.acts['u5-browse'] = async (el) => { const wrap = el.closest('.path5'), sel = wrap.querySelector('select'), note = wrap.querySelector('.path5-why'), word = sel.dataset.pick || 'folder', place = el.closest('dialog') || {}; if (el.disabled) return;
+  K.acts['u5-browse'] = async (el) => { const wrap = el.closest('.path5'), inp = wrap.querySelector('input'), word = inp.dataset.pick || 'folder', place = el.closest('dialog') || {}; if (el.disabled) return;
     /* What the address says is open, whatever order it says it in (the first refresh may write it again). */
     const open = () => (location.hash.split('?')[1] || '').split('&').sort().join('&'), asked = open();
     el.disabled = true; el.setAttribute('aria-busy', 'true'); el.textContent = 'Choosing…';
-    typeLine(wrap, false);
+    pathNote(wrap);
     /* The chooser opens in front. Only one that has not answered for a while is said to be open, and where to look for it. */
-    const slow = setTimeout(() => { if (el.isConnected && el.getAttribute('aria-busy') === 'true') typeLine(wrap, false, `The ${word} chooser is open on this computer. It can be behind this window.`); }, BROWSE_HINT_MS);
-    let a; try { a = await window.Boot.api('/api/manage/choose-path', {kind: word, title: sel.dataset.title || '', start: sel.value || ''}); } catch (x) { a = {available: false, reason: x.message}; }
-    clearTimeout(slow); el.disabled = false; el.removeAttribute('aria-busy'); el.textContent = 'Browse…'; note.hidden = true; note.textContent = '';
+    const slow = setTimeout(() => { if (el.isConnected && el.getAttribute('aria-busy') === 'true') pathNote(wrap, `The ${word} chooser is open on this computer. It can be behind this window.`); }, BROWSE_HINT_MS);
+    let a; try { a = await window.Boot.api('/api/manage/choose-path', {kind: word, title: inp.dataset.title || '', start: pathOf(inp)}); } catch (x) { a = {failed: x.message, available: x.status === 404 ? false : undefined}; }
+    clearTimeout(slow); el.disabled = false; el.removeAttribute('aria-busy'); el.textContent = 'Browse…'; pathNote(wrap);
+    /* No chooser here (the dashboard says why; one too old to have it does not): Browse… is off in every field of this
+     * page, and the fields stay to be typed in. */
+    if (a && a.available === false) { noChooser = a.reason || `The ${word} chooser is not available here.`; $$('.path5').forEach(chooserOff); }
     if (!el.isConnected) {
       /* The page was redrawn behind the chooser (its first refresh, two seconds after it loads), and the dialog with
        * it: the folder chosen goes to the same field as it is now. Only while the address still names the same dialog:
        * another one opened in its place (another upload server's) is not given this one's folder. */
       const now = a && a.path && open() === asked && place.id && document.getElementById(place.id);
-      const to = now && now.open ? [...now.querySelectorAll('.path5 select')].find((x) => x.name === sel.name) : null;
-      if (to) { usePath(to, a.path); (to._lb || to).focus(); }
+      const to = now && now.open ? $$('.path5 input', now).find((x) => x.name === inp.name) : null;
+      if (to) usePath(to, a.path, true);
       return; }
-    if (a && a.path) { usePath(sel, a.path); (sel._lb || el).focus(); }
+    if (a && a.path) usePath(inp, a.path, true);
     else if (a && a.cancelled) el.focus();
-    else typeLine(wrap, true, `${(a && a.reason) || `The ${word} chooser is not available here.`} Type the path instead.`); };
-  document.addEventListener('keydown', (e) => { if (e.key !== 'Enter' || !e.target.closest || !e.target.closest('.path5-type')) return; e.preventDefault(); K.acts['u5-path'](e.target); });
-  K.acts['u5-path'] = (el) => { const wrap = el.closest('.path5'), sel = wrap.querySelector('select'), v = wrap.querySelector('.path5-type input').value.trim(); if (!v) return;
-    typeLine(wrap, false); usePath(sel, v); (sel._lb || sel).focus(); };
+    else { if (a && a.available !== false) pathNote(wrap, `${String(a.failed || 'The chooser did not answer.').replace(/\.?$/, '.')} Type or paste the path instead.`); quiet5 = true; try { inp.focus(); } finally { quiet5 = false; } } };
 
   /* ---- Dialog: title, what it changes, a body that scrolls, a footer ---- */
   let opener = null, current = null, pushed = false, closing = false;
@@ -491,15 +525,13 @@
   /* One row of a list of named values (a subject's other columns): its name, its value, and a key that takes it out. A value the file leaves out is shown as missing and stays so until typed in. */
   const pairRow = ([name, value]) => `<div class="pairs5-row"><input class="mono" data-fpath data-part="k" aria-label="Column" placeholder="column" autocomplete="off" spellcheck="false" value="${esc(name ?? '')}"><input data-fpath data-part="v" aria-label="Value" autocomplete="off" placeholder="${value === null ? '(missing)' : 'value'}"${value === null ? ' data-missing="1"' : ''} value="${esc(value ?? '')}"><button type="button" class="key small icon" data-act="u5-pair-del" aria-label="Remove column${name ? ` ${esc(name)}` : ''}">×</button></div>`;
   const readPairs = (box) => $$('.pairs5-row', box).map((r) => { const k = r.querySelector('[data-part=k]'), c = r.querySelector('[data-part=v]'); return [k.value.trim(), c.dataset.missing === '1' && !c.value ? null : c.value]; }).filter(([k]) => k);
-  /* A folder or a file on this computer: the places already known, and Browse… for any other (the system's own chooser).
-   * An option is [path, text, second line, group]. Nothing chosen is a placeholder on the button, never an empty row. */
+  /* A folder or a file on this computer: a field that shows the whole path and is typed or pasted in, with Browse… beside it
+   * (the system's own chooser). An option is [path, text, second line]: a suggestion under the field, never a row for nothing. */
   const pathWord = (d) => (d.pick === 'file' ? 'file' : 'folder');
-  function pathControl(d, v, a) {
-    const opts = d.options.filter((o) => o[0] !== '' || o[1]), word = pathWord(d), none = v == null || v === '', has = opts.some((o) => o[0] === (v ?? ''));
-    const one = ([val, t, desc]) => `<option value="${esc(val)}"${(v ?? '') === val ? ' selected' : ''}${desc ? ` data-desc="${esc(desc)}"` : ''}>${esc(t || val)}</option>`;
-    const groups = []; for (const o of opts) { const g = o[3] || '', last = groups.at(-1); if (last && last[0] === g) last[1].push(o); else groups.push([g, [o]]); }
-    const ph = d.placeholder || `Choose a ${word}…`;
-    return `<span class="path5"><select ${a} class="mono" data-ph="${esc(ph)}" data-empty="No ${word} listed yet: use Browse…" data-pick="${word}" data-title="${esc(d.label.replace(/\s*\(optional\)$/, ''))}">${has ? '' : none ? PH_OPTION : `<option value="${esc(v)}" selected>${esc(v)}</option>`}${groups.map(([g, os]) => (g ? `<optgroup label="${esc(g)}">${os.map(one).join('')}</optgroup>` : os.map(one).join(''))).join('')}</select><button type="button" data-act="u5-browse">Browse…</button><button type="button" class="link5" data-act="u5-type" aria-expanded="false">Type a path</button><span class="fhint path5-why" role="status" hidden></span><span class="path5-type" hidden><input class="mono" type="text" autocomplete="off" spellcheck="false" aria-label="Full path" placeholder="Paste or type the full path…"><button type="button" data-act="u5-path">Use this path</button></span></span>`;
+  function pathControl(d, v, a, id) {
+    const opts = (d.options || []).filter((o) => o[0] !== ''), word = pathWord(d), title = d.label.replace(/\s*\(optional\)$/, ''), off = noChooser;
+    const list = opts.length ? `<ul role="listbox" class="path5-list" id="${id}-sug" aria-label="${esc(title)}: suggestions" hidden>${opts.map(([val, , desc], i) => `<li role="option" id="${id}-sug-${i}" data-val="${esc(val)}" aria-selected="${val === (v ?? '')}"><span class="l mono">${esc(val)}</span>${desc ? `<span class="d">${esc(desc)}</span>` : ''}<span class="cur">Current</span></li>`).join('')}</ul>` : '';
+    return `<span class="path5"><input ${a} class="mono" type="text" autocomplete="off" spellcheck="false" data-pick="${word}" data-title="${esc(title)}" aria-describedby="${id}-why" placeholder="${esc(d.placeholder || `Choose or paste a ${word}…`)}" value="${esc(v ?? '')}" data-exact="${esc(v ?? '')}"${opts.length ? ` role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${id}-sug"` : ''}><button type="button" data-act="u5-browse"${off ? ` disabled title="${esc(off)}"` : ''}>Browse…</button>${list}<span class="fhint path5-why" id="${id}-why" role="status"${off ? '' : ' hidden'}>${esc(off)}</span></span>`;
   }
   function control(d, v, id) {
     const a = `id="${id}" name="${esc(d.path)}" data-fpath="${esc(d.path)}"`;
@@ -518,7 +550,7 @@
     if (d.type === 'duration') { const fr = v && v.frames != null;
       return `<span class="dur5"><input class="num" type="number" ${a} data-part="n" min="0" step="${fr ? 1 : 'any'}" autocomplete="off" value="${v ? (fr ? v.frames : v.ms) ?? '' : ''}" aria-label="${esc(d.label)}, amount"><span class="seg" role="radiogroup" aria-label="${esc(d.label)}, unit">${['ms', 'frames'].map((u) => `<label><input type="radio" name="${esc(d.path)}-u" data-fpath="${esc(d.path)}" data-part="u" value="${u}"${(fr ? 'frames' : 'ms') === u ? ' checked' : ''}>${u}</label>`).join('')}</span></span>`; }
     if (d.type === 'color') return `<span class="color5"><span class="sw5" data-swatch data-css="background:${esc(v || '#000000')}" aria-hidden="true"></span><input class="mono" ${a} autocomplete="off" spellcheck="false" maxlength="7" value="${esc(v ?? '')}"></span>`;
-    if (d.type === 'path') return pathControl(d, v, a);
+    if (d.type === 'path') return pathControl(d, v, a, id);
     if (d.type === 'list') return `<input class="mono" ${a} autocomplete="off" spellcheck="false" value="${esc((v || []).join(', '))}" placeholder="${esc(d.placeholder || 'Comma separated…')}">`;
     if (d.type === 'json') return `<input class="mono" ${a} autocomplete="off" spellcheck="false" value="${esc(jsonText(v))}" placeholder="None">`;
     if (d.type === 'area') return `<textarea ${a} autocomplete="off"${d.mono ? ' class="mono" spellcheck="false"' : ''} rows="${d.rows || 3}" placeholder="${esc(d.placeholder || '')}">${esc(v ?? '')}</textarea>`;
@@ -533,7 +565,7 @@
     const chips = (d.chips || []).map(([val, t]) => `<button type="button" class="chip5" data-act="u5-chip" data-fpath="${esc(d.path)}" data-val="${esc(JSON.stringify(val))}">${esc(t)}</button>`).join('');
     const hasRef = !d.free && d.type !== 'static' && d.type !== 'file';
     const req = d.required ? ' <span class="freq">Required</span>' : '', key = d.key ? `<span class="fkey mono">${esc(d.key)}</span>` : '';
-    const label = d.type === 'bool' ? '' : d.type === 'enum' && d.seg || d.type === 'duration' || d.type === 'present' ? `<span class="flabel" id="${id}-l">${esc(d.label)}${req}</span>${key}` : `<label class="flabel" for="${d.type === 'enum' || d.type === 'multi' || d.type === 'path' ? id + '-lb' : id}" id="${id}-l">${esc(d.label)}${req}</label>${key}`;
+    const label = d.type === 'bool' ? '' : d.type === 'enum' && d.seg || d.type === 'duration' || d.type === 'present' ? `<span class="flabel" id="${id}-l">${esc(d.label)}${req}</span>${key}` : `<label class="flabel" for="${d.type === 'enum' || d.type === 'multi' ? id + '-lb' : id}" id="${id}-l">${esc(d.label)}${req}</label>${key}`;
     /* Changed and Reset sit on the label's row, after the label, and wrap under it when the column is narrow. */
     const chg = `<span class="fchg" data-fchg hidden>Changed</span><button type="button" class="link5" data-act="u5-reset" data-fpath="${esc(d.path)}" hidden>Reset</button>`, onLabel = hasRef && d.type !== 'bool';
     return `<div class="fld5${d.wide ? ' wide' : ''}" data-fld="${esc(d.path)}"${visible(d, vals) ? '' : ' hidden'}>${label ? `<div class="lab5">${label}${onLabel ? `<span class="chg5">${chg}</span>` : ''}</div>` : ''}${control(d, v, id)}${d.type === 'bool' ? key : ''}
@@ -557,6 +589,7 @@
     if (d.type === 'json') { if (el.value.trim() === '') return d.def && typeof d.def === 'object' ? (Array.isArray(d.def) ? [] : {}) : null; try { return JSON.parse(el.value); } catch { return el.value; } }
     if (d.type === 'pairs') return readPairs(box);
     if (d.type === 'static' || d.type === 'file') return undefined;
+    if (d.type === 'path') { const t = pathOf(el); return t === '' && d.nullable ? null : t; }
     return el.value === '' && d.nullable ? null : el.value;
   };
   const writeControl = (d, box, v) => {
@@ -569,7 +602,6 @@
     else if (d.type === 'list') el.value = (v || []).join(', ');
     else if (d.type === 'pairs') el.querySelector('.pairs5-rows').innerHTML = (v || []).map(pairRow).join('');
     else if (d.type === 'json') el.value = jsonText(v);
-    else if (d.type === 'path') setPathValue(el, v);
     else el.value = v ?? '';
     if (el.tagName === 'SELECT') syncButton(el);
   };
