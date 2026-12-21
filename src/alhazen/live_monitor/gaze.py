@@ -12,6 +12,10 @@ The operator can switch the traces off (``enabled``, the live monitor's
 decimation, no batch, nothing on the channel, and what was waiting is
 dropped. Switched back on, the feed starts a fresh trail, as at a new trial.
 
+A trial's last samples leave when the trial ends (``end_trial``, the engine's
+``on_trial_end``), not at the next trial's first frame: without that they
+would wait through the inter-trial interval.
+
 It must never cost a frame. So, per frame, it does a few comparisons and an
 append; a batch leaves for the server child at most every ``flush_s`` through
 ``sink``, which is a non-blocking put on a one-slot queue
@@ -155,6 +159,13 @@ class GazeFeed:
                 self._last_was_gap = False
             self._last_gaze_t = sample_t
         self.flush(t)
+
+    def end_trial(self, trial_index: int, t: float) -> None:
+        """The trial is over; the engine's ``on_trial_end``. What it still had
+        waiting is handed on now, whatever ``flush_s`` says."""
+        if self._off:
+            return
+        self.flush(t, force=True)
 
     def flush(self, t: float, *, force: bool = False) -> None:
         """Hand the waiting samples on, if a flush is due (or ``force``)."""
