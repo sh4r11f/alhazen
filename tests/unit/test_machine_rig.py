@@ -252,6 +252,34 @@ class TestMigrationFrom350:
         top.write_text(top.read_text().replace("distance_cm: 60.0", "distance_cm: 59.0"))
         assert rigs.require("booth").values["monitor"]["distance_cm"] == 59.0
 
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows refuses to move an open file")
+    def test_a_config_open_in_another_program_is_neither_renamed_nor_deleted(
+        self, tmp_path, monkeypatch
+    ):
+        # Its YAML open in an editor: "[WinError 5] Access is denied: 'a' -> 'b'",
+        # and an empty folder left in trash/.
+        monkeypatch.setattr("alhazen._atomic._REPLACE_ATTEMPTS", 2)
+        rigs = mr.MachineRigs(tmp_path)
+        lab = rigs.setup("lab", RIG, shared=None, template={})
+        eye = rigs.setup("eyelink", RIG, shared=None, template={})
+        folder = tmp_path / "machine-rig/configs/eyelink"
+        with (folder / "rig-eyelink.yaml").open("rb"):
+            for change in (
+                lambda: rigs.rename(eye["id"], "tracker", eye["sha256"], by="test"),
+                lambda: rigs.delete(eye["id"], eye["sha256"], by="test"),
+            ):
+                with pytest.raises(PermissionError) as refused:
+                    change()
+                assert "another program has it, or a file in it, open" in str(refused.value)
+                assert "WinError" not in str(refused.value)
+        assert [c.name for c in rigs.configs()] == ["lab", "eyelink"]
+        assert (folder / "rig-eyelink.yaml").is_file()
+        trash = tmp_path / "machine-rig/trash"
+        assert not trash.exists() or not list(trash.iterdir())
+        assert rigs.default_id() == lab["id"]
+        rigs.rename(eye["id"], "tracker", eye["sha256"], by="test")
+        assert [c.name for c in rigs.configs()] == ["lab", "tracker"]
+
     def test_a_rig_a_350_dashboard_sets_up_after_the_first_was_deleted_is_adopted(self, tmp_path):
         state = legacy_state(tmp_path)
         rigs = mr.MachineRigs(state)

@@ -17,7 +17,7 @@ from pathlib import Path
 # share delete access, so a dashboard polling a status file can block its
 # writer for the moment of a read. Such holds last milliseconds; antivirus
 # and the search indexer do the same. The rename is retried for about two
-# seconds before the error is let through.
+# seconds; a file still held then is said to be open in another program.
 _REPLACE_ATTEMPTS = 20
 _REPLACE_PAUSE_S = 0.1
 
@@ -30,9 +30,21 @@ def replace_file(source: Path | str, target: Path | str) -> None:
         try:
             os.replace(source, target)
             return
-        except PermissionError:
-            if sys.platform != "win32" or attempt == _REPLACE_ATTEMPTS - 1:
+        except PermissionError as exc:
+            if sys.platform != "win32":
                 raise
+            if attempt == _REPLACE_ATTEMPTS - 1:
+                # Still held: an editor or a spreadsheet has it, not a poll.
+                # WinError 5 names the temporary file and says "Access is
+                # denied", which reads as a matter of permissions.
+                held = PermissionError(
+                    f"{target} could not be replaced: another program has it open. "
+                    "Close it there and try again; nothing was changed."
+                    if os.path.exists(target)
+                    else f"{source} could not be moved: another program has it, or a file "
+                    "in it, open. Close it there and try again."
+                )
+                raise held from exc
             time.sleep(_REPLACE_PAUSE_S)
 
 

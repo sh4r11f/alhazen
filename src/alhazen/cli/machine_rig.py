@@ -49,10 +49,10 @@ here touches an experiment's folder or imports a device.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import json
-import os
 import secrets
 import shutil
 import threading
@@ -64,6 +64,7 @@ from typing import Any
 
 import yaml
 
+from alhazen._atomic import replace_file
 from alhazen.config.gamma import GAMMA_FILENAME_SUFFIX
 from alhazen.config.loader import read_mapping, validate_rig
 from alhazen.config.models import backend_ignored_fields
@@ -826,11 +827,11 @@ class MachineRigs:
                 folder = self.folder / CONFIGS / name
                 if folder.exists():
                     raise MachineRigError(f"{folder} already exists; choose another name")
-                os.replace(config.folder, folder)
+                replace_file(config.folder, folder)
             for suffix in (".yaml", GAMMA_FILENAME_SUFFIX, REWARD_CALIBRATION_SUFFIX):
                 source = folder / f"{old_stem}{suffix}"
                 if source.is_file():
-                    os.replace(source, folder / f"{new_stem}{suffix}")
+                    replace_file(source, folder / f"{new_stem}{suffix}")
             data = self.index()
             entry = data["configs"][config.id]
             entry["name"] = name
@@ -877,23 +878,33 @@ class MachineRigs:
                 self._expect(self._read(config), expected_sha)
             target = self.folder / TRASH / f"{config.name}.{_stamp()}"
             target.mkdir(parents=True)
-            if config.legacy:
-                stem = f"{FILE_PREFIX}{config.name}"
-                for suffix in (".yaml", GAMMA_FILENAME_SUFFIX, REWARD_CALIBRATION_SUFFIX):
-                    source = self.folder / f"{stem}{suffix}"
-                    if source.is_file():
-                        os.replace(source, target / source.name)
-                for extra in (META_FILE, HISTORY, MEASUREMENTS):
-                    if (self.folder / extra).exists():
-                        os.replace(self.folder / extra, target / extra)
-            elif config.folder.exists():
-                os.replace(config.folder, target / CONFIGS)
+            try:
+                self._to_trash(config, target)
+            except OSError:
+                # Nothing moved (a file of it is open in another program): no empty folder
+                # is left in trash/ to look like a deleted config.
+                with contextlib.suppress(OSError):
+                    target.rmdir()
+                raise
             entry = data["configs"].pop(config.id)
             _write_json(
                 target / "deleted.json", {"id": config.id, **entry, "deleted": now(), "by": by}
             )
             self._save_index(data)
             return {"id": config.id, **entry, "trash": str(target)}
+
+    def _to_trash(self, config: Config, target: Path) -> None:
+        if config.legacy:
+            stem = f"{FILE_PREFIX}{config.name}"
+            for suffix in (".yaml", GAMMA_FILENAME_SUFFIX, REWARD_CALIBRATION_SUFFIX):
+                source = self.folder / f"{stem}{suffix}"
+                if source.is_file():
+                    replace_file(source, target / source.name)
+            for extra in (META_FILE, HISTORY, MEASUREMENTS):
+                if (self.folder / extra).exists():
+                    replace_file(self.folder / extra, target / extra)
+        elif config.folder.exists():
+            replace_file(config.folder, target / CONFIGS)
 
     def history(self, ref: str) -> dict[str, Any]:
         config = self.find(ref)

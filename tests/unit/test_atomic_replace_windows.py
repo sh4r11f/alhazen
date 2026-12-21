@@ -51,8 +51,14 @@ class TestReplaceWhileAReaderHoldsTheFile:
         monkeypatch.setattr(atomic.os, "replace", replace)
         monkeypatch.setattr(atomic.sys, "platform", "win32")
         monkeypatch.setattr(atomic.time, "sleep", lambda s: None)
-        with pytest.raises(PermissionError):
+        with pytest.raises(PermissionError) as refused:
             atomic.replace_atomically(target, "new")
+        # What a person can act on, not "[WinError 5] Access is denied: 'x.tmp' -> 'x'".
+        assert str(refused.value) == (
+            f"{target} could not be replaced: another program has it open. "
+            "Close it there and try again; nothing was changed."
+        )
+        assert ".tmp" not in str(refused.value)
         assert calls["n"] == atomic._REPLACE_ATTEMPTS
         assert target.read_text(encoding="utf-8") == "old"
         assert not (tmp_path / "measure-status.json.tmp").exists()
