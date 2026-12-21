@@ -60,7 +60,9 @@
   const DO = {
     /* ---- Config editors: a rig config is saved on this machine; a preset and a parameter file are changed for one run ---- */
     'cfg-use': async (el, c) => { const [kind, name] = el.dataset.arg.split(/:(.*)/), v = JSON.parse(JSON.stringify(c.values));
-      if (kind === 'rig') { const r = K.rig(name); await api('/api/rig-settings', {id: r.id, values: v, sha256: r.sha256}); K.tempRig = {name: r.name, values: v, sha256: r.sha256}; }
+      if (kind === 'rig') { const r = K.rig(name); await api('/api/rig-settings', {id: r.id, values: v, sha256: r.sha256}); /* A draft changed again is still a draft of the version it was begun on, not of the one the config has since become. */
+        const kept = c.form && c.form.kept && K.tempRig && K.tempRig.name === r.name && K.tempRig.sha256;
+        K.tempRig = {name: r.name, values: v, sha256: kept || r.sha256}; }
       else if (kind === 'cal') { K.tempTarget = (await cal('use', v)).target; K.tempTargetOf = name; }
       else { /* A draft put back to the saved values is no draft: the run is the config's again. */ const kept = (await task('use', name, v)).values, draft = !c.form || !c.form.saved || JSON.stringify(c.values) !== JSON.stringify(c.form.saved); K.tempParams = draft ? kept : null; K.tempParamsOf = draft ? name : null; }
       if (K.rerender) K.rerender(); },

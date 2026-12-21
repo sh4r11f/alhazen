@@ -94,3 +94,16 @@ test('a draft of the config as it still is saves as before, and so does the Rigs
   assert.equal(u.saves().length, 1);
   assert.deepEqual([u.saves()[0].body.values.monitor.width_cm, u.saves()[0].body.sha256], [61.5, NEW_SHA]);
 });
+
+test('Use for this run pressed again on a stale draft keeps the draft stale: Update config is still refused', async () => {
+  const t = await drafted(); await t.sync();
+  await t.page.open('rig-settings', t.rig.name);
+  t.form().values.monitor.distance_cm = 78;
+  await t.page.act(t.d().querySelector('[data-do="cfg-use"]'));
+  assert.equal(t.page.K.tempRig.values.monitor.distance_cm, 78);
+  assert.notEqual(t.page.K.tempRig.sha256, NEW_SHA, 'still a draft of the version it was begun on');
+  await t.page.open('rig-settings', t.rig.name);
+  await t.page.act(t.foot('Update config'));
+  assert.equal(t.saves().length, 0, 'nothing was saved');
+  assert.equal(t.d().querySelector('.d5-body > .derr .wrapany').textContent, 'This config changed since your draft');
+});
