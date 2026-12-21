@@ -96,6 +96,12 @@ test('the unsaved-changes dialog: Escape, the backdrop and a close nobody answer
   for (const f of m.listeners.cancel) f({type: 'cancel', target: m, preventDefault() { prevented = true; }});
   assert.equal(prevented, true); assert.equal(m.open, false); assert.ok(d.open); assert.equal(live.form.values[k], 'zz9');
   assert.equal(t.page.document.activeElement, field, 'focus is back where it was');
+  /* Escape as the key itself: on the dialog it asks, on the question it keeps editing, as often as it is pressed */
+  const esc = (target) => { let stopped = false; target.dispatchEvent({type: 'keydown', key: 'Escape', preventDefault() { stopped = true; }, stopPropagation() {}}); return stopped; };
+  for (let i = 0; i < 3; i++) {
+    assert.equal(esc(field), true); m = t.$('#u5leave'); assert.ok(m.open, 'Escape on the dialog asks'); assert.ok(d.open);
+    assert.equal(esc(m.querySelector('[data-leave="stay"]')), true); assert.equal(m.open, false, 'Escape on the question keeps editing'); assert.ok(d.open, `the dialog is still open after Escape ${i + 1}`);
+  }
   /* the backdrop: a click on the dialog element itself */
   m = asks(); m.dispatchEvent({type: 'click', target: m, stopPropagation() {}});
   assert.equal(m.open, false); assert.ok(d.open);

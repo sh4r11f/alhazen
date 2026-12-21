@@ -82,6 +82,8 @@ test('Browse… asks for the system’s folder chooser, is busy while it is open
   assert.equal(box.querySelector('.path5-type').hidden, true, 'no line to type in'); assert.equal(box.querySelector('.path5-why').hidden, true);
   const {rows} = t.list('folder');
   assert.deepEqual(rows.filter(([, ticked]) => ticked), [['/lab/new-experiment', true]]);
+  assert.deepEqual(rows[0], ['/lab/new-experiment', true], 'above "Registered here", which it is not');
+  assert.equal(sel.querySelector('optgroup option[value="/lab/new-experiment"]'), null);
   clean(t);
 });
 

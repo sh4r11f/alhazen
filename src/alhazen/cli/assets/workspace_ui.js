@@ -256,7 +256,7 @@
   /* The select holds this path: listed when it was not; nothing ('' with no option of that value) is the placeholder. */
   const setPathValue = (sel, v) => { const want = v ?? '', opts = [...sel.options];
     let o = opts.find((x) => x.value === want && !isPh(x)) || (want === '' ? opts.find(isPh) : null);
-    if (!o) { if (want === '') sel.insertAdjacentHTML('afterbegin', PH_OPTION); else { o = document.createElement('option'); o.value = want; o.textContent = want; sel.append(o); } }
+    if (!o) { if (want === '') sel.insertAdjacentHTML('afterbegin', PH_OPTION); else { o = document.createElement('option'); o.value = want; o.textContent = want; const g = sel.querySelector('optgroup'); if (g) sel.insertBefore(o, g); else sel.append(o); } }
     sel.value = want; syncButton(sel); };
   const usePath = (sel, v) => { setPathValue(sel, v); sel.dispatchEvent(new Event('input', {bubbles: true})); sel.dispatchEvent(new Event('change', {bubbles: true})); };
   /* The line to paste or type a path: asked for, or opened with the reason the chooser could not be. */
@@ -282,10 +282,10 @@
   const dlgEl = () => {
     let d = document.getElementById('u5dialog');
     if (!d) {
-      d = document.createElement('dialog'); d.id = 'u5dialog'; d.className = 'dlg5'; d.setAttribute('aria-labelledby', 'u5d-title'); d.setAttribute('aria-describedby', 'u5d-what');
+      d = document.createElement('dialog'); d.id = 'u5dialog'; d.className = 'dlg5'; d.setAttribute('aria-labelledby', 'u5d-title'); d.setAttribute('aria-describedby', 'u5d-what'); d.setAttribute('closedby', 'none');
       document.body.append(d);
       d.addEventListener('click', (e) => { if (e.target === d) U.close(); });
-      d.addEventListener('cancel', (e) => { if (pop) { e.preventDefault(); closePop(); } else if (!passing() && dirtyDialog()) { e.preventDefault(); ask(true, () => U.close()); } });
+      d.addEventListener('cancel', (e) => { if (escaped()) e.preventDefault(); else if (pop) { e.preventDefault(); closePop(); } else if (!passing() && dirtyDialog()) { e.preventDefault(); ask(true, () => U.close()); } });
       /* The bookkeeping of a close is done once, at the moment it closes: the element's own close event comes a task later,
        * and a page redraw in between would otherwise find the address still naming the dialog and open it again. */
       d.addEventListener('close', () => shut(d));
@@ -343,15 +343,23 @@
   U.settle = () => { settled = true; };
   /* The question is a modal dialog above whatever is open. Keep editing is the default: Escape, the backdrop and a close
    * nobody answered all mean it. Discard changes lets the leaving through for a moment (pass) and does it. */
-  let asking = null;
+  let asking = null, escAt = 0;
+  const answer = (go) => { const m = document.getElementById('u5leave'), q = asking; asking = null; if (m && m.open) m.close(); if (!q) return;
+    if (go) { pass = Date.now(); if (!q.inDialog) { const d = drafts(); Object.keys(d).forEach((k) => delete d[k]); } q.leave(); }
+    else if (q.stay) q.stay(); else if (q.from && q.from.isConnected) q.from.focus(); };
+  /* Escape is answered here, on the key: a browser's own Escape lets a dialog's "cancel" be refused only once between two
+   * presses of the mouse, so a second Escape would close a dialog over its unsaved edits (closedby="none" turns that off).
+   * A browser that still sends "cancel" for the same key press finds it answered already (escaped). */
+  const escaped = () => Date.now() - escAt < 150;
+  document.addEventListener('keydown', (e) => { if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+    const m = document.getElementById('u5leave'), d = document.getElementById('u5dialog'), top = m && m.open ? m : d && d.open ? d : null;
+    if (!top || (e.target.closest && e.target.closest('dialog') && e.target.closest('dialog') !== top)) return;
+    e.preventDefault(); escAt = Date.now(); if (top === m) answer(false); else U.close(); });
   const askEl = () => { let m = document.getElementById('u5leave'); if (m) return m;
-    m = document.createElement('dialog'); m.id = 'u5leave'; m.className = 'dlg5 small leave5'; m.setAttribute('role', 'alertdialog'); m.setAttribute('aria-labelledby', 'u5l-title'); m.setAttribute('aria-describedby', 'u5l-text');
+    m = document.createElement('dialog'); m.id = 'u5leave'; m.className = 'dlg5 small leave5'; m.setAttribute('role', 'alertdialog'); m.setAttribute('aria-labelledby', 'u5l-title'); m.setAttribute('aria-describedby', 'u5l-text'); m.setAttribute('closedby', 'none');
     document.body.append(m);
-    const answer = (go) => { const q = asking; asking = null; if (m.open) m.close(); if (!q) return;
-      if (go) { pass = Date.now(); if (!q.inDialog) { const d = drafts(); Object.keys(d).forEach((k) => delete d[k]); } q.leave(); }
-      else if (q.stay) q.stay(); else if (q.from && q.from.isConnected) q.from.focus(); };
     m.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-leave]'); if (!b && e.target !== m) return; e.stopPropagation(); answer(!!b && b.dataset.leave === 'go'); });
-    m.addEventListener('cancel', (e) => { e.preventDefault(); answer(false); });
+    m.addEventListener('cancel', (e) => { e.preventDefault(); if (!escaped()) answer(false); });
     m.addEventListener('close', () => { if (!m.open) answer(false); });
     return m; };
   const ask = (inDialog, leave, stay) => { const m = askEl(), a = document.activeElement;
