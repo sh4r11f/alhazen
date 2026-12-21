@@ -227,7 +227,7 @@
     fillProj(); K.short = proj.title; fillModes();
     for (const k of Object.keys(K.details)) delete K.details[k];
     known.clear();
-    K.tempRig = K.tempTarget = K.tempParams = K.tempParamsOf = null;
+    K.tempRig = K.tempTarget = K.tempTargetOf = K.tempParams = K.tempParamsOf = null;
     if (K.noteDrafts) for (const k of Object.keys(K.noteDrafts)) delete K.noteDrafts[k];
     /* The model is built before the form's choices are read: the old experiment's are not fitted to the new one. */
     const fit = K.fitSetup; K.fitSetup = null; K.build();

@@ -172,15 +172,18 @@
   /* Only Run, Test (without the mouse as gaze) and Training calibrate the eye tracker, and only on a rig that has one. */
   const tracked = () => { const r = K.rig(S().rig), v = K.tempRig && K.tempRig.name === r.name ? K.tempRig.values : r.values; return !!(v && v.devices && v.devices.eyetracker); };
   S4.calibrates = (m = S().mode) => ['run', 'test', 'training'].includes(m) && !(m === 'test' && S().mouseGaze) && !(m === 'training' && S().rehearse) && tracked();
+  S4.keptTarget = () => { const k = K.presets[S().preset] ? S().preset : Object.keys(K.presets)[0]; return K.tempTarget && K.tempTargetOf === k ? K.tempTarget : null; };
   S4.draft = (m = S().mode) => {
     const s = S(), script = isScript(m), ps = (proj.parameter_sets || []).find((x) => x.label === s.paramSet), rig = K.rig(s.rig);
     const d = {project: proj.id, mode: m, task: script ? null : (ps && ps.task) || proj.default_task || null, parameter_set: !script && usesParams(m) && ps ? ps.label : null,
       trials: Number(s.trials), headless: m === 'simulate' && !!s.headless, mouse: m === 'test' && !!s.mouseGaze, extra_args: s.extra || ''};
     if (m === 'training' && s.ladder) Object.assign(d, {task: null, parameter_set: null, ladder: s.ladder, stage: s.stage || (((proj.ladders || []).find((l) => l.label === s.ladder) || {}).stages || [{}])[0].id || null, rehearse: !!s.rehearse, headless: !!s.rehearse && !!s.headless});
     if (m === 'measure') d.measurements = (proj.measurements || []).map((x) => x.key).filter((k) => (s.measurements || []).includes(k));
-    if (S4.calibrates(m) && s.preset && K.presets[s.preset] && !K.tempTarget) d.calibration_preset = s.preset;
+    /* A target kept with Use for this run is the preset's it was changed in: another preset chosen since runs as itself. */
+    const kt = S4.keptTarget();
+    if (S4.calibrates(m) && s.preset && K.presets[s.preset] && !kt) d.calibration_preset = s.preset;
     if (rig.id) { d.rig_config = rig.id; const v = K.tempRig && K.tempRig.name === rig.name ? JSON.parse(JSON.stringify(K.tempRig.values)) : null;
-      if (m !== 'measure' && (v || (K.tempTarget && S4.calibrates(m)))) { d.rig_values = v || JSON.parse(JSON.stringify(rig.values)); if (K.tempTarget && S4.calibrates(m) && d.rig_values.devices && d.rig_values.devices.eyetracker) d.rig_values.devices.eyetracker.calibration_target = K.tempTarget; } }
+      if (m !== 'measure' && (v || (kt && S4.calibrates(m)))) { d.rig_values = v || JSON.parse(JSON.stringify(rig.values)); if (kt && S4.calibrates(m) && d.rig_values.devices && d.rig_values.devices.eyetracker) d.rig_values.devices.eyetracker.calibration_target = kt; } }
     /* The Run page's species choice goes into the session's own copy of the rig. "Not set" leaves the rig config as it is saved. */
     const tracker = ((d.rig_values || rig.values || {}).devices || {}).eyetracker;
     if (rig.id && m !== 'measure' && s.species && tracker && tracker.backend === 'viewpixx' && tracker.species !== s.species) {
@@ -678,7 +681,7 @@
   async function start(m) {
     if (S4.blocker(m) || run.starting) { const set = S4.site(); if (set && set.error && !K.siteTried) { K.siteTried = true; K.refresh(); } return; }
     run.starting = true; run.error = ''; run.stopAsked = false; renderLaunch();
-    try { const r = await window.Boot.api('/api/runs', S4.request(m)); run.id = r.id; run.fresh = true; K.tempRig = K.tempTarget = K.tempParams = null; K.acts['r4-site-clear'](); }
+    try { const r = await window.Boot.api('/api/runs', S4.request(m)); run.id = r.id; run.fresh = true; K.tempRig = K.tempTarget = K.tempTargetOf = K.tempParams = null; K.acts['r4-site-clear'](); }
     catch (e) { run.error = e.message; }
     run.starting = false;
     await refreshRuns(true);

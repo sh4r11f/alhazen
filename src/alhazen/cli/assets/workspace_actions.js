@@ -58,7 +58,7 @@
     /* ---- Config editors: a rig config is saved on this machine; a preset and a parameter file are changed for one run ---- */
     'cfg-use': async (el, c) => { const [kind, name] = el.dataset.arg.split(/:(.*)/), v = JSON.parse(JSON.stringify(c.values));
       if (kind === 'rig') { const r = K.rig(name); await api('/api/rig-settings', {id: r.id, values: v, sha256: r.sha256}); K.tempRig = {name: r.name, values: v}; }
-      else if (kind === 'cal') { K.tempTarget = (await cal('use', v)).target; }
+      else if (kind === 'cal') { K.tempTarget = (await cal('use', v)).target; K.tempTargetOf = name; }
       else { /* A draft put back to the saved values is no draft: the run is the config's again. */ const kept = (await task('use', name, v)).values, draft = !c.form || !c.form.saved || JSON.stringify(c.values) !== JSON.stringify(c.form.saved); K.tempParams = draft ? kept : null; K.tempParamsOf = draft ? name : null; }
       if (K.rerender) K.rerender(); },
     /* The rig config as edited, checked as it would be on Save; nothing is written. */
@@ -67,7 +67,7 @@
       const ch = (out.changes || []).map((x) => x.path || String(x));
       c.keep = true; c.msg = ch.length ? `This config is valid. Saving it would change ${ch.length} setting${ch.length === 1 ? '' : 's'}: ${ch.join(', ')}.` : 'This config is valid, and the same as the saved one.'; },
     'cfg-update': async (el, c) => { const [kind, name] = el.dataset.arg.split(/:(.*)/);
-      if (kind === 'cal') { await cal('update', c.values, {selected: name}); K.tempTarget = null; await again('session_rig'); return; }
+      if (kind === 'cal') { await cal('update', c.values, {selected: name}); K.tempTarget = K.tempTargetOf = null; await again('session_rig'); return; }
       if (kind === 'par') { await task('update', name, c.values); K.tempParams = null; K.drop('/api/config'); await again('experiments'); return; }
       const r = K.rig(name), ev = K.eventChoices(c.values), chosen = ev.lines.length + ev.diode.length > 0, values = JSON.parse(JSON.stringify(c.values));
       /* Event choices are never written into a machine's config (machine_rig.strip_events): they are the session's.
@@ -84,7 +84,7 @@
       } else if (K.tempRig && K.tempRig.name === r.name) K.tempRig = null;
       await again('rig_configs', 'session_rig'); },
     'cfg-saveas': async (el, c) => { const [kind, name] = el.dataset.arg.split(/:(.*)/), n = el.closest('.popover5, .pop5, dialog').querySelector('[name=saveas-name]').value.trim();
-      if (kind === 'cal') { const out = await cal('copy', c.values, {name: n}); K.tempTarget = null; await again('session_rig'); if (out.selected) K.setSetup('preset', out.selected); if (K.rerender) K.rerender(); return; }
+      if (kind === 'cal') { const out = await cal('copy', c.values, {name: n}); K.tempTarget = K.tempTargetOf = null; await again('session_rig'); if (out.selected) K.setSetup('preset', out.selected); if (K.rerender) K.rerender(); return; }
       if (kind === 'par') { const out = await task('copy', name, c.values, {name: n}); K.tempParams = null; K.drop('/api/config'); await again('experiments'); if (out.label) K.setSetup('paramSet', out.label); if (K.rerender) K.rerender(); return; }
       const r = K.rig(name), out = await api('/api/machine-rigs/create', {copy_of: r.id, values: c.values, sha256: r.sha256, name: n}); await again('rig_configs');
       const made = K.rigs.find((x) => x.id === out.created); if (made) K.setSetup('rig', made.name); await again('session_rig'); },
