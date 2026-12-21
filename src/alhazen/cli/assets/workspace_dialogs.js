@@ -171,7 +171,7 @@
     return {title: `Measure rig “${r.name}”`, what: 'Runs a measurement on the rig; its result is written into this rig config.', wide: true,
       body: r.id && window.RigMeasure ? '<div class="rmx-host" data-measure></div>' : '<div class="empty"><h3>No rig config to measure</h3><p class="muted">Add a rig config in Settings, Rigs first.</p></div>',
       ready: (d) => { const host = d.querySelector('[data-measure]'); if (host) window.RigMeasure.render(host, {config: r, api: window.Boot.api, date: (t) => `${K.date(t)}, ${K.time(t)}`, document}); },
-      right: [cancel('Close')]}; };
+      stands: true, right: [cancel('Close')]}; };
 
   /* ---- People ---- */
   D.subject = (code) => { const s = K.subjects.find((x) => x.code === code) || {};

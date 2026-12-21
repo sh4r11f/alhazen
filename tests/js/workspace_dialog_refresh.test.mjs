@@ -80,3 +80,15 @@ test('Overview: an interpreter chosen for a dialog is not put in another dialog 
   assert.equal(page.window.Forms.of(d()).form.values.python, held);
   assert.deepEqual(page.problems(), []);
 });
+
+/* Measure rig draws itself: its In a window tick and Subject ID are in the element, and a run that ended
+ * elsewhere (a background refresh) drew the dialog again without them. */
+test('Measure rig: what was chosen in the dialog is kept over a background refresh', async () => {
+  const t = await load(); await t.page.open('measure');
+  const host = t.d().querySelector('[data-measure]'); assert.ok(host, 'the measurements are drawn in the dialog');
+  host.dataset.mark = 'chosen';
+  await t.refresh();
+  assert.ok(t.d().open);
+  assert.equal(t.d().querySelector('[data-measure]').dataset.mark, 'chosen', 'the same dialog, not one opened again');
+  assert.deepEqual(t.page.problems(), []);
+});

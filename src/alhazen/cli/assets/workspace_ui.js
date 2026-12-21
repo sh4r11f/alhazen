@@ -421,7 +421,8 @@
   let stays = false, found = null;
   U.close = (redraw = false) => { const d = document.getElementById('u5dialog'); if (!d || !d.open) return;
     /* A redraw nobody asked for leaves a dialog with unsaved edits as it stands: what was typed in it stays. */
-    stays = redraw && K._bg === true && dirtyDialog(); if (stays) return;
+    /* So does one that draws itself (stands): what was chosen in it is in the element, not in the address. */
+    stays = redraw && K._bg === true && (dirtyDialog() || !!(current && current.spec.stands)); if (stays) return;
     /* What is typed in a config editor's search is not an edit, and a redraw keeps it all the same (U.open puts it back). */
     const fb = redraw && current && d.querySelector('[data-u5-find]'); found = fb && fb.value ? {name: current.name, arg: current.arg || '', text: fb.value, focus: fb === document.activeElement, a: fb.selectionStart, b: fb.selectionEnd} : null;
     if (!redraw && !passing() && dirtyDialog()) {
