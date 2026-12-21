@@ -716,7 +716,8 @@
       refreshRuns(true); },
     'r4-otab': (el) => { const box = el.parentNode; box.querySelectorAll('[role=tab]').forEach((t) => t.setAttribute('aria-selected', String(t === el))); box.parentNode.querySelectorAll(':scope > [role=tabpanel]').forEach((p) => { p.hidden = p.id !== 'op-' + el.dataset.arg; }); quiet(S4.runHref({out: el.dataset.arg})); },
     'r4-dismiss': () => { try { localStorage.setItem(DISMISSED, JSON.stringify(Object.assign(dismissed(), {[proj.id]: run.id}))); } catch { /* ignore */ } run.id = ''; run.stopAsked = false; rerender(); },
-    'r4-monitor': () => { window.open(location.pathname + location.search + monitorHref(), '_blank', 'noopener'); },
+    /* Opened by this tab, not on its own (no noopener): the new tab starts with a copy of this tab's sessionStorage, where the API token is kept. */
+    'r4-monitor': () => { window.open(location.pathname + location.search + monitorHref(), '_blank'); },
     'r4-measure': (el) => { const k = el.dataset.measure, l = (S().measurements || []).filter((x) => x !== k); if (el.checked) l.push(k); K.setSetup('measurements', l); renderLaunch(); },
   });
   document.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.bind === 'mode' && ctx.p0 === RP()) quiet(S4.runHref({mode: e.target.value})); if (e.target.matches && e.target.matches('[data-r4-goto]') && e.target.value) location.hash = e.target.value; });

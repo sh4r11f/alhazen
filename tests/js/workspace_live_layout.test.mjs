@@ -268,7 +268,8 @@ test('Session setup while a run goes: Open the Live monitor in a new tab opens t
   await page.act(key);
   assert.equal(opened.length, 1);
   assert.match(opened[0][0], /#\/monitor\?project=/);
-  assert.deepEqual(opened[0].slice(1), ['_blank', 'noopener']);
+  /* Not noopener: the new tab is this dashboard's own page and needs this tab's API token (sessionStorage is copied only to a tab this one opened). */
+  assert.deepEqual(opened[0].slice(1), ['_blank']);
   /* The page it opens frames the live monitor. */
   await page.go(opened[0][0].slice(opened[0][0].indexOf('#')));
   assert.match(page.main(), /data-mon-frame|data-mon\b/);
