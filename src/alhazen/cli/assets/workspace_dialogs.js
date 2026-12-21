@@ -28,7 +28,13 @@
   const when = (iso) => `${K.date(iso)}, ${K.time(iso)}`;
   const sexLabel = (v) => (O.sexes.options.find((o) => o[0] === v) || [v, v || 'not recorded'])[1];
   const protoLabel = (p) => (O.protocols.options.find((o) => o[0] === p) || [p, p])[1];
-  const rigSummary = (r) => { const t = (fx.rig_templates.templates || []).find((x) => x.name === r.name); return `${t && t.summary ? t.summary + ' · ' : ''}${r.values.real_data ? 'real data' : 'rehearsal data only'}`; };
+  /* The config's own screen and tracker, as it is saved: the preset it came from says nothing of an edit or a new name. */
+  const rigSummary = (r) => {
+    const v = r.values || {}, m = v.monitor, t = v.devices && v.devices.eyetracker;
+    const own = m && m.width_px && m.height_px && m.refresh_rate_hz
+      ? `${m.width_px} × ${m.height_px} px · ${m.refresh_rate_hz} Hz · ${(t && t.backend) || 'no eye tracker'} · ` : '';
+    return `${own}${v.real_data ? 'real data' : 'rehearsal data only'}`;
+  };
   const presets = K.presets;
   const targetOf = (key) => Object.assign({}, clone(proj.calibration_targets.defaults), clone(presets[key].target), {pulse: Object.assign({}, proj.calibration_targets.defaults.pulse, presets[key].target.pulse || {})});
   const targetLine = (t) => (t.appearance === 'standard' ? `Dot · ${t.dot_size_px} px · ${t.dot_color}` : t.appearance === 'images' ? 'Pictures, in order' : 'Random pictures') + (t.motion === 'pulse' ? ' · pulsating' : t.motion === 'ring_shrink' ? ' · shrinking ring' : t.motion === 'ring_knock' ? ' · ring with a knock' : '');

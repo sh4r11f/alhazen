@@ -84,3 +84,14 @@ test('Initials: letters in any script count on the page, as they do for the laun
   type('H1');
   assert.equal(d.querySelector('[data-fld="initials"] [data-ferr]').hidden, false);
 });
+
+test('A rig config’s line says its own screen and tracker, not those of the preset it is named after', async () => {
+  /* The line was read from the preset of the same name: an edited config kept the preset’s numbers, a renamed one had none. */
+  const fx = fixture('current'), rig = fx.rig_configs.configs[0];
+  rig.name = 'bench';
+  rig.values = {...rig.values, monitor: {...rig.values.monitor, width_px: 1920, height_px: 1080, refresh_rate_hz: 120},
+    devices: {eyetracker: {backend: 'mouse_sim'}}, real_data: false};
+  const page = await loadWorkspace({answer: answersFrom(fx, none), hash: '#/settings/rigs'});
+  assert.ok(page.main().includes('1920 × 1080 px · 120 Hz · mouse_sim · rehearsal data only'), page.main().slice(0, 600));
+  assert.deepEqual(page.problems(), []);
+});
