@@ -122,3 +122,15 @@ test('A session of one trial is said as one trial', async () => {
   assert.match(page.B.sessionHead(s), / · 1 trial<\/p>/);
   assert.match(page.B.sessionHead(Object.assign({}, s, {trials: 2})), / · 2 trials<\/p>/);
 });
+
+test('A seed being typed when the page is drawn again is taken, and its box keeps it', async () => {
+  const page = await loadWorkspace({answer: answersFrom(fixture('current'))});
+  await page.go('#/setup');
+  const box = () => page.document.querySelector('main input[name=seed]');
+  box().focus(); box().value = '4242';
+  page.K.rerender(true); await page.settle();
+  assert.equal(page.K.setup.seed, '4242', 'what was typed is the run’s seed, though the box was never left');
+  assert.equal(box().value, '4242');
+  assert.equal(page.document.activeElement, box(), 'and typing goes on in it');
+  assert.deepEqual(page.problems(), []);
+});

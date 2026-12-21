@@ -68,14 +68,17 @@
   /* Drawing the same page again is not a move to another: the page keeps its place. */
   /* What was typed and not saved is not lost to a redraw: the page's own text boxes get it back, with the caret, and a redraw
    * nobody asked for (bg: something read arrived, a run ended) leaves a dialog that holds edits as it is (U.close). */
-  const TYPED = 'main textarea[name], main input[type=text][data-keep][name]';
+  /* A choice of the session's form is taken when its box is left. One being typed when the page is drawn again is taken then, so the form drawn holds it and the box keeps the caret. */
+  const BOUND = 'main input[data-bind][name]:not([type=checkbox]):not([type=radio])';
+  const takeBound = () => { let any = false; document.querySelectorAll(BOUND).forEach((n) => { if (n.disabled || n.readOnly || n.value === n.defaultValue) return; K.setup[n.dataset.bind] = n.value; any = true; }); if (any) K.store.set('setup.' + proj.id, K.setup); };
+  const TYPED = 'main textarea[name], main input[type=text][data-keep][name], ' + BOUND;
   const typed = () => { const seen = {}; return [...document.querySelectorAll(TYPED)].map((n) => { const i = (seen[n.name] = (seen[n.name] || 0) + 1) - 1; return n.disabled || n.readOnly || n.value === n.defaultValue ? null : {name: n.name, i, value: n.value, focus: n === document.activeElement, a: n.selectionStart, b: n.selectionEnd, top: n.scrollTop}; }).filter(Boolean); };
   const retype = (was) => { for (const t of was) { const n = [...document.querySelectorAll(TYPED)].filter((x) => x.name === t.name)[t.i]; if (!n || n.disabled || n.readOnly || n.value !== n.defaultValue) continue; n.value = t.value; n.scrollTop = t.top; if (t.focus && !document.querySelector('dialog[open]')) { n.focus({preventScroll: true}); try { n.setSelectionRange(t.a, t.b); } catch { /* not a text control */ } } } };
   /* Nor is what an upload is asking (trust this host, a code, the preview's Upload now): its box, with its keys, goes back where the redraw left an empty one. */
   const UPBOX = 'main [data-up-box]';
   const asking = () => [...document.querySelectorAll(UPBOX)].filter((n) => n.dataset.upBox && n.firstChild);
   const reask = (was) => { for (const old of was) { const n = [...document.querySelectorAll(UPBOX)].find((x) => x.dataset.upBox === old.dataset.upBox); if (n && n !== old && !n.firstChild) n.replaceWith(old); } };
-  const rerender = (bg) => { K._nav = false; const was = typed(), asked = asking(); K._bg = bg === true; try { window.dispatchEvent(new HashChangeEvent('hashchange')); } finally { K._bg = false; } retype(was); reask(asked); };
+  const rerender = (bg) => { K._nav = false; const was = typed(), asked = asking(); takeBound(); K._bg = bg === true; try { window.dispatchEvent(new HashChangeEvent('hashchange')); } finally { K._bg = false; } retype(was); reask(asked); };
   const replaceHash = (href) => { if (location.hash === href) rerender(); else location.replace(href); };
   const quiet = (href) => { try { history.replaceState(null, '', href); } catch { /* file:// in some browsers */ } const p = parse(); ctx.q = p.q; if (onRun(ctx.p0) && run.state !== 'ready') run.href = hashNow(); };
   const mmss = (s) => { s = Math.max(0, Math.floor(s)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
