@@ -483,8 +483,8 @@ Shut down are in Settings at the foot of the rail.
 
 1. Select an experiment in the rail (Experiments here).
 2. Choose a mode and its options (the Mode menu lists the modes and the
-   experiment's scripts by name, and opens on Preview images when the
-   experiment has it, else on Simulate). **Rig** offers this machine's rig
+   experiment's scripts by name, and opens on the mode of the experiment's
+   last launch, else on Simulate). **Rig** offers this machine's rig
    configs and nothing else: a chooser with the default chosen (or the one
    the page was opened for, `?rig=<name>`); a config that cannot run is
    listed with the reason but cannot be chosen
