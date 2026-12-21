@@ -266,6 +266,7 @@
   K.acts['u5-type'] = (el) => { const wrap = el.closest('.path5'); typeLine(wrap, wrap.querySelector('.path5-type').hidden); };
   const BROWSE_HINT_MS = 8000;
   K.acts['u5-browse'] = async (el) => { const wrap = el.closest('.path5'), sel = wrap.querySelector('select'), note = wrap.querySelector('.path5-why'), word = sel.dataset.pick || 'folder', place = el.closest('dialog') || {}; if (el.disabled) return;
+    const asked = location.hash;
     el.disabled = true; el.setAttribute('aria-busy', 'true'); el.textContent = 'Choosing…';
     typeLine(wrap, false);
     /* The chooser opens in front. Only one that has not answered for a while is said to be open, and where to look for it. */
@@ -274,8 +275,9 @@
     clearTimeout(slow); el.disabled = false; el.removeAttribute('aria-busy'); el.textContent = 'Browse…'; note.hidden = true; note.textContent = '';
     if (!el.isConnected) {
       /* The page was redrawn behind the chooser (its first refresh, two seconds after it loads), and the dialog with
-       * it: the folder chosen goes to the same field as it is now. */
-      const now = a && a.path && place.id && document.getElementById(place.id);
+       * it: the folder chosen goes to the same field as it is now. Only while the address still names the same dialog:
+       * another one opened in its place (another upload server's) is not given this one's folder. */
+      const now = a && a.path && location.hash === asked && place.id && document.getElementById(place.id);
       const to = now && now.open ? [...now.querySelectorAll('.path5 select')].find((x) => x.name === sel.name) : null;
       if (to) { usePath(to, a.path); (to._lb || to).focus(); }
       return; }

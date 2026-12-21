@@ -63,3 +63,20 @@ test('Overview: a folder chosen while the page was redrawn behind the chooser la
   assert.equal(fld().querySelector('.path5-type').hidden, true);
   assert.deepEqual(page.problems(), []);
 });
+
+test('Overview: an interpreter chosen for a dialog is not put in another dialog opened in its place behind the chooser', async () => {
+  let answer; const fx = fixture('current');
+  const page = await loadWorkspace({hash: '#/overview', answer: answersFrom(fx, (path) => {
+    if (path === '/api/manage/choose-path') return new Promise((r) => { answer = r; });
+    throw Object.assign(new Error('Not found'), {status: 404});
+  })});
+  await page.open('register');
+  const d = () => page.document.getElementById('u5dialog'), fld = () => d().querySelector('[data-fld="python"]');
+  const going = page.window.K.acts['u5-browse'](fld().querySelector('[data-act="u5-browse"]'));
+  await page.act(d().querySelector('.d5-foot [data-act="close"]')); await page.open('project');
+  assert.match(page.dialog(), /Project settings/); const was = fld().querySelector('select').value; const held = page.window.Forms.of(d()).form.values.python;
+  answer({available: true, path: '/opt/other/bin/python'}); await going; await page.settle();
+  assert.equal(fld().querySelector('select').value, was);
+  assert.equal(page.window.Forms.of(d()).form.values.python, held);
+  assert.deepEqual(page.problems(), []);
+});
