@@ -396,6 +396,13 @@ the folder follow under the heading in small print. A title that is there but
 is not a non-empty string is reported in red under the heading, and the
 experiment is shown under its slug meanwhile.
 
+**Two tabs.** What another tab (or the platform) can change is read again
+when a tab is come back to, that is when it regains focus or becomes visible:
+the experiments, the rig configs, the upload servers, and the open
+experiment's subjects, sessions and session rig. A dialog or a page with
+something typed and not saved is left as it is, with any file chosen in it;
+the lists are read once it is saved or discarded.
+
 The selected experiment opens on the page last used for it (the table above);
 a page whose script is missing says so plainly ("Data inspection is not
 available", "Live session and Results are not available") rather than staying

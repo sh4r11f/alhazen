@@ -70,3 +70,13 @@ def test_the_wired_back_keys_are_documented_where_the_page_draws_them():
     )
     assert "offer *Cancel upload*" in doc
     assert "'Cancel upload'" in _asset("workspace_upload.js")
+
+
+def test_what_is_read_again_when_a_tab_is_come_back_to_is_documented():
+    doc = " ".join(_doc().split())
+    assert "when it regains focus or becomes visible" in doc
+    source = _asset("workspace_actions.js")
+    assert "window.addEventListener('focus'" in source
+    assert "document.addEventListener('visibilitychange'" in source
+    regain = "['experiments', 'rig_configs', 'servers', 'subjects', 'sessions', 'session_rig']"
+    assert f"K.REGAIN = {regain}" in source

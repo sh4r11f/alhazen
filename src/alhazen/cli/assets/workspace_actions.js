@@ -207,6 +207,13 @@
   K.followSync = () => { clearTimeout(K._sync); const parts = () => ['rig_configs', 'servers'].filter((k) => ((fx[k] || {}).sync || {}).syncing);
     const step = async () => { const keys = parts(); if (!keys.length) return; if (window.U5 && window.U5.dirty && window.U5.dirty()) { K._sync = setTimeout(step, 1500); return; } const said = () => JSON.stringify(keys.map((k) => fx[k]), (k, v) => (k === 'syncing' ? undefined : v)), was = said(); try { await Boot.load(keys); /* A sync that found nothing new draws nothing again. */ if (said() !== was) { K.build(); if (K.rerender) K.rerender(true); } } catch (e) { /* asked again on the next step */ } if (parts().length) K._sync = setTimeout(step, 1500); }; if (parts().length) K._sync = setTimeout(step, 1500); };
   K.followSync();
+  /* The lists another tab (or the platform) can change are read again when this tab is come back to: it regains focus or becomes visible. What is typed and not saved (a dialog, a page's draft, a chosen file) is kept: the reading waits until it is saved or discarded. */
+  K.REGAIN = ['experiments', 'rig_configs', 'servers', 'subjects', 'sessions', 'session_rig'];
+  K.regain = () => { if (document.hidden || K._regain) return K._regain || Promise.resolve();
+    const step = async () => { if (window.U5 && window.U5.dirty && window.U5.dirty()) { await new Promise((r) => { K._regainWait = setTimeout(r, 1500); }); return step(); } const said = () => JSON.stringify(K.REGAIN.map((k) => fx[k])), was = said(); try { await Boot.load(K.REGAIN); /* Nothing new draws nothing again. */ if (said() !== was) { K.build(); if (K.rerender) K.rerender(true); if (K.followSync) K.followSync(); } } catch (e) { /* read again the next time the tab is come back to */ } };
+    K._regain = step().finally(() => { K._regain = null; }); return K._regain; };
+  window.addEventListener('focus', () => { K.regain(); });
+  document.addEventListener('visibilitychange', () => { K.regain(); });
   A.ctx = (el, more = {}) => { const l = window.U5 && window.U5.formOf(el); return Object.assign({values: l ? l.form.values : null, form: l ? l.form : null}, more); };
   K.acts.do = (el) => A.run(el.dataset.do, el, A.ctx(el));
   /* Import from a file starts at the file chooser each time it is opened from a menu. */
