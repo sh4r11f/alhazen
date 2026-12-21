@@ -79,7 +79,15 @@ def read_mapping(path: str | Path) -> dict[str, Any]:
             raise ConfigError(f"{path} is a directory, not a config file") from e
         raise ConfigError(f"cannot read config file {path}: {e.strerror or e}") from e
     except yaml.YAMLError as e:
-        raise ConfigError(f"invalid YAML in {path}: {e}") from e
+        # A Windows path typed in double quotes has its backslashes read as
+        # escapes. YAML's own words do not say what to write instead.
+        hint = (
+            ". Inside double quotes a backslash starts an escape: write a Windows "
+            "path in single quotes ('D:\\lab\\data'), or with forward slashes"
+            if "escape character" in str(e)
+            else ""
+        )
+        raise ConfigError(f"invalid YAML in {path}: {e}{hint}") from e
     if raw is None:
         raw = {}
     if not isinstance(raw, dict):

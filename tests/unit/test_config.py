@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from alhazen.config.loader import load_model, load_rig
+from alhazen.config.loader import load_model, load_rig, read_mapping
 from alhazen.config.models import (
     INITIALS_RULE,
     DevicesConfig,
@@ -478,6 +478,15 @@ class TestLoader:
     def test_missing_file_named(self, tmp_path):
         with pytest.raises(ConfigError, match="not found"):
             load_rig(tmp_path / "nope.yaml")
+
+    def test_a_windows_path_in_double_quotes_says_what_to_write(self, tmp_path):
+        p = tmp_path / "rig.yaml"
+        p.write_text('data_root: "D:\\lab\\data"\n', encoding="utf-8")
+        with pytest.raises(ConfigError, match="single quotes .* or with forward slashes"):
+            load_rig(p)
+        # The same path in single quotes, or bare, is the path.
+        p.write_text("data_root: 'D:\\lab\\data'\n", encoding="utf-8")
+        assert read_mapping(p)["data_root"] == "D:\\lab\\data"
 
     def test_invalid_yaml_named(self, tmp_path):
         path = tmp_path / "rig.yaml"
