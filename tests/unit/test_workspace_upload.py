@@ -907,6 +907,10 @@ def test_a_local_copy_too_deep_for_windows_is_refused_before_anything_is_written
     assert put() == {"sub-01/events.csv": item.sha256}
     monkeypatch.setattr(upload_transport, "windows_path_limit", lambda: None)
     assert put() == {}
+    # Nor is a folder in Windows' extended-length form, which the limit does not apply to.
+    monkeypatch.setattr(upload_transport, "windows_path_limit", lambda: 1)
+    monkeypatch.setattr(upload_transport.os.path, "abspath", lambda p: "\\\\?\\" + str(p))
+    copy._refuse_paths_too_long(root / "exp-rehearsal", [item])
     assert (root / "exp-rehearsal" / "sub-01" / "events.csv").read_bytes() == local.read_bytes()
 
 

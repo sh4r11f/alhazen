@@ -384,7 +384,8 @@ class LocalCopy:
             (os.path.abspath(self._partial(base / check_relative(p.remote))) for p in puts),
             key=len,
         )
-        if len(longest) < limit:
+        # A folder given in the extended-length form is not under the limit.
+        if len(longest) < limit or longest.startswith("\\\\?\\"):
             return
         over = len(longest) - (limit - 1)
         raise UploadError(

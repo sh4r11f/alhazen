@@ -18,8 +18,9 @@
   /* While the library uploads an experiment in the background, read it again until the job ends, so the page says how it went. */
   /* Followed too while the launcher reads the library itself (after it starts, or a connection changes): its first answer holds no copy yet. */
   K.followUpload = () => { clearTimeout(K._up); const busy = () => !!fx.library.refreshing || Object.values(fx.library.uploads || {}).concat((fx.library.items || []).map((x) => x.job)).some((j) => j && j.status === 'running');
-    /* Unsaved edits are not drawn over: it asks again once they are saved or left. */
-    const step = async () => { if (window.U5 && window.U5.dirty && window.U5.dirty()) { K._up = setTimeout(step, 1500); return; } try { await again('library'); } catch (e) { /* asked again on the next step */ } if (busy()) K._up = setTimeout(step, 1500); }; if (busy()) K._up = setTimeout(step, 1500); };
+    /* Unsaved edits are not drawn over: it asks again once they are saved or left. Its redraw is one nobody asked for,
+     * so a dialog keeps what is typed or chosen in it (U.close). */
+    const step = async () => { if (window.U5 && window.U5.dirty && window.U5.dirty()) { K._up = setTimeout(step, 1500); return; } try { await Boot.load(['library']); K.build(); if (K.rerender) K.rerender(true); if (K.followSync) K.followSync(); } catch (e) { /* asked again on the next step */ } if (busy()) K._up = setTimeout(step, 1500); }; if (busy()) K._up = setTimeout(step, 1500); };
   /* What an action answers: in a dialog, the one alert at the top of its body (U.say); elsewhere a toast. */
   /* Session setup follows a rig config that was just made this machine's default, as the dashboard before this design did (1d8851c opened on the default unless one was picked in the form). */
   const follow = (id) => { const r = K.rigs.find((x) => x.id === id); if (r && !r.problem && K.setup.rig !== r.name) K.setSetup('rig', r.name); };
@@ -91,17 +92,18 @@
       const made = K.rigs.find((x) => x.id === out.created); if (made) K.setSetup('rig', made.name); await again('session_rig'); },
     /* ---- Experiments ---- */
     'open-project': async (el) => { Boot.open(el.dataset.arg); },
-    recheck: async () => { await api('/api/projects', {project: proj.id, path: proj.path, python: proj.python || ''}); await again('experiments', 'system'); },
+    /* A task's defaults and its parameter choices are read in the experiment's interpreter: another one, or a changed environment, may answer others. */
+    recheck: async () => { await api('/api/projects', {project: proj.id, path: proj.path, python: proj.python || ''}); K.drop('/api/task-settings'); K.drop('/api/schema'); await again('experiments', 'system', 'task_schema'); },
     'check-folder': async (el, c) => { const v = c.values || {}; const a = await api(`/api/manage/folder?path=${encodeURIComponent(v.folder || '')}&python=${encodeURIComponent(v.python || '')}`); c.keep = true; c.msg = a.error || a.problem || a.note || a.message || (a.ok === false ? 'This folder cannot be registered.' : `Found ${a.title || a.name || 'an experiment'}${a.alhazen_version ? ` · alhazen ${a.alhazen_version}` : ''}.`); },
-    register: async (el, c) => { const p = await api('/api/manage/register', {path: c.values.folder, python: c.values.python || ''}); K.drop('/api/manage/overview'); if (p && p.id === Boot.project) K.drop('/api/config'); await Boot.load(['experiments']); if (p && p.id) { if (p.id === Boot.project) await again('system'); Boot.open(p.id); } },
-    'project-save': async (el, c) => { await api('/api/projects', {project: proj.id, path: proj.path, python: c.values.python || ''}); await again('experiments', 'system'); },
+    register: async (el, c) => { const p = await api('/api/manage/register', {path: c.values.folder, python: c.values.python || ''}); K.drop('/api/manage/overview'); if (p && p.id === Boot.project) { K.drop('/api/config'); K.drop('/api/task-settings'); } await Boot.load(['experiments']); if (p && p.id) { if (p.id === Boot.project) await again('system'); Boot.open(p.id); } },
+    'project-save': async (el, c) => { await api('/api/projects', {project: proj.id, path: proj.path, python: c.values.python || ''}); K.drop('/api/task-settings'); K.drop('/api/schema'); await again('experiments', 'system', 'task_schema'); },
     /* Delete (unregister) the experiment named by the button, not only the open one. The open one goes to
      * Overview; deleting another keeps this page, in place. */
     unregister: async (el) => { const id = (el && el.dataset.arg) || pid(); await api('/api/projects/remove', {id}); K.drop('/api/manage/overview'); if (id === Boot.project) { await Boot.load(['experiments']); Boot.open(''); } else await again('experiments'); },
     archive: async (el) => { const id = (el && el.dataset.arg) || pid(); await api('/api/manage/archive', {project: id, archived: true}); K.drop('/api/manage/overview'); await again('experiments'); },
     /* Read a registered folder again (after it was updated to a newer version): registering it again keeps
      * its notes, archive state and chosen interpreter, and re-reads its versions and tasks. */
-    reload: async (el) => { const id = (el && el.dataset.arg) || pid(), x = K.projects.find((p) => p.id === id); if (!x) throw new Error('That experiment is no longer registered'); await api('/api/manage/register', {project: x.id, path: x.path, python: ''}); K.drop('/api/manage/overview'); if (id === Boot.project) { K.drop('/api/config'); await again('experiments', 'system'); } else await again('experiments'); },
+    reload: async (el) => { const id = (el && el.dataset.arg) || pid(), x = K.projects.find((p) => p.id === id); if (!x) throw new Error('That experiment is no longer registered'); await api('/api/manage/register', {project: x.id, path: x.path, python: ''}); K.drop('/api/manage/overview'); if (id === Boot.project) { K.drop('/api/config'); K.drop('/api/task-settings'); await again('experiments', 'system'); } else await again('experiments'); },
     restore: async (el) => { await api('/api/manage/archive', {project: el.dataset.arg || pid(), archived: false}); await again('experiments'); },
     'meta-save': async (el) => { const box = el.closest('form, .stack, section') || document, g = (n) => (box.querySelector(`[name="${n}"]`) || {}).value || ''; await api('/api/manage/meta', {project: pid(), fields: {description: g('exp-desc'), notes: g('exp-notes')}}); /* Saved: what is in the boxes is no longer an unsaved edit. */ box.querySelectorAll('textarea').forEach((t) => { t.defaultValue = t.value; }); await again('experiments'); },
     /* ---- People ---- */

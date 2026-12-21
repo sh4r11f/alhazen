@@ -14,6 +14,7 @@ import stat
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -1064,6 +1065,33 @@ class TestTheKeyFile:
             export_deidentified(data_root, tmp_path / "export", key_path=key, shuffle=in_order)
         assert key.read_text() == theirs
         assert not (tmp_path / "export").exists()
+
+    def test_a_key_saved_by_the_program_that_held_it_is_not_written_over(
+        self, data_root, tmp_path, monkeypatch
+    ):
+        """On Windows a spreadsheet holding the key refuses the replacement, which is tried
+        again: what it saved before letting go is not the file that was read."""
+        import alhazen._atomic as atomic
+
+        key = tmp_path / "key.tsv"
+        key.write_text("subject\texport_id\nab07\tP009\n")
+        key.chmod(0o600)
+        theirs = "subject\texport_id\nab07\tP009\nzz99\tP010\n"
+        real = os.replace
+
+        def held(source, target):
+            if Path(target) == key and key.read_text() != theirs:
+                key.write_text(theirs)
+                raise PermissionError(13, "Access is denied")
+            return real(source, target)
+
+        monkeypatch.setattr(atomic.os, "replace", held)
+        # Only the replacement is on Windows here: the rest of the export stays on this platform.
+        monkeypatch.setattr(atomic, "sys", SimpleNamespace(platform="win32"))
+        monkeypatch.setattr(atomic.time, "sleep", lambda s: None)
+        with pytest.raises(DataError, match="changed while the export ran"):
+            export_deidentified(data_root, tmp_path / "export", key_path=key, shuffle=in_order)
+        assert key.read_text() == theirs
 
     def test_the_report_says_the_copy_is_to_be_read_first(self, data_root, tmp_path, capsys):
         out = tmp_path / "export"
