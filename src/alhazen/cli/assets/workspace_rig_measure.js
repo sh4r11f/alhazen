@@ -135,6 +135,13 @@ const RigMeasure = (() => {
     return out;
   }
 
+  /* When and where a measurement's value was taken. One with no value (never run, or only an attempt that
+   * gave none: unavailable, cancelled) has no time or source of its own to say. */
+  function takenText(r, date = (s) => String(s || '').slice(0, 10)) {
+    if (!r.state) return 'No value yet: the rig config holds what was typed in.';
+    return `${date(r.at)} · from the ${sourceText(r)}${r.config && r.config.revision !== undefined ? ` · config revision ${r.config.revision}` : ''}`;
+  }
+
   function canApplyGamma(entry) {
     // Readings made through a gamma correction verify it; they are never a gamma to apply.
     return ((entry && entry.jobs) || []).some((j) => j.key === 'monitor.luminance'
@@ -489,9 +496,7 @@ const RigMeasure = (() => {
           const value = el(doc, 'p', 'mvalue');
           value.append(stateTag(doc, r.state));
           if (r.summary) value.append(el(doc, 'span', 'rmx-summary', r.summary));
-          value.append(el(doc, 'span', 'fhint', r.measured
-            ? `${date(r.at)} · from the ${sourceText(r)}${r.config && r.config.revision !== undefined ? ` · config revision ${r.config.revision}` : ''}`
-            : 'No value yet: the rig config holds what was typed in.'));
+          value.append(el(doc, 'span', 'fhint', takenText(r, date)));
           card.append(value);
           const changed = changedSince(r, config);
           if (r.state && changed) card.append(el(doc, 'p', 'fhint rmx-stale', changed));
@@ -703,7 +708,7 @@ const RigMeasure = (() => {
   }
 
   return {
-    WORDS, word, rows, counts, reportOf, jobsOf, sentence, sourceText, appliedText, changedSince, lastFor, canApplyGamma, render,
+    WORDS, word, rows, counts, reportOf, jobsOf, sentence, sourceText, appliedText, changedSince, lastFor, takenText, canApplyGamma, render,
   };
 })();
 
