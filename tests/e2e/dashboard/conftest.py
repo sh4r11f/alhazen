@@ -22,6 +22,7 @@ else:
         BROWSERS,
         Dashboard,
         Page,
+        credit,
         ladder_experiment,
         scaffold,
         write_coverage,
@@ -90,6 +91,11 @@ if ON:
         yield opened
         failed = getattr(request.node, "failed", False)
         opened.close(ARTIFACTS / f"{request.node.name}-{browser.engine}" if failed else None)
+
+    @pytest.fixture(autouse=True)
+    def _credit(request: pytest.FixtureRequest) -> Iterator[None]:
+        yield
+        credit(f"{request.node.path.name}::{request.node.originalname}")
 
     def pytest_sessionfinish(session: pytest.Session) -> None:
         """What the run touched, beside what the page and the server have."""

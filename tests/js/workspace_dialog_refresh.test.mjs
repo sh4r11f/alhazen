@@ -127,3 +127,13 @@ test('Import from a file: a file chosen and not read yet is still chosen after a
   assert.equal(t.d().querySelector('input[type=file]'), box, 'the same box, with its file');
   assert.deepEqual(t.page.problems(), []);
 });
+
+test('Register: the field someone stands in is still the one they stand in after a background refresh', async () => {
+  const t = await load(); await t.page.open('register');
+  const box = () => t.d().querySelector('.d5-body input[name=python]') || [...t.d().querySelectorAll('.d5-body input[name]')].at(-1);
+  const name = box().name; box().focus();
+  t.page.K.rerender(true); await t.page.settle();
+  assert.ok(t.d().open);
+  assert.equal(t.page.document.activeElement.name, name, 'what is typed next goes where they were, not into the first box');
+  assert.deepEqual(t.page.problems(), []);
+});

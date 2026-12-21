@@ -378,6 +378,8 @@
     const first = d.querySelector('.d5-body [autofocus]') || d.querySelector('.d5-body :is(input:not([type=hidden]):not([disabled]), textarea, .lb5-btn:not([disabled]), button:not([disabled]))') || d.querySelector('.d5-foot button');
     if (first) first.focus({preventScroll: true});
     d.querySelector('.d5-body').scrollTop = 0;
+    const stood = stoodIn; stoodIn = null;
+    if (stood && stood.name === name && stood.arg === (arg || '')) { const n = d.querySelector(`.d5-body :is(input, textarea)[name="${CSS.escape(stood.field)}"]:not([disabled])`); if (n) { n.focus({preventScroll: true}); try { n.setSelectionRange(stood.a, stood.b); } catch { /* a box without a caret */ } } }
     const was = found, fb = d.querySelector('[data-u5-find]'); found = null;
     if (was && fb && was.name === name && was.arg === (arg || '')) { fb.value = was.text; fb.dispatchEvent(new Event('input', {bubbles: true})); if (was.focus) { fb.focus({preventScroll: true}); try { fb.setSelectionRange(was.a, was.b); } catch { /* a search box without a caret */ } } }
   };
@@ -452,7 +454,7 @@
     else { pushed = false; closePop(false); U.close(); if (got.menu) U.restore(got); }
   }, true);
   /* A page redraw takes the dialog down and puts it back from the address (U.close(true)): only a real close is booked. */
-  let stays = false, keepPop = false, found = null;
+  let stays = false, keepPop = false, found = null, stoodIn = null;
   /* A file chosen in a dialog and not read yet is in no form's values: a dialog opened again in its place would have none. */
   const chosen = (d) => [...d.querySelectorAll('input[type=file]')].some((n) => n.files && n.files.length > 0);
   U.close = (redraw = false) => { const d = document.getElementById('u5dialog'); if (!d || !d.open) return;
@@ -464,6 +466,8 @@
     stays = redraw && K._bg === true && (dirtyDialog() || !!(current && current.spec.stands) || menu || chosen(d)); keepPop = stays && menu; if (stays) return;
     /* What is typed in a config editor's search is not an edit, and a redraw keeps it all the same (U.open puts it back). */
     const fb = redraw && current && d.querySelector('[data-u5-find]'); found = fb && fb.value ? {name: current.name, arg: current.arg || '', text: fb.value, focus: fb === document.activeElement, a: fb.selectionStart, b: fb.selectionEnd} : null;
+    /* Nor is the field someone stands in: a redraw that opens the dialog again leaves them in it, and what they type next goes there. */
+    const at = redraw && current && document.activeElement; stoodIn = at && d.contains(at) && at.name && at.matches('input, textarea') && !at.matches('[data-u5-find]') ? {name: current.name, arg: current.arg || '', field: at.name, a: at.selectionStart, b: at.selectionEnd} : null;
     if (!redraw && !passing() && dirtyDialog()) {
       /* Back took the dialog out of the address: it is named again while the question stands. */
       if (current && hashParts()[1].get('dlg') !== current.name) { setUrl({dlg: current.name, dlgArg: current.arg || null}, true); pushed = true; }

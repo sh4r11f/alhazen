@@ -36,6 +36,16 @@ LOADED = "main h1, main [data-act=r4-stop]"
 # last test writes it beside the inventory read from the running page.
 COVER: dict[str, set[str]] = {k: set() for k in ("acts", "do", "dialogs", "pages", "routes")}
 FOUND: dict[str, set[str]] = {k: set() for k in ("acts", "do", "dialogs")}
+# The test that first touched each thing, as "kind name": the matrix names it.
+BY: dict[str, str] = {}
+
+
+def credit(test: str) -> None:
+    """What has been touched and has no test to its name yet was touched by this one."""
+    for kind, names in COVER.items():
+        for name in names:
+            BY.setdefault(f"{kind} {name}", test)
+
 
 # Runs before the page's own scripts on every load: wraps the page's tables of
 # actions and dialogs as they fill (some are added late), and tells the test
@@ -177,6 +187,10 @@ def write_coverage(to: Path) -> dict[str, Any]:
         "not exercised": [route for route in routes if not reached(route)],
         "also requested": sorted(r for r in COVER["routes"] if r not in routes),
     }
+    for kind in ("acts", "do", "dialogs"):
+        report[kind]["all"] = sorted(FOUND[kind])
+    report["routes"]["all"] = routes
+    report["by"] = dict(sorted(BY.items()))
     to.parent.mkdir(parents=True, exist_ok=True)
     to.write_text(json.dumps(report, indent=1), encoding="utf-8")
     return report
