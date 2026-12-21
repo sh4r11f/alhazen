@@ -89,3 +89,17 @@ test('values used for this run only that match the screen release the launch', a
   values.monitor.fullscreen = false;
   assert.equal(page.S4.gate('demo'), null);
 });
+
+test('where several monitors keep the size from being checked, the rig editor says why', async () => {
+  const WHY = 'This computer has several monitors, and which of them Screen index names is decided when the window opens, so Width and Height are not checked against the screen before the launch. A fullscreen run still checks them when it starts.';
+  const fx = fixture('current'), rig = fx.rig_configs.configs[0];
+  rig.values.monitor.fullscreen = true; rig.display = null; fx.rig_configs.display_unchecked = WHY;
+  const page = await loadWorkspace({hash: '#/setup?mode=demo', answer: answersFrom(fx)});
+  await page.open('rig-settings', rig.name);
+  const d = page.document.getElementById('u5dialog');
+  assert.equal(d.querySelector('[data-size-unchecked]').textContent, WHY);
+  assert.equal(d.querySelector('[data-act="rig-use-size"]'), null);
+  const {page: plain, rig: r2} = await mac(null);
+  await plain.open('rig-settings', r2.name);
+  assert.equal(plain.document.getElementById('u5dialog').querySelector('[data-size-unchecked]'), null);
+});

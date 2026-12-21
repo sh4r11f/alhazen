@@ -99,7 +99,7 @@ from alhazen.config.site import Site
 from alhazen.data.atomic import replace_atomically
 from alhazen.data.participants import check_participant
 from alhazen.devices.stand_ins import device_identities, stand_in_refusal
-from alhazen.display.drawing_size import display_check, drawing_sizes
+from alhazen.display.drawing_size import display_check, drawing_sizes, unchecked_reason
 from alhazen.errors import AlhazenError, ConfigError
 from alhazen.modes import Mode, flag_refusal, real_data_refusal
 from alhazen.modes.rehearsal import rehearsal_root
@@ -3313,6 +3313,8 @@ class Workspace:
             # tells its drawing size: what a fullscreen run would refuse for,
             # said before the launch (alhazen.display.drawing_size).
             config["display"] = display_check((config.get("values") or {}).get("monitor"), sizes)
+        # Why that is not said on this machine, where it usually is.
+        status["display_unchecked"] = unchecked_reason()
         status["sync"] = (
             self.rig_sync.state()
             if self.rig_sync is not None

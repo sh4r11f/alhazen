@@ -128,6 +128,8 @@
     /* Where this session's event lines come from, and what was left out of them (v3.10.0's Event lines block said both). */
     const sr = fx.session_rig || {}, src = sr.events_source, cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
     if (r.name === S().rig && ((src && src.label) || (sr.dropped || []).length)) spec.body = `<div class="note small" data-events-source><span class="lamp off" aria-hidden="true"></span><div><b>Event lines.</b> ${src && src.label ? esc(src.kind === 'none' || src.edited ? cap(src.label) : `Started ${src.label}`) + '.' : ''}${(sr.dropped || []).map((n) => ` Left out: ${esc(n)}.`).join('')}</div></div>${spec.body}`;
+    /* Where the screen's size is not checked before the launch though it usually is (Windows with several monitors), the editor says why. */
+    if (fx.rig_configs.display_unchecked && ((r.values || {}).monitor || {}).fullscreen !== false) spec.body += `<p class="fhint" data-size-unchecked>${esc(fx.rig_configs.display_unchecked)}</p>`;
     if (/(^|\s)#/m.test(r.text || '')) spec.body += `<p class="fhint" data-comments>Updating the config from this form writes the file anew, so the comments in it are dropped. To keep them, use “Edit the file, keeping comments…” in the config’s menu.</p>`;
     return spec; };
   K.acts['rig-use-size'] = (el) => { const l = U.formOf(el); if (!l) return;
