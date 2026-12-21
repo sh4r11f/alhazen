@@ -80,3 +80,13 @@ def test_what_is_read_again_when_a_tab_is_come_back_to_is_documented():
     assert "document.addEventListener('visibilitychange'" in source
     regain = "['experiments', 'rig_configs', 'servers', 'subjects', 'sessions', 'session_rig']"
     assert f"K.REGAIN = {regain}" in source
+
+
+def test_a_stale_rig_draft_is_documented_with_the_page_s_own_words():
+    doc = " ".join(_doc().split())
+    source = _asset("workspace_actions.js")
+    assert "STALE_DRAFT = 'This config changed since your draft'" in source
+    assert "*This config changed since your draft*" in doc
+    for key in ("Reload", "Keep my draft"):
+        assert f">{key}</button>" in source
+        assert f"**{key}**" in doc

@@ -596,6 +596,14 @@ Shut down are in Settings at the foot of the rail.
    are machine configs with their own measurements. Updating settings from
    fields rewrites the YAML.
 
+   A rig draft kept with **Use for this run** is a draft of the config as it
+   was then. When the config changed since (here, in another tab, or by an
+   edit on the platform that synced meanwhile), **Update config** from that
+   draft is refused with *This config changed since your draft* and two keys:
+   **Reload** drops the draft and opens the config as it is now; **Keep my
+   draft** saves the draft over the changed config. The change is never taken
+   back without that choice.
+
    The task dialog uses dropdowns for schema choices, checkboxes for booleans,
    and the matching text and number inputs for list items and nested fields.
    Settings opens **Task defaults** with the values from the task's default
