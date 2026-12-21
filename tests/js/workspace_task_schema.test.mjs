@@ -184,3 +184,16 @@ test('Use for this run with the saved values put back is no change to the run', 
   assert.equal(posted.filter((b) => b.action === 'use').length, 2, 'the values are still checked');
   assert.deepEqual(page.problems(), []);
 });
+
+test('a dialog with its Save as new open is still open after the dashboard reads its state again', async () => {
+  /* The menu is put back a task later, and the dialog waited with it: its own close event came first and took it out of the address for good. */
+  const {page} = await twoTasks();
+  await page.open('params', 'plain');
+  const d = () => page.document.getElementById('u5dialog');
+  page.U.popover(d().querySelector('[data-pop="saveas"]'), page.document.getElementById('pop-saveas'), 'saveas');
+  assert.match(page.hash, /[?&]menu=saveas/);
+  page.K.rerender(true); await page.settle();
+  assert.ok(d().open, 'the dialog is still open');
+  assert.match(page.hash, /[?&]dlg=params/, 'and the address still names it');
+  assert.deepEqual(page.problems(), []);
+});
