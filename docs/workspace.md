@@ -970,6 +970,12 @@ session that reports no trials (a preview, a movie), or a rig with the live
 monitor off, has nothing there, and the page says so instead of drawing
 zeros.
 
+With no run in progress and none picked, Live session opens on the last
+session and keeps its plots, under **Ready** and "no trial yet". The readouts
+beside them (the trial count, the outcomes, the dials) belong to a live run
+only: with no run they show "–" and are not filled from the session whose
+plots are shown. That session's own numbers are on **Results**.
+
 Embedding needs the monitor to allow being framed, so its responses carry
 `frame-ancestors 'self' http://127.0.0.1:* http://localhost:*` in their
 Content-Security-Policy: local pages may frame it, nothing else may. The frame
