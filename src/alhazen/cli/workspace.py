@@ -1909,7 +1909,7 @@ def _machine_real_data_refusal(mode: Mode, rig: RigConfig, launch_rig: LaunchRig
         "To try the session on this machine, use Test or Simulate; their data goes to the "
         "rehearsal root.",
         "If this machine is one subjects are recorded on, set `real_data: true` in this "
-        "machine's rig (an experiment's General page, This machine's rig), with a comment "
+        "machine's rig config (Settings, Rigs, its Edit…), with a comment "
         "saying why. A session cannot change it.",
     ]
     return "\n  ".join(lines)

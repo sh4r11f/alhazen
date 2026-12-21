@@ -740,6 +740,8 @@ class TestWorkspaceEstimates:
         assert answer["status"] == "refused"
         assert "this machine's rig (dev) is a development rig" in answer["reason"]
         assert "estimate-rigs" not in answer["reason"]
+        # The remedy names the page the config is edited on.
+        assert "Settings, Rigs" in answer["reason"] and "General page" not in answer["reason"]
         assert asked == []
         # A rehearsal on the same rig is still asked.
         est_.estimate(EstimateRequest.model_validate({**body, "mode": "simulate"}))
