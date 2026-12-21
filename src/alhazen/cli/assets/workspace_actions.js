@@ -74,7 +74,7 @@
          Checked first as Use for this run checks them, then kept for the next run instead of dropped without a word. */
       if (chosen) await api('/api/rig-settings', {id: r.id, values, sha256: r.sha256});
       let out;
-      try { out = await api('/api/machine-rigs/save', {id: r.id, values: c.values, sha256: r.sha256}); }
+      try { out = await api('/api/machine-rigs/save', {id: r.id, values: c.values, sha256: r.sha256, by: /^#\/settings/.test(location.hash) ? 'rigs page' : 'run page'}); }
       catch (e) { if (e.status === 409 || /changed (elsewhere|on disk|since)/.test(e.message || '')) throw new Error(`${r.name} changed since you opened it (here, in another tab or by a sync), so this was not saved. Close and open it again to see the new version; copy anything you want to keep first.`); throw e; }
       if (chosen) {
         K.tempRig = {name: r.name, values};

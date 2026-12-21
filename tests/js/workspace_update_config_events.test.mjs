@@ -71,3 +71,14 @@ test('The editor opens on the events the session carries from the last run', asy
   assert.deepEqual(e.shown(e.d), ['FIX_ON']);
   assert.deepEqual(e.page.problems(), []);
 });
+
+test('Update config says which page saved, so the config’s history names it', async () => {
+  /* Nothing was sent, and every save from Settings, Rigs was recorded as made on the run page. */
+  const e = await editor();
+  await e.press(e.d, 'Update config');
+  assert.equal(e.posts.find((x) => x.path === '/api/machine-rigs/save').body.by, 'run page');
+  e.page.close(); await e.page.go('#/settings/rigs');
+  e.posts.length = 0;
+  await e.press(await e.open(), 'Update config');
+  assert.equal(e.posts.find((x) => x.path === '/api/machine-rigs/save').body.by, 'rigs page');
+});
