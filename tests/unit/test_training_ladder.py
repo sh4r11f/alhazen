@@ -52,7 +52,13 @@ from alhazen.modes.simulation import Simulation
 from alhazen.paradigms.base import SimpleSequence
 from alhazen.training.criteria import decide
 from alhazen.training.history import ladder_history, recommendation, stage_tally
-from alhazen.training.ladder import find_ladder, load_ladder, resolve_stage, training_root
+from alhazen.training.ladder import (
+    _stage_reward,
+    find_ladder,
+    load_ladder,
+    resolve_stage,
+    training_root,
+)
 from alhazen.training.stages import StageCriteria
 from support import MONITOR, RunForFrames
 
@@ -268,7 +274,8 @@ class TestResolve:
         assert task.reward.pulses_for("HELD") is None
         assert task.reward.pulses_for("LANDED") is not None
 
-    def test_the_stage_keeps_the_files_target_rewards(self, tmp_path):
+    @pytest.mark.parametrize("mode", ["press", "measured"])
+    def test_the_stage_keeps_the_files_target_rewards(self, tmp_path, mode):
         folder = tmp_path / "targets"
         path = write_ladder(folder)
         write_params(
@@ -279,14 +286,20 @@ class TestResolve:
                 "on_calibration_target": {"n_pulses": 2, "pulse_ms": 100},
                 "on_validation_target": {"n_pulses": 1, "pulse_ms": 80},
                 "validation_pays": "within_limit",
-                "accept_pays": "press",
+                "accept_pays": mode,
             },
         )
         policy = resolve_stage(path, "saccade", TASKS).params.reward
         assert policy.on_calibration_target.n_pulses == 2
         assert policy.on_validation_target.pulse_ms == 80
         assert policy.validation_pays == "within_limit"
-        assert policy.accept_pays == "press"
+        assert policy.accept_pays == mode
+
+    def test_a_stage_without_a_base_policy_leaves_the_mode_for_the_session(self, tmp_path):
+        stage = load_ladder(write_ladder(tmp_path)).stage("saccade")
+        policy = _stage_reward(stage, None, "stage saccade")
+        assert policy.accept_pays is None
+        assert policy.on_calibration_target is None and policy.on_validation_target is None
 
     def test_a_stage_without_its_own_delivery_takes_the_files(self, tmp_path):
         resolved = resolve_stage(write_ladder(tmp_path), "hold", TASKS)
@@ -464,6 +477,8 @@ class TestTrainingSession:
         assert card["training"]["stage"] == "saccade"
         assert card["training"]["success"] == "LANDED"
         assert card["training"]["params_file"] == "task-monkey.yaml"
+        assert card["training"]["reward"]["accept_pays"] == "measured"
+        assert card["reward"]["policy"]["accept_pays"] == "measured"
         assert card["reward"]["policy"]["by_outcome"].keys() == {"LANDED"}
         rows = rows_of(built.data_root)
         assert {(r["training_ladder"], r["training_stage"]) for r in rows} == {

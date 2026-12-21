@@ -25,7 +25,15 @@ newest one always matches `version` in `pyproject.toml`. `Unreleased` collects
 changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
+## Unreleased
 
+### Changed
+
+- When a session pays for calibration or validation targets, the
+  experimenter's accept now pays at the press by default. Set
+  `reward.accept_pays: measured` to keep paying when the target is measured.
+  Sessions that pay for no target are unchanged, including which gaze window
+  a manual validation uses.
 
 ## 4.2.0 - 2026-12-21
 

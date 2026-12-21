@@ -26,11 +26,13 @@ import csv
 import json
 import sys
 import types
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from alhazen import (
@@ -59,6 +61,7 @@ from alhazen.config.reward_calibration import (
     ul_per_pulse,
 )
 from alhazen.core.events import EventSchema
+from alhazen.devices.eyetracker.procedures import validate
 from alhazen.devices.eyetracker.protocol import GazeSample
 from alhazen.devices.reward import SAMPLE_RATE_HZ, SimulatedReward, build_reward_waveform
 from alhazen.errors import ConfigError, RewardUncertainError, SessionError
@@ -839,8 +842,10 @@ class TestCalibrationTargetReward:
         runner.run()
         assert [pay["target_index"] for pay in self.target_rewards(tmp_path)] == [1]
 
-    def test_an_accept_is_paid_when_measured_unless_the_file_says_at_the_press(self, tmp_path):
-        runner, _ = self.target_session(tmp_path, on_calibration_target=JUICE)
+    def test_the_file_can_keep_paying_when_measured(self, tmp_path):
+        runner, _ = self.target_session(
+            tmp_path, on_calibration_target=JUICE, accept_pays="measured"
+        )
         assert runner._eyetracker.accept_pays == "measured"
         runner._eyetracker.validate()
         runner.run()
@@ -848,8 +853,9 @@ class TestCalibrationTargetReward:
         assert len(paid) == 5 and {pay["accept_pays"] for pay in paid} == {"measured"}
         assert card(tmp_path)["reward"]["policy"]["accept_pays"] == "measured"
 
-    def test_at_the_press_reaches_the_walk_the_record_and_the_card(self, tmp_path):
-        runner, _ = self.target_session(tmp_path, on_calibration_target=JUICE, accept_pays="press")
+    @pytest.mark.parametrize("amount", ["on_calibration_target", "on_validation_target"])
+    def test_the_press_default_reaches_the_walk_the_record_and_the_card(self, tmp_path, amount):
+        runner, _ = self.target_session(tmp_path, **{amount: JUICE})
         assert runner._eyetracker.accept_pays == "press"
         runner._eyetracker.validate()
         runner._eyetracker.drift_correct()
@@ -859,6 +865,92 @@ class TestCalibrationTargetReward:
         assert [pay["procedure"] for pay in paid] == ["validation"] * 5
         assert {pay["accept_pays"] for pay in paid} == {"press"}
         assert card(tmp_path)["reward"]["policy"]["accept_pays"] == "press"
+        snapshot = yaml.safe_load(next(tmp_path.rglob("*config_snapshot.yaml")).read_text())
+        assert snapshot["config"]["task_params"]["reward"]["accept_pays"] == "press"
+
+    @pytest.mark.parametrize(
+        ("kind", "mode", "effective"),
+        [
+            ("human", None, "measured"),
+            ("monkey", None, "measured"),
+            ("monkey", "measured", "measured"),
+            ("monkey", "press", "press"),
+        ],
+    )
+    def test_an_unpaid_manual_validation_keeps_the_post_press_verdict(
+        self, tmp_path, monkeypatch, kind, mode, effective
+    ):
+        monkeypatch.setattr(
+            "alhazen.session.eyetracker.validate", partial(validate, targets=[(0.0, 0.0)])
+        )
+        clock = FakeClock()
+        leaves_at = float("inf")
+
+        class MovingTracker(FreshScriptedTracker):
+            def get_gaze(self):
+                return GazeSample(
+                    gx=960.0 if clock.now() < leaves_at else 1260.0, gy=540.0, t=clock.now()
+                )
+
+        tracker = MovingTracker([], clock)
+        params = human() if kind == "human" else monkey(by_outcome={"HIT": JUICE}, accept_pays=mode)
+        runner = build(
+            tmp_path,
+            OutcomeTask(params),
+            tracker=tracker,
+            clock=clock,
+            reward=SimulatedReward() if kind == "monkey" else None,
+        )
+        monitor = runner._eyetracker
+        assert monitor.accept_pays == effective
+        pressed_at = clock.now() + 1.0
+        leaves_at = pressed_at + 0.04
+        pressed = False
+
+        def keys():
+            nonlocal pressed
+            if clock.now() >= pressed_at and not pressed:
+                pressed = True
+                return ["space"]
+            return []
+
+        monkeypatch.setattr(monitor, "_poll_keys", keys)
+        result = monitor.validate(advance="manual")
+        assert result.n_missed == 0
+        # The 4.2.0 window is off-target and fails. An explicit press takes
+        # the same trace's stable pre-press window, which passes.
+        assert result.accepted is (effective == "press")
+        assert (
+            result.targets[0].error_deg > 2.0
+            if effective == "measured"
+            else (result.targets[0].error_deg == pytest.approx(0.0))
+        )
+        runner.run()
+        assert self.target_rewards(tmp_path) == []
+        log_text = next(tmp_path.rglob("*session.log")).read_text(encoding="utf-8")
+        assert log_text.count(f"accept_pays: {effective} (no target rewards)") == 1
+        if kind == "monkey":
+            assert card(tmp_path)["reward"]["policy"]["accept_pays"] == effective
+
+    @pytest.mark.parametrize(("mode", "effective"), [(None, "measured"), ("press", "press")])
+    def test_no_dispenser_keeps_the_measured_default(self, tmp_path, mode, effective):
+        class LegacyTask(OutcomeTask):
+            reward = RewardPolicy(
+                by_outcome={"HIT": JUICE}, on_calibration_target=JUICE, accept_pays=mode
+            )
+
+        clock = FakeClock()
+        runner = build(
+            tmp_path,
+            LegacyTask(Params()),
+            reward_line=None,
+            clock=clock,
+            tracker=FreshScriptedTracker([], clock),
+        )
+        assert runner._reward is None
+        assert runner._eyetracker.accept_pays == effective
+        runner.run()
+        assert events(tmp_path, "REWARD") == []
 
     def test_validation_pays_its_own_amount_and_drift_correction_nothing(self, tmp_path):
         small = JUICE.model_copy(update={"n_pulses": 1})
