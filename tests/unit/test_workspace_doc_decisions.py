@@ -32,3 +32,23 @@ def test_the_mode_menu_is_documented_to_open_on_the_last_launchs_mode():
     assert "mode: K.modes.some((m) => m.id === L.mode) ? L.mode : 'simulate'" in _asset(
         "workspace_kit.js"
     )
+
+
+def test_the_documented_addresses_are_the_ones_the_page_takes():
+    doc = _doc()
+    shell, boot = _asset("workspace_shell.js"), _asset("workspace_boot.js")
+    for page in ("experiments", "rigs", "servers", "account"):
+        assert f"`#/settings/{page}`" in doc
+        assert f"      {page}: ['" in shell, page
+    for page in ("overview", "live", "sessions", "results", "general", "data"):
+        assert f"`{page}`" in doc or f"`#/{page}`" in doc, page
+        assert f"'{page}'" in shell, page
+    assert "`#/setup?project=<id>`" in doc
+    assert "const pq = (id) => `project=${enc(id)}`;" in boot
+    # The one old address still taken.
+    assert "`/?view=rigs` is still taken" in doc
+    assert "get('view') === 'rigs'" in boot
+    old = [word for word in doc.split() if "?view=" in word and "view=rigs" not in word]
+    assert old == [], old
+    rigs = (ROOT / "docs/rigs.md").read_text(encoding="utf-8")
+    assert "?view=" not in rigs

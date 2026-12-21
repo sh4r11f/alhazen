@@ -250,11 +250,14 @@ are the last-used experiment's, so Session setup is always one click away:
 | **General** | The experiment's notes (description, notes), its registration (folder, interpreter, versions, whether its alhazen records the experimenter), and Project settings / Archive. Its **subjects** and **experimenters**: add, edit, archive, import from the data folders' `participants.tsv`, and read back an edited CSV copy. One line links to **Rigs**, where this machine's rig configs are. |
 | **Data** | The Data view ([below](#data)). |
 
-Each screen is an address — `/?view=experiments`, `/?view=rigs`, `/?project=<id>&view=run`
-(Session setup; or `live`, `history` for Sessions, `results`, `general`, `data`)
-— so Back, Forward, a reload and a link in a new tab land on the same screen;
-`/?project=<id>` alone opens the page used last for that experiment. The
-addresses are the ones earlier dashboards used, so an old link still lands.
+Each screen is an address after the `#` — `#/overview`, `#/settings/experiments`,
+`#/settings/rigs`, `#/settings/servers`, `#/settings/account`, and for an
+experiment `#/setup?project=<id>` (Session setup; or `live`, `sessions`,
+`results`, `general`, `data`) — so Back, Forward, a reload and a link in a
+new tab land on the same screen; `#/` alone opens Live session while a
+session runs, else Overview. Of the addresses earlier dashboards used, only
+`/?view=rigs` is still taken (it opens `#/settings/rigs`); any other old
+link opens the dashboard on `#/`.
 Leaving a page never stops a run: a run in progress shows in the rail on every
 page, with a link to its Live session.
 Unsaved edits on General are asked about before the page is left.
@@ -486,7 +489,7 @@ Shut down are in Settings at the foot of the rail.
    experiment's scripts by name, and opens on the mode of the experiment's
    last launch, else on Simulate). **Rig** offers this machine's rig
    configs and nothing else: a chooser with the default chosen (or the one
-   the page was opened for, `?rig=<name>`); a config that cannot run is
+   the page was opened for, `#/setup?rig=<name>`); a config that cannot run is
    listed with the reason but cannot be chosen
    ([Rigs §10](rigs.md#10-in-the-dashboard-this-machines-rig-configs)).
    Changing it starts the section again from that config. A button opens
@@ -1246,7 +1249,7 @@ sessions; the registry goes to `<experiment>/people/`.
 
 ### Servers
 
-The **Servers** page (`?view=servers`, beside Rigs in the sidebar) lists where
+The **Servers** page (`#/settings/servers`, beside Rigs in the sidebar) lists where
 uploads go. Each upload server has:
 
 | Field | Meaning |
@@ -1371,7 +1374,7 @@ same.
 
 ## Account
 
-The **Account** page (`?view=account`, after Servers in the sidebar) shows the
+The **Account** page (`#/settings/account`, after Servers in the sidebar) shows the
 account behind the dashboard's library. It is **read only**: every change is
 made on the platform, and each section ends in one link, *Change on the
 platform*, that opens the platform page where it is changed in a new tab.

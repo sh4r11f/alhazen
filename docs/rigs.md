@@ -818,7 +818,7 @@ flowchart LR
 ### Adding and editing configs
 
 The dashboard's **Rigs** page (under **Settings**, at
-`?view=rigs`) has this machine's rig configs, with no experiment open: every
+`#/settings/rigs`) has this machine's rig configs, with no experiment open: every
 config with its default mark, whether it can run (a config that fails the
 checks a launch makes is listed with the reason and cannot be chosen), its
 sync state and its last save. **Add a config** asks for a name and what it
