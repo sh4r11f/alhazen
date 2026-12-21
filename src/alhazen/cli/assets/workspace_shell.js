@@ -566,7 +566,7 @@
     K.drop('/api/runs/'); K.drop('/api/data/'); K.drop(OVERVIEW); K.build();
     /* A run of this experiment has ended: the form's session number moves on, as it would after a reload (unless it was changed meanwhile). Only a run that wrote a session folder: a launch that failed or was refused before it did keeps its number for the next try. */
     const ended = was && was !== act ? K.sessions.find((x) => x.launch === was) : null;
-    if (ended && ended.hasData) { const next = window.Gate.nextSession(S().sessionNo, ended.ses); if (next !== String(S().sessionNo)) { K.setup.sessionNo = next; K.store.set('setup.' + proj.id, K.setup); } }
+    if (ended && ended.wrote) { const next = window.Gate.nextSession(S().sessionNo, ended.ses); if (next !== String(S().sessionNo)) { K.setup.sessionNo = next; K.store.set('setup.' + proj.id, K.setup); } }
     rerender(true);
   }
   S4.refreshRuns = refreshRuns;

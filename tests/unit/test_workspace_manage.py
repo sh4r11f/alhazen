@@ -629,6 +629,23 @@ class TestHistory:
         console.write_text("starting\n")  # never got that far
         assert _console_run_folder(console, roots, "test") is None
 
+    def test_a_session_written_to_a_folder_of_one_run_is_known_to_be_written(self, tmp_path):
+        from alhazen.cli.workspace_manage import _console_wrote_elsewhere
+
+        once = tmp_path / "once"
+        (once / "v1" / "sub-01" / "ses-003" / "run-01_task-t").mkdir(parents=True)
+        console = tmp_path / "console.log"
+        lines = "filed under v1/ (from pyproject)\nrunning t: sub-01 ses-003 run-01\n"
+        done = f"session complete \u2014 data under {once}\n"
+        console.write_text(lines + done, encoding="utf-8")
+        assert _console_wrote_elsewhere(console)
+        console.write_text(lines, encoding="utf-8")  # no folder named: not known
+        assert not _console_wrote_elsewhere(console)
+        # A number whose folder was never written (a refused launch).
+        console.write_text(lines.replace("ses-003", "ses-004") + done, encoding="utf-8")
+        assert not _console_wrote_elsewhere(console)
+        assert not _console_wrote_elsewhere(tmp_path / "none.log")
+
     def test_history_names_what_it_cannot_read(self, http, workspace):
         call, _ = http
         status, history = call(f"/api/manage/history?project={pid(workspace)}")

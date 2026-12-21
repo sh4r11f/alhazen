@@ -213,6 +213,19 @@ test('a launch that wrote no session folder does not use up a session number', a
   assert.equal(written.K.setup.sessionNo, '2', 'a run that failed after it wrote its folder used its number');
 });
 
+test('a session written to a data folder of one run uses up its session number, though it is not listed', async () => {
+  /* The rig was changed for that run alone: its data folder is none the history lists, and the launch says a folder was written. */
+  const once = (status) => { const fx = withRun(status); fx.sessions.sessions = []; for (const l of fx.sessions.launches) l.wrote_session = true; return fx; };
+  let fx = withRun('running');
+  const page = await loadWorkspace({answer: (path, body) => answersFrom(fx)(path, body)});
+  page.K.setup.sessionNo = '1';
+  fx = once('completed');
+  await page.S4.refreshRuns(true); await page.settle();
+  assert.equal(page.K.setup.sessionNo, '2');
+  const again = await loadWorkspace({answer: answersFrom(once('completed'))});
+  assert.equal(again.K.nextSessionNo(), '2');
+});
+
 test('Stop asks with its own words, and says Stopping while the run is being stopped', async () => {
   let fx = withRun('running');
   const page = await loadWorkspace({answer: (path, body) => (path === '/api/stop' ? {ok: true} : answersFrom(fx)(path, body))});
