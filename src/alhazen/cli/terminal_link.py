@@ -56,6 +56,7 @@ import hashlib
 import json
 import os
 import re
+import select
 import socket
 import sys
 import threading
@@ -95,7 +96,7 @@ RUNS_LISTED = 20
 RETRY_S = 1.0
 # How often the dashboard's own link looks for a window while it has none.
 POLL_S = 3.0
-# How long a read of a joined window waits before it looks at ``stopped`` again.
+# How long the wait for a window to say something lasts before it looks at ``stopped`` again.
 IDLE_S = 1.0
 # How long a window has to answer the hello; one that says nothing is an older terminal.
 JOIN_S = 10.0
@@ -688,7 +689,8 @@ class Link:
             self._sock = None
             return
         try:
-            sock.settimeout(self.join_s)  # until it says ready
+            sock.settimeout(self.join_s)  # until it says ready, then for as long as it lasts
+            ready_by = time.monotonic() + self.join_s
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             hello = {
                 "t": "hello",
@@ -701,12 +703,17 @@ class Link:
                 return
             buffer = b""
             while not self.stopped.is_set():
+                # Never a wait without an end: ``stop`` ends this within ``IDLE_S`` even
+                # where closing a socket does not wake the thread reading it.
                 try:
-                    data = sock.recv(65536)
-                except TimeoutError:
-                    if self._joined is None:
+                    readable, _, _ = select.select([sock], [], [], min(IDLE_S, self.join_s))
+                except ValueError:  # closed by ``stop``
+                    return
+                if not readable:
+                    if self._joined is None and time.monotonic() >= ready_by:
                         return  # it never said ready
-                    continue  # joined and quiet: look at ``stopped`` and read on
+                    continue
+                data = sock.recv(65536)
                 if not data:
                     return
                 buffer += data
@@ -719,9 +726,7 @@ class Link:
                     if isinstance(message, dict) and not self._take(sock, sid, message):
                         return
                 if self._joined is not None:
-                    # Not for ever: ``stop`` ends this even where closing a socket
-                    # does not wake the thread reading it.
-                    sock.settimeout(IDLE_S)
+                    sock.settimeout(None)
         finally:
             self._stop_feeds()
             self._sock = None
