@@ -967,6 +967,45 @@ and show a dialog, and cannot navigate the workspace or open windows from it.
 Running `python run.py` from a terminal is unchanged: the monitor then opens in
 its own browser tab as before.
 
+### Watching from a paired page: `alhazen machine link`
+
+A terminal program that pairs this computer with a remote page (Mana Terminal 2.5 or
+newer) lets a program here join its window over the loopback. `alhazen machine link` is
+that program for the live monitor: a remote page can then show a running session's live
+monitor, view only.
+
+```bash
+alhazen machine link                 # joins the newest terminal window; Ctrl+C stops it
+alhazen machine link --sid s_1a2b    # ... or the window named
+```
+
+Start it after the dashboard (`--state-dir` as for `alhazen dashboard`) and the terminal
+window; it says plainly when either is not running, and joins again by itself when the
+window or the dashboard restarts. Like the machine agent it works only through the
+dashboard: it asks the dashboard's loopback API what the dashboard's own page asks (the
+runs, a run's monitor page and the monitor's channels through
+`/api/runs/<id>/monitor/api/...`), and offers the window:
+
+- calls: `runs()` (the active and recent runs: id, experiment, task, mode, started,
+  state, whether a monitor answers), `snapshot(run_id)` (the monitor's current state and
+  stream switches), `assets(run_id)` and `asset(run_id, name)` (the parts of the monitor
+  page this dashboard shows for the run: `index.html`, `live_monitor.css`,
+  `live_monitor.js`, `fonts.css`, each with its sha256, so the remote view runs the
+  monitor code of this machine; a part over 700 000 bytes is listed as `too_large` and
+  not sent);
+- topics, one per channel: `gaze`, `trial`, `trial_state`, `commands`, `state`,
+  `streams`. Each publication is `{run_id, seq, body}`: the JSON the channel answered and
+  the number the page would send back; `{run_id, ended: true}` when the run ends. A
+  channel is asked only while someone is subscribed to its topic, with the waits the
+  page uses.
+
+**View only.** The link sends the dashboard GET requests and nothing else: it cannot
+press a control, switch a stream or move the tracker, and it does not carry the eye
+camera. Controls and the camera come in later stages. The session is not touched: the
+link is one more reader of the monitor's own server, which runs in a process of its own,
+beside the session. No path, host name or monitor address leaves the machine. Without the
+link running, the dashboard and sessions work exactly as before.
+
 ### Compare two sessions
 
 **Compare with another session** on Results sets session B against session A

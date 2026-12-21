@@ -745,12 +745,26 @@ def add_parser(sub: Any) -> None:
     login.add_argument("--state-dir", default=None, help="the dashboard's state folder")
     login.add_argument("--apply", action="store_true", help="also run the command it prints")
     login.add_argument("--remove", action="store_true", help="stop starting the agent at login")
+    # `alhazen machine link`: the Live Monitor, read-only, for a terminal window on this
+    # computer (alhazen.cli.terminal_link).
+    from alhazen.cli.terminal_link import add_arguments as add_link_arguments
+
+    add_link_arguments(
+        actions.add_parser(
+            "link",
+            help="let a terminal window on this computer watch the live monitor (view only)",
+        )
+    )
 
 
 def run(args: argparse.Namespace) -> int:
     state = (
         Path(args.state_dir).expanduser() if args.state_dir else default_state_dir()
     ).absolute()
+    if args.machine_action == "link":
+        from alhazen.cli.terminal_link import run as run_link
+
+        return run_link(state, args)
     if args.machine_action == "agent":
         return _agent(state, once=bool(args.once))
     return _login(state, apply=bool(args.apply), remove=bool(args.remove))
