@@ -37,6 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from alhazen.cli.machine_rig import write_session_rig
 from alhazen.cli.workspace import (
+    MACHINE_SPEC,
     MODE_FLAGS,
     CalibrationChoice,
     Launch,
@@ -44,6 +45,7 @@ from alhazen.cli.workspace import (
     _calibration_arguments,
     _child_env,
     _extra_arguments,
+    _machine_real_data_refusal,
     check_measurements,
     parse_parameters,
     script_actions,
@@ -258,6 +260,21 @@ class DurationEstimator:
         ).hexdigest()[:16]
         scratch = workspace.directory / "estimate-rigs" / values_key
         launch_rig = workspace._resolve_rig(project, launch, scratch)
+        # Real data on this machine's development rig is refused as Launch
+        # refuses it, in the same words. The child would refuse it too, but
+        # it is handed the estimate's own copy of the rig, and its remedy
+        # would name that copy as the file to edit.
+        if mode.drives_subject and launch_rig.source == MACHINE_SPEC:
+            refusal = _machine_real_data_refusal(
+                mode,
+                validate_rig(
+                    _as_the_project_reads_it(launch_rig.merged, project.get("alhazen_version")),
+                    launch_rig.ref.path,
+                ),
+                launch_rig,
+            )
+            if refusal is not None:
+                return _answer("refused", "This launch would be refused", refusal)
         if calibration_args:
             checked = validate_rig(
                 _as_the_project_reads_it(launch_rig.merged, project.get("alhazen_version")),
