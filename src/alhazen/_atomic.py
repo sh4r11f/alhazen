@@ -31,7 +31,8 @@ def replace_file(source: Path | str, target: Path | str) -> None:
             os.replace(source, target)
             return
         except PermissionError as exc:
-            if sys.platform != "win32":
+            # A folder in the target's place is never let go: that is not a hold.
+            if sys.platform != "win32" or os.path.isdir(target):
                 raise
             if attempt == _REPLACE_ATTEMPTS - 1:
                 # Still held: an editor or a spreadsheet has it, not a poll.

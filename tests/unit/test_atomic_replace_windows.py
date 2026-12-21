@@ -63,6 +63,20 @@ class TestReplaceWhileAReaderHoldsTheFile:
         assert target.read_text(encoding="utf-8") == "old"
         assert not (tmp_path / "measure-status.json.tmp").exists()
 
+    def test_a_folder_in_the_files_place_is_refused_at_once_as_the_system_says_it(
+        self, tmp_path, monkeypatch
+    ):
+        target = tmp_path / "trials.csv"
+        target.mkdir()
+        replace, calls = _flaky_replace(10_000)
+        monkeypatch.setattr(atomic.os, "replace", replace)
+        monkeypatch.setattr(atomic.sys, "platform", "win32")
+        monkeypatch.setattr(atomic.time, "sleep", lambda s: None)
+        with pytest.raises(PermissionError) as refused:
+            atomic.replace_atomically(target, "new")
+        assert "another program" not in str(refused.value)
+        assert calls["n"] == 1
+
     def test_other_platforms_do_not_retry(self, tmp_path, monkeypatch):
         target = tmp_path / "f.json"
         replace, calls = _flaky_replace(1)
