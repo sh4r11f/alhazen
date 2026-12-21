@@ -173,6 +173,10 @@ class RigSync:
     def state(self) -> dict[str, Any]:
         with self._state_lock:
             state = dict(self._state)
+            # A sync running in the background: what it finds is not in this answer yet,
+            # so a page asks again until it is.
+            worker = self._worker
+            state["syncing"] = self._again or (worker is not None and worker.is_alive())
         if not state["connected"]:
             try:
                 connected = self._connection() is not None

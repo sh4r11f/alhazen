@@ -68,10 +68,17 @@
   /* Drawing the same page again is not a move to another: the page keeps its place. */
   /* What was typed and not saved is not lost to a redraw: the page's own text boxes get it back, with the caret, and a redraw
    * nobody asked for (bg: something read arrived, a run ended) leaves a dialog that holds edits as it is (U.close). */
-  const TYPED = 'main textarea[name], main input[type=text][data-keep][name]';
+  /* A choice of the session's form is taken when its box is left. One being typed when the page is drawn again is taken then, so the form drawn holds it and the box keeps the caret. */
+  const BOUND = 'main input[data-bind][name]:not([type=checkbox]):not([type=radio])';
+  const takeBound = () => { let any = false; document.querySelectorAll(BOUND).forEach((n) => { if (n.disabled || n.readOnly || n.value === n.defaultValue) return; K.setup[n.dataset.bind] = n.value; any = true; }); if (any) K.store.set('setup.' + proj.id, K.setup); };
+  const TYPED = 'main textarea[name], main input[type=text][data-keep][name], ' + BOUND;
   const typed = () => { const seen = {}; return [...document.querySelectorAll(TYPED)].map((n) => { const i = (seen[n.name] = (seen[n.name] || 0) + 1) - 1; return n.disabled || n.readOnly || n.value === n.defaultValue ? null : {name: n.name, i, value: n.value, focus: n === document.activeElement, a: n.selectionStart, b: n.selectionEnd, top: n.scrollTop}; }).filter(Boolean); };
   const retype = (was) => { for (const t of was) { const n = [...document.querySelectorAll(TYPED)].filter((x) => x.name === t.name)[t.i]; if (!n || n.disabled || n.readOnly || n.value !== n.defaultValue) continue; n.value = t.value; n.scrollTop = t.top; if (t.focus && !document.querySelector('dialog[open]')) { n.focus({preventScroll: true}); try { n.setSelectionRange(t.a, t.b); } catch { /* not a text control */ } } } };
-  const rerender = (bg) => { K._nav = false; const was = typed(); K._bg = bg === true; try { window.dispatchEvent(new HashChangeEvent('hashchange')); } finally { K._bg = false; } retype(was); };
+  /* Nor is what an upload is asking (trust this host, a code, the preview's Upload now): its box, with its keys, goes back where the redraw left an empty one. */
+  const UPBOX = 'main [data-up-box]';
+  const asking = () => [...document.querySelectorAll(UPBOX)].filter((n) => n.dataset.upBox && n.firstChild);
+  const reask = (was) => { for (const old of was) { const n = [...document.querySelectorAll(UPBOX)].find((x) => x.dataset.upBox === old.dataset.upBox); if (n && n !== old && !n.firstChild) n.replaceWith(old); } };
+  const rerender = (bg) => { K._nav = false; const was = typed(), asked = asking(); takeBound(); K._bg = bg === true; try { window.dispatchEvent(new HashChangeEvent('hashchange')); } finally { K._bg = false; } retype(was); reask(asked); };
   const replaceHash = (href) => { if (location.hash === href) rerender(); else location.replace(href); };
   const quiet = (href) => { try { history.replaceState(null, '', href); } catch { /* file:// in some browsers */ } const p = parse(); ctx.q = p.q; if (onRun(ctx.p0) && run.state !== 'ready') run.href = hashNow(); };
   const mmss = (s) => { s = Math.max(0, Math.floor(s)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
@@ -168,15 +175,18 @@
   /* Only Run, Test (without the mouse as gaze) and Training calibrate the eye tracker, and only on a rig that has one. */
   const tracked = () => { const r = K.rig(S().rig), v = K.tempRig && K.tempRig.name === r.name ? K.tempRig.values : r.values; return !!(v && v.devices && v.devices.eyetracker); };
   S4.calibrates = (m = S().mode) => ['run', 'test', 'training'].includes(m) && !(m === 'test' && S().mouseGaze) && !(m === 'training' && S().rehearse) && tracked();
+  S4.keptTarget = () => { const k = K.presets[S().preset] ? S().preset : Object.keys(K.presets)[0]; return K.tempTarget && K.tempTargetOf === k ? K.tempTarget : null; };
   S4.draft = (m = S().mode) => {
     const s = S(), script = isScript(m), ps = (proj.parameter_sets || []).find((x) => x.label === s.paramSet), rig = K.rig(s.rig);
     const d = {project: proj.id, mode: m, task: script ? null : (ps && ps.task) || proj.default_task || null, parameter_set: !script && usesParams(m) && ps ? ps.label : null,
       trials: Number(s.trials), headless: m === 'simulate' && !!s.headless, mouse: m === 'test' && !!s.mouseGaze, extra_args: s.extra || ''};
     if (m === 'training' && s.ladder) Object.assign(d, {task: null, parameter_set: null, ladder: s.ladder, stage: s.stage || (((proj.ladders || []).find((l) => l.label === s.ladder) || {}).stages || [{}])[0].id || null, rehearse: !!s.rehearse, headless: !!s.rehearse && !!s.headless});
     if (m === 'measure') d.measurements = (proj.measurements || []).map((x) => x.key).filter((k) => (s.measurements || []).includes(k));
-    if (S4.calibrates(m) && s.preset && K.presets[s.preset] && !K.tempTarget) d.calibration_preset = s.preset;
+    /* A target kept with Use for this run is the preset's it was changed in: another preset chosen since runs as itself. */
+    const kt = S4.keptTarget();
+    if (S4.calibrates(m) && s.preset && K.presets[s.preset] && !kt) d.calibration_preset = s.preset;
     if (rig.id) { d.rig_config = rig.id; const v = K.tempRig && K.tempRig.name === rig.name ? JSON.parse(JSON.stringify(K.tempRig.values)) : null;
-      if (m !== 'measure' && (v || (K.tempTarget && S4.calibrates(m)))) { d.rig_values = v || JSON.parse(JSON.stringify(rig.values)); if (K.tempTarget && S4.calibrates(m) && d.rig_values.devices && d.rig_values.devices.eyetracker) d.rig_values.devices.eyetracker.calibration_target = K.tempTarget; } }
+      if (m !== 'measure' && (v || (kt && S4.calibrates(m)))) { d.rig_values = v || JSON.parse(JSON.stringify(rig.values)); if (kt && S4.calibrates(m) && d.rig_values.devices && d.rig_values.devices.eyetracker) d.rig_values.devices.eyetracker.calibration_target = kt; } }
     /* The Run page's species choice goes into the session's own copy of the rig. "Not set" leaves the rig config as it is saved. */
     const tracker = ((d.rig_values || rig.values || {}).devices || {}).eyetracker;
     if (rig.id && m !== 'measure' && s.species && tracker && tracker.backend === 'viewpixx' && tracker.species !== s.species) {
@@ -652,7 +662,9 @@
     },
     function taskLine() { const s = S();
       const ps = (proj.parameter_sets || []).find((p) => p.label === s.paramSet) || (proj.parameter_sets || [])[0];
-      document.querySelectorAll('[data-r4=taskline]').forEach((n) => { n.innerHTML = !ps ? 'This experiment declares no task parameters.' : K.tempParams ? `Runs with <span class="mono">${esc(ps.params)}</span>, changed for this run.` : ps.task ? `Runs the task <span class="mono">${esc(ps.task)}</span> with <span class="mono">${esc(ps.params)}</span>.` : `Runs with <span class="mono">${esc(ps.params)}</span>.`; });
+      /* A set with no file runs on the defaults written in the task's code: there is no file to name. */
+      const kept = ps && (ps.params ? `<span class="mono">${esc(ps.params)}</span>` : 'the task’s own defaults');
+      document.querySelectorAll('[data-r4=taskline]').forEach((n) => { n.innerHTML = !ps ? 'This experiment declares no task parameters.' : K.tempParams && K.tempParamsOf === ps.label ? `Runs with ${kept}, changed for this run.` : ps.task ? `Runs the task <span class="mono">${esc(ps.task)}</span> with ${kept}.` : `Runs with ${kept}.`; });
     },
     function lastSite() { const who = S4.siteSubject(), last = K.lastSite(who), set = S4.site(), nb = (t) => `<span class="nb">${esc(t)}</span>`;
       /* Each token stays whole (sub-m1:, diameter 4 dva, ses 12); the line breaks between them. */
@@ -672,7 +684,7 @@
   async function start(m) {
     if (S4.blocker(m) || run.starting) { const set = S4.site(); if (set && set.error && !K.siteTried) { K.siteTried = true; K.refresh(); } return; }
     run.starting = true; run.error = ''; run.stopAsked = false; renderLaunch();
-    try { const r = await window.Boot.api('/api/runs', S4.request(m)); run.id = r.id; run.fresh = true; K.tempRig = K.tempTarget = K.tempParams = null; K.acts['r4-site-clear'](); }
+    try { const r = await window.Boot.api('/api/runs', S4.request(m)); run.id = r.id; run.fresh = true; K.tempRig = K.tempTarget = K.tempTargetOf = K.tempParams = null; K.acts['r4-site-clear'](); }
     catch (e) { run.error = e.message; }
     run.starting = false;
     await refreshRuns(true);

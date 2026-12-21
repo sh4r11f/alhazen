@@ -17,20 +17,39 @@ from pathlib import Path
 # share delete access, so a dashboard polling a status file can block its
 # writer for the moment of a read. Such holds last milliseconds; antivirus
 # and the search indexer do the same. The rename is retried for about two
-# seconds before the error is let through.
+# seconds; a file still held then is said to be open in another program.
 _REPLACE_ATTEMPTS = 20
 _REPLACE_PAUSE_S = 0.1
 
 
-def _replace(source: Path, target: Path) -> None:
+def replace_file(source: Path | str, target: Path | str) -> None:
+    """`os.replace`, retried on Windows while another process holds the
+    target open: for a writer that keeps its own temporary file (an
+    owner-only one, say) and needs only the rename."""
     for attempt in range(_REPLACE_ATTEMPTS):
         try:
             os.replace(source, target)
             return
-        except PermissionError:
-            if sys.platform != "win32" or attempt == _REPLACE_ATTEMPTS - 1:
+        except PermissionError as exc:
+            # A folder in the target's place is never let go: that is not a hold.
+            if sys.platform != "win32" or os.path.isdir(target):
                 raise
+            if attempt == _REPLACE_ATTEMPTS - 1:
+                # Still held: an editor or a spreadsheet has it, not a poll.
+                # WinError 5 names the temporary file and says "Access is
+                # denied", which reads as a matter of permissions.
+                held = PermissionError(
+                    f"{target} could not be replaced: another program has it open. "
+                    "Close it there and try again; nothing was changed."
+                    if os.path.exists(target)
+                    else f"{source} could not be moved: another program has it, or a file "
+                    "in it, open. Close it there and try again."
+                )
+                raise held from exc
             time.sleep(_REPLACE_PAUSE_S)
+
+
+_replace = replace_file
 
 
 def replace_atomically(path: Path, text: str, *, newline: str | None = None) -> None:
@@ -41,7 +60,7 @@ def replace_atomically(path: Path, text: str, *, newline: str | None = None) -> 
     rename is only atomic within one filesystem), then renamed over the
     target with `os.replace`, which replaces an existing file on Windows as
     well as on POSIX. On Windows the rename is retried for about two seconds
-    while another process holds the target open (see `_replace`).
+    while another process holds the target open (see `replace_file`).
 
     ``newline`` is passed to `open` as it is: None translates ``\\n`` to the
     platform's line ending, and ``""`` writes ``text`` byte for byte — what
@@ -55,7 +74,7 @@ def replace_atomically(path: Path, text: str, *, newline: str | None = None) -> 
             # Onto the disk before the rename: otherwise a power cut can
             # leave the real name pointing at data that was never written.
             os.fsync(f.fileno())
-        _replace(temporary, path)
+        replace_file(temporary, path)
     finally:
         # Still there only if something above failed. Removed so a stray,
         # half-written file is never mistaken for the real one; the error

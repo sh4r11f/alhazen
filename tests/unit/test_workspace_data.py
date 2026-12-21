@@ -272,6 +272,28 @@ class TestRunListing:
         assert (old["rig"], old["date"], old["mode"]) == ("laptop", "2026-01-02", None)
         assert old["trials"] == 2 and old["problems"] == []
 
+    def test_a_row_says_how_the_run_ended_and_when(self, view, workspace, project):
+        # A session no launch here started (run from a terminal, or by another
+        # dashboard) was listed as Completed at midnight: the row had only the day.
+        card = project / "data/v1.2.0/sub-01/ses-001/run-01_task-demo/session.json"
+        kept = json.loads(card.read_text(encoding="utf-8"))
+        key, roots = ids(view, workspace)
+        row = view.runs(key, roots["data"])["runs"][-2]
+        assert (row["status"], row["started"], row["ended"]) == (
+            kept.get("status"),
+            kept.get("started"),
+            kept.get("ended"),
+        )
+        stamps = {
+            "status": "stopped",
+            "started": "2026-09-29T14:03:05+00:00",
+            "ended": "2026-09-29T14:09:41+00:00",
+        }
+        card.write_text(json.dumps({**kept, **stamps}), encoding="utf-8")
+        row = view.runs(key, roots["data"])["runs"][-2]
+        assert row["id"] == "v1.2.0/sub-01/ses-001/run-01_task-demo"
+        assert {k: row[k] for k in stamps} == stamps
+
     def test_a_broken_card_is_named_and_the_run_still_listed(self, view, workspace, project):
         key, roots = ids(view, workspace)
         card = project / "data/v1.2.0/sub-01/ses-001/run-01_task-demo/session.json"

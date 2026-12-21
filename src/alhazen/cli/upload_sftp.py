@@ -115,6 +115,7 @@ class SftpSession:
         self._credentials: dict[str, str] = {}
         self._credentials_digest = ""
         self._password_used = False
+        self._asked_since = ""
 
     # -- what the page sees -------------------------------------------------
 
@@ -177,6 +178,7 @@ class SftpSession:
             self._credentials = saved
             self._credentials_digest = digest
             self._password_used = False
+            self._asked_since = ""
             self._abandon = False
             self._answers = None
             self._trusted = None
@@ -291,7 +293,14 @@ class SftpSession:
                     reason = str(exc) or type(exc).__name__
                     if isinstance(exc, paramiko.AuthenticationException):
                         reason = f"The host refused the login ({reason})"
-                        if self._password_used:
+                        if self._asked_since:
+                            # The password was taken: the host went on to ask something
+                            # else, and it is that answer it refused.
+                            reason = (
+                                f"The host refused the answer to “{self._asked_since}”: "
+                                "connect again and answer it again"
+                            )
+                        elif self._password_used:
                             reason = (
                                 "The host refused the login with the saved password: change "
                                 "it on the Servers page"
@@ -361,6 +370,8 @@ class SftpSession:
             # and the server's password can be changed on the Servers page.
             title = "The host refused the saved password. Type it here, and change it on the "
             title += "Servers page."
+        elif self._password_used:
+            self._asked_since = (title or prompts[-1][0]).strip().rstrip(":")
         with self._cond:
             self._answers = None
             self._set(

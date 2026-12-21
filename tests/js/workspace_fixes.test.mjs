@@ -69,3 +69,68 @@ test('Experimenters: the edited file can be read back, as the subjects file can'
   const html = page.main() + page.document.body.innerHTML;
   assert.match(html, /data-do="csv-copy"\s+data-arg="experimenters"|data-do="csv-copy" data-arg="experimenters"/);
 });
+
+test('Initials: letters in any script count on the page, as they do for the launcher', async () => {
+  /* config.models.normalize_initials takes any letters; the page held them to A-Z and refused what a run accepts. */
+  const page = await loadWorkspace({answer: answersFrom(fixture('current'), none)});
+  const rule = new RegExp(page.window.O5.rules.initials.pattern, 'u');
+  for (const ok of ['HD', 'hd', 'ÉK', 'ØY', '李明']) assert.ok(rule.test(ok), ok);
+  for (const no of ['', 'H1', 'H.D', 'H D', 'ABCDEF']) assert.ok(!rule.test(no), no);
+  await page.open('subject');
+  const d = page.document.getElementById('u5dialog'), box = d.querySelector('[data-fpath="initials"]');
+  const type = (v) => { box.value = v; for (const e of ['input', 'change']) box.dispatchEvent(new page.window.Event(e, {bubbles: true})); };
+  type('ÉK');
+  assert.equal(d.querySelector('[data-fld="initials"] [data-ferr]').hidden, true);
+  type('H1');
+  assert.equal(d.querySelector('[data-fld="initials"] [data-ferr]').hidden, false);
+});
+
+test('A rig config’s line says its own screen and tracker, not those of the preset it is named after', async () => {
+  /* The line was read from the preset of the same name: an edited config kept the preset’s numbers, a renamed one had none. */
+  const fx = fixture('current'), rig = fx.rig_configs.configs[0];
+  rig.name = 'bench';
+  rig.values = {...rig.values, monitor: {...rig.values.monitor, width_px: 1920, height_px: 1080, refresh_rate_hz: 120},
+    devices: {eyetracker: {backend: 'mouse_sim'}}, real_data: false};
+  const page = await loadWorkspace({answer: answersFrom(fx, none), hash: '#/settings/rigs'});
+  assert.ok(page.main().includes('1920 × 1080 px · 120 Hz · mouse_sim · rehearsal data only'), page.main().slice(0, 600));
+  assert.deepEqual(page.problems(), []);
+});
+
+test('Name this machine: the page says the new name at once, with no reload', async () => {
+  /* The name was read once as the page loaded, so Rigs kept saying the old one after Save name. */
+  const fx = fixture('current');
+  fx.rig_configs.machine = {label: 'old-name', hostname: 'box'};
+  const base = answersFrom(fx, none);
+  let named = null;
+  const page = await loadWorkspace({answer: (path, body) => {
+    if (path === '/api/machine-rigs/machine-name') { named = body.name; return {ok: true}; }
+    const out = base(path, body);
+    return named && path === '/api/machine-rigs' ? {...out, machine: {label: named, hostname: 'box'}} : out;
+  }, hash: '#/settings/rigs'});
+  assert.ok(page.main().includes('old-name'));
+  await page.open('machine-name');
+  const d = page.document.getElementById('u5dialog'), box = d.querySelector('[data-fpath="name"]');
+  box.value = 'bench-2'; for (const e of ['input', 'change']) box.dispatchEvent(new page.window.Event(e, {bubbles: true}));
+  await page.act(d.querySelector('[data-do="machine-name"]'));
+  assert.ok(page.main().includes('bench-2'), page.main().slice(0, 300));
+  assert.ok(!page.main().includes('old-name'));
+});
+
+test('A session of one trial is said as one trial', async () => {
+  const page = await loadWorkspace({answer: answersFrom(fixture('current'))});
+  const s = Object.assign({}, page.K.sessions.find((x) => x.hasData), {trials: 1});
+  assert.match(page.B.sessionHead(s), / · 1 trial<\/p>/);
+  assert.match(page.B.sessionHead(Object.assign({}, s, {trials: 2})), / · 2 trials<\/p>/);
+});
+
+test('A seed being typed when the page is drawn again is taken, and its box keeps it', async () => {
+  const page = await loadWorkspace({answer: answersFrom(fixture('current'))});
+  await page.go('#/setup');
+  const box = () => page.document.querySelector('main input[name=seed]');
+  box().focus(); box().value = '4242';
+  page.K.rerender(true); await page.settle();
+  assert.equal(page.K.setup.seed, '4242', 'what was typed is the run’s seed, though the box was never left');
+  assert.equal(box().value, '4242');
+  assert.equal(page.document.activeElement, box(), 'and typing goes on in it');
+  assert.deepEqual(page.problems(), []);
+});

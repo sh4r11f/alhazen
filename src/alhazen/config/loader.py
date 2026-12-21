@@ -40,6 +40,23 @@ def load_model(path: str | Path, model: type[M]) -> M:
         raise ConfigError(f"invalid config in {path}:\n{e}") from e
 
 
+def read_utf8(path: Path) -> str:
+    """A config file's text, a byte-order mark dropped; a file that is not
+    UTF-8 is a ConfigError saying so. OS errors are the caller's."""
+    try:
+        return path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as e:
+        # The usual cause is a ° or µ typed into an editor that saves as
+        # Windows-1252 ("ANSI"): one byte, not UTF-8's two. The offending
+        # byte is quoted so it can be found in a hex view if need be.
+        bad = e.object[e.start : e.start + 1]
+        raise ConfigError(
+            f"{path} is not UTF-8 text (byte {bad!r} at offset {e.start}). Re-save it as "
+            f"UTF-8 — a ° or µ typed in an editor that saves as ANSI/Windows-1252 is the "
+            f"usual cause"
+        ) from e
+
+
 def read_mapping(path: str | Path) -> dict[str, Any]:
     """One YAML file's top-level mapping, unvalidated, with every way the
     file itself can be wrong turned into a ConfigError naming it.
@@ -51,19 +68,9 @@ def read_mapping(path: str | Path) -> dict[str, Any]:
     """
     path = Path(path)
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
+        raw = yaml.safe_load(read_utf8(path))
     except FileNotFoundError:
         raise ConfigError(f"config file not found: {path}") from None
-    except UnicodeDecodeError as e:
-        # The usual cause is a ° or µ typed into an editor that saves as
-        # Windows-1252 ("ANSI"): one byte, not UTF-8's two. The offending
-        # byte is quoted so it can be found in a hex view if need be.
-        bad = e.object[e.start : e.start + 1]
-        raise ConfigError(
-            f"{path} is not UTF-8 text (byte {bad!r} at offset {e.start}). Re-save it as "
-            f"UTF-8 — a ° or µ typed in an editor that saves as ANSI/Windows-1252 is the "
-            f"usual cause"
-        ) from e
     except OSError as e:
         # After FileNotFoundError, which has its own message. A directory
         # reads as IsADirectoryError on POSIX but PermissionError on
@@ -72,7 +79,15 @@ def read_mapping(path: str | Path) -> dict[str, Any]:
             raise ConfigError(f"{path} is a directory, not a config file") from e
         raise ConfigError(f"cannot read config file {path}: {e.strerror or e}") from e
     except yaml.YAMLError as e:
-        raise ConfigError(f"invalid YAML in {path}: {e}") from e
+        # A Windows path typed in double quotes has its backslashes read as
+        # escapes. YAML's own words do not say what to write instead.
+        hint = (
+            ". Inside double quotes a backslash starts an escape: write a Windows "
+            "path in single quotes ('D:\\lab\\data'), or with forward slashes"
+            if "escape character" in str(e)
+            else ""
+        )
+        raise ConfigError(f"invalid YAML in {path}: {e}{hint}") from e
     if raw is None:
         raw = {}
     if not isinstance(raw, dict):

@@ -544,6 +544,33 @@ class TestSftpLogin:
             with pytest.raises(UploadError, match="Not connected"):
                 session.transport()
 
+    def test_a_wrong_second_factor_is_not_blamed_on_the_saved_password(self, tmp_path):
+        """The saved password was taken (the host went on to its second question): the
+        failure names that question, not the password, which is right."""
+        with StandIn() as server:
+            session = SftpSession(
+                tmp_path, user_known_hosts=tmp_path / "none", key_files=[], use_agent=False
+            )
+            saved = {"password": server.password}
+            state = session.connect(settings_for(server, tmp_path), saved)
+            state = session.trust(state["fingerprint"])
+            assert state["state"] == "prompt" and state["name"] == "Second factor", state
+            state = session.answer(["000000"])
+            assert state["state"] == "failed", state
+            assert "saved password" not in state["message"], state
+            assert "Second factor" in state["message"], state
+            session.close()
+
+    def test_a_wrong_saved_password_is_said_as_such(self, tmp_path):
+        with StandIn(code=None) as server:
+            session = SftpSession(
+                tmp_path, user_known_hosts=tmp_path / "none", key_files=[], use_agent=False
+            )
+            state = session.connect(settings_for(server, tmp_path), {"password": "not it"})
+            state = session.trust(state["fingerprint"])
+            assert state["state"] == "failed" and "saved password" in state["message"], state
+            session.close()
+
     def test_a_changed_host_key_refuses_the_connection(self, tmp_path):
         with StandIn() as first:
             logged_in(tmp_path, first, tmp_path).close()
@@ -848,6 +875,39 @@ def test_a_local_target_needs_its_folder(tmp_path):
     with pytest.raises(UploadError, match="local folder"):
         LocalCopy.from_settings(UploadSettings(transport="local"))
     assert LocalCopy(tmp_path / "missing").check()["ok"] is False
+
+
+def test_a_local_copy_too_deep_for_windows_is_refused_before_anything_is_written(
+    tmp_path, monkeypatch
+):
+    """Windows answers a path at its limit with "No such file or directory" for a
+    file that is there. The copy is refused first, with the length and the way out."""
+    from alhazen.cli import upload_transport
+
+    local = tmp_path / "events.csv"
+    local.write_bytes(b"trial 1")
+    root = tmp_path / "archive"
+    root.mkdir()
+    item = Put(local, "sub-01/events.csv", local.stat().st_size, sha256_file(local))
+    partial = root / "exp-rehearsal" / "sub-01" / PARTIAL_DIR / "events.csv"
+    copy = LocalCopy(root)
+
+    def put():
+        return copy.put("exp-rehearsal", [item], lambda _p: None, threading.Event())
+
+    monkeypatch.setattr(upload_transport, "windows_path_limit", lambda: len(str(partial)))
+    with pytest.raises(UploadError, match="too long for this computer") as refused:
+        put()
+    assert str(partial) in str(refused.value) and "LongPathsEnabled" in str(refused.value)
+    assert "Nothing was copied" in str(refused.value)
+    assert not any(root.iterdir())
+
+    # One character of room is enough, and a machine with no limit is never refused.
+    monkeypatch.setattr(upload_transport, "windows_path_limit", lambda: len(str(partial)) + 1)
+    assert put() == {"sub-01/events.csv": item.sha256}
+    monkeypatch.setattr(upload_transport, "windows_path_limit", lambda: None)
+    assert put() == {}
+    assert (root / "exp-rehearsal" / "sub-01" / "events.csv").read_bytes() == local.read_bytes()
 
 
 def test_paramiko_is_a_core_dependency():

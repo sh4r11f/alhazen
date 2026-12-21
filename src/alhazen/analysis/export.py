@@ -101,6 +101,7 @@ from typing import Any, Literal
 
 import yaml
 
+from alhazen._atomic import replace_file
 from alhazen.data import naming
 from alhazen.data.manifest import write_manifest
 from alhazen.data.participants import participants_path
@@ -712,7 +713,7 @@ def _write_key(key: Path, ids: dict[str, str], before: _Key) -> None:
                     f"the key file {key} changed while the export ran; it was left as it is "
                     "and the key was not written. Export again."
                 )
-            os.replace(draft, key)
+            replace_file(draft, key)
     finally:
         draft.unlink(missing_ok=True)
 

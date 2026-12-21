@@ -24,7 +24,11 @@ is stopped the same way.
 
 from __future__ import annotations
 
+import _thread
 import signal
+import sys
+import threading
+from typing import Any
 
 
 def interrupt_on_console_break() -> None:
@@ -37,7 +41,9 @@ def interrupt_on_console_break() -> None:
     delays it until it does — unlike Ctrl+C on Windows, which also wakes
     ``sleep``. A session's frame loop is Python statements, so the break lands
     within a frame; the workspace's grace period before a forced kill is
-    generous partly for the waits that are not.
+    generous partly for the waits that are not. A break that lands inside a
+    callback from C, where an exception is dropped, is delivered again once
+    the callback has returned.
     """
     # Looked up by name rather than attribute-tested by platform: typeshed
     # only declares SIGBREAK for win32, and mypy runs on Linux in CI too.
@@ -45,10 +51,32 @@ def interrupt_on_console_break() -> None:
     if sigbreak is None:
         return
 
+    broken = False
+
     def raise_interrupt(signum: int, frame: object) -> None:
         # Exactly what the default SIGINT handler does, so everything written
         # to survive Ctrl+C (`except KeyboardInterrupt`, `finally`, the
         # runner's step-by-step teardown) survives a console break unchanged.
+        nonlocal broken
+        broken = True
         raise KeyboardInterrupt
 
+    # A handler that runs while C code is calling back into Python (a window's
+    # message procedure, which pyglet writes in Python and Windows calls for
+    # every message) raises into that callback, and ctypes has nowhere to send
+    # an exception: it is reported as unraisable and dropped. The session would
+    # go on as if nothing had been asked until the forced kill. The break is
+    # sent again shortly after, when the callback has returned, and again for
+    # as long as it keeps landing in one.
+    before = sys.unraisablehook
+
+    def again(unraisable: Any) -> None:
+        if broken and unraisable.exc_type is KeyboardInterrupt:
+            timer = threading.Timer(0.02, _thread.interrupt_main, args=(sigbreak,))
+            timer.daemon = True
+            timer.start()
+            return
+        before(unraisable)
+
+    sys.unraisablehook = again
     signal.signal(sigbreak, raise_interrupt)

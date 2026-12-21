@@ -722,6 +722,31 @@ class TestWorkspaceEstimates:
         with pytest.raises(ValueError, match="either"):
             est_.estimate(request(space, mode="run", rig_config="booth"))
 
+    def test_real_data_on_this_machines_development_rig_is_refused_in_the_pages_words(
+        self, estimator
+    ):
+        """The child was asked with the estimate's own copy of the rig, and its
+        refusal told the reader to write `real_data: true` into that copy."""
+        from alhazen.cli.workspace_estimate import EstimateRequest
+
+        est_, space, asked, _, root = estimator
+        text = (root / "configs/rig-sim.yaml").read_text(encoding="utf-8")
+        assert "real_data" not in text
+        (root / "configs/rig-dev.yaml").write_text(text + "real_data: false\n", encoding="utf-8")
+        pid = space.projects[0]["id"]
+        space.setup_machine({"name": "dev", "template": f"{pid}:configs/rig-dev.yaml"})
+        body = {"project": pid, "mode": "run", "task": "timed", "rig": "", "rig_config": "dev"}
+        answer = est_.estimate(EstimateRequest.model_validate(body))
+        assert answer["status"] == "refused"
+        assert "this machine's rig (dev) is a development rig" in answer["reason"]
+        assert "estimate-rigs" not in answer["reason"]
+        # The remedy names the page the config is edited on.
+        assert "Settings, Rigs" in answer["reason"] and "General page" not in answer["reason"]
+        assert asked == []
+        # A rehearsal on the same rig is still asked.
+        est_.estimate(EstimateRequest.model_validate({**body, "mode": "simulate"}))
+        assert len(asked) == 1
+
 
 class TestRealChild:
     """One real child: run.py in this interpreter, the edited params in a

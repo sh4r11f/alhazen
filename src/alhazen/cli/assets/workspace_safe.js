@@ -42,7 +42,7 @@ const Safe = (() => {
     system: {alhazen: '', machine: '', disk: null},
     ai: {available: false, reason: ''},
     account: {configured: false, state: '', message: '', links: {}},
-    library: {configured: false, items: [], uploads: [], source: null},
+    library: {configured: false, items: [], uploads: {}, local: {}, source: null},
     servers: {servers: [], default: null, credentials: {}, sync: {}, login: {}},
     rig_configs: {machine: {}, default: null, configs: [], sync: {}},
     rig_templates: {templates: [], suggested: null},

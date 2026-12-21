@@ -46,6 +46,7 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from alhazen.data.atomic import replace_atomically
+from alhazen.data.paths import windows_path_limit
 
 SETTINGS_FILE = "upload.json"
 DEFAULT_CONTROL_PATH = "~/.ssh/cm-%r@%h:%p"
@@ -364,6 +365,35 @@ class LocalCopy:
         base = self._folder(folder)
         return {p: sha256_file(base / p) for p in paths if (base / check_relative(p)).is_file()}
 
+    @staticmethod
+    def _partial(target: Path) -> Path:
+        return target.parent / PARTIAL_DIR / target.name
+
+    def _refuse_paths_too_long(self, base: Path, puts: list[Put]) -> None:
+        """Refuse, before a byte is copied, a copy this machine could not write.
+
+        Windows refuses a path at or over its limit with "No such file or
+        directory", which names a file that is there and says nothing of the
+        cause. Each file is first written under ``.alhazen-partial``, so that
+        longer path is the one that counts.
+        """
+        limit = windows_path_limit()
+        if limit is None or not puts:
+            return
+        longest = max(
+            (os.path.abspath(self._partial(base / check_relative(p.remote))) for p in puts),
+            key=len,
+        )
+        if len(longest) < limit:
+            return
+        over = len(longest) - (limit - 1)
+        raise UploadError(
+            f"These files would have paths too long for this computer: {longest} is "
+            f"{len(longest)} characters, and Windows refuses {limit} or more. Nothing was "
+            f"copied. Choose a folder at least {over} character(s) shorter, or have an "
+            "administrator switch on Windows long paths (LongPathsEnabled)."
+        )
+
     def put(
         self,
         folder: str,
@@ -372,6 +402,7 @@ class LocalCopy:
         cancelled: threading.Event,
     ) -> dict[str, str]:
         base = self._folder(folder)
+        self._refuse_paths_too_long(base, puts)
         total = sum(p.size for p in puts)
         done = 0
         written: dict[str, str] = {}
@@ -381,7 +412,7 @@ class LocalCopy:
             progress(Progress(done, total, item.remote))
             target = base / check_relative(item.remote)
             if not target.exists():
-                partial = target.parent / PARTIAL_DIR / target.name
+                partial = self._partial(target)
                 partial.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(item.local, partial)
                 if sha256_file(partial) != item.sha256:

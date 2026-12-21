@@ -79,3 +79,61 @@ test('Overview: an interpreter chosen for a dialog is not put in another dialog 
   assert.equal(page.window.Forms.of(d()).form.values.python, held);
   assert.deepEqual(page.problems(), []);
 });
+
+/* Measure rig draws itself: its In a window tick and Subject ID are in the element, and a run that ended
+ * elsewhere (a background refresh) drew the dialog again without them. */
+test('Measure rig: what was chosen in the dialog is kept over a background refresh', async () => {
+  const t = await load(); await t.page.open('measure');
+  const host = t.d().querySelector('[data-measure]'); assert.ok(host, 'the measurements are drawn in the dialog');
+  host.dataset.mark = 'chosen';
+  await t.refresh();
+  assert.ok(t.d().open);
+  assert.equal(t.d().querySelector('[data-measure]').dataset.mark, 'chosen', 'the same dialog, not one opened again');
+  assert.deepEqual(t.page.problems(), []);
+});
+
+test('Ask AI: a question being typed is kept over a background refresh', async () => {
+  const t = await load();
+  await t.page.open('ai');
+  const q = () => t.d().querySelector('[name=ai-q]');
+  q().value = 'what does this session show?';
+  await t.refresh();
+  assert.ok(t.d().open);
+  assert.equal(q().value, 'what does this session show?');
+  assert.deepEqual(t.page.problems(), []);
+});
+
+test('Ask AI: New conversation is offered once there is one, with no redraw of the page', async () => {
+  const fx = fixture('current'); fx.ai = Object.assign({}, fx.ai, {available: true});
+  const page = await loadWorkspace({hash: '#/overview', answer: answersFrom(fx, (path, body) => { if (path === '/api/ai/chat') return {text: 'An answer.'}; throw Object.assign(new Error('Not found'), {status: 404}); })});
+  const t = {page, d: () => page.document.getElementById('u5dialog')};
+  await t.page.open('ai');
+  const fresh = () => t.d().querySelector('[data-act="ai-new"]');
+  assert.equal(fresh().hidden, true, 'nothing to start again yet');
+  t.d().querySelector('[name=ai-q]').value = 'what is this?';
+  await t.page.act(t.d().querySelector('[data-act="ai-ask"]'));
+  assert.equal(fresh().hidden, false);
+  assert.deepEqual(t.page.problems(), []);
+});
+
+test('Import from a file: a file chosen and not read yet is still chosen after a background refresh', async () => {
+  const t = await load('#/general');
+  await t.page.open('import-csv', 'subjects');
+  const box = t.d().querySelector('input[type=file]');
+  assert.ok(box, 'the dialog asks for a file');
+  Object.defineProperty(box, 'files', {value: [{name: 'subjects.csv'}]});
+  t.page.K.rerender(true); await t.page.settle();
+  assert.ok(t.d().open);
+  assert.equal(t.d().querySelector('input[type=file]'), box, 'the same box, with its file');
+  assert.deepEqual(t.page.problems(), []);
+});
+
+test('Register: the field someone stands in is still the one they stand in after a background refresh', async () => {
+  const t = await load(); await t.page.open('register');
+  const box = () => t.d().querySelector('.d5-body input[name=python]') || [...t.d().querySelectorAll('.d5-body input[name]')].at(-1);
+  const name = box().name; box().focus();
+  t.page.K.rerender(true); await t.page.settle();
+  assert.ok(t.d().open);
+  assert.equal(t.page.document.activeElement.name, name, 'what is typed next goes where they were, not into the first box');
+  assert.deepEqual(t.page.problems(), []);
+});

@@ -69,7 +69,7 @@ from alhazen.config.calibration_presets import (
     preset_file,
 )
 from alhazen.config.experiment import experiment_stimuli, experiment_title
-from alhazen.config.loader import validate_rig
+from alhazen.config.loader import read_utf8, validate_rig
 from alhazen.config.models import (
     EYELINK_CALIBRATION_TYPES,
     MOUSE_SIM_CALIBRATION_TYPES,
@@ -240,6 +240,11 @@ def _child_env(project: dict[str, Any]) -> dict[str, str]:
     env["PYTHONPATH"] = os.pathsep.join(
         [str(root / "src"), str(root)] + ([inherited] if inherited else [])
     )
+    # What the child prints is read here as UTF-8 (its answers, its errors,
+    # the console log of a run). Left alone, a Python on Windows writes a
+    # pipe or a file in the ANSI code page: an "é" in a path, or the dash in
+    # a message, then arrives as a byte that is not UTF-8.
+    env["PYTHONIOENCODING"] = "utf-8"
     return env
 
 
@@ -264,6 +269,7 @@ def probe_interpreter(python: str, project_path: str) -> dict[str, Any]:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            errors="replace",
             timeout=CHILD_TIMEOUT_S,
         )
     except OSError as exc:
@@ -648,6 +654,7 @@ def _read_schema(project: dict[str, Any], task: str | None = None) -> dict[str, 
             capture_output=True,
             text=True,
             encoding="utf-8",
+            errors="replace",
             timeout=CHILD_TIMEOUT_S,
         )
     except subprocess.TimeoutExpired as exc:
@@ -690,6 +697,11 @@ def _setup_name(value: Any) -> str:
             "Enter a name of up to 64 letters, numbers, spaces, hyphens or underscores"
         )
     return value.strip()
+
+
+# The last exception of a child's traceback when it is one of alhazen's own
+# (alhazen.errors), with its message to the end of the output.
+_ALHAZEN_ERROR = re.compile(r"^alhazen\.errors\.\w+: (?![\s\S]*^Traceback )([\s\S]+)\Z", re.M)
 
 
 def _config_stamp(text: str) -> str:
@@ -1439,6 +1451,31 @@ MODE_FLAGS = frozenset(
 SCRIPT_FLAGS = frozenset({"--out", "--rig", "--params", "--task-config"})
 
 
+def _simulates_the_tracker(extra_args: str) -> bool:
+    """Whether a launch's extra arguments stand in for the rig's eye tracker
+    (``--simulate tracker``, ``--simulate all``).
+
+    Such a launch calibrates nothing, and run.py refuses a calibration-target
+    flag beside it. The page always sends its Calibration menu's preset — the
+    menu has no "none" — so with these extras every launch was refused for a
+    flag the operator never chose and could not take away; the launcher
+    leaves the preset out instead. A ``--simulate`` it cannot read is left to
+    run.py, which says what is wrong with it.
+    """
+    try:
+        tokens = _extra_arguments(extra_args, frozenset())
+    except ValueError:
+        return False
+    named = None
+    for at, token in enumerate(tokens):
+        if token == "--simulate" and at + 1 < len(tokens):
+            named = tokens[at + 1]
+        elif token.startswith("--simulate="):
+            named = token.split("=", 1)[1]
+    names = {name.strip().lower() for name in (named or "").split(",")}
+    return bool(names & {"tracker", "all"})
+
+
 def _extra_arguments(text: str, reserved: frozenset[str]) -> list[str]:
     """The free-form arguments as argv, with any flag the launcher owns refused by name.
 
@@ -1555,6 +1592,10 @@ def _run_identity(request: Launch) -> dict[str, Any]:
     mode = Mode(request.mode)
     if not mode.runs_trials:
         return {}
+    if mode is Mode.TRAINING and request.rehearse:
+        # A rehearsed stage is launched as simulate mode, which needs no
+        # initials; held to training's rule here, it was refused for none.
+        mode = Mode.SIMULATE
     return {
         "subject": request.subject.strip() or None,
         "session": request.session,
@@ -1660,6 +1701,8 @@ def _mode_command(
     flag renamed there fails here rather than in a child's console; the
     extras ride behind it, untouched, for the experiment's run.py to read.
     """
+    if request.calibration_preset is not None and _simulates_the_tracker(request.extra_args):
+        request = request.model_copy(update={"calibration_preset": None})
     refusal = flag_refusal(
         mode,
         headless=request.headless,
@@ -1902,7 +1945,7 @@ def _machine_real_data_refusal(mode: Mode, rig: RigConfig, launch_rig: LaunchRig
         "To try the session on this machine, use Test or Simulate; their data goes to the "
         "rehearsal root.",
         "If this machine is one subjects are recorded on, set `real_data: true` in this "
-        "machine's rig (an experiment's General page, This machine's rig), with a comment "
+        "machine's rig config (Settings, Rigs, its Edit…), with a comment "
         "saying why. A session cannot change it.",
     ]
     return "\n  ".join(lines)
@@ -2543,7 +2586,7 @@ class Workspace:
         target = path_inside(root, path)
         if target.suffix not in {".yaml", ".yml"}:
             raise ValueError("Choose a YAML config")
-        content = target.read_text(encoding="utf-8")
+        content = read_utf8(target)
         return {
             "text": content,
             "values": parse_parameters(content),
@@ -2582,7 +2625,7 @@ class Workspace:
                     raise ValueError("Choose a task parameter file to update, or save a named copy")
                 label = entry["label"]
                 target = path_inside(root, entry["params"])
-                if _config_stamp(target.read_text(encoding="utf-8")) != body.get("sha256"):
+                if _config_stamp(read_utf8(target)) != body.get("sha256"):
                     raise ValueError(
                         "The task config changed since it was opened. Reopen it to edit."
                     )
@@ -2623,13 +2666,19 @@ class Workspace:
                 input=text,
                 capture_output=True,
                 encoding="utf-8",
+                errors="replace",
                 timeout=CHILD_TIMEOUT_S,
             )
         except subprocess.TimeoutExpired as exc:
             raise ValueError("Reading or validating the task settings timed out") from exc
         if result.returncode:
             source = entry["params"] if entry and entry["params"] else "run.py"
-            raise ValueError(f"Invalid task settings for {source}:\n{result.stderr[-2000:]}")
+            # A refusal alhazen wrote for people (a ConfigError: the file is
+            # not UTF-8, not a mapping, not there) is said as it is; anything
+            # else keeps its traceback, which the page folds away.
+            said = _ALHAZEN_ERROR.search(result.stderr)
+            detail = said.group(1).strip() if said else result.stderr[-2000:]
+            raise ValueError(f"Invalid task settings for {source}:\n{detail}")
         return result
 
     def _task_settings_entry(self, project: dict[str, Any], selected: Any) -> dict[str, Any] | None:
@@ -2816,7 +2865,9 @@ class Workspace:
             refusal = stand_in_refusal(
                 request.mode,
                 device_identities(checked),
-                rig_file=str(ref.path),
+                # This machine's own file, the one to fix: `ref` is the
+                # session's copy, in a run folder this refusal never keeps.
+                rig_file=str(launch_rig.machine.path if launch_rig.machine else ref.path),
                 chosen=simulates,
             )
             if refusal is not None:

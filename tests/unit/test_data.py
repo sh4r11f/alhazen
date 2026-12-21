@@ -125,6 +125,9 @@ class TestARunFolderTooDeepForWindows:
 
     def test_no_limit_means_no_refusal(self, tmp_path, monkeypatch):
         deep = tmp_path / ("d" * 100)
+        real = paths_module.windows_path_limit()
+        if real is not None and len(self.longest(deep)) >= real:
+            pytest.skip("this machine cannot hold a path that long: long paths are off")
         assert self.create(deep, None, monkeypatch).run_dir.is_dir()
 
     def test_no_file_of_a_run_is_longer_than_the_one_measured(self, tmp_path):

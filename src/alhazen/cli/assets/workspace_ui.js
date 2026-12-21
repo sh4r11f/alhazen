@@ -36,7 +36,13 @@
   /* What a page redraw found open is put back, unless the dialog was closed for good meanwhile: its action ended,
    * and the address names it only until the step back over its history entry lands. */
   /* A menu is put back a task later: its key (a listbox above all) only exists once the redraw has finished. */
-  U.restoreLater = (got) => { if (stays) { stays = false; if (current && got.dlg === current.name) return; } const gone = () => got.dlg && (closing || hashParts()[1].get('dlg') !== got.dlg); if (gone()) return; if (got.menu) setTimeout(() => { if (!gone()) U.restore(got); }, 0); else U.restore(got); };
+  U.restoreLater = (got) => { const gone = () => got.dlg && (closing || hashParts()[1].get('dlg') !== got.dlg);
+    /* A dialog left as it stands keeps its menu too: the redraw closed that with the page's own. */
+    if (stays) { stays = false; if (current && got.dlg === current.name) { if (got.menu) setTimeout(() => { if (!pop && !gone()) U.restore({menu: got.menu}); }, 0); return; } }
+    if (gone()) return; if (!got.menu) { U.restore(got); return; }
+    /* The dialog itself is put back at once: left closed for that task, its own close event booked a real close and took it out of the address. */
+    if (got.dlg) U.restore({dlg: got.dlg, dlgArg: got.dlgArg, dlgView: got.dlgView});
+    setTimeout(() => { if (!gone()) U.restore({menu: got.menu}); }, 0); };
   U.restore = (got) => {
     if (got.dlg) U.open(got.dlg, got.dlgArg || '', got.dlgView || '', true);
     if (got.menu) { const root = document.querySelector('dialog[open]') || document; const b = root.querySelector(`[data-menu="${CSS.escape(got.menu)}"], [data-pop="${CSS.escape(got.menu)}"], .lb5-btn[data-name="${CSS.escape(got.menu)}"]`); if (b) { for (let d = b.closest('details:not([open])'); d; d = d.parentElement.closest('details:not([open])')) d.open = true; b.scrollIntoView({block: 'center'}); b.click(); } }
@@ -372,6 +378,8 @@
     const first = d.querySelector('.d5-body [autofocus]') || d.querySelector('.d5-body :is(input:not([type=hidden]):not([disabled]), textarea, .lb5-btn:not([disabled]), button:not([disabled]))') || d.querySelector('.d5-foot button');
     if (first) first.focus({preventScroll: true});
     d.querySelector('.d5-body').scrollTop = 0;
+    const stood = stoodIn; stoodIn = null;
+    if (stood && stood.name === name && stood.arg === (arg || '')) { const n = d.querySelector(`.d5-body :is(input, textarea)[name="${CSS.escape(stood.field)}"]:not([disabled])`); if (n) { n.focus({preventScroll: true}); try { n.setSelectionRange(stood.a, stood.b); } catch { /* a box without a caret */ } } }
     const was = found, fb = d.querySelector('[data-u5-find]'); found = null;
     if (was && fb && was.name === name && was.arg === (arg || '')) { fb.value = was.text; fb.dispatchEvent(new Event('input', {bubbles: true})); if (was.focus) { fb.focus({preventScroll: true}); try { fb.setSelectionRange(was.a, was.b); } catch { /* a search box without a caret */ } } }
   };
@@ -380,7 +388,8 @@
   const dirtyDialog = () => { const d = document.getElementById('u5dialog'); if (!d || !d.open || settled) return false;
     /* Text that cannot be read yet is not in the form's values, and is an edit all the same. */
     const terr = d.querySelector('[data-terr]'); if (terr && !terr.hidden) return true;
-    const l = window.Forms.of(d); return !!l && !!l.form.saved && JSON.stringify(l.form.values) !== JSON.stringify(l.form.saved); };
+    /* A draft already kept for the run (Use for this run) and opened again is not an edit until it is changed again. */
+    const l = window.Forms.of(d), was = l && (l.form.kept || l.form.saved); return !!was && JSON.stringify(l.form.values) !== JSON.stringify(was); };
   const dirtyPage = () => [...document.querySelectorAll('main textarea, main input[type=text][data-keep]')].some((n) => !n.disabled && !n.readOnly && n.value !== n.defaultValue);
   /* A session's notes typed and not saved are kept through a redraw: still unsaved. */
   const drafts = () => (window.K && window.K.noteDrafts) || {};
@@ -445,12 +454,20 @@
     else { pushed = false; closePop(false); U.close(); if (got.menu) U.restore(got); }
   }, true);
   /* A page redraw takes the dialog down and puts it back from the address (U.close(true)): only a real close is booked. */
-  let stays = false, found = null;
+  let stays = false, keepPop = false, found = null, stoodIn = null;
+  /* A file chosen in a dialog and not read yet is in no form's values: a dialog opened again in its place would have none. */
+  const chosen = (d) => [...d.querySelectorAll('input[type=file]')].some((n) => n.files && n.files.length > 0);
   U.close = (redraw = false) => { const d = document.getElementById('u5dialog'); if (!d || !d.open) return;
     /* A redraw nobody asked for leaves a dialog with unsaved edits as it stands: what was typed in it stays. */
-    stays = redraw && K._bg === true && dirtyDialog(); if (stays) return;
+    /* So does one that draws itself (stands): what was chosen in it is in the element, not in the address. */
+    /* And one with a menu open in it: closed and opened again, the menu is another element, and a press that
+     * began on the first one chooses nothing. The menu is left open as well (K.afterRender). */
+    const menu = !!(pop && d.contains(pop.anchor));
+    stays = redraw && K._bg === true && (dirtyDialog() || !!(current && current.spec.stands) || menu || chosen(d)); keepPop = stays && menu; if (stays) return;
     /* What is typed in a config editor's search is not an edit, and a redraw keeps it all the same (U.open puts it back). */
     const fb = redraw && current && d.querySelector('[data-u5-find]'); found = fb && fb.value ? {name: current.name, arg: current.arg || '', text: fb.value, focus: fb === document.activeElement, a: fb.selectionStart, b: fb.selectionEnd} : null;
+    /* Nor is the field someone stands in: a redraw that opens the dialog again leaves them in it, and what they type next goes there. */
+    const at = redraw && current && document.activeElement; stoodIn = at && d.contains(at) && at.name && at.matches('input, textarea') && !at.matches('[data-u5-find]') ? {name: current.name, arg: current.arg || '', field: at.name, a: at.selectionStart, b: at.selectionEnd} : null;
     if (!redraw && !passing() && dirtyDialog()) {
       /* Back took the dialog out of the address: it is named again while the question stands. */
       if (current && hashParts()[1].get('dlg') !== current.name) { setUrl({dlg: current.name, dlgArg: current.arg || null}, true); pushed = true; }
@@ -465,7 +482,7 @@
   K.close = (redraw) => { U.close(redraw === true); oldClose(); };
   K.open = (name, arg) => U.open(name, arg);
   /* The kit calls this after a route rendered and after its own dialogs. */
-  K.afterRender = (root) => { if (root === document) closePop(false); U.enhance(root); };
+  K.afterRender = (root) => { if (root === document) { if (keepPop && pop && pop.anchor.isConnected) keepPop = false; else closePop(false); } U.enhance(root); };
 
   /* ---- Fields: default, Changed, Reset, and the rule a value breaks ---- */
   const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -499,7 +516,7 @@
       if (d.max != null && v > d.max) return says(`Must be ${d.max}${u} or less.`);
       if (d.xmax != null && !(v < d.xmax)) return says(`Must be less than ${d.xmax}${u}.`);
     }
-    if (d.pattern && typeof v === 'string' && !new RegExp(d.pattern).test(v)) return says('Not in the expected form.');
+    if (d.pattern && typeof v === 'string' && !new RegExp(d.pattern, 'u').test(v)) return says('Not in the expected form.');
     if (d.maxlength && String(v).length > d.maxlength) return says(`At most ${d.maxlength} characters.`);
     return '';
   };
@@ -572,7 +589,7 @@
     if (d.type === 'enum') { const val = d.seg ? (box.querySelector('input:checked') || {}).value ?? '' : el.value; if (val === '' && d.nullable) return null; const o = d.options.find((x) => String(x[0]) === val); return o ? o[0] : val; }
     if (d.type === 'multi') return [...el.selectedOptions].map((o) => o.value);
     if (d.type === 'number' || d.type === 'int') return el.value.trim() === '' ? null : Number(el.value);
-    if (d.type === 'duration') { const n = el.value.trim() === '' ? null : Number(el.value), u = (box.querySelector('[data-part=u]:checked') || {}).value || 'ms'; return u === 'frames' ? {ms: null, frames: n} : {ms: n, frames: null}; }
+    if (d.type === 'duration') { const n = el.value.trim() === '' ? null : Number(el.value), u = (box.querySelector('[data-part=u]:checked') || {}).value || 'ms'; /* One key, as config.models.Duration is written: a null beside it went into the file, and a value typed back to the saved one still read Changed. */ return u === 'frames' ? {frames: n} : {ms: n}; }
     if (d.type === 'list') { const parts = el.value.split(',').map((x) => x.trim()).filter(Boolean); return d.numbers ? parts.map(Number) : parts; }
     if (d.type === 'json') { if (el.value.trim() === '') return d.def && typeof d.def === 'object' ? (Array.isArray(d.def) ? [] : {}) : null; try { return JSON.parse(el.value); } catch { return el.value; } }
     if (d.type === 'pairs') return readPairs(box);
@@ -699,12 +716,14 @@
   const pairsChanged = (el) => { const hit = fieldOf(el); if (!hit) return; setPath(hit.live.form.values, hit.d.path, readPairs(hit.box)); U.sync(hit.live.root, hit.live.form); };
   K.acts['u5-pair-add'] = (el) => { const rows = el.closest('.pairs5').querySelector('.pairs5-rows'); rows.insertAdjacentHTML('beforeend', pairRow(['', ''])); rows.lastElementChild.querySelector('input').focus(); };
   K.acts['u5-pair-del'] = (el) => { const box = el.closest('.pairs5'), row = el.closest('.pairs5-row'), next = row.nextElementSibling || row.previousElementSibling; row.remove(); pairsChanged(box); (next ? next.querySelector('input') : box.querySelector('[data-act="u5-pair-add"]')).focus(); };
-  K.acts['u5-goto'] = (el) => { const live = U.formOf(el); if (!live) return; const d = live.root, fv = d.querySelector('[data-view="fields"]');
+  /* A field is shown where it is: its view, the folds around it, and the first control in it. */
+  U.reveal = (live, path) => { if (!live) return; const d = live.root, fv = d.querySelector('[data-view="fields"]');
     if (fv && fv.hidden) { const tab = d.querySelector('[data-act="u5-view"][data-arg="fields"]'); if (tab) K.acts['u5-view'](tab); if (fv.hidden) return; }
-    const box = d.querySelector(`[data-fld="${CSS.escape(el.dataset.path)}"]`); if (!box) return;
+    const box = d.querySelector(`[data-fld="${CSS.escape(path)}"]`); if (!box) return;
     for (let x = box.closest('details:not([open])'); x; x = x.parentElement.closest('details:not([open])')) x.open = true;
     const c = [...box.querySelectorAll('input:not([type=hidden]), select, textarea, button')].find((x) => !x.closest('.chg5') && x.offsetWidth);
     box.scrollIntoView({block: 'center'}); if (c) c.focus({preventScroll: true}); };
+  K.acts['u5-goto'] = (el) => U.reveal(U.formOf(el), el.dataset.path);
   U.rewrite = (form, root) => { for (const d of defsOf(form)) { const b = root.querySelector(`[data-fld="${CSS.escape(d.path)}"]`); if (b) writeControl(d, b, valOf(d, form.values)); } U.sync(root, form); };
 
   /* ---- YAML, the small subset a config uses: maps, lists, scalars ---- */

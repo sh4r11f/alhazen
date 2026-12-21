@@ -120,3 +120,49 @@ test('The session record lists what the dashboard kept of the launch, each reada
   assert.match(asked[0], new RegExp(`run=${d.launch}&name=run.json`));
   assert.ok(page.dialog().includes('{\n  &quot;id&quot;: &quot;f7&quot;\n}'));
 });
+
+test('A session no launch here started shows how its own record says it ended, and when', async () => {
+  const fx = fixture('current'), [a, b, c] = fx.sessions.sessions;
+  fx.sessions.launches = [];
+  for (const d of fx.sessions.sessions) { d.launch = null; delete d.status; delete d.started; delete d.ended; }
+  Object.assign(a, {status: 'stopped', started: '2026-11-26T10:00:05+00:00', ended: '2026-11-26T10:02:00+00:00'});
+  Object.assign(b, {status: 'failed', started: '2026-11-25T09:00:00+00:00', ended: '2026-11-25T09:00:30+00:00'});
+  const page = await loadWorkspace({answer: answersFrom(fx)});
+  const of = (d) => page.K.sessions.find((s) => s.dataId === d.id && s.root === d.root);
+  assert.deepEqual([of(a).status, of(a).started, of(a).finished, of(a).seconds], ['stopped', a.started, a.ended, 115]);
+  assert.match(page.K.statusTag(of(a)), /Stopped/);
+  assert.match(page.K.statusTag(of(b)), /Failed/);
+  /* A card from before it kept them: the day, and nothing said against its having finished. */
+  assert.deepEqual([of(c).status, of(c).started], ['completed', c.date || '']);
+});
+
+test('What an upload is asking stays where it was when the page is drawn again', async () => {
+  const fx = fixture('current');
+  fx.servers.servers = [{id: 'srv1', name: 'bench', protocol: 'local', localPath: '/archive'}];
+  fx.servers.default = 'srv1';
+  const posted = [];
+  const page = await loadWorkspace({hash: '#/data', answer: answersFrom(fx, (path, body) => {
+    if (body === undefined && path.startsWith('/api/upload/job')) return {job: null};
+    if (body === undefined) throw Object.assign(new Error('Not found'), {status: 404});
+    if (path.startsWith('/api/upload/')) posted.push(path);
+    if (path === '/api/upload/preview') return {groups: []};
+    return {ok: true};
+  })});
+  /* The session's own panel, below the table; the same key in a row's menu asks in the table's panel. */
+  const key = () => page.document.querySelectorAll('main .c6 [data-act=do][data-do=upload]')[0];
+  const box = () => page.document.querySelector(`main [data-up-box="${key().dataset.arg}"]`);
+  assert.ok(key() && box(), 'the Data page has no upload for one session');
+  await page.act(key());
+  assert.deepEqual(posted, ['/api/upload/preview']);
+  const asked = box(), go = () => [...box().querySelectorAll('button')].find((b) => /Upload now/.test(b.textContent));
+  assert.ok(go(), asked.textContent);
+  // Something read arrives, a run ends: the page is drawn again, and the question is still there, with its keys.
+  page.K.rerender(true); await page.settle();
+  assert.equal(box(), asked);
+  assert.ok(page.document.getElementById('main').contains(asked));
+  go().fire ? go().fire('click') : go().dispatchEvent({type: 'click', target: go()});
+  await page.settle();
+  assert.deepEqual(posted, ['/api/upload/preview', '/api/upload/start']);
+  assert.equal(box().firstChild, null);
+  assert.deepEqual(page.problems(), []);
+});

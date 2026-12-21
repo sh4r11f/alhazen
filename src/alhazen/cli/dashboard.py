@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import hmac
 import json
 import os
@@ -12,6 +13,7 @@ import secrets
 import socketserver
 import sys
 import threading
+import traceback
 import webbrowser
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -23,6 +25,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from pydantic import ValidationError
 
 from alhazen import __version__
+from alhazen._atomic import replace_file
 from alhazen.cli.console_break import interrupt_on_console_break
 from alhazen.cli.machine_rig_sync import RigSync
 from alhazen.cli.monitor_proxy import GONE, Gone, MonitorProxy, saved_page
@@ -170,7 +173,7 @@ def _write_owner_only(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             stream.write(text)
-        os.replace(tmp, path)
+        replace_file(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
@@ -261,6 +264,16 @@ def workspace_lock(directory: Path) -> Iterator[None]:
 
 class DashboardServer(ThreadingHTTPServer):
     daemon_threads = True
+    # A page opens with some forty requests, each its own connection, and the
+    # socketserver default keeps five waiting. Windows refuses the ones over
+    # that (other systems make them wait), so a stylesheet, a script or a read
+    # of the page was lost at random on every load.
+    request_queue_size = 128
+    # On Windows SO_REUSEADDR lets a second server bind a port another one is
+    # listening on, and the two then share its connections at random: there
+    # `--port` of a port in use started a dashboard nobody could reach. Without
+    # it Windows refuses the bind, as other systems do with it.
+    allow_reuse_address = sys.platform != "win32"
 
     def __init__(self, workspace: Workspace, port: int = 0):
         self.workspace = workspace
@@ -311,7 +324,16 @@ class DashboardServer(ThreadingHTTPServer):
         that lookup is what brings up "Allow Python to find devices on local
         networks?" as the dashboard starts, and the start waits for the answer.
         """
-        socketserver.TCPServer.server_bind(self)
+        try:
+            socketserver.TCPServer.server_bind(self)
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE:
+                raise
+            port = self.server_address[1]
+            raise OSError(
+                f"Port {port} is in use by another program. Leave --port out for a free one, "
+                "or give another."
+            ) from exc
         self.server_name = "127.0.0.1"
         self.server_port = self.server_address[1]
 
@@ -321,6 +343,13 @@ class DashboardServer(ThreadingHTTPServer):
         if source is None:
             return None
         return source, self.library._client_factory(source)
+
+    def library_changed(self) -> None:
+        """A library was connected or disconnected: the rig configs and the upload
+        servers sync with it now, so their pages say where they stand with this
+        library rather than with the one before, until the next sync is due."""
+        self.rig_sync.soon()
+        self.uploads.server_sync.soon()
 
     def request_shutdown(self) -> None:
         """Stop serving shortly, unless a session is running (Conflict)."""
@@ -418,6 +447,17 @@ class Handler(BaseHTTPRequestHandler):
         # meets the closed socket ends here.
         with contextlib.suppress(ConnectionError):
             self._json({"error": str(reason)}, status)
+
+    def _fault(self, exc: Exception) -> None:
+        """Answer a request that met an error nothing above expected.
+
+        Left to escape, it closes the connection with no answer: the page
+        can then say only "Failed to fetch", and the reason is a traceback in
+        a console nobody at the rig is reading. The traceback is still
+        printed there; the page is told what went wrong and stays usable.
+        """
+        traceback.print_exc()
+        self._refuse(500, f"The dashboard met an error it did not expect: {exc!r}")
 
     def _request(self) -> tuple[str, dict[str, list[str]]]:
         host = f"127.0.0.1:{self.server.server_port}"
@@ -641,6 +681,8 @@ class Handler(BaseHTTPRequestHandler):
             self._refuse(404, exc)
         except (ValueError, OSError, AlhazenError, LibraryError) as exc:
             self._refuse(400, exc)
+        except Exception as exc:
+            self._fault(exc)
 
     def _body(self) -> dict[str, Any]:
         """Read exactly the declared JSON body before dispatching an action."""
@@ -776,13 +818,13 @@ class Handler(BaseHTTPRequestHandler):
                 ):
                     raise ValueError("A platform address and a token are expected")
                 label = body.get("label")
-                self._json(
-                    self.server.library.connect(
-                        body["url"],
-                        body.get("token", ""),
-                        label if isinstance(label, str) else None,
-                    )
+                answer = self.server.library.connect(
+                    body["url"],
+                    body.get("token", ""),
+                    label if isinstance(label, str) else None,
                 )
+                self.server.library_changed()
+                self._json(answer)
             elif path == "/api/library/upload":
                 # Upload a registered experiment into the connected library: a private
                 # listing in the account, a new version of it when uploaded before.
@@ -795,7 +837,9 @@ class Handler(BaseHTTPRequestHandler):
                     202,
                 )
             elif path == "/api/library/disconnect":
-                self._json(self.server.library.disconnect())
+                answer = self.server.library.disconnect()
+                self.server.library_changed()
+                self._json(answer)
             elif path == "/api/library/download":
                 if not isinstance(body.get("id"), str) or not isinstance(
                     body.get("replace", False), bool
@@ -834,6 +878,8 @@ class Handler(BaseHTTPRequestHandler):
             self._refuse(502, exc)
         except (ValueError, OSError, AlhazenError, ValidationError) as exc:
             self._refuse(400, exc)
+        except Exception as exc:
+            self._fault(exc)
 
     def _file(
         self,

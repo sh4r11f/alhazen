@@ -30,6 +30,7 @@ class TestHandler:
         installed = {}
         monkeypatch.setattr(signal, "SIGBREAK", 21, raising=False)
         monkeypatch.setattr(signal, "signal", lambda num, handler: installed.update({num: handler}))
+        monkeypatch.setattr(sys, "unraisablehook", sys.unraisablehook)
         interrupt_on_console_break()
         assert list(installed) == [21]
         with pytest.raises(KeyboardInterrupt):
@@ -95,6 +96,74 @@ class TestHandler:
             process.kill()
         assert marker.read_text() == "KeyboardInterrupt: teardown ran", output
         assert process.returncode == 0, (process.returncode, output)
+
+    @pytest.mark.skipif(
+        os.name != "nt", reason="CTRL_BREAK_EVENT and SIGBREAK exist only on Windows"
+    )
+    def test_a_break_that_lands_in_a_callback_from_c_still_ends_the_session(self, tmp_path):
+        """A window's message procedure is Python that Windows calls: a break
+        whose handler runs inside it raises where ctypes can only drop the
+        exception. The session went on until the forced kill, half a minute
+        later, and its teardown never ran. The break must come again once the
+        callback has returned."""
+        child = tmp_path / "child.py"
+        child.write_text(
+            textwrap.dedent(
+                """
+                import ctypes, signal, time
+                from alhazen.cli.console_break import interrupt_on_console_break
+
+                interrupt_on_console_break()
+
+                @ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+                def compare(a, b):
+                    signal.raise_signal(signal.SIGBREAK)
+                    return 0
+
+                try:
+                    two = (ctypes.c_int * 2)(2, 1)
+                    ctypes.cdll.msvcrt.qsort(two, 2, ctypes.sizeof(ctypes.c_int), compare)
+                    print("the callback returned", flush=True)
+                    for _ in range(100):
+                        time.sleep(0.05)
+                    print("the break was lost", flush=True)
+                except KeyboardInterrupt:
+                    print("KeyboardInterrupt: teardown ran", flush=True)
+                """
+            ),
+            encoding="utf-8",
+        )
+        done = subprocess.run(
+            [sys.executable, str(child)],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+        )
+        said = done.stdout.splitlines()
+        assert said[:2] == ["the callback returned", "KeyboardInterrupt: teardown ran"], (
+            done.stdout,
+            done.stderr,
+        )
+        assert done.returncode == 0
+
+    def test_what_else_cannot_be_raised_is_reported_as_before(self, monkeypatch):
+        seen: list[object] = []
+        monkeypatch.setattr(signal, "SIGBREAK", 21, raising=False)
+        monkeypatch.setattr(signal, "signal", lambda num, handler: None)
+        monkeypatch.setattr(sys, "unraisablehook", seen.append)
+        interrupt_on_console_break()
+
+        class Dropped:
+            exc_type = ValueError
+
+        class Interrupt:
+            exc_type = KeyboardInterrupt
+
+        sys.unraisablehook(Dropped)
+        sys.unraisablehook(Interrupt)  # one nobody sent a break for
+        assert seen == [Dropped, Interrupt]
 
 
 class TestEntryPoints:

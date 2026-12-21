@@ -23,7 +23,8 @@
   fillProj();
   /* Every registered experiment, as last read. */
   Object.defineProperty(K, 'projects', {get: () => fx.experiments.projects || [], enumerable: true});
-  K.machine = (fx.rig_configs.machine && fx.rig_configs.machine.label) || fx.system.machine || 'this computer';
+  /* This machine's name as last read: Name this machine changes it while the page is open. */
+  Object.defineProperty(K, 'machine', {get: () => (fx.rig_configs.machine && fx.rig_configs.machine.label) || fx.system.machine || 'this computer', enumerable: true});
   /* The experiment's short name: the breadcrumb chip and the launch summary. */
   K.short = proj.title;
   /* What other modules put back to its start when another experiment is opened (K.reopen). */
@@ -65,6 +66,8 @@
   const hash53 = (text) => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
     a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
     return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36); };
+  /* session.json's status (session/identity.py RUN_STATUSES) as the page's: a card still "running" with no launch here is a session elsewhere, or one that died. */
+  const FROM_CARD = {complete: 'completed', recovered: 'completed', stopped: 'stopped', cancelled: 'cancelled', failed: 'failed', running: 'running'};
   K.build = () => {
     /* The experiment as last read: pages hold this one object, so what was saved is what they draw next. */
     const fresh = proj.id ? fx.experiments.projects.find((p) => p.id === proj.id) : null; if (fresh) Object.assign(proj, fresh);
@@ -85,7 +88,9 @@
     const rows = (fx.sessions.launches || []).map((l) => row(l, dataRows[l.id] || null));
     /* Sessions on disk that no launch here started (run from a terminal, or copied in). */
     for (const d of (fx.sessions.sessions || []).filter((x) => !x.launch || !rows.some((r) => r.launch === x.launch))) {
-      rows.push(Object.assign(row({id: 'data-' + d.id, subject: d.subject, initials: d.initials, session: d.session, mode: d.mode, status: 'completed', started: d.date || d.started || '', finished: d.date || d.started || '', rig: d.rig}, d), {id: 'd' + hash53(d.root + '/' + d.id), launch: null}));
+      /* How it ended and when are the card's (session.json): a run stopped or failed elsewhere is not "Completed", and its time is not midnight. A card from before it kept them has the day only. */
+      const began = d.started || d.date || '';
+      rows.push(Object.assign(row({id: 'data-' + d.id, subject: d.subject, initials: d.initials, session: d.session, mode: d.mode, status: FROM_CARD[d.status] || 'completed', started: began, finished: d.ended || began, rig: d.rig}, d), {id: 'd' + hash53(d.root + '/' + d.id), launch: null}));
     }
     fill(K.sessions, rows.sort((x, y) => (x.started < y.started ? 1 : -1)));
     K.last = K.sessions[0] || null;
@@ -110,10 +115,12 @@
    * (undefined while it is being read) and draws the page again when the
    * answer arrives; K.drop(prefix) forgets answers a change made stale. ---- */
   const known = new Map();
-  K.need = (path) => {
+  K.need = (path, body) => {
+    /* A read the server takes as a POST (a task's defaults) is kept under its path and what was asked. */
+    const call = path; if (body) path = `${path} ${JSON.stringify(body)}`;
     if (known.has(path)) return known.get(path);
     known.set(path, undefined);
-    Boot.api(path).then((v) => window.Safe.answer(path, v), (e) => ({error: e.message})).then((v) => { if (!known.has(path)) return; known.set(path, v); if (path.startsWith('/api/runs/') && v && v.status === 'failed') K.build(); if (K.rerender) K.rerender(true); if (K.arrived) K.arrived(); });
+    Boot.api(call, body).then((v) => window.Safe.answer(path, v), (e) => ({error: e.message})).then((v) => { if (!known.has(path)) return; known.set(path, v); if (path.startsWith('/api/runs/') && v && v.status === 'failed') K.build(); if (K.rerender) K.rerender(true); if (K.arrived) K.arrived(); });
     return undefined;
   };
   K.drop = (prefix = '') => { for (const k of [...known.keys()]) if (k.startsWith(prefix)) known.delete(k); };
@@ -220,7 +227,7 @@
     fillProj(); K.short = proj.title; fillModes();
     for (const k of Object.keys(K.details)) delete K.details[k];
     known.clear();
-    K.tempRig = K.tempTarget = K.tempParams = K.tempParamsOf = null;
+    K.tempRig = K.tempTarget = K.tempTargetOf = K.tempParams = K.tempParamsOf = null;
     if (K.noteDrafts) for (const k of Object.keys(K.noteDrafts)) delete K.noteDrafts[k];
     /* The model is built before the form's choices are read: the old experiment's are not fitted to the new one. */
     const fit = K.fitSetup; K.fitSetup = null; K.build();
@@ -376,9 +383,19 @@
     t.textContent = msg; t.hidden = false;
     clearTimeout(K._tt); K._tt = setTimeout(() => { t.hidden = true; }, 3200);
   };
+  const act = (el, e) => { if (el && K.acts[el.dataset.act]) { if (el.tagName === 'A') e.preventDefault(); K.acts[el.dataset.act](el, e); } };
+  /* A press whose control a redraw replaced between the button going down and coming up gets no click from the
+   * browser: a field typed in redraws the page as it loses focus, which is the moment Start is pressed. The press
+   * then acts on the same control as it is drawn now, and only on that one. */
+  let pressed = null;
+  const same = (a, b) => a.tagName === b.tagName && JSON.stringify(Object.entries(a.dataset).sort()) === JSON.stringify(Object.entries(b.dataset).sort());
+  document.addEventListener('mousedown', (e) => { pressed = e.button ? null : e.target.closest('[data-act]'); }, true);
+  document.addEventListener('mouseup', (e) => {
+    const was = pressed, el = e.target.closest('[data-act]'); pressed = null;
+    if (was && el && !was.isConnected && !el.disabled && same(was, el)) act(el, e);
+  }, true);
   document.addEventListener('click', (e) => {
-    const el = e.target.closest('[data-act]');
-    if (el && K.acts[el.dataset.act]) { if (el.tagName === 'A') e.preventDefault(); K.acts[el.dataset.act](el, e); }
+    act(e.target.closest('[data-act]'), e);
     document.querySelectorAll('details.menu[open]').forEach((m) => { if (!m.contains(e.target) || e.target.closest('.pop a, .pop button')) m.open = false; });
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('details.menu[open]').forEach((m) => { m.open = false; m.querySelector('summary').focus(); }); });

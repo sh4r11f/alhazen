@@ -1282,6 +1282,18 @@ def test_the_dashboard_starts_without_a_reverse_dns_lookup(workspace, monkeypatc
         server.server_close()
 
 
+def test_a_port_another_program_listens_on_is_refused(workspace):
+    """Windows let a second server bind a port in use (SO_REUSEADDR means that
+    there), so `--port` of a taken port started a dashboard that shared the
+    port's connections with the other program."""
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        port = other.getsockname()[1]
+        with pytest.raises(OSError, match=f"Port {port} is in use by another program"):
+            DashboardServer(workspace, port)
+
+
 @pytest.fixture
 def http(workspace):
     server = DashboardServer(workspace)
@@ -1416,6 +1428,116 @@ class TestHTTP:
         assert call(route, {**body, "action": "update", "text": "levels: [4]\n"})[0] == 200
         assert call(route, {**body, "action": "update", "values": values})[0] == 400
         assert yaml.safe_load(original.read_text(encoding="utf-8")) == {"levels": [4]}
+
+    def test_task_settings_refusal_survives_text_that_is_not_utf8(self, http, workspace):
+        # The experiment's interpreter on Windows wrote its traceback in the
+        # ANSI code page; a path with an accented letter in it then was not UTF-8, the read
+        # of the child's stderr died, and the refusal was built from None.
+        call, _ = http
+        project = workspace.projects[0]
+        (Path(project["path"]) / "run.py").write_text(
+            "import sys\n"
+            "sys.stderr.buffer.write(b'in Exp' + bytes([0xE9]) + b'riences/run.py' + bytes([10]))\n"
+            "sys.stderr.buffer.flush()\n"
+            "raise SystemExit('speed must be positive')\n",
+            encoding="utf-8",
+        )
+        code, _, result = call(
+            "/api/task-settings",
+            {"project": project["id"], "selected": "task", "action": "use", "values": {}},
+        )
+        assert code == 400, result
+        error = json.loads(result)["error"]
+        assert "speed must be positive" in error and "riences" in error
+
+    def test_a_task_file_saved_as_ansi_is_named_with_what_to_do(self, http, workspace):
+        # Notepad's "ANSI" on a lab machine: one byte for an accented letter.
+        # Opening the file said "'utf-8' codec can't decode byte 0xe9 in
+        # position 7", and reading its defaults answered with a traceback.
+        call, _ = http
+        get = call
+        project = workspace.projects[0]
+        root = Path(project["path"])
+        (root / "configs/task.yaml").write_bytes(b"# dur\xe9e\r\nspeed: 3\r\n")
+        (root / "run.py").write_text(
+            "from pathlib import Path\n"
+            "from pydantic import BaseModel\n"
+            "HERE = Path(__file__).parent\n"
+            "class Params(BaseModel):\n"
+            "    speed: int = 2\n"
+            "class Task:\n"
+            "    params_model = Params\n"
+            "if __name__ == '__main__':\n"
+            '    run_experiment(task_class=Task, default_params=HERE / "configs/task.yaml")\n',
+            encoding="utf-8",
+        )
+        code, _, result = get(f"/api/config?project={project['id']}&path=configs/task.yaml")
+        assert code == 400, result
+        opened = json.loads(result)["error"]
+        assert "task.yaml is not UTF-8 text" in opened and "Re-save it as UTF-8" in opened
+        code, _, result = call(
+            "/api/task-settings",
+            {"project": project["id"], "selected": "task", "action": "defaults"},
+        )
+        assert code == 400, result
+        read = json.loads(result)["error"]
+        assert read.startswith("Invalid task settings for configs/task.yaml:\n")
+        assert "task.yaml is not UTF-8 text" in read and "Traceback" not in read
+
+    def test_a_task_file_with_a_byte_order_mark_opens(self, http, workspace):
+        # Notepad's "UTF-8 with BOM": the launcher reads it, so the page does.
+        get, _ = http
+        project = workspace.projects[0]
+        (Path(project["path"]) / "configs/task.yaml").write_bytes(b"\xef\xbb\xbfspeed: 3\r\n")
+        code, _, result = get(f"/api/config?project={project['id']}&path=configs/task.yaml")
+        assert code == 200, result
+        assert json.loads(result)["values"] == {"speed": 3}
+
+    def test_a_child_writes_utf8_whatever_the_code_page(self, workspace):
+        project = workspace.projects[0]
+        assert workspace_module._child_env(project)["PYTHONIOENCODING"] == "utf-8"
+        said = subprocess.run(
+            [sys.executable, "-c", "print('Exp\u00e9riences \u2014 done')"],
+            env=workspace_module._child_env(project),
+            capture_output=True,
+            check=True,
+        ).stdout
+        assert said.decode("utf-8").strip() == "Expériences — done"
+
+    def test_an_unexpected_error_is_answered(self, http, workspace, monkeypatch, capsys):
+        # An exception no handler names used to escape do_GET/do_POST: the
+        # connection closed with no answer and the page said "Failed to fetch".
+        call, _ = http
+
+        def broken(*args, **kwargs):
+            raise TypeError("'NoneType' object is not subscriptable")
+
+        monkeypatch.setattr(workspace, "state", broken)
+        monkeypatch.setattr(workspace, "task_settings", broken)
+        for path, body in (("/api/state", None), ("/api/task-settings", {"project": "x"})):
+            code, _, result = call(path, body)
+            assert code == 500, result
+            assert "NoneType" in json.loads(result)["error"]
+        assert "Traceback" in capsys.readouterr().err
+        monkeypatch.undo()
+        assert call("/api/state")[0] == 200
+
+    def test_a_page_load_of_connections_all_get_in(self, workspace):
+        # A page opens with some forty requests at once, each its own
+        # connection. With socketserver's backlog of five, Windows refused
+        # the rest (ERR_CONNECTION_REFUSED on a stylesheet, a script or an
+        # API read). Nothing is accepting here, so every connection below
+        # has to fit in the queue.
+        server = DashboardServer(workspace)
+        waiting = []
+        try:
+            for _ in range(40):
+                waiting.append(socket.create_connection(("127.0.0.1", server.server_port), 2))
+        finally:
+            for conn in waiting:
+                conn.close()
+            server.server_close()
+        assert len(waiting) == 40
 
     def test_task_settings_accept_a_mapping_for_a_locally_bound_task_class(self, http, workspace):
         call, _ = http
@@ -2116,6 +2238,20 @@ class TestCalibrationTargetChoice:
         )
         command = workspace._command(request, workspace.directory / "job")
         assert command[-2:] == ["--calibration-preset", "cyan"]
+        # The page sends its menu's preset with every launch that calibrates.
+        # Extras that stand in for the tracker calibrate nothing, and run.py
+        # refused the preset beside them, so no such launch could start.
+        for extras in ("--simulate tracker --gaze mouse", "--simulate=all --gaze autopilot"):
+            simulated = workspace._command(
+                request.model_copy(update={"extra_args": extras}), workspace.directory / "job"
+            )
+            assert "--calibration-preset" not in simulated
+            assert simulated[-len(extras.split()) :] == extras.split()
+        kept = workspace._command(
+            request.model_copy(update={"extra_args": "--simulate reward"}),
+            workspace.directory / "job",
+        )
+        assert "--calibration-preset" in kept
         with pytest.raises(ValueError, match="unknown calibration preset.*large-amber-dot"):
             workspace._command(
                 request.model_copy(update={"calibration_preset": "large-amber-dot"}),

@@ -113,6 +113,17 @@ describe('the pure part', () => {
     assert.equal(last['reward.volume'], undefined);
   });
 
+  test('a measurement with only an attempt that gave no value says no time or source of its own', () => {
+    const { RigMeasure } = load();
+    const v = view();
+    v.latest['tracker.calibration'] = { key: 'tracker.calibration', title: 'Calibration', state: null, affects: [],
+      later: { state: 'unavailable', summary: 'the tracker is a stand-in', at: '2026-10-30T10:00:00', entry: 'e2' } };
+    const rows = RigMeasure.rows(v), date = (s) => new Date(s).toISOString().slice(0, 10);
+    const attempt = rows.find((r) => r.key === 'tracker.calibration');
+    assert.equal(RigMeasure.takenText(attempt, date), 'No value yet: the rig config holds what was typed in.');
+    assert.equal(RigMeasure.takenText(rows[0], date), '2026-10-30 · from the Rigs page · config revision 3');
+  });
+
   test('Apply gamma only for a luminance measurement with a result', () => {
     const { RigMeasure } = load();
     const [newer, older] = view().history;

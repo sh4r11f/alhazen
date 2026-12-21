@@ -13,10 +13,11 @@
   const api = Boot.api, pid = () => proj.id;
   const nul = (v) => (v == null || String(v).trim() === '' ? null : v);
   /* Read parts of FX again, rebuild the model, redraw. */
-  const again = async (...keys) => { if (keys.length) await Boot.load(keys); K.build(); if (K.rerender) K.rerender(); };
+  const again = async (...keys) => { if (keys.length) await Boot.load(keys); K.build(); if (K.rerender) K.rerender(); if (K.followSync) K.followSync(); };
   A.again = again;
   /* While the library uploads an experiment in the background, read it again until the job ends, so the page says how it went. */
-  K.followUpload = () => { clearTimeout(K._up); const busy = () => Object.values(fx.library.uploads || {}).concat((fx.library.items || []).map((x) => x.job)).some((j) => j && j.status === 'running');
+  /* Followed too while the launcher reads the library itself (after it starts, or a connection changes): its first answer holds no copy yet. */
+  K.followUpload = () => { clearTimeout(K._up); const busy = () => !!fx.library.refreshing || Object.values(fx.library.uploads || {}).concat((fx.library.items || []).map((x) => x.job)).some((j) => j && j.status === 'running');
     /* Unsaved edits are not drawn over: it asks again once they are saved or left. */
     const step = async () => { if (window.U5 && window.U5.dirty && window.U5.dirty()) { K._up = setTimeout(step, 1500); return; } try { await again('library'); } catch (e) { /* asked again on the next step */ } if (busy()) K._up = setTimeout(step, 1500); }; if (busy()) K._up = setTimeout(step, 1500); };
   /* What an action answers: in a dialog, the one alert at the top of its body (U.say); elsewhere a toast. */
@@ -58,8 +59,8 @@
     /* ---- Config editors: a rig config is saved on this machine; a preset and a parameter file are changed for one run ---- */
     'cfg-use': async (el, c) => { const [kind, name] = el.dataset.arg.split(/:(.*)/), v = JSON.parse(JSON.stringify(c.values));
       if (kind === 'rig') { const r = K.rig(name); await api('/api/rig-settings', {id: r.id, values: v, sha256: r.sha256}); K.tempRig = {name: r.name, values: v}; }
-      else if (kind === 'cal') { K.tempTarget = (await cal('use', v)).target; }
-      else { K.tempParams = (await task('use', name, v)).values; K.tempParamsOf = name; }
+      else if (kind === 'cal') { K.tempTarget = (await cal('use', v)).target; K.tempTargetOf = name; }
+      else { /* A draft put back to the saved values is no draft: the run is the config's again. */ const kept = (await task('use', name, v)).values, draft = !c.form || !c.form.saved || JSON.stringify(c.values) !== JSON.stringify(c.form.saved); K.tempParams = draft ? kept : null; K.tempParamsOf = draft ? name : null; }
       if (K.rerender) K.rerender(); },
     /* The rig config as edited, checked as it would be on Save; nothing is written. */
     'cfg-check': async (el, c) => { const name = el.dataset.arg.split(/:(.*)/)[1], r = K.rig(name);
@@ -67,14 +68,14 @@
       const ch = (out.changes || []).map((x) => x.path || String(x));
       c.keep = true; c.msg = ch.length ? `This config is valid. Saving it would change ${ch.length} setting${ch.length === 1 ? '' : 's'}: ${ch.join(', ')}.` : 'This config is valid, and the same as the saved one.'; },
     'cfg-update': async (el, c) => { const [kind, name] = el.dataset.arg.split(/:(.*)/);
-      if (kind === 'cal') { await cal('update', c.values, {selected: name}); K.tempTarget = null; await again('session_rig'); return; }
+      if (kind === 'cal') { await cal('update', c.values, {selected: name}); K.tempTarget = K.tempTargetOf = null; await again('session_rig'); return; }
       if (kind === 'par') { await task('update', name, c.values); K.tempParams = null; K.drop('/api/config'); await again('experiments'); return; }
       const r = K.rig(name), ev = K.eventChoices(c.values), chosen = ev.lines.length + ev.diode.length > 0, values = JSON.parse(JSON.stringify(c.values));
       /* Event choices are never written into a machine's config (machine_rig.strip_events): they are the session's.
          Checked first as Use for this run checks them, then kept for the next run instead of dropped without a word. */
       if (chosen) await api('/api/rig-settings', {id: r.id, values, sha256: r.sha256});
       let out;
-      try { out = await api('/api/machine-rigs/save', {id: r.id, values: c.values, sha256: r.sha256}); }
+      try { out = await api('/api/machine-rigs/save', {id: r.id, values: c.values, sha256: r.sha256, by: /^#\/settings/.test(location.hash) ? 'rigs page' : 'run page'}); }
       catch (e) { if (e.status === 409 || /changed (elsewhere|on disk|since)/.test(e.message || '')) throw new Error(`${r.name} changed since you opened it (here, in another tab or by a sync), so this was not saved. Close and open it again to see the new version; copy anything you want to keep first.`); throw e; }
       if (chosen) {
         K.tempRig = {name: r.name, values};
@@ -84,7 +85,7 @@
       } else if (K.tempRig && K.tempRig.name === r.name) K.tempRig = null;
       await again('rig_configs', 'session_rig'); },
     'cfg-saveas': async (el, c) => { const [kind, name] = el.dataset.arg.split(/:(.*)/), n = el.closest('.popover5, .pop5, dialog').querySelector('[name=saveas-name]').value.trim();
-      if (kind === 'cal') { const out = await cal('copy', c.values, {name: n}); K.tempTarget = null; await again('session_rig'); if (out.selected) K.setSetup('preset', out.selected); if (K.rerender) K.rerender(); return; }
+      if (kind === 'cal') { const out = await cal('copy', c.values, {name: n}); K.tempTarget = K.tempTargetOf = null; await again('session_rig'); if (out.selected) K.setSetup('preset', out.selected); if (K.rerender) K.rerender(); return; }
       if (kind === 'par') { const out = await task('copy', name, c.values, {name: n}); K.tempParams = null; K.drop('/api/config'); await again('experiments'); if (out.label) K.setSetup('paramSet', out.label); if (K.rerender) K.rerender(); return; }
       const r = K.rig(name), out = await api('/api/machine-rigs/create', {copy_of: r.id, values: c.values, sha256: r.sha256, name: n}); await again('rig_configs');
       const made = K.rigs.find((x) => x.id === out.created); if (made) K.setSetup('rig', made.name); await again('session_rig'); },
@@ -169,7 +170,7 @@
     'upload-all': async (el) => { upBegin(el, K.sessions.filter((s) => s.hasData && !s.upload)); },
     'upload-cancel': async () => { await api('/api/upload/cancel', {}); K.drop('/api/upload/'); await again(); },
     /* ---- Library and account ---- */
-    'library-refresh': async () => { await api('/api/library/refresh', {}); K.drop('/api/library/upload'); await again('library'); },
+    'library-refresh': async () => { try { await api('/api/library/refresh', {}); } finally { K.drop('/api/library/upload'); await again('library'); } },
     /* What an upload would send is read each time it is asked for: the folder may have changed since. */
     'library-upload-open': async () => { K.drop('/api/library/upload'); K.open('library-upload'); },
     /* A platform that does not answer is said in a sentence; what the system said of it (a resolver's or a socket's error) is kept under Details. The typed address stays. */
@@ -177,8 +178,8 @@
       try { await api('/api/library/connect', {url: c.values.url, token: c.values.token, label: String(c.values.label || '').trim()}); }
       catch (e) { const m = /cannot be reached: ([\s\S]+)$/.exec(e.message || ''); if (!m) throw e;
         throw Object.assign(new Error(`The platform at ${c.values.url} cannot be reached. Check the address and that this machine is online.`), {detail: m[1]}); }
-      await again('library', 'account', 'ai', 'servers'); },
-    'library-disconnect': async () => { await api('/api/library/disconnect', {}); await again('library', 'account', 'ai', 'servers'); },
+      await again('library', 'account', 'ai', 'servers', 'rig_configs'); },
+    'library-disconnect': async () => { await api('/api/library/disconnect', {}); await again('library', 'account', 'ai', 'servers', 'rig_configs'); },
     /* The dialog's choice: the last commit, or the folder with its uncommitted changes. */
     'library-upload': async (el) => { const d = el && el.closest('dialog'), pick = d && d.querySelector('input[name="lib-what"]:checked'); await api('/api/library/upload', {project: pid(), uncommitted: !!pick && pick.value === '1'}); K.drop('/api/library/upload'); await again('library'); K.followUpload(); },
     'library-download': async (el) => { await api('/api/library/download', {id: el.dataset.arg, replace: el.dataset.replace === '1'}); await again('library', 'experiments'); K.followUpload(); },
@@ -199,6 +200,12 @@
     finally { if (el.isConnected) { el.disabled = was; el.removeAttribute('aria-busy'); } }
   };
   /* A key inside a dialog acts on that dialog's own form. */
+  /* A transfer or a read under way when the page is opened is followed as one started from it is. */
+  K.followUpload();
+  /* A change here is sent to the platform in the background: the rig configs and the servers are read again until that sync has ended, so the page says how it went. */
+  K.followSync = () => { clearTimeout(K._sync); const parts = () => ['rig_configs', 'servers'].filter((k) => ((fx[k] || {}).sync || {}).syncing);
+    const step = async () => { const keys = parts(); if (!keys.length) return; if (window.U5 && window.U5.dirty && window.U5.dirty()) { K._sync = setTimeout(step, 1500); return; } const said = () => JSON.stringify(keys.map((k) => fx[k]), (k, v) => (k === 'syncing' ? undefined : v)), was = said(); try { await Boot.load(keys); /* A sync that found nothing new draws nothing again. */ if (said() !== was) { K.build(); if (K.rerender) K.rerender(true); } } catch (e) { /* asked again on the next step */ } if (parts().length) K._sync = setTimeout(step, 1500); }; if (parts().length) K._sync = setTimeout(step, 1500); };
+  K.followSync();
   A.ctx = (el, more = {}) => { const l = window.U5 && window.U5.formOf(el); return Object.assign({values: l ? l.form.values : null, form: l ? l.form : null}, more); };
   K.acts.do = (el) => A.run(el.dataset.do, el, A.ctx(el));
   /* Import from a file starts at the file chooser each time it is opened from a menu. */

@@ -18,7 +18,9 @@
     if (l && U.tryForm(el)) { const te = l.root.querySelector('[data-terr]');
       if (te && !te.hidden) { K.toast('Fix the text first: it cannot be read yet'); l.root.querySelector('#u5-text').focus(); return; }
       const bad = l.root.querySelector('.fld5.bad:not([hidden]) :is(input, textarea, .lb5-btn)'); /* Said by the dialog's own header line ("2 fields need fixing"), not by a toast over the footer's keys. */
-      U.closePop(); if (bad) bad.focus(); return; }
+      /* What an earlier attempt was told is not about this one, and a field the Text view hides is shown before it is focused. */
+      const told = l.root.querySelector('.d5-body > .derr'); if (told) told.remove();
+      U.closePop(); if (bad && !bad.offsetWidth) U.reveal(l, bad.closest('[data-fld]').dataset.fld); else if (bad) bad.focus(); return; }
     const shut = () => { if (d && d.tagName === 'DIALOG') { U.settle(); K.close(); } else U.closePop(); };
     /* A key that names an action does it with the form's values; the dialog stays open if it is refused. */
     if (el.dataset.do && window.A) { window.A.run(el.dataset.do, el, window.A.ctx(el, {msg: el.dataset.msg, shut})); return; }
@@ -28,7 +30,13 @@
   const when = (iso) => `${K.date(iso)}, ${K.time(iso)}`;
   const sexLabel = (v) => (O.sexes.options.find((o) => o[0] === v) || [v, v || 'not recorded'])[1];
   const protoLabel = (p) => (O.protocols.options.find((o) => o[0] === p) || [p, p])[1];
-  const rigSummary = (r) => { const t = (fx.rig_templates.templates || []).find((x) => x.name === r.name); return `${t && t.summary ? t.summary + ' · ' : ''}${r.values.real_data ? 'real data' : 'rehearsal data only'}`; };
+  /* The config's own screen and tracker, as it is saved: the preset it came from says nothing of an edit or a new name. */
+  const rigSummary = (r) => {
+    const v = r.values || {}, m = v.monitor, t = v.devices && v.devices.eyetracker;
+    const own = m && m.width_px && m.height_px && m.refresh_rate_hz
+      ? `${m.width_px} × ${m.height_px} px · ${m.refresh_rate_hz} Hz · ${(t && t.backend) || 'no eye tracker'} · ` : '';
+    return `${own}${v.real_data ? 'real data' : 'rehearsal data only'}`;
+  };
   const presets = K.presets;
   const targetOf = (key) => Object.assign({}, clone(proj.calibration_targets.defaults), clone(presets[key].target), {pulse: Object.assign({}, proj.calibration_targets.defaults.pulse, presets[key].target.pulse || {})});
   const targetLine = (t) => (t.appearance === 'standard' ? `Dot · ${t.dot_size_px} px · ${t.dot_color}` : t.appearance === 'images' ? 'Pictures, in order' : 'Random pictures') + (t.motion === 'pulse' ? ' · pulsating' : t.motion === 'ring_shrink' ? ' · shrinking ring' : t.motion === 'ring_knock' ? ' · ring with a knock' : '');
@@ -57,8 +65,8 @@
   const num = (v) => (String(v).trim() === '' ? null : Number(v));
   const RULES = {
     sessionNo: (v) => (num(v) >= 1 && Number.isInteger(num(v)) ? '' : O.rules.session.rule),
-    usubject: (v) => (!v || new RegExp(O.rules.subject.pattern).test(v) ? '' : O.rules.subject.rule),
-    uinitials: (v) => (!v || new RegExp(O.rules.initials.pattern).test(v) ? '' : O.rules.initials.rule),
+    usubject: (v) => (!v || new RegExp(O.rules.subject.pattern, 'u').test(v) ? '' : O.rules.subject.rule),
+    uinitials: (v) => (!v || new RegExp(O.rules.initials.pattern, 'u').test(v) ? '' : O.rules.initials.rule),
     uage: (v) => (!v || (/^\d+(\.\d)?$/.test(v) && Number(v) <= O.rules.age.max) ? '' : O.rules.age.rule),
     trials: (v) => (num(v) >= 1 && Number.isInteger(num(v)) ? '' : 'Trials per condition must be a whole number, 1 or more.'),
     seed: (v) => (v === '' || (Number.isInteger(num(v)) && num(v) >= 0) ? '' : 'The seed is a whole number, 0 or more; leave it empty for a new one each run.'),
@@ -109,7 +117,11 @@
        For the session's own rig the editor starts from the choice this run will use: one kept for it here, else the
        session's carried one, so the picker shows what the next run does rather than the config's empty lists. */
     const f = form('rig', O.rig(), K.rigStart(r));
-    const spec = editorSpec(f, view, {title: `Rig config “${r.name}”`, what: `Changes how alhazen drives this rig. Saved on this machine (${esc(K.machine)}) as <span class="mono">${esc(r.file.split('/').pop())}</span>.`, search: 'Search rig settings…', check: true, kind: 'rig config', copyName: r.name + '-copy', nameRule: 'Letters, digits, “-” and “_”. The copy is listed under Settings, Rigs.', updated: `Rig config “${r.name}” updated`, writes: true, arg: 'rig:' + r.name});
+    /* What Use for this run kept is this session's rig: the editor opens on it, each such setting marked against the config's own.
+       Settings, Rigs edits the config itself, so it never opens on a session's draft. */
+    const kept = !/^#\/settings/.test(location.hash) && r.name === S().rig && K.tempRig && K.tempRig.name === r.name ? K.tempRig.values : null;
+    if (kept) { f.values = clone(kept); f.kept = clone(kept); }
+    const spec = editorSpec(f, view, {title: `Rig config “${r.name}”`, what: `Changes how alhazen drives this rig. Saved on this machine (${esc(K.machine)}) as <span class="mono">${esc(r.file.split(/[\\/]/).pop())}</span>.`, search: 'Search rig settings…', check: true, kind: 'rig config', copyName: r.name + '-copy', nameRule: 'Letters, digits, “-” and “_”. The copy is listed under Settings, Rigs.', updated: `Rig config “${r.name}” updated`, writes: true, arg: 'rig:' + r.name});
     /* The screen's own drawing size, where the system tells it: the sentence a fullscreen run would refuse with, and the numbers one press away. */
     const dp = r.display && r.display.problem ? r.display : null;
     if (dp) spec.body = `<div class="banner warn" data-size-fix><span class="lamp warn" aria-hidden="true"></span><div>${esc(dp.problem)} On a Retina or HiDPI screen, Width and Height are the panel’s native pixels. <button type="button" class="key small" data-act="rig-use-size" data-w="${dp.surface[0]}" data-h="${dp.surface[1]}">Use ${dp.surface[0]} x ${dp.surface[1]}</button></div></div>${spec.body}`;
@@ -127,14 +139,19 @@
     if (!p) return nothing('Calibration preset', `${S4.noPresets() || 'This experiment has no calibration presets (configs/calibration.yaml).'} A run calibrates the eye tracker with the target its rig config names.`);
     const f = form('cal', O.bySchema([{title: 'Preset', fields: [{path: 'label', label: 'Name shown in the list', type: 'text', required: true, maxlength: 100, free: true, src: 'config/calibration_presets.py:20'}, {path: 'key', label: 'Key in the file', type: 'static', mono: true}]}, {title: 'Target', note: 'What the subject looks at during calibration. Where the targets go and how gaze is fitted do not change.', fields: O.targetFields('target.')}, {title: 'Preview', cols: 1, fields: [{path: 'preview', label: 'Preview', type: 'static'}]}], Object.assign({$defs: fx.rig_schema.$defs}, fx.rig_schema['x-calibration-preset'])), {label: p.label, key, target: targetOf(key)},
       {onSync: (root, fm) => { const n = root.querySelector('[data-fld=preview]'); if (n) { const t = fm.values.target, img = t.appearance !== 'standard'; n.innerHTML = `<span class="flabel">At its still size, on the calibration grey</span><div class="calprev5" role="img" aria-label="Calibration target preview: ${esc(targetLine(t))}">${img ? ((pics) => (pics.length ? `<span class="pics">${pics.slice(0, 6).map((nm) => `<img src="/calibration-picture?project=${encodeURIComponent(proj.id)}&name=${encodeURIComponent(nm)}&token=${encodeURIComponent(window.Boot.token())}" alt="${esc(nm.replace('_', ' '))}" loading="lazy">`).join('')}</span>` : `<span class="pic">${t.appearance === 'images' ? 'no picture chosen' : 'a random picture'}</span>`))((t.images || []).length ? t.images : ((proj.calibration_targets || {}).images || [])) : `<span class="dot" data-css="width:${Math.min(96, Math.max(4, t.dot_size_px || 0))}px;height:${Math.min(96, Math.max(4, t.dot_size_px || 0))}px;background:${/^#[0-9a-f]{6}$/i.test(t.dot_color || '') ? t.dot_color : '#000'}"></span>`}</div><p class="fhint">${esc(targetLine(t))}</p>`; } }});
+    /* What Use for this run kept is the next run's target: the editor opens on it, marked against the preset's own. */
+    if (K.tempTarget && K.tempTargetOf === key) { f.values = Object.assign(clone(f.values), {target: clone(K.tempTarget)}); f.kept = clone(f.values); }
     const spec = editorSpec(f, view, {title: `Calibration preset “${p.label}”`, what: `Changes the calibration target of this preset, kept in <span class="mono">configs/calibration.yaml</span> of the experiment.`, kind: 'preset', copyName: key + '-copy', nameRule: 'Lower-case letters, digits, “-” and “_”, starting with a letter or digit.', updated: `Preset “${p.label}” updated`, writes: true, arg: 'cal:' + key});
     f.toText = (v) => ({presets: {[v.key]: {label: v.label, target: v.target}}});
     f.fromText = (o) => { const ps = (o && o.presets) || {}, k = Object.keys(ps)[0] || key, x = ps[k] || {}; return {key: k, label: x.label ?? '', target: Object.assign(targetOf(key), x.target || {})}; };
     return spec; };
   D.params = D['r4-params'] = (label, view) => { const ps = proj.parameter_sets.find((p) => p.label === (label || S().paramSet)) || proj.parameter_sets[0];
     if (!ps) return nothing('Task parameters', 'This experiment declares no task parameters.');
-    /* The file's own values over the task's defaults; what was changed for this run comes first. */
-    const file = ps.params ? K.need(`/api/config?project=${encodeURIComponent(proj.id)}&path=${encodeURIComponent(ps.params)}`) : {values: {}};
+    /* The file's own values over the task's defaults; what was changed for this run comes first. A set with no file
+     * is the task's own defaults (run.py's default_params= or the task's default file), read in the experiment's
+     * interpreter: the schema's bare defaults leave out what that file sets, and then fail the task's own check. */
+    const coded = ps.params ? null : K.need('/api/task-settings', {action: 'defaults', project: proj.id, selected: ps.label});
+    const file = ps.params ? K.need(`/api/config?project=${encodeURIComponent(proj.id)}&path=${encodeURIComponent(ps.params)}`) : coded && {values: coded.values || {}};
     if (!file) return {waits: true, title: `Task parameters “${ps.label}”`, what: 'Reading the parameter file…', wide: true, body: '<p class="muted">Reading the parameter file…</p>', right: [cancel('Close')]};
     /* The fields are the chosen set's own task's: the page was loaded with the schema of the experiment's default
      * task only, so a set of another task asks for that task's schema and never draws or saves the default task's fields. */
@@ -144,8 +161,8 @@
     if (schema.error || !schema.properties) return nothing(`Task parameters “${ps.label}”`, `The parameter choices of the task ${ps.task} could not be read${schema.error ? ': ' + schema.error : '.'}`);
     const temp = K.tempParams && K.tempParamsOf === ps.label ? K.tempParams : null;
     const f = form('par', O.task(schema), Object.assign(O.taskDefaults(schema), clone(temp || file.values || {})));
-    if (temp) f.saved = Object.assign(O.taskDefaults(schema), clone(file.values || {}));
-    return editorSpec(f, view, {search: 'Search parameters…', writes: !file.error, title: `Task parameters “${ps.label}”`, what: `Changes what the task <span class="mono">${esc(ps.task)}</span> runs with, kept in <span class="mono">${esc(ps.params)}</span>. ${K.illus('Values: the task’s defaults')}`, kind: 'parameter set', copyName: ps.label + ' copy', nameRule: 'The name shown in the Task parameters list.', updated: `“${ps.label}” updated`, arg: 'par:' + ps.label}); };
+    if (temp) { f.kept = clone(f.values); f.saved = Object.assign(O.taskDefaults(schema), clone(file.values || {})); }
+    return editorSpec(f, view, {search: 'Search parameters…', writes: !file.error, title: `Task parameters “${ps.label}”`, what: `Changes what the task${ps.task ? ` <span class="mono">${esc(ps.task)}</span>` : ''} runs with, ${ps.params ? `kept in <span class="mono">${esc(ps.params)}</span>` : 'which has no parameter file: these are the defaults written in its code'}. ${K.illus('Values: the task’s defaults')}`, kind: 'parameter set', copyName: ps.label + ' copy', nameRule: 'The name shown in the Task parameters list.', updated: `“${ps.label}” updated`, arg: 'par:' + ps.label}); };
 
   /* ---- Measure rig ---- */
   D.measure = (name) => { const r = K.rig(name || S().rig), groups = [...new Set(proj.measurements.map((m) => m.group))];
@@ -156,7 +173,7 @@
     return {title: `Measure rig “${r.name}”`, what: 'Runs a measurement on the rig; its result is written into this rig config.', wide: true,
       body: r.id && window.RigMeasure ? '<div class="rmx-host" data-measure></div>' : '<div class="empty"><h3>No rig config to measure</h3><p class="muted">Add a rig config in Settings, Rigs first.</p></div>',
       ready: (d) => { const host = d.querySelector('[data-measure]'); if (host) window.RigMeasure.render(host, {config: r, api: window.Boot.api, date: (t) => `${K.date(t)}, ${K.time(t)}`, document}); },
-      right: [cancel('Close')]}; };
+      stands: true, right: [cancel('Close')]}; };
 
   /* ---- People ---- */
   D.subject = (code) => { const s = K.subjects.find((x) => x.code === code) || {};
@@ -295,7 +312,7 @@
       right: [cancel('Close')]}; };
   /* The config's file as written, comments and all (v3.10.0's "Edit as YAML"): Save sends the text itself, so nothing in it is rewritten. */
   D['rig-file'] = (name) => { const r = K.rig(name);
-    const f = form('rigfile', [{title: '', cols: 1, fields: [{path: 'text', label: String(r.file || 'The file').split('/').pop(), type: 'area', mono: true, rows: 22, required: true, free: true, wide: true}]}], {text: r.text || ''});
+    const f = form('rigfile', [{title: '', cols: 1, fields: [{path: 'text', label: String(r.file || 'The file').split(/[\\/]/).pop(), type: 'area', mono: true, rows: 22, required: true, free: true, wide: true}]}], {text: r.text || ''});
     return simple(f, {title: `The file of rig config “${r.name}”`, what: 'The YAML file as it is written, with its comments. Check reads it as Save would; Save writes this text as it stands.', right: [cancel(), done('Check', '', '', 'rig-file-check', r.id)], primary: done('Save the file', `Rig config “${r.name}” saved`, 'primary', 'rig-file-save', r.id)}); };
   D['rig-rename'] = (name) => { const r = K.rig(name);
     const f = form('ren', [{title: '', cols: 1, fields: [{path: 'name', label: 'New name', type: 'text', mono: true, required: true, free: true, pattern: '^[a-z0-9][a-z0-9_-]*$', rule: 'Lower-case letters, digits, “-” and “_”, starting with a letter or digit.', check: (v) => (v !== r.name && K.rigs.some((x) => x.name === v) ? `A rig config named “${v}” is already on this machine.` : '')}]}], {name: r.name});
@@ -343,7 +360,7 @@
   const TABLES = [['trials', 'Trials', 'One row per trial.'], ['events', 'Events', 'One row per event.'], ['frames', 'Frames', 'One row per frame.']];
   /* A session that saved no trials table (stopped before its first trial) has nothing to pool. */
   D.pool = () => { const withData = K.sessions.filter((s) => s.hasData && !s.noTable);
-    const f = form('pool', [{title: '', fields: [{path: 'kind', label: 'Table', type: 'enum', def: 'trials', seg: true, options: TABLES.map((t) => t.slice(0, 2))}, {path: 'sessions', label: 'Sessions', type: 'multi', def: withData.map((s) => s.id), none: 'No session', options: withData.map((s) => [s.id, `${s.name} · ${s.modeLabel} · ${s.trials} trials`]), check: (v) => ((v || []).length ? '' : 'Choose at least one session.')}]}], {kind: 'trials', sessions: withData.map((s) => s.id)},
+    const f = form('pool', [{title: '', fields: [{path: 'kind', label: 'Table', type: 'enum', def: 'trials', seg: true, options: TABLES.map((t) => t.slice(0, 2))}, {path: 'sessions', label: 'Sessions', type: 'multi', def: withData.map((s) => s.id), none: 'No session', options: withData.map((s) => [s.id, `${s.name} · ${s.modeLabel} · ${s.trials} ${s.trials === 1 ? 'trial' : 'trials'}`]), check: (v) => ((v || []).length ? '' : 'Choose at least one session.')}]}], {kind: 'trials', sessions: withData.map((s) => s.id)},
       {onSync: (root, fm) => { const n = root.querySelector('[data-pool]'); if (n && n.dataset.kind !== fm.values.kind) { n.dataset.kind = fm.values.kind; n.innerHTML = B.tablePreview(fm.values.kind, 8, withData[0]); K.refresh(); } }});
     return {title: 'Load and pool tables', what: 'Joins one table of several sessions into one file; nothing is changed on disk.', wide: true, reset: true, body: `${U.fields(f)}<section class="d5-sec"><h3>Preview</h3><div data-pool></div></section>`, ready: (d) => U.bind(d, f), right: [cancel('Close')], primary: done('Download pooled CSV', 'Pooled table downloaded', 'primary', 'pool-download')}; };
   /* Ask AI: the conversation lives while the page does; each question goes to POST /api/ai/chat with what is on screen. */
@@ -367,9 +384,10 @@
   const aiBody = () => `${chat.messages.map((m) => `<div class="well"><span class="label">${m.role === 'user' ? 'You' : 'AI'}</span>${m.role === 'user' ? `<p class="flush wrapany">${esc(m.text).replace(/\n/g, '<br>')}</p>` : B.aiReply(m.text)}${m.note ? `<p class="fhint">${esc(m.note)}</p>` : ''}</div>`).join('')}${chat.pending ? '<p class="muted" role="status">Waiting for the answer…</p>' : ''}${chat.error ? `<p class="note bad" role="alert">${esc(chat.error)}</p>` : ''}`;
   D.ai = () => { const ok = !!fx.ai.available;
     return {title: 'Ask AI', what: 'Asks a question about this experiment or a session; nothing is changed.', body: `${ok ? '' : `<div class="banner"><span class="lamp off" aria-hidden="true"></span><div><b>Ask AI is not available.</b> ${esc(fx.ai.reason || '')}</div></div>`}<div class="stack tight" data-ai-log aria-live="polite">${aiBody()}</div><label class="f"><span>Question</span><textarea name="ai-q" rows="4"${ok ? '' : ' disabled'} placeholder="Ask about this experiment or a session…"></textarea></label>`,
-      left: ok && chat.messages.length ? ['<button type="button" data-act="ai-new">New conversation</button>'] : [], right: [cancel('Close')], primary: `<button type="button" class="primary" data-act="ai-ask"${ok ? '' : ' disabled'}>Ask</button>`}; };
+      /* It draws its own conversation: a redraw nobody asked for leaves it, and the question being typed, as they are. */
+      stands: true, left: ok ? [`<button type="button" data-act="ai-new"${chat.messages.length ? '' : ' hidden'}>New conversation</button>`] : [], right: [cancel('Close')], primary: `<button type="button" class="primary" data-act="ai-ask"${ok ? '' : ' disabled'}>Ask</button>`}; };
   K.acts['ai-new'] = () => { chat.messages = []; chat.error = ''; K.open('ai'); };
-  K.acts['ai-ask'] = async (el) => { const d = el.closest('dialog'), q = d.querySelector('[name=ai-q]'), text = q.value.trim(), log = () => { const n = document.querySelector('dialog[open] [data-ai-log]'); if (n) { n.innerHTML = aiBody(); n.lastElementChild && n.lastElementChild.scrollIntoView({block: 'nearest'}); } };
+  K.acts['ai-ask'] = async (el) => { const d = el.closest('dialog'), q = d.querySelector('[name=ai-q]'), text = q.value.trim(), log = () => { const n = document.querySelector('dialog[open] [data-ai-log]'); if (n) { const fresh = n.closest('dialog').querySelector('[data-act="ai-new"]'); if (fresh) fresh.hidden = !chat.messages.length; n.innerHTML = aiBody(); n.lastElementChild && n.lastElementChild.scrollIntoView({block: 'nearest'}); } };
     if (!text || chat.pending) { q.focus(); return; }
     q.value = ''; chat.messages.push({role: 'user', text}); chat.pending = true; chat.error = ''; log(); el.disabled = true;
     try { const ctx = {page: location.hash.slice(2).split('?')[0] || 'setup', surface: 'dashboard', experiment: proj.title}; if (window.S4 && window.S4.run.state === 'running') ctx.sessionRunning = true;
@@ -488,7 +506,7 @@
       <p class="muted" id="exps-empty" hidden>No experiment matches.</p></div>`)}</div>
     <div class="c5 stack">${panel('Library', (() => { const l = fx.library, a = fx.account, src = l.source || {}, items = l.items || [], mine = items.find((x) => x.project === proj.id || (x.disk && x.disk.path === proj.path)), who = a.summary && a.summary.account;
       if (!l.configured) return `<div class="stack"><p class="flush">${K.lamp('off', 'Not connected')} to a library.</p><p class="muted flush">The library keeps copies of experiments in your platform account, so another machine can download them.</p><div class="row">${key('Connect…', 'library-connect')}</div></div>`;
-      return `<div class="stack"><p class="flush">${K.lamp(l.error ? 'warn' : 'live', l.error ? 'Not reached' : 'Connected')} to <b>${esc(src.label || 'the library')}</b> <span class="mono">${esc(src.origin || '')}</span></p>${l.error ? `<p class="note flush"><span class="lamp warn" aria-hidden="true"></span><span>${esc(l.error)}</span></p>` : ''}<dl class="kv"><dt>Copies folder</dt><dd class="mono">${esc(src.copies || '')}</dd><dt>Library copies</dt><dd>${items.length ? items.length : 'None yet: nothing has been shared with this account.'}</dd><dt>This experiment</dt><dd>${B.libPlace().words ? esc(B.libPlace().words) + (mine && mine.revision ? `, revision ${esc(mine.revision)}` : '') : mine ? `In the library${mine.revision ? `, revision ${esc(mine.revision)}` : ''}` : 'Local only, not uploaded to the library'}</dd>${who ? `<dt>Account</dt><dd>${esc(who.name || '')}${who.role ? ', ' + esc(who.role) : ''}</dd>` : ''}</dl>
+      return `<div class="stack"><p class="flush">${K.lamp(l.error ? 'warn' : 'live', l.error ? 'Not reached' : 'Connected')} to <b>${esc(src.label || 'the library')}</b> <span class="mono">${esc(src.origin || '')}</span></p>${l.error ? `<p class="note flush"><span class="lamp warn" aria-hidden="true"></span><span>${esc(l.error)}</span></p>` : ''}<dl class="kv"><dt>Copies folder</dt><dd class="mono">${esc(src.copies || '')}</dd><dt>Library copies</dt><dd>${items.length ? items.length : l.fetched == null && l.refreshing ? 'Reading the library…' : 'None yet: nothing has been shared with this account.'}</dd><dt>This experiment</dt><dd>${l.fetched == null && l.refreshing ? 'Reading the library…' : B.libPlace().words ? esc(B.libPlace().words) + (mine && mine.revision ? `, revision ${esc(mine.revision)}` : '') : mine ? `In the library${mine.revision ? `, revision ${esc(mine.revision)}` : ''}` : 'Local only, not uploaded to the library'}</dd>${who ? `<dt>Account</dt><dd>${esc(who.name || '')}${who.role ? ', ' + esc(who.role) : ''}</dd>` : ''}</dl>
       ${B.libCopies()}${proj.id ? B.libJob() : ''}<div class="row">${say('Refresh', 'Library refreshed', '', 'library-refresh')}${proj.id ? '<button type="button" data-act="do" data-do="library-upload-open">Upload this experiment…</button>' : ''}${U.menuKey('library', 'More', `<button type="button" data-act="open" data-name="library-connect">Connect or disconnect…</button>`, {align: 'end'})}</div></div>`; })())}</div></div>`;
   /* A sync conflict keeps both versions until one is chosen (POST …/resolve, keep: machine | platform | account), as v3.10.0 showed them. */
   const lines = (t) => String(t || '').replace(/\n$/, '').split('\n');
@@ -521,7 +539,7 @@
   K.acts['mig-dismiss'] = (el) => { try { localStorage.setItem(migKey(), '1'); } catch { /* ignore */ } const n = el.closest('[data-migrated]'); if (n) n.remove(); };
   /* The sync with the platform in a sentence, and each config's state in a word, as v3.10.0 said them. */
   B.rigSyncLine = () => { const y = fx.rig_configs.sync || {}, w = y.platform ? ` (${y.platform})` : '';
-    const t = y.state === 'synced' ? `Synced with the platform${w}${y.at ? ` at ${when(y.at)}` : ''}.` : y.state === 'offline' ? `The platform${w} could not be reached${y.error ? `: ${y.error}` : ''}. Changes are kept here and sent at the next sync.` : y.state === 'unsupported' ? `The platform${w} does not keep rig configs yet, so they stay on this machine.` : y.state === 'error' ? `The last sync failed${y.error ? `: ${y.error}` : ''}.` : 'Not connected to a platform: these configs stay on this machine. Connect a library to edit them on the platform too.';
+    const t = y.state === 'synced' ? `Synced with the platform${w}${y.at ? ` at ${when(y.at)}` : ''}.` : y.state === 'offline' ? `The platform${w} could not be reached${y.error ? `: ${y.error}` : ''}. Changes are kept here and sent at the next sync.` : y.state === 'unsupported' ? `The platform${w} does not keep rig configs yet, so they stay on this machine.` : y.state === 'error' ? `The last sync failed${y.error ? `: ${y.error}` : ''}.` : y.connected ? `Connected to the platform${w}; syncing…` : 'Not connected to a platform: these configs stay on this machine. Connect a library to edit them on the platform too.';
     return `<p class="small muted" data-syncline>${esc(t)}</p>`; };
   B.rigSyncWord = (r) => { const y = r.sync || {}, st = y.state; if (!(fx.rig_configs.sync || {}).connected && !st) return '';
     const t = st === 'synced' ? 'Synced' : st === 'local' ? 'Changed here, not sent yet' : st === 'pending' ? 'Waiting for this machine (a platform edit)' : st === 'rejected' ? 'Platform edit refused' : st === 'conflict' ? 'Conflict' : 'Only on this machine';

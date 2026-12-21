@@ -1419,6 +1419,10 @@ def _serve(
             return
 
     class Server(ThreadingHTTPServer):
+        # On Windows SO_REUSEADDR lets this bind a port another program is
+        # listening on, and the two then share its connections at random.
+        allow_reuse_address = sys.platform != "win32"
+
         def server_bind(self) -> None:
             """Bind without asking a name server who 127.0.0.1 is.
 
