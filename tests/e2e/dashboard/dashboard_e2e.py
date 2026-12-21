@@ -51,7 +51,8 @@ def credit(test: str) -> None:
 # actions and dialogs as they fill (some are added late), and tells the test
 # what the page has and what ran.
 WATCH = """(() => {
-  const told = new Set(), wrapped = new WeakSet();
+  /* One function under two names is one thing: running it by either name runs both. */
+  const told = new Set(), wrapped = new WeakSet(), names = new WeakMap();
   const tell = (what, kind, name) => {
     const key = what + kind + name;
     if (told.has(key) || !window.e2eNote) return;
@@ -62,7 +63,11 @@ WATCH = """(() => {
     for (const name of Object.keys(table)) {
       const fn = table[name];
       if (typeof fn !== 'function' || wrapped.has(fn)) continue;
-      const watched = function (...a) { tell('ran', kind, name); return fn.apply(this, a); };
+      const twins = names.get(fn) || []; names.set(fn, twins); twins.push(name);
+      const watched = function (...a) {
+        for (const twin of twins) tell('ran', kind, twin);
+        return fn.apply(this, a);
+      };
       wrapped.add(watched); table[name] = watched; tell('has', kind, name);
     }
   };
