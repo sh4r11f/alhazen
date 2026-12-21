@@ -197,10 +197,22 @@ The page opens on **Experiments**: every registered experiment with its
 folder, protocol version (its `pyproject.toml` version), environment (Python,
 alhazen, PsychoPy), whether it can run, and its last launch, with a search
 box and the archive below. **Register experiment** adds a folder; a folder
-already registered is refused by name. Its **Browse…** key opens the
-system's own folder chooser on the computer the dashboard runs on (so in a
-browser on another computer, or with no display, it opens the line to type
-the path instead; "Type a path" opens that line at any time). In the same
+already registered is refused by name (to read a registered folder again
+after it changed, use **Reload from disk** on its Overview card). The folder
+is a field that shows the whole path: type or paste it (the space around a
+pasted path and the quotes of File Explorer's "Copy as path" are dropped), or
+press **Browse…** beside it, which opens the system's own folder chooser on
+the computer the dashboard runs on and fills the same field. In a browser on
+another computer, or with no display, Browse… is switched off and says why
+(its tooltip and a line under the field); the field is still typed in. Every
+other path in the dashboard is the same field with Browse…: the Python
+interpreter here and in Project settings (a file chooser) and a local upload
+server's folder. Paths the dashboard already knows (the interpreters found,
+the folders saved servers use) are suggestions under the field: they open
+when the field has the keyboard or is typed in, the arrow keys move through
+them and Enter takes one. Register's interpreter left empty reads "Find it in
+the folder": the folder's own environment is used, and a path in the field
+overrides it. In the same
 Settings menu, the
 **Servers** page holds the upload servers the Data page uploads to (see
 *Upload to an archive*), its **Account** page shows the library's account,

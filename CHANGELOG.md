@@ -64,10 +64,31 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   /api/manage/choose-path`, opens it in a short-lived process
   (`cli/native_chooser.py`): tkinter first on Windows, with PowerShell's
   Windows Forms dialog behind it; `osascript` first on macOS and `kdialog`
-  or `zenity` first on Linux, with tkinter behind them. The line to paste or
-  type a path stays: it opens, with the reason, when the chooser cannot (a
+  or `zenity` first on Linux, with tkinter behind them.
+- **A path is a field you type or paste in**, with **Browse…** beside it, in
+  every place the dashboard asks for a folder or a file (Register an
+  experiment's folder and interpreter, Project settings' interpreter, a local
+  upload server's folder). The field shows the whole path; Browse… fills the
+  same field. A pasted path loses the space around it and the quotes of File
+  Explorer's "Copy as path" (`"C:\lab\my experiment"`). The list the field used to be is
+  gone, and with it the separate line to type a path: the experiment folder
+  no longer lists the folders already registered (reading one again is the
+  Overview card's **Reload from disk**), and the interpreters found are
+  suggestions under the field, opened by focus or typing and taken with the
+  arrow keys and Enter. On focus the list is whole, with the one the field
+  holds marked "Current"; typing narrows it. An empty interpreter field reads "Find it in the
+  folder" and still means that. Where the system's chooser cannot open (a
   browser on another computer, a dashboard with no display, no chooser
-  installed), and from a new "Type a path" key beside Browse….
+  installed), Browse… is switched off with the reason as its tooltip and in
+  a line under the field, and the field is still typed in.
+  A path the chooser or a suggestion wrote is never changed (a folder's name
+  can end in a space on macOS and Linux), and the dashboard's server uses a
+  path as it is sent: registering, the folder check and a local upload
+  server's folder strip the space around it only when nothing is there
+  under the path as sent. A registered experiment is its recorded folder,
+  exactly: **Reload from disk**, **Re-check environment** and Project
+  settings' Save read that folder and no other, and when it is gone they say
+  "The folder … is no longer there" and change nothing.
 - **Unsaved changes** are asked about in a small dialog of its own, centred
   above the page or the dialog it is about, instead of a strip placed in the
   page: "Unsaved changes", what would be lost, and **Keep editing** (the
@@ -104,6 +125,13 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   tkinter panel was hung from a withdrawn window at a corner of the screen,
   so it opened there, cut off by the screen's edge with its buttons out of
   reach.
+- **Browse… on macOS answers with the path that was picked**, not with the
+  file a symbolic link points to. A virtual environment's `python` is a link
+  to the base interpreter, so picking `.venv/bin/python3.12` put the base
+  interpreter's path in the field, and saving it failed with "cannot import
+  alhazen". The panel is now an open panel that does not resolve aliases; a
+  linked folder stays the link too. The file the field holds is selected as
+  the panel opens, in its own folder.
 - The tkinter chooser, on every platform, opens in the middle of the screen:
   its parent window is one invisible point there, on top, instead of a
   withdrawn window at a corner. On macOS it is given no parent, so it is a

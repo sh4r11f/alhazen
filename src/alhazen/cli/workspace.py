@@ -2106,6 +2106,21 @@ def _reward_calibration_summary(rig_path: Path) -> dict[str, Any] | str | None:
     }
 
 
+def path_as_sent(text: str) -> str:
+    """The path a request names. The dashboard sends a path exactly as its
+    chooser returned it, and a folder's name can end in a space, so the text
+    is used as it is when something is there; only when nothing is does the
+    space around it go (a caller that sent stray whitespace)."""
+    stripped = text.strip()
+    if text == stripped:
+        return text
+    try:
+        there = Path(text).expanduser().exists()
+    except (OSError, RuntimeError, ValueError):
+        there = False
+    return text if there else stripped
+
+
 class Workspace:
     def __init__(self, directory: Path):
         self.directory = directory.expanduser().resolve()
@@ -2186,8 +2201,22 @@ class Workspace:
                 return project
         raise ValueError("Experiment is not registered")
 
-    def add(self, path: str, python: str = "") -> dict[str, Any]:
-        root = Path(path).expanduser().resolve()
+    def add(self, path: str, python: str = "", registered: str = "") -> dict[str, Any]:
+        """Register the experiment in `path`, or with `registered` (its id) read a
+        registered one again. A registered experiment's stored path is its
+        identity: it is used exactly as recorded, never as the text of a new
+        request is (see path_as_sent), and a folder that is gone refuses."""
+        if registered:
+            with self.lock:
+                stored = dict(self.project(registered))
+            root = Path(stored["path"])
+            if not root.is_dir():
+                raise ValueError(f"The folder {root} is no longer there")
+            if python != stored.get("python"):
+                python = path_as_sent(python)
+        else:
+            path, python = path_as_sent(path), path_as_sent(python)
+            root = Path(path).expanduser().resolve()
         if not (root / "run.py").is_file():
             raise ValueError(f"No run.py in {root}. Choose an Alhazen experiment folder.")
         key = hashlib.sha256(str(root).encode()).hexdigest()[:16]
@@ -2293,14 +2322,16 @@ class Workspace:
             changed.append(key)
         return changed
 
-    def register(self, path: str, python: str = "") -> dict[str, Any]:
+    def register(self, path: str, python: str = "", project: str = "") -> dict[str, Any]:
         """Register an experiment from the Experiments page or the Overview.
         A folder that is registered already is registered again: that reads it
         afresh (its alhazen and PsychoPy versions, its tasks), which is what
         is wanted after the folder was updated to a newer version. Its notes,
         whether it is archived and its interpreter (unless another is named
-        here) are kept; a run of it that is active refuses, as add() does."""
-        return self.add(path, python)
+        here) are kept; a run of it that is active refuses, as add() does.
+        With `project` (Reload from disk, Project settings) it is that
+        experiment's recorded folder that is read, exactly."""
+        return self.add(path, python, project)
 
     def check_folder(self, path: str, python: str = "") -> dict[str, Any]:
         """What registering `path` would find, without registering it or
@@ -2308,7 +2339,7 @@ class Workspace:
         is typed. `problem` is why it cannot be registered (None when it
         can); `nearby` names the folders directly inside that are Alhazen
         experiments, for a path that stops one level short."""
-        text = path.strip()
+        text, python = path_as_sent(path), path_as_sent(python)
         if not text:
             return {"path": "", "ok": False, "problem": None}
         root = Path(text).expanduser().resolve()
@@ -2341,8 +2372,8 @@ class Workspace:
             with self.lock:
                 known = {p["path"] for p in self.projects}
             answer["nearby"] = [str(c) for c in children if str(c) not in known][:5]
-        if python.strip():
-            interpreter = Path(python.strip()).expanduser().absolute()
+        if python:
+            interpreter = Path(python).expanduser().absolute()
             answer["python"], answer["python_source"] = str(interpreter), "given"
             if not interpreter.is_file() and answer["problem"] is None:
                 answer["problem"] = "The Python interpreter does not exist"

@@ -677,11 +677,15 @@ class Handler(BaseHTTPRequestHandler):
                 sent = json.dumps(body).encode()
                 self._monitor(lambda: self.server.monitors.post(run_id, name, sent))
             elif path == "/api/projects":
-                if not isinstance(body.get("path"), str) or not isinstance(
-                    body.get("python", ""), str
+                if not all(
+                    isinstance(body.get(name, default), str)
+                    for name, default in (("path", None), ("python", ""), ("project", ""))
                 ):
                     raise ValueError("Project path and interpreter must be strings")
-                self._json(workspace.add(body["path"], body.get("python", "")), 201)
+                self._json(
+                    workspace.add(body["path"], body.get("python", ""), body.get("project", "")),
+                    201,
+                )
             elif path == "/api/projects/remove":
                 workspace.remove(body.get("id", ""))
                 self._json({"ok": True})

@@ -370,6 +370,27 @@ class TestRegistration:
         workspace.register(project["path"])
         assert workspace.project(project["id"])["python"] == str(chosen.absolute())
 
+    def test_a_linked_interpreter_is_recorded_as_the_link(self, workspace, tmp_path):
+        """A virtual environment's python is a link to the base interpreter, and only the
+        link is that environment: the path is made absolute, never resolved."""
+        project = workspace.projects[0]
+        venv = tmp_path / "venv" / "bin"
+        venv.mkdir(parents=True)
+        link = venv / "python3.12"
+        try:
+            link.symlink_to(sys.executable)
+        except OSError as exc:  # Windows without the symlink privilege
+            pytest.skip(f"cannot create a symlink here: {exc}")
+        assert link.resolve() != link
+        assert workspace.check_folder(project["path"], str(link))["python"] == str(link)
+        assert workspace.add(project["path"], str(link))["python"] == str(link)
+        assert workspace.project(project["id"])["python"] == str(link)
+        # Saved again from Project settings, and read again from disk: still the link.
+        workspace.register(project["path"], str(link), project["id"])
+        assert workspace.project(project["id"])["python"] == str(link)
+        workspace.register(project["path"], "", project["id"])
+        assert workspace.project(project["id"])["python"] == str(link)
+
     def test_a_gone_interpreter_gives_way_to_the_folders_environment(self, workspace, tmp_path):
         project = workspace.projects[0]
         gone = tmp_path / "old-python"

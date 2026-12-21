@@ -553,9 +553,10 @@ class Management:
         if route == "rig-save":
             return self.save_rig(body)
         if route == "register":
-            path = _text(body.get("path"), "The experiment's folder")
+            project = _text(body.get("project", ""), "The experiment")
+            path = _text(body.get("path", "" if project else None), "The experiment's folder")
             python = _text(body.get("python", ""), "The interpreter")
-            return workspace.register(path, python)
+            return workspace.register(path, python, project)
         if route == "meta":
             return workspace.update_meta(
                 _text(body.get("project"), "The experiment"), body.get("fields")

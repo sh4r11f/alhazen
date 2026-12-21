@@ -176,8 +176,8 @@ class TestWhichPickerOpens:
         assert run.names == ["osascript"]
         command, _ = run.calls[0]
         # What the page sent is the script's arguments, never part of its text.
-        assert command[-3:] == ["folder", "Experiment folder", str(tmp_path)]
-        assert command[1:-3] == ["-l", "JavaScript", "-e", OSASCRIPT_SCRIPT]
+        assert command[-4:] == ["folder", "Experiment folder", str(tmp_path), ""]
+        assert command[1:-4] == ["-l", "JavaScript", "-e", OSASCRIPT_SCRIPT]
         assert "Experiment folder" not in OSASCRIPT_SCRIPT
 
     def test_macos_asks_for_a_file_with_the_same_script(self):
@@ -185,7 +185,29 @@ class TestWhichPickerOpens:
             "darwin", {"osascript": (0, "/usr/bin/python3\n", "")}, env={}, tools=("osascript",)
         )
         assert ask(made, {"kind": "file"})["path"] == "/usr/bin/python3"
-        assert run.calls[0][0][-3] == "file"
+        assert run.calls[0][0][-4] == "file"
+
+    def test_macos_selects_the_file_the_field_holds_by_its_name_in_its_own_folder(self, tmp_path):
+        """The field holds a link (a virtual environment's python): the panel opens in the
+        link's folder with the link selected, not where its target is."""
+        target = tmp_path / "base" / "python3.12"
+        target.parent.mkdir()
+        target.write_text("")
+        link = tmp_path / "venv" / "python"
+        link.parent.mkdir()
+        try:
+            link.symlink_to(target)
+        except OSError as exc:  # Windows without the symlink privilege
+            pytest.skip(f"cannot create a symlink here: {exc}")
+        made, run = chooser(
+            "darwin", {"osascript": (0, f"{link}\n", "")}, env={}, tools=("osascript",)
+        )
+        answer = ask(made, {"kind": "file", "title": "Python interpreter", "start": str(link)})
+        assert run.calls[0][0][-4:] == ["file", "Python interpreter", str(link.parent), "python"]
+        assert answer == {"available": True, "path": str(link)}
+        # A folder chooser selects nothing: the folder is where it opens.
+        ask(made, {"kind": "folder", "start": str(link)})
+        assert run.calls[1][0][-2:] == [str(link.parent), ""]
 
     def test_tkinter_is_given_the_kind_the_title_and_the_start_folder(self, tmp_path):
         made, run = chooser("win32", {"tkinter": tk(str(tmp_path))}, env={})
@@ -254,30 +276,51 @@ class TestWhichPickerOpens:
         # Another application (System Events, Finder) would make macOS ask the person
         # whether the terminal may control it. The panel is osascript's own.
         script = OSASCRIPT_SCRIPT
-        for name in ("System Events", "Finder", 'Application("', "Application('"):
+        for name in ("System Events", "Finder", "Application(", "currentApplication"):
             assert name not in script
-        assert "Application.currentApplication()" in script
-        assert "includeStandardAdditions = true" in script
-        for call in ("app.chooseFolder(options)", "app.chooseFile(options)"):
-            assert script.count(call) == 1
-        assert "withPrompt: title" in script
-        assert "if (start) options.defaultLocation = Path(start);" in script
+        assert "var panel = $.NSOpenPanel.openPanel;" in script
+        assert "panel.canChooseFiles = kind !== 'folder';" in script
+        assert "panel.canChooseDirectories = kind === 'folder';" in script
+        assert "panel.allowsMultipleSelection = false;" in script
+        assert "panel.message = title;" in script
+        assert "if (start) panel.directoryURL = " in script
+
+    def test_the_macos_script_answers_with_the_path_picked_not_what_a_link_points_to(self):
+        """A virtual environment's python is a symbolic link. Standard Additions' choose
+        file answers with the file it points to (the base interpreter, which has none of
+        the environment's packages), and so does an open panel left to resolve aliases."""
+        script = OSASCRIPT_SCRIPT
+        assert "panel.resolvesAliases = false;" in script
+        assert script.index("panel.resolvesAliases = false;") < script.index("answer = ask(")
+        for resolving in ("chooseFile", "chooseFolder", "includeStandardAdditions", "resolv"):
+            assert resolving not in script.replace("panel.resolvesAliases = false;", "")
+        assert "return ObjC.unwrap(panel.URL.path);" in script
+        # The file the field holds is selected by its name in the folder, which does not
+        # follow a link; a file URL as the panel's directory would.
+        assert "panel.runModalForDirectoryFile(start, selected)" in script
+        assert "fileURLWithPath(" not in script
 
     def test_the_macos_script_is_active_while_it_asks_and_gives_the_front_back(self):
         script = OSASCRIPT_SCRIPT
         before = script.index("$.NSWorkspace.sharedWorkspace.frontmostApplication")
-        active = script.index("$.NSApplication.sharedApplication.activateIgnoringOtherApps(true)")
-        asked = script.index("app.chooseFolder(options)")
+        active = script.index("app.activateIgnoringOtherApps(true);")
+        front = script.index("panel.orderFrontRegardless;")
+        asked = script.index("answer = ask(panel, start, selected);")
         # Who was in front is read before osascript takes the front, and it takes it
         # before the panel opens.
-        assert before < active < asked
+        assert before < active < front < asked
+        assert "var app = $.NSApplication.sharedApplication;" in script
+        # An accessory: active and in front, with no icon in the Dock.
+        assert "app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);" in script
         # Given back on every way out: chosen, cancelled, failed.
         assert "before.activateWithOptions($.NSApplicationActivateIgnoringOtherApps)" in script
         after = script[asked:]
         assert after.count("giveBack(before);") == 2
-        cancelled = after.index("if (e.errorNumber === -128) return '';")
-        assert after.index("giveBack(before);") < cancelled < after.index("throw e;")
-        assert after.rstrip().endswith("return chosen.toString();\n}")
+        assert after.index("giveBack(before);") < after.index("throw e;")
+        assert after.index("throw e;") < after.rindex("giveBack(before);")
+        assert after.index("if (answer != $.NSModalResponseOK) return '';") > after.rindex(
+            "giveBack(before);"
+        )
 
     @pytest.mark.skipif(
         sys.platform != "darwin" or not shutil.which("osacompile"), reason="needs macOS"
@@ -298,6 +341,64 @@ class TestWhichPickerOpens:
             check=False,
         )
         assert done.returncode == 0, done.stderr
+
+    @pytest.mark.parametrize(
+        ("platform", "env", "tools", "answer"),
+        [
+            ("darwin", {}, ("osascript",), lambda p: {"osascript": (0, f"{p}\n", "")}),
+            ("darwin", {}, (), lambda p: {"tkinter": tk(p)}),
+            ("linux", None, ("zenity",), lambda p: {"zenity": (0, f"{p}\n", "")}),
+            (
+                "linux",
+                {"DISPLAY": ":0", "XDG_CURRENT_DESKTOP": "KDE"},
+                ("kdialog",),
+                lambda p: {"kdialog": (0, f"{p}\n", "")},
+            ),
+            ("linux", None, (), lambda p: {"tkinter": tk(p)}),
+        ],
+    )
+    @pytest.mark.parametrize("kind", ["file", "folder"])
+    def test_a_link_that_was_picked_is_answered_as_the_link(
+        self, platform, env, tools, answer, kind, tmp_path
+    ):
+        """No picker's answer is resolved on its way to the page: the link stays the link."""
+        target = tmp_path / "real"
+        if kind == "file":
+            target.write_text("")
+        else:
+            target.mkdir()
+        link = tmp_path / "link"
+        try:
+            link.symlink_to(target, target_is_directory=kind == "folder")
+        except OSError as exc:  # Windows without the symlink privilege
+            pytest.skip(f"cannot create a symlink here: {exc}")
+        made, _ = chooser(platform, answer(str(link)), env=env, tools=tools)
+        assert ask(made, {"kind": kind}) == {"available": True, "path": str(link)}
+
+    @pytest.mark.parametrize(
+        ("answers", "tools"),
+        [
+            ({"explorer": tk("C:\\lab\\venv\\Scripts\\python.exe")}, ()),
+            (
+                {
+                    "explorer": (3, "", ""),
+                    "tkinter": tk("C:/lab/venv/Scripts/python.exe"),
+                },
+                (),
+            ),
+            (
+                {
+                    "explorer": (3, "", ""),
+                    "tkinter": (TK_UNAVAILABLE, "", ""),
+                    "powershell": (0, "C:\\lab\\venv\\Scripts\\python.exe\r\n", ""),
+                },
+                ("powershell",),
+            ),
+        ],
+    )
+    def test_windows_answers_with_the_path_its_dialog_gave(self, answers, tools):
+        made, _ = chooser("win32", answers, env={}, tools=tools)
+        assert ask(made, {"kind": "file"})["path"] == "C:\\lab\\venv\\Scripts\\python.exe"
 
     def test_an_empty_answer_from_osascript_is_a_cancel(self):
         made, run = chooser(
