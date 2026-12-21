@@ -704,16 +704,21 @@ def _write_key(key: Path, ids: dict[str, str], before: _Key) -> None:
                     "links."
                 ) from None
         else:
-            try:
-                now = _stamp(os.lstat(key))
-            except FileNotFoundError:
-                now = None
-            if now != before.stamp:
-                raise DataError(
-                    f"the key file {key} changed while the export ran; it was left as it is "
-                    "and the key was not written. Export again."
-                )
-            replace_file(draft, key)
+
+            def unchanged() -> None:
+                try:
+                    now = _stamp(os.lstat(key))
+                except FileNotFoundError:
+                    now = None
+                if now != before.stamp:
+                    raise DataError(
+                        f"the key file {key} changed while the export ran; it was left as it "
+                        "is and the key was not written. Export again."
+                    )
+
+            # Looked at again before every try: a spreadsheet that held the key
+            # on Windows may have saved it before letting go.
+            replace_file(draft, key, check=unchanged)
     finally:
         draft.unlink(missing_ok=True)
 

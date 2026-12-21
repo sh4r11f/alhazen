@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 # On Windows a rename onto a file fails with "Access is denied" (WinError 5)
@@ -22,11 +23,20 @@ _REPLACE_ATTEMPTS = 20
 _REPLACE_PAUSE_S = 0.1
 
 
-def replace_file(source: Path | str, target: Path | str) -> None:
+def replace_file(
+    source: Path | str, target: Path | str, *, check: Callable[[], None] | None = None
+) -> None:
     """`os.replace`, retried on Windows while another process holds the
     target open: for a writer that keeps its own temporary file (an
-    owner-only one, say) and needs only the rename."""
+    owner-only one, say) and needs only the rename.
+
+    ``check`` is called before every attempt and stops the replacement by
+    raising: a program that held the target may have written it before it
+    let go, and a writer that replaces only the file it read looks again.
+    """
     for attempt in range(_REPLACE_ATTEMPTS):
+        if check is not None:
+            check()
         try:
             os.replace(source, target)
             return
