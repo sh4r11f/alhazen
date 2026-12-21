@@ -118,6 +118,8 @@
     val.textContent = sel.multiple ? (chosen.length ? (chosen.length <= 2 ? chosen.map(optText).join(', ') : `${chosen.length} chosen`) : sel.dataset.none || 'None chosen') : none ? sel.dataset.ph || '' : optText(chosen[0]);
     val.classList.toggle('ph', none && !!sel.dataset.ph);
     b.disabled = sel.disabled;
+    /* Why a menu is greyed is said on the button, the part that is seen. */
+    if (sel.title) b.title = sel.title; else b.removeAttribute('title');
   }
   U.enhance = (root = document) => {
     $$('select', root).forEach((sel) => {

@@ -682,7 +682,7 @@
     function subjectFacts() { const s = S();
       const who = K.subjects.find((x) => x.code === s.subject);
       document.querySelectorAll('[data-r4=facts]').forEach((n) => { n.hidden = !!s.usubject; n.textContent = S4.subjectFacts(who, s); });
-      document.querySelectorAll('select[data-bind=subject]').forEach((n) => { n.disabled = !!s.usubject; if (s.usubject) n.title = SUBJ_TYPED_WHY; else n.removeAttribute('title'); });
+      document.querySelectorAll('select[data-bind=subject]').forEach((n) => { n.disabled = !!s.usubject; if (s.usubject) n.title = SUBJ_TYPED_WHY; else n.removeAttribute('title'); if (n._lb) window.U5.enhance(n.parentNode); });
     });
 
   async function start(m) {

@@ -185,11 +185,14 @@ test('the Subject menu is greyed while an unregistered subject is typed, and bac
   await type('s77');
   assert.equal(menu().disabled, true, 'the typed subject is the one that launches');
   assert.match(menu().title, /Type an unregistered subject instead/);
+  /* The button drawn over the menu is the part that is seen and pressed. */
+  assert.ok(menu()._lb, 'the menu has its button'); assert.equal(menu()._lb.disabled, true); assert.match(menu()._lb.title, /Type an unregistered subject instead/);
   /* Drawn again (a reload, a background refresh): still greyed. */
   await page.go('#/general'); await page.go('#/setup');
   assert.equal(menu().disabled, true);
   await type('');
   assert.equal(menu().disabled, false); assert.equal(menu().title, '');
+  assert.equal(menu()._lb.disabled, false); assert.equal(menu()._lb.getAttribute('title'), null);
   assert.deepEqual(page.problems(), []);
 });
 
