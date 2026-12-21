@@ -1,0 +1,701 @@
+"""``alhazen machine link``: a running session's Live Monitor, offered read-only to a
+terminal window on this computer.
+
+A terminal program that pairs this computer with a remote page (Mana Terminal 2.5 and
+later) lets a local program join its window over the loopback: the window writes a run
+file ``~/.mana-terminal/run/<session id>.json`` (``port``, ``token``, ``pid``), and the
+program connects to ``127.0.0.1:<port>`` and speaks lines of JSON. This module is that
+program for alhazen. It imports nothing of the terminal's: only the wire protocol below
+is shared, and only the standard library is used.
+
+    hello  ->  {"t": "hello", "token", "app": "alhazen", "calls": [...], "topics": [...]}
+    <- ready, <- call {id, name, args}  -> reply {id, ok, result | error}
+    <- clock {id}  -> clock {id, ts}      <- sub / unsub {topic}
+    -> pub {topic, seq, ts, data}         <- bye {reason}
+
+Like the machine agent (machine_agent.py) it works only through the dashboard of one state
+folder: it finds the dashboard by its holder record and asks its loopback API what the
+dashboard's own page asks: ``GET /api/state``, ``GET /api/runs/<id>``,
+``GET /api/runs/<id>/monitor-page`` and ``GET /api/runs/<id>/monitor/api/<channel>``
+(monitor_proxy.py). It never sends a POST: a remote viewer watches and cannot press
+anything. Controls and the camera are later stages. Nothing in a session or the dashboard
+knows this program exists; without it both work exactly as before.
+
+Calls (all read-only):
+
+    runs()                  the active and recent runs: run_id, experiment, task, mode,
+                            started, finished, state, active, monitor (available or not)
+    snapshot(run_id)        the monitor's current /api/state and /api/streams
+    assets(run_id)          the names, sizes and sha256 of the page's parts
+    asset(run_id, name)     one part of the Live Monitor page this dashboard shows for the
+                            run, as text (or base64 with ``encoding: "base64"``), with
+                            its content type and sha256
+
+Topics, one per feed of the monitor, published only while the window says someone is
+subscribed: ``gaze``, ``trial``, ``trial_state``, ``commands``, ``state``, ``streams``.
+Each publication's data is ``{"run_id", "seq", "body"}``: ``body`` is the JSON the
+endpoint answered and ``seq`` the number the page would send back as ``after`` (for
+``state``, as ``revision``). ``{"run_id", "ended": true}`` is published once when the run
+ends. ``ts`` is ``time.monotonic()`` when the line is sent.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import contextlib
+import hashlib
+import json
+import os
+import re
+import socket
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from alhazen import __version__
+from alhazen.cli.machine_agent import EXIT_NO_CONNECTION, Dashboard
+
+APP = "alhazen"
+CALLS = ("runs", "snapshot", "assets", "asset")
+# topic -> (the monitor's channel, the query parameter that carries the last number seen,
+# wait_ms as the page asks it; None where the page sends none).
+FEEDS: dict[str, tuple[str, str, int | None]] = {
+    "gaze": ("gaze", "after", 2000),
+    "trial": ("trial", "after", 2000),
+    "trial_state": ("trial_state", "after", 2000),
+    "commands": ("commands", "after", 2000),
+    "state": ("state", "revision", None),
+    "streams": ("streams", "", None),
+}
+TOPICS = tuple(FEEDS)
+# The page reads the stream switches after each new state; with no state to follow, the
+# link asks this often and publishes a change.
+STREAMS_EVERY_S = 1.0
+# The window refuses a line longer than 1 MiB; a reply or publication that would not fit
+# is not sent (the call is answered with an error instead).
+LINE_MAX = 1_000_000
+RUNS_LISTED = 20
+RETRY_S = 1.0
+# Longer than the monitor holds a quiet state request (15 s) and the proxy's own limit.
+GET_TIMEOUT_S = 35.0
+GONE = "X-Alhazen-Monitor"
+ASSET_TYPES = {
+    "index.html": "text/html; charset=utf-8",
+    "live_monitor.css": "text/css; charset=utf-8",
+    "live_monitor.js": "text/javascript; charset=utf-8",
+    "fonts.css": "text/css; charset=utf-8",
+}
+_RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_SID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_STYLE = re.compile(r"<style>(.*?)</style>", re.DOTALL)
+_SCRIPT = re.compile(r"<script>(.*?)</script>", re.DOTALL)
+_FONT_FACE = re.compile(r"@font-face\s*\{[^{}]*\}\s*")
+_API_BASE = re.compile(r"<script>const API_BASE = [^<]*</script>\n?")
+
+Log = Callable[[str], None]
+
+
+class LinkError(Exception):
+    """A call that cannot be answered; its text is the caller's error."""
+
+
+def default_run_dir() -> Path:
+    return Path.home() / ".mana-terminal" / "run"
+
+
+def pid_alive(pid: Any) -> bool:
+    """Whether a process with this id exists (a run file outlives a window that crashed)."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return bool(ctypes.get_last_error() == 5)  # access denied: it exists
+        try:
+            code = wintypes.DWORD()
+            still_active = 259
+            return bool(kernel.GetExitCodeProcess(handle, ctypes.byref(code))) and (
+                code.value == still_active
+            )
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def find_window(
+    run_dir: Path, sid: str | None = None, alive: Callable[[Any], bool] = pid_alive
+) -> tuple[str, dict[str, Any]] | None:
+    """(session id, run file) of the window to join: the one named by ``sid`` (its id or
+    the start of it), else the newest whose process is alive. None when there is none."""
+    best: tuple[float, str, dict[str, Any]] | None = None
+    try:
+        names = os.listdir(run_dir)
+    except OSError:
+        return None
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        key = name[: -len(".json")]
+        if sid and not (key.startswith(sid) or key.startswith("s_" + sid)):
+            continue
+        path = Path(run_dir) / name
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            modified = path.stat().st_mtime
+        except (OSError, ValueError):
+            continue
+        if not isinstance(record, dict) or not alive(record.get("pid")):
+            continue
+        try:
+            int(record["port"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not isinstance(record.get("token"), str):
+            continue
+        if best is None or modified > best[0]:
+            best = (modified, key, record)
+    return (best[1], best[2]) if best else None
+
+
+def page_parts(page: str) -> dict[str, str]:
+    """The dashboard's Live Monitor page for a run, taken apart: the page is one document
+    with its stylesheet, fonts and scripts inside it, and one line to the window holds at
+    most 1 MiB, so it travels as its parts. ``index.html`` is the document with
+    ``__STYLE__`` and ``__SCRIPT__`` where ``live_monitor.css`` (with ``fonts.css`` before
+    it) and ``live_monitor.js`` go, and without the line that points the page at this
+    dashboard: the viewer points it at its own answers."""
+    style = _STYLE.search(page)
+    scripts = list(_SCRIPT.finditer(page))
+    if style is None or not scripts:
+        raise LinkError("The dashboard's live monitor page is not in a form this link reads")
+    script = max(scripts, key=lambda found: len(found.group(1)))
+    css = style.group(1)
+    fonts = "".join(found.group(0) for found in _FONT_FACE.finditer(css))
+    document = (
+        page[: script.start(1)].replace(css, "__STYLE__", 1) + "__SCRIPT__" + page[script.end(1) :]
+    )
+    return {
+        "index.html": _API_BASE.sub("", document, count=1),
+        "live_monitor.css": _FONT_FACE.sub("", css),
+        "live_monitor.js": script.group(1),
+        "fonts.css": fonts,
+    }
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+class Rig:
+    """The dashboard of one state folder, read the way its own page reads it: GET only."""
+
+    def __init__(self, state_dir: Path, opener: Callable[..., Any] | None = None) -> None:
+        self.dashboard = Dashboard(state_dir)
+        # The loopback is never reached through a proxy, whatever the environment names.
+        self._open = opener or urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+        self._lock = threading.Lock()
+        self._active: tuple[float, str | None] = (0.0, None)
+        self._parts: tuple[float, str, dict[str, str]] | None = None
+
+    def running(self) -> bool:
+        return self.dashboard.address() is not None
+
+    def get(self, path: str, timeout: float = GET_TIMEOUT_S) -> tuple[int, bytes, Any]:
+        """(status, body, headers) of one GET. LinkError when the dashboard is not there."""
+        found = self.dashboard.address()
+        if found is None:
+            raise LinkError("The dashboard is not running")
+        origin, token = found
+        request = urllib.request.Request(  # noqa: S310 - loopback http only (Dashboard.address)
+            origin + path, headers={"X-Alhazen-Token": token}, method="GET"
+        )
+        try:
+            with self._open(request, timeout=timeout) as response:
+                return response.status, response.read(), response.headers
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code, error.read(64 * 1024), error.headers
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            why = getattr(error, "reason", None) or error
+            raise LinkError(f"The dashboard cannot be reached: {why}") from None
+
+    def json(self, path: str, timeout: float = GET_TIMEOUT_S) -> Any:
+        status, body, _headers = self.get(path, timeout)
+        if status != 200:
+            reason = ""
+            with contextlib.suppress(ValueError, AttributeError):
+                reason = str(json.loads(body).get("error") or "")
+            raise LinkError(reason or f"The dashboard answered {status}")
+        try:
+            return json.loads(body)
+        except ValueError:
+            raise LinkError("The dashboard did not answer with JSON") from None
+
+    # ------------------------------------------------------------------ runs
+    def active(self) -> str | None:
+        """The run in progress, asked at most once a second."""
+        now = time.monotonic()
+        with self._lock:
+            at, run_id = self._active
+            if at and now - at < 1.0:
+                return run_id
+        try:
+            state = self.json("/api/state", timeout=10)
+            run_id = state.get("active") if isinstance(state, dict) else None
+        except LinkError:
+            run_id = None
+        run_id = run_id if isinstance(run_id, str) and _RUN_ID.match(run_id) else None
+        with self._lock:
+            self._active = (now, run_id)
+        return run_id
+
+    def forget_active(self) -> None:
+        with self._lock:
+            self._active = (0.0, None)
+
+    def runs(self) -> dict[str, Any]:
+        state = self.json("/api/state", timeout=10)
+        active = state.get("active")
+        listed = []
+        for run in (state.get("runs") or [])[:RUNS_LISTED]:
+            if not isinstance(run, dict) or not isinstance(run.get("id"), str):
+                continue
+            monitor = False
+            if run["id"] == active:
+                with contextlib.suppress(LinkError, AttributeError):
+                    monitor = bool(self.json("/api/runs/" + run["id"], timeout=10).get("monitor"))
+            listed.append(
+                {
+                    "run_id": run["id"],
+                    "experiment": run.get("name"),
+                    "task": run.get("task"),
+                    "mode": run.get("mode"),
+                    "started": run.get("started"),
+                    "finished": run.get("finished"),
+                    "state": run.get("status"),
+                    "active": run["id"] == active,
+                    "monitor": monitor,
+                }
+            )
+        return {"runs": listed, "active": active, "alhazen": __version__}
+
+    def snapshot(self, run_id: str) -> dict[str, Any]:
+        base = f"/api/runs/{run_id}/monitor/api/"
+        answer: dict[str, Any] = {"run_id": run_id}
+        for name in ("state", "streams"):
+            # revision=-1: the monitor answers at once with the state it has.
+            query = "?revision=-1" if name == "state" else ""
+            status, body, headers = self.get(base + name + query)
+            if headers.get(GONE) == "gone":
+                raise LinkError("The run has ended")
+            if status != 200:
+                raise LinkError(f"The live monitor answered {status}")
+            answer[name] = json.loads(body)
+        return answer
+
+    def parts(self, run_id: str) -> dict[str, str]:
+        now = time.monotonic()
+        with self._lock:
+            kept = self._parts
+        if kept is not None and kept[1] == run_id and now - kept[0] < 5.0:
+            return kept[2]
+        status, body, _headers = self.get(f"/api/runs/{run_id}/monitor-page")
+        if status != 200:
+            raise LinkError("The dashboard has no live monitor page for that run")
+        parts = page_parts(body.decode("utf-8"))
+        with self._lock:
+            self._parts = (now, run_id, parts)
+        return parts
+
+    def assets(self, run_id: str) -> dict[str, Any]:
+        return {
+            "run_id": run_id,
+            "alhazen": __version__,
+            "assets": [
+                {
+                    "name": name,
+                    "content_type": ASSET_TYPES[name],
+                    "size": len(text.encode("utf-8")),
+                    "sha256": _sha256(text),
+                }
+                for name, text in self.parts(run_id).items()
+            ],
+        }
+
+    def asset(self, run_id: str, name: str, encoding: str = "text") -> dict[str, Any]:
+        parts = self.parts(run_id)
+        if name not in parts:
+            raise LinkError("No asset of that name; there are " + ", ".join(parts))
+        text = parts[name]
+        answer: dict[str, Any] = {
+            "run_id": run_id,
+            "name": name,
+            "content_type": ASSET_TYPES[name],
+            "size": len(text.encode("utf-8")),
+            "sha256": _sha256(text),
+            "encoding": "base64" if encoding == "base64" else "text",
+        }
+        if encoding == "base64":
+            answer["data"] = base64.b64encode(text.encode("utf-8")).decode("ascii")
+        else:
+            answer["text"] = text
+        return answer
+
+
+def _run_id(args: Any) -> str:
+    run_id = args.get("run_id") if isinstance(args, dict) else None
+    if not isinstance(run_id, str) or not _RUN_ID.match(run_id):
+        raise LinkError("Say which run (run_id)")
+    return run_id
+
+
+class Link:
+    """One connection after another to one terminal window, and the feeds it asked for."""
+
+    def __init__(
+        self,
+        state_dir: Path,
+        *,
+        run_dir: Path | None = None,
+        sid: str | None = None,
+        log: Log = lambda text: None,
+        rig: Rig | None = None,
+        alive: Callable[[Any], bool] = pid_alive,
+        retry_s: float = RETRY_S,
+    ) -> None:
+        self.rig = rig or Rig(state_dir)
+        self.run_dir = Path(run_dir) if run_dir else default_run_dir()
+        self.sid = sid
+        self.log = log
+        self.alive = alive
+        self.retry_s = retry_s
+        self.stopped = threading.Event()
+        self._sock: socket.socket | None = None
+        self._send_lock = threading.Lock()
+        self._lock = threading.Lock()
+        self._feeds: dict[str, threading.Event] = {}
+        self._replaced = False
+
+    # ------------------------------------------------------------------ the socket
+    def _send(self, sock: socket.socket, message: dict[str, Any]) -> bool:
+        """Send one line. False when it did not go (too long, not JSON, the socket gone)."""
+        try:
+            with self._send_lock:
+                if "ts" in message:
+                    # Read as the line goes out, not while it waited its turn.
+                    message["ts"] = time.monotonic()
+                line = json.dumps(message, separators=(",", ":"), allow_nan=False).encode() + b"\n"
+                if len(line) > LINE_MAX:
+                    return False
+                sock.sendall(line)
+        except ValueError:
+            return False
+        except OSError:
+            with contextlib.suppress(OSError):
+                sock.close()
+            return False
+        return True
+
+    def _stop_feeds(self) -> None:
+        with self._lock:
+            feeds, self._feeds = self._feeds, {}
+        for stop in feeds.values():
+            stop.set()
+
+    def stop(self) -> None:
+        self.stopped.set()
+        self._stop_feeds()
+        sock = self._sock
+        if sock is not None:
+            with contextlib.suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+            with contextlib.suppress(OSError):
+                sock.close()
+
+    # ------------------------------------------------------------------ calls
+    def _answer(self, name: Any, args: Any) -> Any:
+        if name == "runs":
+            return self.rig.runs()
+        if name == "snapshot":
+            return self.rig.snapshot(_run_id(args))
+        if name == "assets":
+            return self.rig.assets(_run_id(args))
+        if name == "asset":
+            return self.rig.asset(
+                _run_id(args), str(args.get("name") or ""), str(args.get("encoding") or "text")
+            )
+        raise LinkError("No call of that name; there are " + ", ".join(CALLS))
+
+    def _call(self, sock: socket.socket, message: dict[str, Any]) -> None:
+        reply: dict[str, Any] = {"t": "reply", "id": message.get("id")}
+        try:
+            reply.update(ok=True, result=self._answer(message.get("name"), message.get("args")))
+        except LinkError as error:
+            reply.update(ok=False, error=str(error))
+        except Exception as error:  # noqa: BLE001 - a call's failure is the caller's answer
+            reply.update(ok=False, error=f"{type(error).__name__}: {error}")
+        if not self._send(sock, reply) and reply["ok"]:
+            self._send(
+                sock,
+                {
+                    "t": "reply",
+                    "id": message.get("id"),
+                    "ok": False,
+                    "error": "The answer is too large to send",
+                },
+            )
+
+    def _publish(self, sock: socket.socket, topic: str, number: int, data: dict[str, Any]) -> bool:
+        return self._send(
+            sock, {"t": "pub", "topic": topic, "seq": number, "ts": 0.0, "data": data}
+        )
+
+    # ------------------------------------------------------------------ feeds
+    def _feed(self, sock: socket.socket, topic: str, stop: threading.Event) -> None:
+        """Ask one channel of the active run's monitor as its page does, and publish each
+        answer, until the window says nobody listens any more."""
+        channel, marker, wait_ms = FEEDS[topic]
+        number = 0  # the publication's own count, as the window's protocol wants it
+        run_id: str | None = None
+        last = 0
+        shown: Any = None
+        while not stop.is_set() and not self.stopped.is_set():
+            active = self.rig.active()
+            if active != run_id:
+                run_id, last, shown = active, 0, None
+            if run_id is None:
+                stop.wait(self.retry_s)
+                continue
+            query = ""
+            if marker:
+                query = f"?{marker}={last}" + (f"&wait_ms={wait_ms}" if wait_ms is not None else "")
+            try:
+                status, body, headers = self.rig.get(
+                    f"/api/runs/{run_id}/monitor/api/{channel}{query}"
+                )
+            except LinkError:
+                stop.wait(self.retry_s)
+                continue
+            if stop.is_set():
+                return
+            if headers.get(GONE) == "gone":
+                number += 1
+                self._publish(sock, topic, number, {"run_id": run_id, "ended": True})
+                # The same run is not asked again; another one starts the feed anew.
+                ended = run_id
+                while not stop.is_set() and not self.stopped.is_set():
+                    self.rig.forget_active()
+                    if self.rig.active() != ended:
+                        break
+                    stop.wait(self.retry_s)
+                run_id = None
+                continue
+            answer: Any = None
+            if status == 200:
+                with contextlib.suppress(ValueError):
+                    answer = json.loads(body)
+            if answer is None:
+                # 204: nothing newer came in time. Anything else: ask again shortly.
+                if status != 204:
+                    stop.wait(self.retry_s)
+                continue
+            seq: Any
+            if topic == "streams":
+                if answer == shown:
+                    stop.wait(STREAMS_EVERY_S)
+                    continue
+                shown, seq = answer, last + 1
+            elif topic == "state":
+                seq = answer.get("revision") if isinstance(answer, dict) else None
+                if not isinstance(seq, int):
+                    stop.wait(self.retry_s)
+                    continue
+                if seq == shown:  # a quiet wait is answered with the state it had
+                    continue
+                shown = seq
+            elif topic == "trial":
+                given = headers.get("X-Trial-Seq") or ""
+                seq = int(given) if given.isdigit() else last + 1
+            else:
+                seq = answer.get("seq") if isinstance(answer, dict) else None
+                if not isinstance(seq, int):
+                    seq = last + 1
+            last = seq
+            number += 1
+            sent = self._publish(
+                sock, topic, number, {"run_id": run_id, "seq": seq, "body": answer}
+            )
+            if not sent and sock.fileno() == -1:
+                return
+            if topic == "streams":
+                stop.wait(STREAMS_EVERY_S)
+
+    def _subscribe(self, sock: socket.socket, topic: Any) -> None:
+        if topic not in FEEDS:
+            return
+        with self._lock:
+            if topic in self._feeds:
+                return
+            stop = self._feeds[topic] = threading.Event()
+        threading.Thread(
+            target=self._feed, args=(sock, topic, stop), name=f"link-{topic}", daemon=True
+        ).start()
+
+    def _unsubscribe(self, topic: Any) -> None:
+        with self._lock:
+            stop = self._feeds.pop(topic, None) if isinstance(topic, str) else None
+        if stop is not None:
+            stop.set()
+
+    # ------------------------------------------------------------------ one connection
+    def _serve(self, sid: str, record: dict[str, Any]) -> None:
+        """Join one window and serve it until the connection ends."""
+        sock = socket.create_connection(("127.0.0.1", int(record["port"])), timeout=5)
+        self._sock = sock
+        try:
+            sock.settimeout(None)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            hello = {
+                "t": "hello",
+                "token": record["token"],
+                "app": APP,
+                "calls": list(CALLS),
+                "topics": list(TOPICS),
+            }
+            if not self._send(sock, hello):
+                return
+            buffer = b""
+            while not self.stopped.is_set():
+                data = sock.recv(65536)
+                if not data:
+                    return
+                buffer += data
+                *lines, buffer = buffer.split(b"\n")
+                for line in lines:
+                    try:
+                        message = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(message, dict) and not self._take(sock, sid, message):
+                        return
+        finally:
+            self._stop_feeds()
+            self._sock = None
+            with contextlib.suppress(OSError):
+                sock.close()
+
+    def _take(self, sock: socket.socket, sid: str, message: dict[str, Any]) -> bool:
+        """One line from the window. False when it ends the connection."""
+        kind = message.get("t")
+        if kind == "ready":
+            self.log(f"joined terminal window {sid} as app {APP}")
+        elif kind == "call":
+            threading.Thread(
+                target=self._call, args=(sock, message), name="link-call", daemon=True
+            ).start()
+        elif kind == "clock":
+            self._send(sock, {"t": "clock", "id": message.get("id"), "ts": 0.0})
+        elif kind == "sub":
+            self._subscribe(sock, message.get("topic"))
+        elif kind == "unsub":
+            self._unsubscribe(message.get("topic"))
+        elif kind == "bye":
+            self._replaced = message.get("reason") == "replaced"
+            return False
+        elif kind == "error":
+            self.log("the terminal window refused: " + str(message.get("error"))[:200])
+            return False
+        return True
+
+    def run_forever(self) -> int:
+        """Serve the window, joining it again (or the newest one) whenever it restarts.
+        Returns when another link took this one's place in the window, or on ``stop``."""
+        waiting = False
+        while not self.stopped.is_set():
+            found = find_window(self.run_dir, self.sid, self.alive)
+            if found is None:
+                if not waiting:
+                    self.log("no terminal window to join; waiting for one")
+                    waiting = True
+                self.stopped.wait(self.retry_s)
+                continue
+            waiting = False
+            with contextlib.suppress(OSError):
+                self._serve(*found)
+            if self._replaced:
+                self.log("another alhazen link joined this terminal window; this one stops")
+                return 0
+            if not self.stopped.is_set():
+                self.log("the connection to the terminal window ended; joining again")
+                self.stopped.wait(self.retry_s)
+        return 0
+
+
+def add_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--state-dir", default=None, help="the dashboard's state folder")
+    parser.add_argument(
+        "--sid", default=None, help="the terminal window to join (default: the newest one)"
+    )
+    parser.add_argument("--run-dir", default=None, help=argparse.SUPPRESS)
+
+
+def run(state: Path, args: argparse.Namespace) -> int:
+    def log(text: str) -> None:
+        print(time.strftime("%Y-%m-%d %H:%M:%S ") + text, flush=True)
+
+    sid = str(args.sid) if args.sid else None
+    if sid and not _SID.match(sid):
+        print("LINK: --sid is a terminal window's session id", file=sys.stderr)
+        return EXIT_NO_CONNECTION
+    run_dir = Path(args.run_dir).expanduser() if args.run_dir else default_run_dir()
+    link = Link(state, run_dir=run_dir, sid=sid, log=log)
+    if find_window(run_dir, sid) is None:
+        which = f"No terminal window {sid} is" if sid else "No terminal window is"
+        print(
+            f"LINK: {which} running on this computer. Start `mana` in a terminal, then run "
+            "this again.",
+            file=sys.stderr,
+        )
+        return EXIT_NO_CONNECTION
+    if not link.rig.running():
+        print(
+            f"LINK: The dashboard is not running for {state}. Start `alhazen dashboard`, then "
+            "run this again.",
+            file=sys.stderr,
+        )
+        return EXIT_NO_CONNECTION
+    log(
+        f"alhazen {__version__} terminal link; dashboard state {state}. View only: it reads "
+        "the live monitor and sends nothing to the session. Ctrl+C stops it."
+    )
+    try:
+        return link.run_forever()
+    except KeyboardInterrupt:
+        log("stopped")
+        return 0
