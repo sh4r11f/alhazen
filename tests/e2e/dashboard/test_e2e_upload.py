@@ -203,10 +203,13 @@ def test_a_wrong_password_is_said_and_the_right_one_uploads(
     assert not list(archive.rglob(".alhazen-partial/*"))
     assert (archive / "audit_scaffold" / "people").is_dir()
     receipts = list((experiment / "data-rehearsal" / "uploads").rglob("*.json"))
-    receipt = json.loads(
-        next(r for r in receipts if "_shared" not in r.parts).read_text(encoding="utf-8")
-    )
-    assert receipt["status"] == "verified", receipt
+    # An upload stopped earlier in this folder keeps its own receipt beside this one.
+    said = [
+        json.loads(r.read_text(encoding="utf-8"))["status"]
+        for r in receipts
+        if "_shared" not in r.parts
+    ]
+    assert "verified" in said, said
     for again in (None, page.reload, "restart"):
         if again == "restart":
             page.forget()

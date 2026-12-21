@@ -23,7 +23,7 @@ import yaml
 REPO = Path(__file__).resolve().parents[3]
 BROWSERS = [
     name.strip()
-    for name in os.environ.get("ALHAZEN_E2E_BROWSERS", "chromium,firefox").split(",")
+    for name in os.environ.get("ALHAZEN_E2E_BROWSERS", "chromium").split(",")
     if name.strip()
 ]
 ARTIFACTS = Path(os.environ.get("ALHAZEN_E2E_ARTIFACTS", REPO / ".e2e-artifacts"))

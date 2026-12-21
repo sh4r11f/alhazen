@@ -1,0 +1,183 @@
+"""The keys the other files leave: project settings and Re-check, an earlier
+version of a rig config, what is copied, a failed launch dismissed, the rig
+measurements a Measure run takes, a recording site used again, a column
+removed, a pop-out closed, and the note about a rig brought over from 3.5.0."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from dashboard_e2e import Dashboard, Page, read_yaml, wait_for
+from test_e2e_rigs import RIGS, drop, edit, rig_file
+from test_e2e_sessions import launch, put, setup
+
+
+def copied(page: Page) -> str:
+    return page.page.evaluate("navigator.clipboard.readText()")
+
+
+def may_copy(page: Page) -> None:
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+
+
+def test_project_settings_keep_the_interpreter_and_recheck_reads_it_again(
+    page: Page, dashboard: Dashboard
+) -> None:
+    project = dashboard.project("audit_scaffold")
+    page.open(f"#/settings/experiments?project={project['id']}")
+    page.menu("audit_scaffold", "Project settings")
+    assert project["path"] in page.dialog_text()
+    was = page.value("python")
+    assert Path(was).is_file()
+    page.page.click("#u5dialog [data-do=recheck]")
+    wait_for(lambda: "Environment re-checked" in page.said(), "the re-check to be said")
+    assert page.dialog_open()
+    # An interpreter that is not there is refused, and the saved one stays.
+    page.fill("python", str(Path(was).with_name("no-python.exe")))
+    page.do("project-save")
+    assert page.dialog_open()
+    assert dashboard.project("audit_scaffold")["python"] == project["python"]
+    page.fill("python", was)
+    page.done("project-save")
+    assert dashboard.project("audit_scaffold")["python"] == project["python"]
+    page.menu("audit_scaffold", "Re-check environment")
+    wait_for(lambda: "Environment re-checked" in page.said(), "the re-check to be said")
+
+
+def test_an_earlier_version_is_shown_and_the_folder_path_is_copied(
+    page: Page, dashboard: Dashboard
+) -> None:
+    drop(dashboard, "bench")
+    dashboard.add_rig("alhazen/mac", "bench")
+    try:
+        edit(page, "bench")
+        page.fill("monitor.distance_cm", "61")
+        page.done("cfg-update")
+        page.menu("bench", "History")
+        page.page.click("#u5dialog [data-act=open][data-name=rig-version]")
+        page.wait_text("distance_cm: 45", "#u5dialog")
+        assert read_yaml(rig_file(dashboard, "bench"))["monitor"]["distance_cm"] == 61
+        page.close_dialog()
+        may_copy(page)
+        # What the dashboard answered in full is there to be copied.
+        edit(page, "bench")
+        page.act("u5-view", "text", within="#u5dialog")
+        text = page.page.input_value("#u5-text")
+        page.page.fill("#u5-text", text.rstrip() + chr(10) + "bogus: 1" + chr(10))
+        page.page.dispatch_event("#u5-text", "change")
+        page.do("cfg-check")
+        page.page.click("#u5dialog .derr summary")
+        page.page.click("#u5dialog .derr [data-act=copy-from]")
+        wait_for(lambda: "Copied" in page.said(), "the copy to be said")
+        assert "bogus" in copied(page)
+        page.close_dialog()
+        page.menu("bench", "Copy its folder path")
+        wait_for(lambda: "Path copied" in page.said(), "the copy to be said")
+        assert copied(page) == dashboard.rig("bench")["folder"]
+    finally:
+        drop(dashboard, "bench")
+
+
+def test_a_launch_that_was_refused_is_said_and_dismissed(page: Page, dashboard: Dashboard) -> None:
+    setup(page, dashboard, "simulate")
+    put(page, "extra", "--no-such-option")
+    run = dashboard.wait_run(launch(page, dashboard)["id"], 120)
+    assert run["status"] != "completed", run["status"]
+    page.wait_text("Unrecognized arguments: --no-such-option", "main .out")
+    page.page.click("main [data-act=r4-dismiss]")
+    page.settle()
+    assert page.page.locator("main [data-act=r4-dismiss]").count() == 0
+    page.reload()
+    assert page.page.locator("main [data-act=r4-dismiss]").count() == 0
+    put(page, "extra", "")
+
+
+def test_a_measure_run_takes_the_measurements_that_are_ticked(
+    page: Page, dashboard: Dashboard
+) -> None:
+    pid = setup(page, dashboard, "measure")
+    ticked = "[...document.querySelectorAll('main [data-measure]')].filter(b => b.checked).map(b => b.dataset.measure)"
+    was = page.page.evaluate(ticked)
+    box = page.page.locator("main [data-measure='input.keys']")
+    assert not box.is_checked()
+    box.check()
+    page.settle()
+    assert page.page.evaluate(ticked) == [*was, "input.keys"] or set(
+        page.page.evaluate(ticked)
+    ) == {*was, "input.keys"}
+    page.reload()
+    page.page.wait_for_selector("main [data-measure]")
+    assert "input.keys" in page.page.evaluate(ticked)
+    page.page.locator("main [data-measure='input.keys']").uncheck()
+    page.settle()
+    assert set(page.page.evaluate(ticked)) == set(was)
+    assert pid
+
+
+def test_the_note_about_a_rig_from_3_5_0_is_dismissed_for_good(
+    browser: Any, tmp_path: Path, dashboard: Dashboard
+) -> None:
+    """A machine that has the one rig file 3.5.0 kept: it becomes the first
+    config, the Rigs page says so once, and Dismiss is remembered."""
+    state = tmp_path / "state"
+    old = state / "machine-rig"
+    old.mkdir(parents=True)
+    source = rig_file(dashboard, "mac").read_text(encoding="utf-8")
+    (old / "rig-oldbench.yaml").write_text(source, encoding="utf-8")
+    other = Dashboard(state)
+    other.start()
+    try:
+        page = Page(browser, other)
+        try:
+            page.open(RIGS)
+            page.wait_text("is now the config")
+            assert "oldbench" in page.text("main [data-migrated]")
+            assert (old / "rig-oldbench.yaml").read_text(encoding="utf-8") == source
+            page.page.click("main [data-act=mig-dismiss]")
+            assert page.page.locator("main [data-migrated]").count() == 0
+            page.reload()
+            page.wait_text("oldbench")
+            assert page.page.locator("main [data-migrated]").count() == 0
+            assert page.errors == [], page.errors
+        finally:
+            page.close()
+    finally:
+        other.stop()
+
+
+def test_tables_are_pooled_in_the_dialog_and_downloaded(page: Page, dashboard: Dashboard) -> None:
+    pid = setup(page, dashboard, "simulate")
+    run = dashboard.wait_run(launch(page, dashboard)["id"], 180)
+    assert run["status"] == "completed", run["status"]
+    page.open(f"#/data?project={pid}")
+    page.open_dialog("pool")
+    page.wait_text("trial_index", "#u5dialog [data-pool]")
+    with page.page.expect_download() as got:
+        page.do("pool-download")
+    assert got.value.suggested_filename.endswith("_pooled.csv")
+    lines = Path(got.value.path()).read_text(encoding="utf-8").splitlines()
+    assert "trial_index" in lines[0] and len(lines) > 1
+
+
+def test_the_site_of_the_last_session_is_used_again(page: Page, dashboard: Dashboard) -> None:
+    setup(page, dashboard, "simulate")
+    put(page, "usubject", "s01")
+    put(page, "uinitials", "AB")
+    put(page, "trials", "1")
+    for name, value in (("site-x", "3.5"), ("site-y", "-2"), ("site-size", "1.5")):
+        put(page, name, value)
+    put(page, "site-area", "V4")
+    run = dashboard.wait_run(launch(page, dashboard)["id"], 180)
+    assert run["status"] == "completed", run["status"]
+    page.reload()
+    page.page.wait_for_selector("main [data-act=r4-start]")
+    page.page.evaluate("document.querySelectorAll('main details').forEach(d => { d.open = true })")
+    put(page, "usubject", "s01")
+    # A site is this launch's alone: a reload empties it, and Use brings the last one back.
+    assert page.page.input_value("main [name=site-x]") == ""
+    page.page.click("main [data-act=r4-site-last]")
+    page.settle()
+    got = [page.page.input_value(f"main [name=site-{k}]") for k in ("x", "y", "size", "area")]
+    assert got == ["3.5", "-2", "1.5", "V4"], got
+    page.page.click("main [data-act=r4-site-clear]")
