@@ -79,6 +79,8 @@
         id: l.id.slice(0, 8), launch: l.id, subject: l.subject || '', initials: l.initials || '', ses: l.session, mode: l.mode,
         modeLabel: K.mode(l.mode).label, status: l.status, started: l.started, finished: l.finished,
         seconds: Math.max(0, Math.round((b - a) / 1000)), trials: d && d.trials != null ? d.trials : 0, noTable: !!d && d.trials == null, upload: d && d.upload && d.upload.status === 'verified' ? d.upload : null, uploadState: d ? d.upload : null, hasData: !!d,
+        /* A session folder was written: one listed here, or one in a data folder a rig changed for that run alone named. */
+        wrote: !!d || !!l.wrote_session,
         rig: l.rig_name || l.rig || '', experimenter: l.experimenter ? l.experimenter.name || String(l.experimenter) : (d && d.experimenter && d.experimenter.name) || '', seed: l.seed, paramSet: l.parameter_set,
         failure: det.failure || l.failure || (l.status === 'failed' ? {kind: 'failed', heading: 'The session failed', reason: ''} : null), log: det.log || '', command: det.command || l.command || [], dataId: d ? d.id : null,
         site: (d && d.site) || l.site || null, root: d ? d.root : null, page: d ? d.page : null, rootKind: d ? d.root_kind : null, rootPath: d ? d.root_path : null, age: l.identity?.subject?.age, sex: l.identity?.subject?.sex,
@@ -202,11 +204,14 @@
   K.activeSubjects = () => K.subjects.filter((x) => x.status !== 'archived');
   K.assigned = (id) => (fx.subjects.assigned || []).some((x) => (x && x.id ? x.id === id && x.assignment_status !== 'archived' : x === id));
   K.activeExperimenters = () => K.experimenters.filter((x) => x.status !== 'archived' && K.assigned(x.id));
+  /* The number the next session gets: one more than the last session that wrote a session folder. A launch that
+   * failed or was refused before it wrote one does not use up a number. */
+  K.nextSessionNo = () => { const w = K.sessions.find((x) => x.wrote && Number(x.ses)); return String(w ? Number(w.ses) + 1 : 1); };
   const defaults = () => { const subs = K.activeSubjects(), exps = K.activeExperimenters(), L = K.last || {}, sets = proj.parameter_sets || []; return {
     experiment: proj.id, rig: L.rig && K.rigs.some((r) => r.name === L.rig) ? L.rig : K.rig().name, subject: (subs.some((x) => x.code === L.subject) ? L.subject : (subs[0] || {}).code) || '',
     experimenter: (exps.some((x) => x.name === L.experimenter) ? L.experimenter : (exps[0] || {}).name) || '', mode: K.modes.some((m) => m.id === L.mode) ? L.mode : 'simulate',
     paramSet: (sets.some((p) => p.label === L.paramSet) ? L.paramSet : proj.default_parameter_set) || (sets[0] || {}).label || '', trials: '2', seed: '', preset: presets()[0] || '', autoCal: false, rewardCal: false,
-    sessionNo: String(K.last && Number(K.last.ses) ? Number(K.last.ses) + 1 : 1), headless: true, mouseGaze: false, windowed: false,
+    sessionNo: K.nextSessionNo(), headless: true, mouseGaze: false, windowed: false,
     gazeTraces: (fx.session_rig.live_streams || {}).gaze_traces !== false, camera: (fx.session_rig.live_streams || {}).camera !== false,
     extra: '', species: '', usubject: K.last && K.last.subject && !K.subjects.some((x) => x.code === K.last.subject) ? String(K.last.subject) : '', uinitials: '', uage: '', usex: '',
     /* Not in the prototype's form: Record movies' own options, Training's ladder and stage. */
@@ -364,13 +369,10 @@
 
   /* ---- Actions and bindings (event delegation) ---- */
   K.acts = {
-    theme: () => K.setTheme(K.theme() === 'dark' ? 'light' : 'dark'),
     close: () => K.close(),
     open: (el) => K.open(el.dataset.name, el.dataset.arg),
-    toast: (el) => K.toast(el.dataset.msg),
     'copy-from': async (el) => { const n = document.getElementById(el.dataset.from); if (!n) return; await navigator.clipboard.writeText(n.textContent); K.toast('Copied'); },
     'rig-field': (el) => { K.open('r4-rig', el.dataset.rig); const box = (document.querySelector('dialog[open]') || document).querySelector(`[data-fld="${CSS.escape(el.dataset.path)}"]`); if (!box) return; for (let d = box.closest('details:not([open])'); d; d = d.parentElement.closest('details:not([open])')) d.open = true; const c = [...box.querySelectorAll('input:not([type=hidden]), select, textarea, button')].find((x) => !x.closest('.chg5') && x.offsetWidth); /* after the dialog has taken focus for itself */ setTimeout(() => { box.scrollIntoView({block: 'center'}); if (c) c.focus(); }, 60); },
-    toggle: (el) => { const t = document.getElementById(el.dataset.target); if (t) { t.hidden = !t.hidden; el.setAttribute('aria-expanded', String(!t.hidden)); } },
   };
   /* The page's policy forbids style attributes in markup, so the few computed styles
    * (a preset's dot, a colour swatch) are written as data-css and applied here. */

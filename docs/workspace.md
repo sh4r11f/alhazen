@@ -243,18 +243,21 @@ are the last-used experiment's, so Session setup is always one click away:
 
 | Page | What it is |
 | --- | --- |
-| **Session setup** | The launch form, laid out as the signal path and three panels: Rig check, Calibration and Session, with More options folded under them ([Configure and run](#configure-and-run)). **Subject** and **Experimenter** menus of the records on General (a subject that is not registered can still be typed under *Type an unregistered subject instead*). |
+| **Session setup** | The launch form, laid out as the signal path and three panels: Rig check, Calibration and Session, with More options folded under them ([Configure and run](#configure-and-run)). **Subject** and **Experimenter** menus of the records on General (a subject that is not registered can still be typed under *Type an unregistered subject instead*). The **Session** number offered is one more than the last session that wrote a session folder: a launch that failed or was refused before it wrote one does not use up a number. |
 | **Live session** | The run in progress, or the last one: its live monitor framed large, the last trial's events, the console, and what the monitor reports so far ([Live monitor](#live-monitor)). It opens by itself when a run starts here. |
 | **Sessions** | Every session folder in the experiment's data folders — launched from here or from a terminal — with a status ring, a mode filter with counts, Sort by and the totals in a display window; then every launch this workspace made, joined where a launch's console names its folder. A session opens to its records, its log, its files (downloads) and its saved live monitor page; a launch to its console, `launch.json` and `run.json`. The details appear above the lists, and Open jumps the page to them. What a record does not say is "not recorded", not a guess. |
 | **Results** | One session, picked from the runs started here: dials from its trials file (correct, median reaction time with its IQR, rewarded, completed of all trials, each only when the file has the column), each figure it saved as a panel with the notes alhazen wrote beside it (`figures/<name>.txt`), Open in Data, the saved live monitor, Download trials, and the run's own images and movies. **Compare with another session** opens [Compare](#compare-two-sessions). |
 | **General** | The experiment's notes (description, notes), its registration (folder, interpreter, versions, whether its alhazen records the experimenter), and Project settings / Archive. Its **subjects** and **experimenters**: add, edit, archive, import from the data folders' `participants.tsv`, and read back an edited CSV copy. One line links to **Rigs**, where this machine's rig configs are. |
 | **Data** | The Data view ([below](#data)). |
 
-Each screen is an address — `/?view=experiments`, `/?view=rigs`, `/?project=<id>&view=run`
-(Session setup; or `live`, `history` for Sessions, `results`, `general`, `data`)
-— so Back, Forward, a reload and a link in a new tab land on the same screen;
-`/?project=<id>` alone opens the page used last for that experiment. The
-addresses are the ones earlier dashboards used, so an old link still lands.
+Each screen is an address after the `#` — `#/overview`, `#/settings/experiments`,
+`#/settings/rigs`, `#/settings/servers`, `#/settings/account`, and for an
+experiment `#/setup?project=<id>` (Session setup; or `live`, `sessions`,
+`results`, `general`, `data`) — so Back, Forward, a reload and a link in a
+new tab land on the same screen; `#/` alone opens Live session while a
+session runs, else Overview. Of the addresses earlier dashboards used, only
+`/?view=rigs` is still taken (it opens `#/settings/rigs`); any other old
+link opens the dashboard on `#/`.
 Leaving a page never stops a run: a run in progress shows in the rail on every
 page, with a link to its Live session.
 Unsaved edits on General are asked about before the page is left.
@@ -393,6 +396,13 @@ the folder follow under the heading in small print. A title that is there but
 is not a non-empty string is reported in red under the heading, and the
 experiment is shown under its slug meanwhile.
 
+**Two tabs.** What another tab (or the platform) can change is read again
+when a tab is come back to, that is when it regains focus or becomes visible:
+the experiments, the rig configs, the upload servers, and the open
+experiment's subjects, sessions and session rig. A dialog or a page with
+something typed and not saved is left as it is, with any file chosen in it;
+the lists are read once it is saved or discarded.
+
 The selected experiment opens on the page last used for it (the table above);
 a page whose script is missing says so plainly ("Data inspection is not
 available", "Live session and Results are not available") rather than staying
@@ -483,10 +493,10 @@ Shut down are in Settings at the foot of the rail.
 
 1. Select an experiment in the rail (Experiments here).
 2. Choose a mode and its options (the Mode menu lists the modes and the
-   experiment's scripts by name, and opens on Preview images when the
-   experiment has it, else on Simulate). **Rig** offers this machine's rig
+   experiment's scripts by name, and opens on the mode of the experiment's
+   last launch, else on Simulate). **Rig** offers this machine's rig
    configs and nothing else: a chooser with the default chosen (or the one
-   the page was opened for, `?rig=<name>`); a config that cannot run is
+   the page was opened for, `#/setup?rig=<name>`); a config that cannot run is
    listed with the reason but cannot be chosen
    ([Rigs §10](rigs.md#10-in-the-dashboard-this-machines-rig-configs)).
    Changing it starts the section again from that config. A button opens
@@ -585,6 +595,14 @@ Shut down are in Settings at the foot of the rail.
    task, including when the experiment declares `PARAMETERS`. Rig copies
    are machine configs with their own measurements. Updating settings from
    fields rewrites the YAML.
+
+   A rig draft kept with **Use for this run** is a draft of the config as it
+   was then. When the config changed since (here, in another tab, or by an
+   edit on the platform that synced meanwhile), **Update config** from that
+   draft is refused with *This config changed since your draft* and two keys:
+   **Reload** drops the draft and opens the config as it is now; **Keep my
+   draft** saves the draft over the changed config. The change is never taken
+   back without that choice.
 
    The task dialog uses dropdowns for schema choices, checkboxes for booleans,
    and the matching text and number inputs for list items and nested fields.
@@ -928,7 +946,10 @@ prints its address on the console before trial one (`live monitor: http://127.0.
 and the launcher relays it. **Live session** frames that page large while the
 run is active, so the session's trials, eye-tracker panels and pause menu are
 watched from the workspace without a second browser tab. **Open in new tab**
-in Live session's bar opens the same page on its own. The monitor keeps its own token and its
+in Live session's bar opens the same page on its own. On Session setup, which
+shows only the run's status and Console while a run goes, **Open the Live
+monitor in a new tab** opens the workspace's Live monitor page for the run
+in another tab, so the form and the monitor can be side by side. The monitor keeps its own token and its
 pause-only controls; the workspace adds nothing to them, and the launcher
 passes `--no-live-monitor-browser` so the session does not open a browser of its
 own as well.
@@ -969,6 +990,12 @@ after the session the page still shows its last counts, marked as such. A
 session that reports no trials (a preview, a movie), or a rig with the live
 monitor off, has nothing there, and the page says so instead of drawing
 zeros.
+
+With no run in progress and none picked, Live session opens on the last
+session and keeps its plots, under **Ready** and "no trial yet". The readouts
+beside them (the trial count, the outcomes, the dials) belong to a live run
+only: with no run they show "–" and are not filled from the session whose
+plots are shown. That session's own numbers are on **Results**.
 
 Embedding needs the monitor to allow being framed, so its responses carry
 `frame-ancestors 'self' http://127.0.0.1:* http://localhost:*` in their
@@ -1240,7 +1267,7 @@ sessions; the registry goes to `<experiment>/people/`.
 
 ### Servers
 
-The **Servers** page (`?view=servers`, beside Rigs in the sidebar) lists where
+The **Servers** page (`#/settings/servers`, beside Rigs in the sidebar) lists where
 uploads go. Each upload server has:
 
 | Field | Meaning |
@@ -1354,6 +1381,8 @@ server set up, the Data page says so and links to the Servers page. A session wi
 (still being written, or killed before teardown) goes only when the preview's
 box is ticked; the one the active run is writing never does. One upload runs
 at a time; *Stop* keeps what was copied, and the next upload resumes it.
+While another experiment's upload runs, this experiment's upload blocks say
+so and offer *Cancel upload*, which stops it the same way.
 
 **rsync (optional).** Where rsync 3.1+ and OpenSSH master connections exist
 (Linux, macOS), choose *rsync over SSH*: you open the connection once in a
@@ -1365,7 +1394,7 @@ same.
 
 ## Account
 
-The **Account** page (`?view=account`, after Servers in the sidebar) shows the
+The **Account** page (`#/settings/account`, after Servers in the sidebar) shows the
 account behind the dashboard's library. It is **read only**: every change is
 made on the platform, and each section ends in one link, *Change on the
 platform*, that opens the platform page where it is changed in a new tab.
@@ -1408,7 +1437,7 @@ The answer is read when the page opens and again at most once a minute;
 
 ## Storage and local access
 
-By default, state is under `~/.alhazen/live_monitor/`:
+By default, state is under `~/.alhazen/dashboard/` (`--state-dir` names another folder):
 
 ```text
 projects.json       # registered experiments, their notes and archive flag

@@ -363,3 +363,29 @@ def test_the_machine_is_named_and_the_name_stays(page: Page, dashboard: Dashboar
         page.open_dialog("machine-name")
         page.fill("name", "bench machine")
         page.done("machine-name")
+
+
+def test_the_screens_own_size_is_offered_before_a_launch(
+    page: Page, dashboard: Dashboard, rig: Any
+) -> None:
+    """Where the system tells the one screen's drawing size (Windows included), a
+    fullscreen config of another size says so in its editor and offers the numbers."""
+    shown = dashboard.rig("bench").get("display")
+    if not shown:
+        pytest.skip("this machine does not tell its screen's drawing size (several monitors?)")
+    width, height = shown["surface"]
+    assert (width, height) != (3024, 1964) and "fullscreen drawing surface" in shown["problem"]
+    edit(page, "bench")
+    key = page.page.locator("#u5dialog [data-act=rig-use-size]")
+    assert key.inner_text().strip() == f"Use {width} x {height}"
+    key.click()
+    assert page.value("monitor.width_px") == str(width)
+    assert page.value("monitor.height_px") == str(height)
+    page.do("cfg-update")
+    on_disk = read_yaml(rig_file(dashboard, "bench"))["monitor"]
+    assert (on_disk["width_px"], on_disk["height_px"]) == (width, height)
+    assert dashboard.rig("bench")["display"]["problem"] is None
+    page.reload()
+    edit(page, "bench")
+    assert page.page.locator("#u5dialog [data-act=rig-use-size]").count() == 0
+    page.close_dialog()

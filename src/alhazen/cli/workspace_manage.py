@@ -71,6 +71,9 @@ CONSOLE_HEAD_BYTES = 64 * 1024
 RUNNING_LINE = re.compile(r"^running (\S+): sub-(\S+) ses-([0-9]+) run-([0-9]+)\s*$", re.M)
 FILED_LINE = re.compile(r"filed under (v[^/\s]+)/")
 DATA_LINE = re.compile(r"^session complete — data under (.+)$", re.M)
+# Printed before trial 1 (modes/session.py): where the data is going, as the
+# rig gives it (relative to the experiment folder when it is relative).
+GOING_LINE = re.compile(r"^data: (.+?)(?:  \(NOT the rig's data root\))?\s*$", re.M)
 
 
 def _text(value: Any, what: str) -> str:
@@ -382,7 +385,8 @@ class Management:
         runs.sort(key=lambda r: r["started"], reverse=True)
         for run in runs:
             directory = self.workspace.directory / "runs" / run["id"]
-            folder = _console_run_folder(directory / "console.log", existing, run["mode"])
+            console = directory / "console.log"
+            folder = _console_run_folder(console, existing, run["mode"])
             session = by_folder.get(folder) if folder else None
             if session is not None:
                 session["launch"] = run["id"]
@@ -417,6 +421,11 @@ class Management:
                     "session_folder": (
                         {"root": session["root"], "run": session["id"]} if session else None
                     ),
+                    # Whether the launch wrote a session folder, in one of the
+                    # data folders above or in one a rig changed for that run
+                    # alone named: either way its session number is used.
+                    "wrote_session": session is not None
+                    or _console_wrote_elsewhere(console, Path(described["path"])),
                     "active": run["id"] == self.workspace.active,
                 }
             )
@@ -609,6 +618,38 @@ def _session_experimenter(value: dict[str, Any] | None) -> dict[str, Any]:
     if not isinstance(who, dict):
         return {"recorded": True, "id": None, "name": None}
     return {"recorded": True, "id": who.get("id"), "name": who.get("name")}
+
+
+def _console_wrote_elsewhere(console: Path, experiment: Path) -> bool:
+    """Whether a launch's console names a session folder that exists, in the
+    data folder it says it wrote (``session complete — data under <folder>``)
+    or, for a run that was stopped or failed after it began, in the one it
+    said its data was going to (``data: <folder>``, from the experiment's
+    folder when it is relative).
+
+    For a launch whose data folder is none of the experiment's saved ones (a
+    rig changed for that run alone): its sessions are not listed, yet the
+    folder was written and its session number is used.
+    """
+    if not console.is_file():
+        return False
+    with console.open("rb") as stream:
+        head = stream.read(CONSOLE_HEAD_BYTES).decode("utf-8", errors="replace")
+    running = RUNNING_LINE.search(head)
+    named = DATA_LINE.search(head) or GOING_LINE.search(head)
+    if running is None or named is None:
+        return False
+    task, subject, session, run = running.groups()
+    run_id = f"sub-{subject}/ses-{session}/run-{run}_task-{task}"
+    version = FILED_LINE.search(head)
+    if version:
+        run_id = f"{version.group(1)}/{run_id}"
+    try:
+        root = (experiment / named.group(1).strip()).resolve()
+        folder = (root / run_id).resolve()
+        return folder.is_dir() and folder.is_relative_to(root)
+    except OSError:
+        return False
 
 
 def _console_run_folder(console: Path, roots: list[Any], mode: str | None) -> str | None:

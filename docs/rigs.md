@@ -818,7 +818,7 @@ flowchart LR
 ### Adding and editing configs
 
 The dashboard's **Rigs** page (under **Settings**, at
-`?view=rigs`) has this machine's rig configs, with no experiment open: every
+`#/settings/rigs`) has this machine's rig configs, with no experiment open: every
 config with its default mark, whether it can run (a config that fails the
 checks a launch makes is listed with the reason and cannot be chosen), its
 sync state and its last save. **Add a config** asks for a name and what it
@@ -844,7 +844,22 @@ inside the folder of whichever experiment runs on it. An experiment's
 **General** page holds its notes and people only, with one line pointing to
 Rigs; the Run page's **Edit this config** opens the config it runs on there,
 its editor open, and the Run page's notes about a config that does not load
-send you there too. The same from a terminal, before anyone opens the page:
+send you there too.
+
+Where the system tells the screen's drawing size, a fullscreen config whose
+Width and Height are not that size says so before the launch, in the
+sentence the run itself would refuse with: on the Display lamp, on the
+launch row (Start run is held) and in the editor, where **Use W x H** puts
+the screen's numbers in. That is macOS, Linux under X11 with one monitor,
+and Windows with one monitor at 100% scale. With several monitors on
+Windows (or under X11) nothing is checked before the launch, because which
+monitor a Screen index names is decided by the window toolkit when the
+window opens, not by the order the system lists them in; on Windows the
+editor says so. A Windows screen at another scale is not checked either:
+whether a window then draws on the panel's pixels depends on the process
+that opens it. The run's own check stands in every case.
+
+The same from a terminal, before anyone opens the page:
 
 ```bash
 alhazen rig init --name lab --from lab                      # alhazen's shared lab

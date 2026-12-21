@@ -56,10 +56,13 @@
   new MutationObserver(mountAll).observe(document.getElementById('app'), {childList: true, subtree: true});
   new MutationObserver(upWatch).observe(document.getElementById('app'), {childList: true, subtree: true}); upWatch();
 
+  const STALE_DRAFT = 'This config changed since your draft', esc = K.esc;
   const DO = {
     /* ---- Config editors: a rig config is saved on this machine; a preset and a parameter file are changed for one run ---- */
     'cfg-use': async (el, c) => { const [kind, name] = el.dataset.arg.split(/:(.*)/), v = JSON.parse(JSON.stringify(c.values));
-      if (kind === 'rig') { const r = K.rig(name); await api('/api/rig-settings', {id: r.id, values: v, sha256: r.sha256}); K.tempRig = {name: r.name, values: v}; }
+      if (kind === 'rig') { const r = K.rig(name); await api('/api/rig-settings', {id: r.id, values: v, sha256: r.sha256}); /* A draft changed again is still a draft of the version it was begun on, not of the one the config has since become. */
+        const kept = c.form && c.form.kept && K.tempRig && K.tempRig.name === r.name && K.tempRig.sha256;
+        K.tempRig = {name: r.name, values: v, sha256: kept || r.sha256}; }
       else if (kind === 'cal') { K.tempTarget = (await cal('use', v)).target; K.tempTargetOf = name; }
       else { /* A draft put back to the saved values is no draft: the run is the config's again. */ const kept = (await task('use', name, v)).values, draft = !c.form || !c.form.saved || JSON.stringify(c.values) !== JSON.stringify(c.form.saved); K.tempParams = draft ? kept : null; K.tempParamsOf = draft ? name : null; }
       if (K.rerender) K.rerender(); },
@@ -72,6 +75,13 @@
       if (kind === 'cal') { await cal('update', c.values, {selected: name}); K.tempTarget = K.tempTargetOf = null; await again('session_rig'); return; }
       if (kind === 'par') { await task('update', name, c.values); K.tempParams = null; K.drop('/api/config'); await again('experiments'); return; }
       const r = K.rig(name), ev = K.eventChoices(c.values), chosen = ev.lines.length + ev.diode.length > 0, values = JSON.parse(JSON.stringify(c.values));
+      /* The editor opened on a draft kept for the run (Use for this run), and the config was changed since (here, in another tab
+         or by a sync): the draft's other settings are the old ones, so saving it would take that change back. Refused, as a save
+         of a file changed on disk is; Reload drops the draft, Keep my draft saves it over the change. */
+      const draft = c.form && c.form.kept && K.tempRig && K.tempRig.name === r.name ? K.tempRig : null;
+      if (draft && draft.sha256 && draft.sha256 !== r.sha256 && el.dataset.keep !== '1') throw Object.assign(new Error(STALE_DRAFT), {after: () => {
+        const at = el.closest('dialog').querySelector('.d5-body > .derr .derr-in'); if (!at) return;
+        at.insertAdjacentHTML('beforeend', ` <span class="row" data-stale-draft><button type="button" class="key small" data-act="do" data-do="rig-draft-reload" data-arg="${esc(r.name)}" title="Drop the draft and open the config as it is now">Reload</button><button type="button" class="key small" data-act="d5-done" data-do="cfg-update" data-arg="${esc(el.dataset.arg)}" data-keep="1" data-msg="${esc(el.dataset.msg || '')}" title="Save the draft over the changed config">Keep my draft</button></span>`); }});
       /* Event choices are never written into a machine's config (machine_rig.strip_events): they are the session's.
          Checked first as Use for this run checks them, then kept for the next run instead of dropped without a word. */
       if (chosen) await api('/api/rig-settings', {id: r.id, values, sha256: r.sha256});
@@ -84,7 +94,10 @@
         const saved = out && Array.isArray(out.saved) ? out.saved.length > 0 : true;
         c.msg = `${saved ? `Rig config “${r.name}” updated. ` : `Nothing else in rig config “${r.name}” changed. `}The event choices (${what}) are each session’s, so they are kept for the next run, not written into the config.`;
       } else if (K.tempRig && K.tempRig.name === r.name) K.tempRig = null;
-      await again('rig_configs', 'session_rig'); },
+      await again('rig_configs', 'session_rig');
+      /* What is kept for the next run is a draft of the config as it was just saved. */
+      if (K.tempRig && K.tempRig.name === r.name) K.tempRig.sha256 = K.rig(r.name).sha256; },
+    'rig-draft-reload': async (el) => { const name = el.dataset.arg; if (K.tempRig && K.tempRig.name === name) K.tempRig = null; window.U5.settle(); window.U5.close(); window.U5.open('rig-settings', name); },
     'cfg-saveas': async (el, c) => { const [kind, name] = el.dataset.arg.split(/:(.*)/), n = el.closest('.popover5, .pop5, dialog').querySelector('[name=saveas-name]').value.trim();
       if (kind === 'cal') { const out = await cal('copy', c.values, {name: n}); K.tempTarget = K.tempTargetOf = null; await again('session_rig'); if (out.selected) K.setSetup('preset', out.selected); if (K.rerender) K.rerender(); return; }
       if (kind === 'par') { const out = await task('copy', name, c.values, {name: n}); K.tempParams = null; K.drop('/api/config'); await again('experiments'); if (out.label) K.setSetup('paramSet', out.label); if (K.rerender) K.rerender(); return; }
@@ -142,7 +155,6 @@
     'notes-save': async (el) => { const s = K.sessions.find((x) => x.id === el.dataset.arg), box = document.querySelector(`[data-notes="${el.dataset.arg}"]`);
       await api('/api/data/notes', {project: pid(), root: s.root, run: s.dataId, text: box.value}); delete K.noteDrafts[s.id]; K.drop('/api/data/notes'); K.toast('Notes saved'); if (K.rerender) K.rerender(); },
     'people-export': async () => { await api('/api/manage/people/export', {project: pid()}); await again('subjects'); },
-    'import-apply': async () => { const path = `/api/manage/participants-plan?project=${encodeURIComponent(pid())}`, plan = K.need(path); await api('/api/manage/people/participants-apply', {project: pid(), digest: plan.digest}); K.drop('/api/manage/'); await again('subjects'); },
     readback: async () => { const plan = K.need(`/api/manage/participants-plan?project=${encodeURIComponent(pid())}`); await api('/api/manage/people/participants-apply', {project: pid(), digest: plan.digest}); K.drop('/api/manage/'); await again('subjects'); },
     /* ---- Rigs ---- */
     'rig-default': async (el) => { await api('/api/machine-rigs/default', {id: el.dataset.arg}); await again('rig_configs', 'session_rig'); follow(el.dataset.arg); },
@@ -198,7 +210,7 @@
     if (!fn) { if (c.shut) c.shut(); K.toast(c.msg || el.dataset.msg || ''); return; }
     const was = el.disabled; el.disabled = true; el.setAttribute('aria-busy', 'true');
     try { await fn(el, c); if (c.shut && !c.keep) c.shut(); const m = c.msg || el.dataset.msg; if (m) (c.keep ? fail(el, m, false) : K.toast(m)); }
-    catch (e) { if (e.message) fail(el, e.message, true, e.detail); }
+    catch (e) { if (e.message) fail(el, e.message, true, e.detail); if (e.after) e.after(); }
     finally { if (el.isConnected) { el.disabled = was; el.removeAttribute('aria-busy'); } }
   };
   /* A key inside a dialog acts on that dialog's own form. */
@@ -208,6 +220,17 @@
   K.followSync = () => { clearTimeout(K._sync); const parts = () => ['rig_configs', 'servers'].filter((k) => ((fx[k] || {}).sync || {}).syncing);
     const step = async () => { const keys = parts(); if (!keys.length) return; if (window.U5 && window.U5.dirty && window.U5.dirty()) { K._sync = setTimeout(step, 1500); return; } const said = () => JSON.stringify(keys.map((k) => fx[k]), (k, v) => (k === 'syncing' ? undefined : v)), was = said(); try { await Boot.load(keys); /* A sync that found nothing new draws nothing again. */ if (said() !== was) { K.build(); if (K.rerender) K.rerender(true); } } catch (e) { /* asked again on the next step */ } if (parts().length) K._sync = setTimeout(step, 1500); }; if (parts().length) K._sync = setTimeout(step, 1500); };
   K.followSync();
+  /* The lists another tab (or the platform) can change are read again when this tab is come back to: it regains focus or becomes visible. What is typed and not saved (a dialog, a page's draft, a chosen file) is kept: the reading waits until it is saved or discarded. */
+  K.REGAIN = ['experiments', 'rig_configs', 'servers', 'subjects', 'sessions', 'session_rig'];
+  K.regain = () => { if (document.hidden || K._regain) return K._regain || Promise.resolve();
+    const step = async () => { if (window.U5 && window.U5.dirty && window.U5.dirty()) { await new Promise((r) => { K._regainWait = setTimeout(r, 1500); }); return step(); } const said = () => JSON.stringify(K.REGAIN.map((k) => fx[k])), was = said(), held = K.rigs.find((r) => r.name === K.setup.rig); try { await Boot.load(K.REGAIN); /* Nothing new draws nothing again. */ if (said() !== was) { K.build();
+      /* The rig config chosen for the launch, renamed elsewhere, is still the one chosen: a name no longer listed would launch the default instead. */
+      const now = held && held.id && !K.rigs.some((r) => r.name === K.setup.rig) ? K.rigs.find((r) => r.id === held.id) : null;
+      if (now) { if (K.tempRig && K.tempRig.name === held.name) K.tempRig.name = now.name; K.setup.rig = now.name; K.store.set('setup.' + proj.id, K.setup); }
+      if (K.rerender) K.rerender(true); if (K.followSync) K.followSync(); } } catch (e) { /* read again the next time the tab is come back to */ } };
+    K._regain = step().finally(() => { K._regain = null; }); return K._regain; };
+  window.addEventListener('focus', () => { K.regain(); });
+  document.addEventListener('visibilitychange', () => { K.regain(); });
   A.ctx = (el, more = {}) => { const l = window.U5 && window.U5.formOf(el); return Object.assign({values: l ? l.form.values : null, form: l ? l.form : null}, more); };
   K.acts.do = (el) => A.run(el.dataset.do, el, A.ctx(el));
   /* Import from a file starts at the file chooser each time it is opened from a menu. */

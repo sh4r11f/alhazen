@@ -177,6 +177,55 @@ test('when a run ends the form moves on to the next session number without a rel
   assert.equal(typed.K.setup.sessionNo, '7');
 });
 
+test('the Subject menu is greyed while an unregistered subject is typed, and back when it is cleared', async () => {
+  const page = await loadWorkspace({answer: answersFrom(fixture('current')), hash: '#/setup'});
+  const menu = () => page.document.querySelector('select[data-bind="subject"]'), typed = () => page.document.querySelector('[data-bind="usubject"]');
+  const type = async (v) => { typed().value = v; typed().dispatchEvent(new page.window.Event('input', {bubbles: true})); typed().dispatchEvent(new page.window.Event('change', {bubbles: true})); await page.settle(); };
+  await type(''); assert.equal(menu().disabled, false);
+  await type('s77');
+  assert.equal(menu().disabled, true, 'the typed subject is the one that launches');
+  assert.match(menu().title, /Type an unregistered subject instead/);
+  /* The button drawn over the menu is the part that is seen and pressed. */
+  assert.ok(menu()._lb, 'the menu has its button'); assert.equal(menu()._lb.disabled, true); assert.match(menu()._lb.title, /Type an unregistered subject instead/);
+  /* Drawn again (a reload, a background refresh): still greyed. */
+  await page.go('#/general'); await page.go('#/setup');
+  assert.equal(menu().disabled, true);
+  await type('');
+  assert.equal(menu().disabled, false); assert.equal(menu().title, '');
+  assert.equal(menu()._lb.disabled, false); assert.equal(menu()._lb.getAttribute('title'), null);
+  assert.deepEqual(page.problems(), []);
+});
+
+test('a launch that wrote no session folder does not use up a session number', async () => {
+  /* Refused or failed before a folder was written: the launch is listed, no session on disk belongs to it. */
+  const refused = (status) => { const fx = withRun(status); fx.sessions.sessions = []; return fx; };
+  let fx = withRun('running');
+  const page = await loadWorkspace({answer: (path, body) => answersFrom(fx)(path, body)});
+  page.K.setup.sessionNo = '1';
+  fx = refused('failed');
+  await page.S4.refreshRuns(true); await page.settle();
+  assert.equal(page.K.setup.sessionNo, '1', 'the next try keeps the number');
+  /* After a reload too: the number offered follows the last session that was written, not the last launch. */
+  const again = await loadWorkspace({answer: answersFrom(refused('failed'))});
+  assert.equal(again.K.setup.sessionNo, '1');
+  assert.equal(again.K.nextSessionNo(), '1');
+  const written = await loadWorkspace({answer: answersFrom(withRun('failed'))});
+  assert.equal(written.K.setup.sessionNo, '2', 'a run that failed after it wrote its folder used its number');
+});
+
+test('a session written to a data folder of one run uses up its session number, though it is not listed', async () => {
+  /* The rig was changed for that run alone: its data folder is none the history lists, and the launch says a folder was written. */
+  const once = (status) => { const fx = withRun(status); fx.sessions.sessions = []; for (const l of fx.sessions.launches) l.wrote_session = true; return fx; };
+  let fx = withRun('running');
+  const page = await loadWorkspace({answer: (path, body) => answersFrom(fx)(path, body)});
+  page.K.setup.sessionNo = '1';
+  fx = once('completed');
+  await page.S4.refreshRuns(true); await page.settle();
+  assert.equal(page.K.setup.sessionNo, '2');
+  const again = await loadWorkspace({answer: answersFrom(once('completed'))});
+  assert.equal(again.K.nextSessionNo(), '2');
+});
+
 test('Stop asks with its own words, and says Stopping while the run is being stopped', async () => {
   let fx = withRun('running');
   const page = await loadWorkspace({answer: (path, body) => (path === '/api/stop' ? {ok: true} : answersFrom(fx)(path, body))});

@@ -241,13 +241,16 @@
   const sw = (bind, label, whenAttr) => `<label class="sw"${whenAttr ? ` data-when="${whenAttr}"` : ''}><input type="checkbox" role="switch" data-bind="${bind}" name="${bind}"${S()[bind] ? ' checked' : ''}>${label}</label>`;
   const stage = (id, title, body, whenAttr) => `<section class="cstage" aria-labelledby="st-${id}"${whenAttr ? ` data-when="${whenAttr}"` : ''}><h3 class="stage-title" id="st-${id}">${title}</h3>${body}</section>`;
   const SEXES = [['', 'Not recorded'], 'female', 'male', 'other', ['prefer_not_to_say', 'prefer not to say']];
+  /* While a typed subject is in force the Subject menu is not the one that launches: greyed, and it says why. */
+  const SUBJ_TYPED_WHY = 'The subject typed under “Type an unregistered subject instead” launches. Clear it to choose from this menu.';
+  const SUBJ_TYPED = ` disabled title="${SUBJ_TYPED_WHY}"`;
   S4.form = ({cols = 1, end = '', head = ''} = {}) => {
     /* Every stage is drawn on its own, so a stage that fails leaves the others and the launch row. */
     const part = window.Safe.part;
     const s = S(), last = refused() || K.last, presets = K.presets;
     const mode = part('Session setup, mode', () => stage('mode', '<label for="f-mode">Mode</label>', `<select id="f-mode" data-bind="mode" name="mode">${K.opts(K.modes.map((m) => [m.id, m.label]), s.mode)}</select><p class="muted" data-mode-desc aria-live="polite"></p><p class="note modenote" data-mode-caution hidden></p>`));
     const who = part('Session setup, who', () => stage('who', 'Subject &amp; session', `<div class="who-row">
-        ${f('Subject', `<select data-bind="subject" name="subject">${K.opts(K.activeSubjects().length ? K.activeSubjects().map((x) => [x.code, `sub-${x.code}${x.initials ? ' · ' + x.initials : ''}`]) : [['', 'No subject registered']], s.subject)}</select>`)}
+        ${f('Subject', `<select data-bind="subject" name="subject"${s.usubject ? SUBJ_TYPED : ''}>${K.opts(K.activeSubjects().length ? K.activeSubjects().map((x) => [x.code, `sub-${x.code}${x.initials ? ' · ' + x.initials : ''}`]) : [['', 'No subject registered']], s.subject)}</select>`)}
         ${f('Session', `<input class="num" type="number" min="1" data-bind="sessionNo" name="sessionNo" autocomplete="off" value="${esc(s.sessionNo)}">`)}
         ${f('Experimenter', `<select data-bind="experimenter" name="experimenter">${K.opts([['', 'Not recorded']].concat(K.activeExperimenters().map((e) => [e.name, e.name])), s.experimenter)}</select>`)}</div>
       <p class="taskline" data-r4="facts"></p>
@@ -350,7 +353,7 @@
     const st = run.state, s = cur();
     if (st === 'ready' || !s) return `<div class="out-head"><h2>Run output</h2><span class="runline">The run opens here when you press Start run.</span></div>`;
     const trials = B.trialMode(s.mode), what = `${esc(lastLine(s))} · ${when(s.started)}`;
-    if (st === 'running') return `<div class="out-head"><h2>Run output</h2><span class="spacer"></span><a class="key golive" href="#/live${runQ()}">${IC.live}Open Live session</a></div>
+    if (st === 'running') return `<div class="out-head"><h2>Run output</h2><span class="spacer"></span><button type="button" class="key" data-act="r4-monitor">Open the Live monitor in a new tab</button><a class="key golive" href="#/live${runQ()}">${IC.live}Open Live session</a></div>
       <p class="runline statusline" data-setup-status><b data-live="state">Running</b> · <span class="num" data-r4-clock>00:00</span>${trials ? ' · ' + trialLine : ''} · ${what}</p>
       <div class="display log h420" data-live="console" tabindex="0" role="log" aria-label="Console"></div>${cmdFold(s)}`;
     if (st === 'refused' || s.status === 'failed' || s.failure) return `<div class="out-head"><h2>Run output</h2>${runTag(s)}<span class="spacer"></span><button type="button" class="key" data-act="r4-dismiss">Dismiss</button></div>
@@ -561,9 +564,9 @@
     /* Another experiment was opened meanwhile: what was read is not its own, and it has been built from its own parts. */
     if (open !== window.Boot.project) return;
     K.drop('/api/runs/'); K.drop('/api/data/'); K.drop(OVERVIEW); K.build();
-    /* A run of this experiment has ended: the form's session number moves on, as it would after a reload (unless it was changed meanwhile). */
+    /* A run of this experiment has ended: the form's session number moves on, as it would after a reload (unless it was changed meanwhile). Only a run that wrote a session folder: a launch that failed or was refused before it did keeps its number for the next try. */
     const ended = was && was !== act ? K.sessions.find((x) => x.launch === was) : null;
-    if (ended) { const next = window.Gate.nextSession(S().sessionNo, ended.ses); if (next !== String(S().sessionNo)) { K.setup.sessionNo = next; K.store.set('setup.' + proj.id, K.setup); } }
+    if (ended && ended.wrote) { const next = window.Gate.nextSession(S().sessionNo, ended.ses); if (next !== String(S().sessionNo)) { K.setup.sessionNo = next; K.store.set('setup.' + proj.id, K.setup); } }
     rerender(true);
   }
   S4.refreshRuns = refreshRuns;
@@ -679,6 +682,7 @@
     function subjectFacts() { const s = S();
       const who = K.subjects.find((x) => x.code === s.subject);
       document.querySelectorAll('[data-r4=facts]').forEach((n) => { n.hidden = !!s.usubject; n.textContent = S4.subjectFacts(who, s); });
+      document.querySelectorAll('select[data-bind=subject]').forEach((n) => { n.disabled = !!s.usubject; if (s.usubject) n.title = SUBJ_TYPED_WHY; else n.removeAttribute('title'); if (n._lb) window.U5.enhance(n.parentNode); });
     });
 
   async function start(m) {
@@ -711,9 +715,9 @@
       try { await window.Boot.api('/api/stop', {id: run.id}); } catch (e) { run.stopping = false; K.toast(K.errLine(e.message)); }
       refreshRuns(true); },
     'r4-otab': (el) => { const box = el.parentNode; box.querySelectorAll('[role=tab]').forEach((t) => t.setAttribute('aria-selected', String(t === el))); box.parentNode.querySelectorAll(':scope > [role=tabpanel]').forEach((p) => { p.hidden = p.id !== 'op-' + el.dataset.arg; }); quiet(S4.runHref({out: el.dataset.arg})); },
-    'r4-dtab': (el) => { const d = el.closest('.dbody'); d.querySelectorAll('[role=tab]').forEach((t) => t.setAttribute('aria-selected', String(t === el))); d.querySelectorAll('[data-dpanel]').forEach((p) => { p.hidden = p.dataset.dpanel !== el.dataset.arg; }); },
     'r4-dismiss': () => { try { localStorage.setItem(DISMISSED, JSON.stringify(Object.assign(dismissed(), {[proj.id]: run.id}))); } catch { /* ignore */ } run.id = ''; run.stopAsked = false; rerender(); },
-    'r4-monitor': () => { window.open(location.pathname + location.search + monitorHref(), '_blank', 'noopener'); },
+    /* Opened by this tab, not on its own (no noopener): the new tab starts with a copy of this tab's sessionStorage, where the API token is kept. */
+    'r4-monitor': () => { window.open(location.pathname + location.search + monitorHref(), '_blank'); },
     'r4-measure': (el) => { const k = el.dataset.measure, l = (S().measurements || []).filter((x) => x !== k); if (el.checked) l.push(k); K.setSetup('measurements', l); renderLaunch(); },
   });
   document.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.bind === 'mode' && ctx.p0 === RP()) quiet(S4.runHref({mode: e.target.value})); if (e.target.matches && e.target.matches('[data-r4-goto]') && e.target.value) location.hash = e.target.value; });

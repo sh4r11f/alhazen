@@ -14,9 +14,15 @@ Asked only where the answer is the surface a fullscreen window gets:
 - macOS: the display mode's pixel size (CoreGraphics), which is the backing
   store a fullscreen window draws into on Retina and non-Retina screens alike.
 - Linux under X11: the monitor's size (XRandR); X draws in device pixels.
+- Windows with one monitor at 100% scale: the display mode's size
+  (EnumDisplaySettings). With several monitors nothing is said, because the
+  order the window toolkit numbers them in is not the system's, so which one
+  a screen_index names is not known here. At another scale nothing is said
+  either: whether a window then gets the panel's pixels or the scaled size
+  depends on the DPI awareness of the process that opens it.
 
-Elsewhere (Windows, Wayland, no display) it answers None and nothing is
-claimed: a wrong warning here would hold a launch that would have run.
+Elsewhere (Wayland, no display) it answers None and nothing is claimed: a
+wrong warning here would hold a launch that would have run.
 """
 
 from __future__ import annotations
@@ -165,6 +171,94 @@ def _x11_sizes() -> list[tuple[int, int]]:
         x11.XCloseDisplay(display)
 
 
+class _DevMode(ctypes.Structure):
+    """DEVMODEW, as far as the fields read here; the rest is padding."""
+
+    _fields_ = [
+        ("dmDeviceName", ctypes.c_wchar * 32),
+        ("dmSpecVersion", ctypes.c_ushort),
+        ("dmDriverVersion", ctypes.c_ushort),
+        ("dmSize", ctypes.c_ushort),
+        ("dmDriverExtra", ctypes.c_ushort),
+        ("dmFields", ctypes.c_ulong),
+        ("dmPosition", ctypes.c_long * 2),
+        ("dmDisplayOrientation", ctypes.c_ulong),
+        ("dmDisplayFixedOutput", ctypes.c_ulong),
+        ("dmColor", ctypes.c_short),
+        ("dmDuplex", ctypes.c_short),
+        ("dmYResolution", ctypes.c_short),
+        ("dmTTOption", ctypes.c_short),
+        ("dmCollate", ctypes.c_short),
+        ("dmFormName", ctypes.c_wchar * 32),
+        ("dmLogPixels", ctypes.c_ushort),
+        ("dmBitsPerPel", ctypes.c_ulong),
+        ("dmPelsWidth", ctypes.c_ulong),
+        ("dmPelsHeight", ctypes.c_ulong),
+        ("dmDisplayFlags", ctypes.c_ulong),
+        ("dmDisplayFrequency", ctypes.c_ulong),
+        ("_rest", ctypes.c_ulong * 8),
+    ]
+
+
+SM_CXSCREEN, SM_CYSCREEN, SM_CMONITORS = 0, 1, 80
+ENUM_CURRENT_SETTINGS = -1
+
+
+def _windows_sizes(user32: Any = None) -> list[tuple[int, int]]:
+    """The one monitor's display mode in pixels; nothing with several, or when scaled.
+
+    Several monitors answer nothing: the window toolkit numbers them in its
+    own order, so which of them a screen_index names is not known here. A
+    scaled screen answers nothing either: the mode is the panel's pixels,
+    but a process that is not DPI-aware draws on the scaled size, and which
+    of the two the run's process is cannot be told from this one.
+    """
+    if user32 is None:
+        user32 = ctypes.WinDLL("user32")  # type: ignore[attr-defined,unused-ignore]
+        user32.EnumDisplaySettingsW.argtypes = [
+            ctypes.c_wchar_p,
+            ctypes.c_ulong,
+            ctypes.POINTER(_DevMode),
+        ]
+        user32.EnumDisplaySettingsW.restype = ctypes.c_int
+        user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+        user32.GetSystemMetrics.restype = ctypes.c_int
+        user32.GetDpiForSystem.restype = ctypes.c_uint
+    if user32.GetSystemMetrics(SM_CMONITORS) != 1:
+        return []
+    mode = _DevMode()
+    mode.dmSize = ctypes.sizeof(_DevMode)
+    # ENUM_CURRENT_SETTINGS is a DWORD of all ones.
+    if not user32.EnumDisplaySettingsW(None, ENUM_CURRENT_SETTINGS & 0xFFFFFFFF, mode):
+        return []
+    size = (int(mode.dmPelsWidth), int(mode.dmPelsHeight))
+    # Scaled, as a process that is not DPI-aware sees it (its screen is
+    # smaller than the mode) or as an aware one does (the system's DPI).
+    seen = (user32.GetSystemMetrics(SM_CXSCREEN), user32.GetSystemMetrics(SM_CYSCREEN))
+    if seen != size or user32.GetDpiForSystem() != 96:
+        return []
+    return [size]
+
+
+SEVERAL_MONITORS = (
+    "This computer has several monitors, and which of them Screen index names is "
+    "decided when the window opens, so Width and Height are not checked against "
+    "the screen before the launch. A fullscreen run still checks them when it starts."
+)
+
+
+def unchecked_reason(platform: str = sys.platform, user32: Any = None) -> str | None:
+    """Why no size is told where one is usually told: Windows with several monitors."""
+    if platform != "win32":
+        return None
+    try:
+        if user32 is None:
+            user32 = ctypes.WinDLL("user32")  # type: ignore[attr-defined,unused-ignore]
+        return SEVERAL_MONITORS if user32.GetSystemMetrics(SM_CMONITORS) > 1 else None
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
 def drawing_sizes(platform: str = sys.platform) -> list[tuple[int, int]]:
     """Each screen's drawing size in pixels, by screen index; empty when unknown."""
     try:
@@ -172,6 +266,8 @@ def drawing_sizes(platform: str = sys.platform) -> list[tuple[int, int]]:
             sizes = _macos_sizes()
         elif platform.startswith("linux"):
             sizes = _x11_sizes()
+        elif platform == "win32":
+            sizes = _windows_sizes()
         else:
             sizes = []
     except (OSError, AttributeError, ValueError) as e:

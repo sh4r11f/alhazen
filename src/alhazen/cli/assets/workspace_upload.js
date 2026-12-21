@@ -566,10 +566,27 @@
 
   /** The running (or last) upload's progress line in `container`, redrawn
    *  with the job; `after()` runs when an upload ends. */
+  /** Another experiment's upload, said in this one's Upload block with the key that stops
+   * it: uploads go one at a time, and its own progress line is on that experiment's pages. */
+  function elsewhere(ctx) {
+    if (!running() || job.project === ctx.project) return null;
+    const box = el(ctx, 'div', 'up-progress');
+    const head = el(ctx, 'div', 'up-progress-head');
+    head.append(el(ctx, 'span', 'up-progress-phase',
+      'An upload of another experiment is running. Uploads go one at a time.'));
+    const stop = el(ctx, 'button', 'quiet up-stop', 'Cancel upload');
+    stop.type = 'button';
+    stop.dataset.act = 'do';
+    stop.dataset.do = 'upload-cancel';
+    head.append(stop);
+    box.append(head);
+    return box;
+  }
+
   function watch(container, ctx, after) {
     const view = {container, ctx};
     view.draw = () => {
-      const progress = progressBlock(ctx, null);
+      const progress = progressBlock(ctx, null) || elsewhere(ctx);
       container.replaceChildren(...(progress ? [progress] : []));
     };
     view.refresh = after;

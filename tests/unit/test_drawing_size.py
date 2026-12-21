@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import sys
 
 import pytest
 
@@ -82,6 +83,30 @@ class FakeCoreGraphics:
         self.released.append(mode)
 
 
+class FakeUser32:
+    """user32 as far as the probe asks it: one 1920x1080 monitor at 100% unless told otherwise."""
+
+    def __init__(self, monitors=1, mode=(1920, 1080), seen=None, dpi=96, told=True):
+        self.monitors, self.mode, self.dpi, self.told = monitors, mode, dpi, told
+        self.seen = seen or mode
+
+    def GetSystemMetrics(self, index):  # noqa: N802
+        return {
+            drawing_size.SM_CMONITORS: self.monitors,
+            drawing_size.SM_CXSCREEN: self.seen[0],
+            drawing_size.SM_CYSCREEN: self.seen[1],
+        }[index]
+
+    def EnumDisplaySettingsW(self, device, which, mode):  # noqa: N802
+        assert device is None and which == 0xFFFFFFFF
+        if self.told:
+            mode.dmPelsWidth, mode.dmPelsHeight = self.mode
+        return int(self.told)
+
+    def GetDpiForSystem(self):  # noqa: N802
+        return self.dpi
+
+
 class TestTheProbe:
     def test_macos_reads_each_displays_mode_in_pixels_and_releases_it(self):
         cg = FakeCoreGraphics()
@@ -89,7 +114,39 @@ class TestTheProbe:
         assert cg.released == [11, 22]
 
     def test_a_platform_that_does_not_tell_answers_nothing(self):
-        assert drawing_sizes(platform="win32") == []
+        assert drawing_sizes(platform="cygwin") == []
+
+    def test_windows_reads_the_one_monitors_display_mode(self):
+        assert drawing_size._windows_sizes(FakeUser32()) == [(1920, 1080)]
+
+    def test_windows_with_several_monitors_answers_nothing(self):
+        # Which of them a screen_index names is the window toolkit's order, not the system's.
+        assert drawing_size._windows_sizes(FakeUser32(monitors=2)) == []
+
+    def test_windows_with_several_monitors_says_why_nothing_is_checked(self):
+        why = drawing_size.unchecked_reason("win32", FakeUser32(monitors=2))
+        assert why == drawing_size.SEVERAL_MONITORS and "several monitors" in why
+        assert drawing_size.unchecked_reason("win32", FakeUser32()) is None
+        assert drawing_size.unchecked_reason("darwin") is None
+
+    @pytest.mark.parametrize("scaled", [{"seen": (1280, 720)}, {"dpi": 144}])
+    def test_windows_at_another_scale_answers_nothing(self, scaled):
+        # The mode is the panel's pixels; a process that is not DPI-aware draws on fewer.
+        assert drawing_size._windows_sizes(FakeUser32(**scaled)) == []
+
+    def test_windows_that_does_not_tell_the_mode_answers_nothing(self):
+        assert drawing_size._windows_sizes(FakeUser32(told=False)) == []
+
+    def test_windows_is_asked_on_windows(self, monkeypatch):
+        monkeypatch.setattr(drawing_size, "_windows_sizes", lambda: [(2560, 1440)])
+        assert drawing_sizes(platform="win32") == [(2560, 1440)]
+        check = display_check({"width_px": 1920, "height_px": 1080}, drawing_sizes("win32"))
+        assert check["surface"] == [2560, 1440] and "2560x1440" in check["problem"]
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="asks Windows itself")
+    def test_windows_itself_answers_one_size_or_nothing(self):
+        sizes = drawing_size._windows_sizes()
+        assert sizes == [] or (len(sizes) == 1 and min(sizes[0]) > 0)
 
     def test_a_probe_that_fails_answers_nothing(self, monkeypatch):
         def broken():
@@ -101,3 +158,11 @@ class TestTheProbe:
     def test_linux_without_a_display_answers_nothing(self, monkeypatch):
         monkeypatch.delenv("DISPLAY", raising=False)
         assert drawing_sizes(platform="linux") == []
+
+
+def test_the_rigs_page_doc_says_where_the_size_is_checked_and_why_not_with_several_monitors():
+    from pathlib import Path
+
+    doc = " ".join((Path(__file__).parents[2] / "docs/rigs.md").read_text("utf-8").split())
+    assert "Windows with one monitor at 100% scale" in doc
+    assert "With several monitors on Windows (or under X11) nothing is checked" in doc

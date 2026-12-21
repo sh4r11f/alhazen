@@ -113,9 +113,28 @@ def test_the_mode_knob_offers_every_mode(page: Page, dashboard: Dashboard) -> No
     assert page.errors == [], page.errors
 
 
+def fitted(dashboard: Dashboard, name: str, **values: Any) -> str:
+    """A rig config whose monitor is this machine's own screen where the system
+    tells its drawing size (one monitor on Windows): a fullscreen launch on any
+    other is refused for the size before anything else is said."""
+    if not any(rig["name"] == name for rig in dashboard.rigs()):
+        made = dashboard.add_rig("alhazen/mac", name)
+        new = made["values"]
+        new.update(values)
+        surface = (made.get("display") or {}).get("surface")
+        if surface:
+            new["monitor"]["width_px"], new["monitor"]["height_px"] = surface
+        dashboard.post(
+            "/api/machine-rigs/save",
+            {"id": made["id"], "values": new, "sha256": made["sha256"]},
+        )
+    return name
+
+
 def test_real_data_is_refused_on_a_development_rig(page: Page, dashboard: Dashboard) -> None:
-    assert not dashboard.rig("mac")["values"].get("real_data")
+    assert not dashboard.rig(fitted(dashboard, "bench-fits"))["values"].get("real_data")
     setup(page, dashboard, "run")
+    choose_rig(page, "bench-fits")
     put(page, "usubject", "s01")
     put(page, "uinitials", "\u00c9K")
     button = page.page.locator("main [data-act=r4-start]").first
@@ -204,11 +223,20 @@ def test_a_long_simulation_is_stopped_from_the_page(page: Page, dashboard: Dashb
 
 def test_a_refused_launch_says_why_and_keeps_the_form(page: Page, dashboard: Dashboard) -> None:
     """A test session full-screen on a screen that is not the rig's: the
-    experiment refuses, and the page carries the reason back to the form."""
+    experiment refuses, and the page carries the reason back to the form. Where
+    the system tells the screen's size, the page says the same before the launch."""
     setup(page, dashboard, "test")
     put(page, "usubject", "s03")
     put(page, "uinitials", "AB")
     switch(page, "windowed", False)
+    if (dashboard.rig("mac").get("display") or {}).get("problem"):
+        note = page.text("#launch-note")
+        assert "Cannot start." in note
+        assert "rig config says the monitor is 3024x1964" in note
+        assert page.page.locator("main [data-act=r4-start]").first.is_disabled()
+        assert page.page.locator("#launch-note [data-name=r4-rig]").count() == 1
+        assert page.page.locator("main [name=usubject]").input_value() == "s03"
+        return
     run = launch(page, dashboard)
     ended = dashboard.wait_run(run["id"])
     assert ended["status"] == "failed"
@@ -314,15 +342,9 @@ def trained(dashboard: Dashboard, ladder: Path) -> str:
     """The ladder experiment registered, and a rig config that collects real
     data with a stand-in tracker, as a bench without its tracker would."""
     dashboard.post("/api/manage/register", {"path": str(ladder), "python": ""})
-    if not any(rig["name"] == "bench-real" for rig in dashboard.rigs()):
-        made = dashboard.add_rig("alhazen/mac", "bench-real")
-        values = made["values"]
-        values["devices"] = {"eyetracker": {"backend": "mouse_sim"}}
-        values["real_data"] = True
-        dashboard.post(
-            "/api/machine-rigs/save",
-            {"id": made["id"], "values": values, "sha256": made["sha256"]},
-        )
+    fitted(
+        dashboard, "bench-real", devices={"eyetracker": {"backend": "mouse_sim"}}, real_data=True
+    )
     return dashboard.project("ladder_exp")["id"]
 
 
@@ -340,6 +362,7 @@ def test_a_training_stage_is_rehearsed_without_initials(
     page: Page, dashboard: Dashboard, trained: str, ladder: Path
 ) -> None:
     setup(page, dashboard, "training", "ladder_exp")
+    choose_rig(page, fitted(dashboard, "bench-fits"))
     offered = page.page.evaluate(
         "[...document.querySelectorAll('main select[name=mode] option')].map(o => o.value)"
     )

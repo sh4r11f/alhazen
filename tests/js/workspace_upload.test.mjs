@@ -130,3 +130,32 @@ test('an upload that was stopped says so, and does not begin its note with a ful
   assert.ok(note, host.textContent);
   assert.equal(note.textContent, '1 stopped. A receipt is kept with each session.');
 });
+
+test('another experiment\'s upload is said in this one\'s Upload block, with Cancel upload', async () => {
+  const page = load(['workspace_upload.js']);
+  page.server.job = { phase: 'copying', project: 'p2', groups: [], results: {}, progress: {} };
+  const host = page.document.createElement('div');
+  const ctx = { api: page.api, node: page.node, project: 'p1', server: LAB.id, serverName: LAB.name, protocol: 'local' };
+  page.document.body.appendChild(host);
+  page.sandbox.ArchiveUpload.watch(host, ctx, () => {});
+  await settled();
+  assert.match(host.textContent, /An upload of another experiment is running\. Uploads go one at a time\./);
+  const keys = host.querySelectorAll('button');
+  assert.deepEqual(keys.map((b) => [b.textContent, b.dataset.act, b.dataset.do]), [['Cancel upload', 'do', 'upload-cancel']]);
+  /* This experiment's own upload keeps its progress line and its Stop. */
+  const own = load(['workspace_upload.js']);
+  own.server.job = { phase: 'copying', project: 'p1', groups: [], results: {}, progress: {} };
+  const mine = own.document.createElement('div');
+  own.document.body.appendChild(mine);
+  own.sandbox.ArchiveUpload.watch(mine, { ...ctx, api: own.api, node: own.node }, () => {});
+  await settled();
+  assert.deepEqual(mine.querySelectorAll('button').map((b) => b.textContent), ['Stop']);
+  /* Once it ended there is nothing to cancel. */
+  const over = load(['workspace_upload.js']);
+  over.server.job = { phase: 'done', project: 'p2', groups: [], results: {} };
+  const none = over.document.createElement('div');
+  over.document.body.appendChild(none);
+  over.sandbox.ArchiveUpload.watch(none, { ...ctx, api: over.api, node: over.node }, () => {});
+  await settled();
+  assert.equal(none.querySelectorAll('button').length, 0);
+});
