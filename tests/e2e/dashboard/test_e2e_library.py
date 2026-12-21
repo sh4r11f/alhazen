@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from dashboard_e2e import Dashboard, Page, Refused, scaffold
+from dashboard_e2e import COVER, DIALOG, Dashboard, Page, Refused, answer_chooser, scaffold
 
 
 def registry(dashboard: Dashboard) -> list[dict]:
@@ -41,7 +42,7 @@ def test_register_by_typed_path_is_kept(page: Page, dashboard: Dashboard, other:
     register_by_typing(page, str(other), "check-folder")
     assert page.dialog_open()
     assert "second_task" not in names(dashboard), "Check folder registers nothing"
-    assert str(other) in page.dialog_text()
+    assert page.page.input_value(f"{DIALOG} [data-fld='folder'] .path5 input") == str(other)
     page.done("register")
     # The page, the file, a reload, a restart.
     page.wait_text("second_task", "#tree")
@@ -52,6 +53,41 @@ def test_register_by_typed_path_is_kept(page: Page, dashboard: Dashboard, other:
     dashboard.restart()
     assert "second_task" in names(dashboard)
     assert page.errors == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="File Explorer's chooser is Windows'")
+def test_browse_opens_explorers_chooser_and_takes_the_folder_chosen(
+    page: Page, dashboard: Dashboard, other: Path
+) -> None:
+    """Browse… with the real chooser on the real desktop, to a folder whose path has a space
+    and a letter outside ASCII; then Cancel, which leaves the box as it was."""
+    page.go("#/overview")
+    page.open_dialog("r4-register")
+    box = page.page.locator(f"{DIALOG} [data-fld='folder'] .path5 input")
+    browse = page.page.locator(f"{DIALOG} [data-fld='folder'] [data-act='u5-browse']")
+    assert browse.is_enabled(), page.dialog_text()
+
+    answering = answer_chooser(str(other))
+    browse.click()
+    COVER["acts"].add("u5-browse")
+    answering.join(60)
+    page.page.wait_for_function(
+        "([b, v]) => b.value === v", arg=[box.element_handle(), str(other)], timeout=30000
+    )
+    assert browse.inner_text() == "Browse…" and browse.is_enabled()
+
+    answering = answer_chooser(None)
+    browse.click()
+    answering.join(60)
+    page.page.wait_for_function("b => !b.disabled", arg=browse.element_handle(), timeout=30000)
+    assert box.input_value() == str(other), "Cancel keeps what the box held"
+    assert "second_task" not in names(dashboard), "choosing a folder registers nothing"
+
+    page.done("register")
+    page.wait_text("second_task", "#tree")
+    saved = [p for p in registry(dashboard) if p["name"] == "second_task"]
+    assert len(saved) == 1 and Path(saved[0]["path"]) == other
+    assert page.errors == [] and page.failed == []
 
 
 @pytest.mark.parametrize("how", ["lower", "slashes", "trailing"])

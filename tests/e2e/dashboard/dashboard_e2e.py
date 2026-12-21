@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -588,11 +589,10 @@ class Page:
         self.context.close()
 
     def type_path(self, field: str, path: str) -> None:
-        """A path field's "Type a path": what someone does when the folder is not listed."""
-        box = self.page.locator(f"{DIALOG} [data-fld='{field}']")
-        box.locator("[data-act='u5-type']").click()
-        box.locator(".path5-type input").fill(path)
-        box.locator("[data-act='u5-path']").click()
+        """A path typed into its box, and the box left: what someone does without Browse…."""
+        box = self.page.locator(f"{DIALOG} [data-fld='{field}'] .path5 input")
+        box.fill(path)
+        box.press("Tab")
         self.settle()
 
     def menu(self, label: str, item: str) -> None:
@@ -665,3 +665,57 @@ class Page:
         self.page.click(f"[data-menu='{menu}']")
         self.page.locator("[role=menu]:visible [role=menuitem]", has_text=item).first.click()
         self.settle()
+
+
+def answer_chooser(path: str | None, timeout: float = 40.0) -> threading.Thread:
+    """Answer File Explorer's own chooser as someone at the desk does: type the folder into
+    its box and press its key, or press Cancel (``path`` None). Windows only; the dialog is
+    found among the desktop's windows, so it needs the real desktop."""
+    import ctypes
+    from ctypes import wintypes
+
+    user = ctypes.windll.user32  # type: ignore[attr-defined]
+    each = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def kind(window: int) -> str:
+        name = ctypes.create_unicode_buffer(64)
+        user.GetClassNameW(window, name, 64)
+        return name.value
+
+    def windows(parent: int | None) -> list[int]:
+        found: list[int] = []
+
+        @each
+        def take(window: int, _: int) -> bool:
+            found.append(window)
+            return True
+
+        if parent is None:
+            user.EnumWindows(take, 0)
+        else:
+            user.EnumChildWindows(parent, take, 0)
+        return found
+
+    def dialog() -> int | None:
+        for window in windows(None):
+            if kind(window) == "#32770" and user.IsWindowVisible(window):
+                inside = windows(window)
+                if any(kind(w) == "DirectUIHWND" for w in inside):
+                    return window
+        return None
+
+    def answer() -> None:
+        box = wait_for(dialog, "File Explorer's chooser", timeout)
+        time.sleep(1.0)  # it fills its list after it shows
+        if path is None:
+            user.PostMessageW(box, 0x0111, 2, 0)  # WM_COMMAND, IDCANCEL
+            return
+        entry = next(w for w in windows(box) if kind(w) == "Edit" and user.GetDlgCtrlID(w) == 1152)
+        user.SendMessageW(entry, 0x000C, 0, ctypes.c_wchar_p(path))  # WM_SETTEXT
+        time.sleep(0.3)
+        key = next(w for w in windows(box) if kind(w) == "Button" and user.GetDlgCtrlID(w) == 1)
+        user.PostMessageW(key, 0x00F5, 0, 0)  # BM_CLICK on "Select Folder"
+
+    thread = threading.Thread(target=answer, daemon=True)
+    thread.start()
+    return thread
