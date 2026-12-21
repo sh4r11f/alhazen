@@ -463,7 +463,7 @@ class Page:
             "console",
             lambda m: self.errors.append(f"console: {m.text}") if m.type == "error" else None,
         )
-        self.page.on("response", self._response)
+        self.context.on("response", self._response)
         self.open()
 
     def _response(self, response: Any) -> None:
