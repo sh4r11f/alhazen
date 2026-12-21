@@ -66,6 +66,16 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Fixed
 
+- **Browse… on Windows** opens File Explorer's own chooser ("Select Folder",
+  or "Open" for a file) as a dialog of the browser window: in the middle of
+  that window, in front of it and active, so the first click or key goes to
+  it, with no taskbar button of its own, and the browser is active again
+  when it closes. Before, the tkinter dialog opened with its corner at the
+  middle of the screen, reaching to the screen's lower right, under a feather
+  icon, and was not the active window: the first click only activated it.
+  The chosen path is written the way Windows writes it,
+  `C:\lab\exp` and not `C:/lab/exp`. tkinter and then PowerShell's dialog
+  are still used when Explorer's cannot be opened.
 - **Browse… on macOS** opens the usual "choose a folder" panel, in front and
   in the middle of the screen, and active: the first click on a folder
   selects it. It is `osascript`'s own panel (JavaScript for Automation), so

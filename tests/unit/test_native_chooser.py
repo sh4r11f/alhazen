@@ -15,6 +15,7 @@ from tests.unit import test_workspace_manage as manage
 
 from alhazen.cli import native_chooser
 from alhazen.cli.native_chooser import (
+    EXPLORER_SCRIPT,
     OSASCRIPT_SCRIPT,
     POWERSHELL_SCRIPT,
     TK_SCRIPT,
@@ -49,7 +50,9 @@ class Processes:
 
     @staticmethod
     def name(command):
-        return "tkinter" if command[1:2] == ["-c"] else command[0]
+        if command[1:2] != ["-c"]:
+            return command[0]
+        return "explorer" if command[2] == EXPLORER_SCRIPT else "tkinter"
 
     @property
     def names(self):
@@ -126,10 +129,40 @@ class TestWhoMayAsk:
 
 
 class TestWhichPickerOpens:
-    def test_windows_opens_tkinter_first(self, tmp_path):
-        made, run = chooser("win32", {"tkinter": tk(str(tmp_path))}, env={})
-        assert ask(made) == {"available": True, "path": str(tmp_path)}
-        assert run.names == ["tkinter"]
+    def test_windows_opens_explorers_chooser_first(self):
+        chosen = "C:\\Experiments ü\\pickertest"
+        made, run = chooser("win32", {"explorer": tk(chosen), "tkinter": tk("C:/never")}, env={})
+        asked = {"kind": "folder", "title": "Experiment folder", "start": ""}
+        assert ask(made, asked) == {"available": True, "path": chosen}
+        assert run.names == ["explorer"]
+        command, options = run.calls[0]
+        # This interpreter runs it: nothing to install, and no Tk needed.
+        assert command[:3] == ["python", "-c", EXPLORER_SCRIPT]
+        assert command[3:5] == ["folder", "Experiment folder"]
+        # What the page sent is an argument, never part of the script's text.
+        assert "Experiment folder" not in EXPLORER_SCRIPT
+        # No console window beside the chooser.
+        assert options["creationflags"] == getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+    def test_windows_asks_explorer_for_a_file_too(self):
+        made, run = chooser("win32", {"explorer": tk("C:\\Python312\\python.exe")}, env={})
+        answer = ask(made, {"kind": "file", "title": "Python interpreter"})
+        assert answer == {"available": True, "path": "C:\\Python312\\python.exe"}
+        assert run.calls[0][0][3:5] == ["file", "Python interpreter"]
+
+    @pytest.mark.parametrize("failed", [(TK_UNAVAILABLE, "", ""), (0, "not json", ""), OSError()])
+    def test_windows_falls_back_to_tkinter_and_its_path_has_backslashes(self, failed):
+        made, run = chooser(
+            "win32", {"explorer": failed, "tkinter": tk("C:/Experiments ü/pickertest")}, env={}
+        )
+        assert ask(made) == {"available": True, "path": "C:\\Experiments ü\\pickertest"}
+        assert run.names == ["explorer", "tkinter"]
+
+    @pytest.mark.parametrize("platform", ["darwin", "linux"])
+    def test_tkinter_paths_are_left_alone_elsewhere(self, platform):
+        made, run = chooser(platform, {"tkinter": tk("/Volumes/lab/exp")})
+        assert ask(made)["path"] == "/Volumes/lab/exp"
+        assert "explorer" not in run.names
 
     def test_macos_opens_osascript_first(self, tmp_path):
         made, run = chooser(
@@ -169,7 +202,7 @@ class TestWhichPickerOpens:
         monkeypatch.setattr(native_chooser.Path, "home", lambda: tmp_path)
         (tmp_path / "bin").mkdir()
         (tmp_path / "bin" / "python").write_text("")
-        made, run = chooser("win32", {"tkinter": tk("")}, env={})
+        made, run = chooser("win32", {"explorer": tk("")}, env={})
         ask(made, {"kind": "file", "start": str(tmp_path / "bin" / "python")})
         ask(made, {"kind": "file", "start": str(tmp_path / "gone")})
         ask(made, {"kind": "file"})
@@ -187,8 +220,8 @@ class TestWhichPickerOpens:
             tools=("powershell",),
         )
         assert ask(made, {"kind": "folder", "title": "Experiment folder"})["path"].endswith("exp")
-        assert run.names == ["tkinter", "powershell"]
-        command, options = run.calls[1]
+        assert run.names == ["explorer", "tkinter", "powershell"]
+        command, options = run.calls[2]
         assert "-STA" in command and command[-1] == POWERSHELL_SCRIPT
         # What the page sent is never part of the script's text.
         assert options["env"]["ALHAZEN_CHOOSE_TITLE"] == "Experiment folder"
@@ -275,6 +308,241 @@ class TestWhichPickerOpens:
         )
         assert ask(made) == {"available": True, "cancelled": True}
         assert run.names == ["osascript"]
+
+
+class FakeWindows:
+    """ctypes as EXPLORER_SCRIPT uses it, with a COM object that records what it is asked.
+
+    Every interface method is reached by its place in the table, so a call is recorded as
+    (place, arguments)."""
+
+    CANCELLED = -2147023673  # HRESULT 0x800704C7, ERROR_CANCELLED
+
+    DIALOG, PID = 9001, 55
+
+    def __init__(
+        self,
+        *,
+        chosen="",
+        front=4242,
+        front_class="Chrome_WidgetWin_1",
+        fail=None,
+        front_at=(0, 0, 1600, 1122),
+        dialog_at=(8, 0, 808, 600),
+        work=(0, 0, 1600, 1160),
+    ):
+        self.chosen, self.front, self.front_class, self.fail = chosen, front, front_class, fail
+        self.at = {front: front_at, self.DIALOG: dialog_at}
+        self.work = work
+        self.calls: list = []
+        self.moved: list = []
+        self.placed = threading.Event()
+
+    class Box:
+        def __init__(self, value=None):
+            self.value = value
+
+    class Anything:
+        def __call__(self, *args, **options):
+            return self
+
+        def __getattr__(self, name):
+            return self
+
+        def __mul__(self, other):
+            return self
+
+    def com_error(self, code):
+        error = OSError("COM")
+        error.winerror = code  # type: ignore[attr-defined]
+        return error
+
+    def method(self, index, this, *args):
+        self.calls.append((index, args))
+        if self.fail == index:
+            raise self.com_error(-2147467259)  # E_FAIL
+        if index == 10:  # GetOptions: FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR
+            args[0].value = 0x1808
+        if index == 3:
+            # Show() returns when the chooser is answered: by then it has been placed.
+            self.placed.wait(5)
+        if index == 3 and not self.chosen:
+            raise self.com_error(self.CANCELLED)
+        if index == 5:
+            args[1].value = self.chosen
+        return 0
+
+    def install(self, monkeypatch, argv):
+        import types
+
+        any_ = self.Anything()
+        fake = types.ModuleType("ctypes")
+        wintypes = types.ModuleType("ctypes.wintypes")
+        wintypes.DWORD = self.Box  # type: ignore[attr-defined]
+        for name in ("WORD", "HWND", "LPWSTR", "LPCWSTR"):
+            setattr(wintypes, name, any_)
+        for name in ("HRESULT", "c_ubyte", "c_int", "c_uint", "c_long", "c_ulong", "POINTER"):
+            setattr(fake, name, any_)
+        fake.sizeof = lambda kind: 40  # type: ignore[attr-defined]
+        fake.wintypes = wintypes  # type: ignore[attr-defined]
+        fake.Structure = object  # type: ignore[attr-defined]
+        fake.c_void_p = fake.c_wchar_p = fake.create_unicode_buffer = self.Box  # type: ignore[attr-defined]
+        fake.byref = lambda thing: thing  # type: ignore[attr-defined]
+        fake.cast = lambda this, kind: [range(64)]  # type: ignore[attr-defined]
+        fake.WINFUNCTYPE = lambda *types_: (  # type: ignore[attr-defined]
+            lambda index: lambda this, *args: self.method(index, this, *args)
+        )
+
+        def class_name(hwnd, buffer, size):
+            buffer.value = self.front_class
+
+        def get_foreground_window():
+            return self.front
+
+        def fill(rect, edges):
+            rect.left, rect.top, rect.right, rect.bottom = edges
+
+        def find_window(parent, after, class_name, title):
+            assert class_name == "#32770"
+            return self.DIALOG if after is None else None
+
+        def window_pid(hwnd, pid):
+            pid.value = self.PID
+
+        def window_rect(hwnd, rect):
+            fill(rect, self.at[hwnd])
+
+        def monitor_info(monitor, info):
+            assert monitor[0] == "monitor of"
+            info.work = types.SimpleNamespace()
+            fill(info.work, self.work)
+
+        def set_window_pos(hwnd, after, x, y, wide, high, flags):
+            self.moved.append((hwnd, x, y, flags))
+            self.placed.set()
+
+        user32 = types.SimpleNamespace(
+            GetForegroundWindow=get_foreground_window,
+            IsWindowVisible=lambda hwnd: True,
+            IsIconic=lambda hwnd: False,
+            GetClassNameW=class_name,
+            FindWindowExW=find_window,
+            GetWindowThreadProcessId=window_pid,
+            GetWindowRect=window_rect,
+            GetMonitorInfoW=monitor_info,
+            MonitorFromWindow=lambda hwnd, flags: ("monitor of", hwnd),
+            SetWindowPos=set_window_pos,
+        )
+        kernel32 = types.SimpleNamespace(GetCurrentProcessId=lambda: self.PID)
+        fake.WinDLL = lambda name: {"user32": user32, "kernel32": kernel32}.get(name, any_)  # type: ignore[attr-defined]
+        fake.OleDLL = lambda name: any_  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "ctypes", fake)
+        monkeypatch.setitem(sys.modules, "ctypes.wintypes", wintypes)
+        monkeypatch.setattr(sys, "argv", ["-c", *argv])
+
+    def run(self, monkeypatch, capsys, *argv):
+        self.install(monkeypatch, argv)
+        exec(compile(EXPLORER_SCRIPT, "<explorer>", "exec"), {})
+        return json.loads(capsys.readouterr().out)
+
+    def arguments(self, index):
+        return next(args for place, args in self.calls if place == index)
+
+
+class TestTheExplorerDialog:
+    """What the Windows process asks File Explorer for: the script run against a fake COM."""
+
+    SHOW, SET_OPTIONS, SET_FOLDER, SET_TITLE, DISPLAY_NAME = 3, 9, 12, 17, 5
+    PICK_FOLDERS, FORCE_FILESYSTEM, FILE_MUST_EXIST = 0x20, 0x40, 0x1000
+
+    def test_it_compiles(self):
+        compile(EXPLORER_SCRIPT, "<explorer>", "exec")
+
+    def test_a_folder_is_asked_for_with_pick_folders(self, monkeypatch, capsys):
+        windows = FakeWindows(chosen=r"C:\Experiments ü\pickertest")
+        answer = windows.run(monkeypatch, capsys, "folder", "Experiment folder", r"C:\lab")
+        assert answer == {"path": r"C:\Experiments ü\pickertest"}
+        (options,) = windows.arguments(self.SET_OPTIONS)
+        assert options & self.PICK_FOLDERS and options & self.FORCE_FILESYSTEM
+        # What the dialog already had set is kept.
+        assert options & 0x1808 == 0x1808
+        assert windows.arguments(self.SET_TITLE) == ("Experiment folder",)
+        # The path is the file system's own, backslashes and all (SIGDN_FILESYSPATH).
+        assert windows.arguments(self.DISPLAY_NAME)[0] == 0x80058000
+
+    def test_a_file_is_asked_for_without_pick_folders(self, monkeypatch, capsys):
+        windows = FakeWindows(chosen=r"C:\Python312\python.exe")
+        answer = windows.run(monkeypatch, capsys, "file", "Python interpreter", "")
+        assert answer == {"path": r"C:\Python312\python.exe"}
+        (options,) = windows.arguments(self.SET_OPTIONS)
+        assert not options & self.PICK_FOLDERS and options & self.FILE_MUST_EXIST
+        # No start folder: none is set, and Explorer opens where it likes.
+        assert self.SET_FOLDER not in [place for place, _ in windows.calls]
+
+    def test_the_browser_in_front_owns_the_chooser(self, monkeypatch, capsys):
+        windows = FakeWindows(chosen=r"C:\lab", front=4242)
+        windows.run(monkeypatch, capsys, "folder", "Experiment folder", r"C:\lab")
+        assert windows.arguments(self.SHOW) == (4242,)
+        places = [place for place, _ in windows.calls]
+        assert places.index(self.SET_FOLDER) < places.index(self.SHOW)
+
+    @pytest.mark.parametrize(
+        ("front_at", "placed"),
+        [
+            # Over the middle of the browser's window.
+            ((0, 0, 1600, 1122), (400, 261)),
+            ((100, 100, 1100, 900), (200, 200)),
+            # A browser window half off the screen: the chooser stays wholly on it.
+            ((1400, 900, 2200, 1500), (800, 560)),
+            ((-700, -500, 300, 300), (0, 0)),
+        ],
+    )
+    def test_the_chooser_opens_over_the_middle_of_its_owner(
+        self, monkeypatch, capsys, front_at, placed
+    ):
+        windows = FakeWindows(chosen=r"C:\lab", front_at=front_at)
+        windows.run(monkeypatch, capsys, "folder", "Experiment folder", "")
+        # Moved only: not resized, not raised over another window, not activated a second time.
+        assert windows.moved[0] == (FakeWindows.DIALOG, *placed, 0x1 | 0x4 | 0x10)
+
+    def test_a_chooser_with_no_owner_opens_in_the_middle_of_the_screen(self, monkeypatch, capsys):
+        windows = FakeWindows(chosen=r"C:\lab", front=0)
+        windows.run(monkeypatch, capsys, "folder", "Experiment folder", "")
+        assert windows.moved[0][1:3] == (400, 280)
+
+    @pytest.mark.parametrize(
+        ("front", "front_class"), [(0, ""), (77, "Progman"), (78, "Shell_TrayWnd")]
+    )
+    def test_the_desktop_and_the_taskbar_own_nothing(self, monkeypatch, capsys, front, front_class):
+        windows = FakeWindows(chosen=r"C:\lab", front=front, front_class=front_class)
+        assert windows.run(monkeypatch, capsys, "folder", "Experiment folder", "") == {
+            "path": r"C:\lab"
+        }
+        assert windows.arguments(self.SHOW) == (None,)
+
+    def test_a_closed_chooser_is_an_empty_answer(self, monkeypatch, capsys):
+        windows = FakeWindows(chosen="")
+        assert windows.run(monkeypatch, capsys, "folder", "Experiment folder", "") == {"path": ""}
+
+    @pytest.mark.parametrize("place", [10, 9, 3, 20, 5])
+    def test_a_dialog_that_fails_says_so_by_its_exit_code(self, monkeypatch, capsys, place):
+        windows = FakeWindows(chosen=r"C:\lab", fail=place)
+        with pytest.raises(SystemExit) as stopped:
+            windows.run(monkeypatch, capsys, "folder", "Experiment folder", "")
+        assert stopped.value.code == TK_UNAVAILABLE
+        assert capsys.readouterr().out == ""
+
+    def test_a_start_folder_explorer_cannot_open_is_passed_over(self, monkeypatch, capsys):
+        windows = FakeWindows(chosen=r"C:\lab", fail=12)
+        answer = windows.run(monkeypatch, capsys, "folder", "Experiment folder", r"Z:\gone")
+        assert answer == {"path": r"C:\lab"}
+
+    def test_no_ctypes_is_unavailable(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "ctypes", None)
+        monkeypatch.setattr(sys, "argv", ["-c", "folder", "Experiment folder", ""])
+        with pytest.raises(SystemExit) as stopped:
+            exec(compile(EXPLORER_SCRIPT, "<explorer>", "exec"), {})
+        assert stopped.value.code == TK_UNAVAILABLE
 
 
 class TestTheTkinterDialog:
@@ -408,7 +676,8 @@ class TestCancel:
     @pytest.mark.parametrize(
         ("platform", "answers", "tools"),
         [
-            ("win32", {"tkinter": tk("")}, ()),
+            ("win32", {"explorer": tk(""), "tkinter": tk("C:/never")}, ("powershell",)),
+            ("win32", {"tkinter": tk("")}, ("powershell",)),
             (
                 "win32",
                 {"tkinter": (TK_UNAVAILABLE, "", ""), "powershell": (0, "", "")},
@@ -432,7 +701,8 @@ class TestCancel:
     ):
         made, run = chooser(platform, answers, tools=tools)
         assert ask(made) == {"available": True, "cancelled": True}
-        assert run.names[-1] != "tkinter" or len(run.names) == 1
+        # The cancelled picker is the last one asked: nothing opens after it.
+        assert run.names[-1] in answers
 
     def test_a_chooser_nobody_answers_is_a_cancel(self):
         made, _ = chooser(
