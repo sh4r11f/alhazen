@@ -135,6 +135,8 @@ test('the Run page names the task’s own defaults where there is no file to nam
   const line = () => page.document.querySelector('[data-r4=taskline]').innerHTML;
   assert.equal(line(), 'Runs with the task’s own defaults.');
   await page.open('params', 'Task defaults');
+  const box = page.document.querySelector('#u5dialog [data-fld="plain_only"] input[data-fpath]');
+  box.value = '5'; for (const e of ['input', 'change']) box.dispatchEvent(new page.window.Event(e, {bubbles: true}));
   await page.act(page.document.querySelector('[data-do="cfg-use"]'));
   assert.equal(line(), 'Runs with the task’s own defaults, changed for this run.');
 });
@@ -162,5 +164,23 @@ test('a duration is sent with its one unit, and typed back to the saved value is
   type('750');
   await page.act(page.document.querySelector('[data-do="cfg-update"]'));
   assert.deepEqual(posted[0].values.iti, {ms: 750});
+  assert.deepEqual(page.problems(), []);
+});
+
+test('Use for this run with the saved values put back is no change to the run', async () => {
+  /* The Run page went on saying "changed for this run" after the draft was reset and used again. */
+  const {page, posted} = await twoTasks();
+  const line = () => page.document.querySelector('[data-r4=taskline]').innerHTML;
+  const use = async (v) => {
+    await page.open('params', 'plain');
+    const box = page.document.querySelector('#u5dialog [data-fld="plain_only"] input[data-fpath]');
+    box.value = v; for (const e of ['input', 'change']) box.dispatchEvent(new page.window.Event(e, {bubbles: true}));
+    await page.act(page.document.querySelector('[data-do="cfg-use"]'));
+  };
+  await use('9');
+  assert.match(line(), /changed for this run/);
+  await use('3');
+  assert.doesNotMatch(line(), /changed for this run/);
+  assert.equal(posted.filter((b) => b.action === 'use').length, 2, 'the values are still checked');
   assert.deepEqual(page.problems(), []);
 });
