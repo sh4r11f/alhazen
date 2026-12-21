@@ -1450,6 +1450,49 @@ class TestHTTP:
         error = json.loads(result)["error"]
         assert "speed must be positive" in error and "riences" in error
 
+    def test_a_task_file_saved_as_ansi_is_named_with_what_to_do(self, http, workspace):
+        # Notepad's "ANSI" on a lab machine: one byte for an accented letter.
+        # Opening the file said "'utf-8' codec can't decode byte 0xe9 in
+        # position 7", and reading its defaults answered with a traceback.
+        call, _ = http
+        get = call
+        project = workspace.projects[0]
+        root = Path(project["path"])
+        (root / "configs/task.yaml").write_bytes(b"# dur\xe9e\r\nspeed: 3\r\n")
+        (root / "run.py").write_text(
+            "from pathlib import Path\n"
+            "from pydantic import BaseModel\n"
+            "HERE = Path(__file__).parent\n"
+            "class Params(BaseModel):\n"
+            "    speed: int = 2\n"
+            "class Task:\n"
+            "    params_model = Params\n"
+            "if __name__ == '__main__':\n"
+            '    run_experiment(task_class=Task, default_params=HERE / "configs/task.yaml")\n',
+            encoding="utf-8",
+        )
+        code, _, result = get(f"/api/config?project={project['id']}&path=configs/task.yaml")
+        assert code == 400, result
+        opened = json.loads(result)["error"]
+        assert "task.yaml is not UTF-8 text" in opened and "Re-save it as UTF-8" in opened
+        code, _, result = call(
+            "/api/task-settings",
+            {"project": project["id"], "selected": "task", "action": "defaults"},
+        )
+        assert code == 400, result
+        read = json.loads(result)["error"]
+        assert read.startswith("Invalid task settings for configs/task.yaml:\n")
+        assert "task.yaml is not UTF-8 text" in read and "Traceback" not in read
+
+    def test_a_task_file_with_a_byte_order_mark_opens(self, http, workspace):
+        # Notepad's "UTF-8 with BOM": the launcher reads it, so the page does.
+        get, _ = http
+        project = workspace.projects[0]
+        (Path(project["path"]) / "configs/task.yaml").write_bytes(b"\xef\xbb\xbfspeed: 3\r\n")
+        code, _, result = get(f"/api/config?project={project['id']}&path=configs/task.yaml")
+        assert code == 200, result
+        assert json.loads(result)["values"] == {"speed": 3}
+
     def test_a_child_writes_utf8_whatever_the_code_page(self, workspace):
         project = workspace.projects[0]
         assert workspace_module._child_env(project)["PYTHONIOENCODING"] == "utf-8"

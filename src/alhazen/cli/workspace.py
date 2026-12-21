@@ -69,7 +69,7 @@ from alhazen.config.calibration_presets import (
     preset_file,
 )
 from alhazen.config.experiment import experiment_stimuli, experiment_title
-from alhazen.config.loader import validate_rig
+from alhazen.config.loader import read_utf8, validate_rig
 from alhazen.config.models import (
     EYELINK_CALIBRATION_TYPES,
     MOUSE_SIM_CALIBRATION_TYPES,
@@ -697,6 +697,11 @@ def _setup_name(value: Any) -> str:
             "Enter a name of up to 64 letters, numbers, spaces, hyphens or underscores"
         )
     return value.strip()
+
+
+# The last exception of a child's traceback when it is one of alhazen's own
+# (alhazen.errors), with its message to the end of the output.
+_ALHAZEN_ERROR = re.compile(r"^alhazen\.errors\.\w+: (?![\s\S]*^Traceback )([\s\S]+)\Z", re.M)
 
 
 def _config_stamp(text: str) -> str:
@@ -2550,7 +2555,7 @@ class Workspace:
         target = path_inside(root, path)
         if target.suffix not in {".yaml", ".yml"}:
             raise ValueError("Choose a YAML config")
-        content = target.read_text(encoding="utf-8")
+        content = read_utf8(target)
         return {
             "text": content,
             "values": parse_parameters(content),
@@ -2589,7 +2594,7 @@ class Workspace:
                     raise ValueError("Choose a task parameter file to update, or save a named copy")
                 label = entry["label"]
                 target = path_inside(root, entry["params"])
-                if _config_stamp(target.read_text(encoding="utf-8")) != body.get("sha256"):
+                if _config_stamp(read_utf8(target)) != body.get("sha256"):
                     raise ValueError(
                         "The task config changed since it was opened. Reopen it to edit."
                     )
@@ -2637,7 +2642,12 @@ class Workspace:
             raise ValueError("Reading or validating the task settings timed out") from exc
         if result.returncode:
             source = entry["params"] if entry and entry["params"] else "run.py"
-            raise ValueError(f"Invalid task settings for {source}:\n{result.stderr[-2000:]}")
+            # A refusal alhazen wrote for people (a ConfigError: the file is
+            # not UTF-8, not a mapping, not there) is said as it is; anything
+            # else keeps its traceback, which the page folds away.
+            said = _ALHAZEN_ERROR.search(result.stderr)
+            detail = said.group(1).strip() if said else result.stderr[-2000:]
+            raise ValueError(f"Invalid task settings for {source}:\n{detail}")
         return result
 
     def _task_settings_entry(self, project: dict[str, Any], selected: Any) -> dict[str, Any] | None:
