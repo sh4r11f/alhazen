@@ -10,8 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-from support import Dashboard, Page, read_yaml, wait_for
+from dashboard_e2e import Dashboard, Page, read_yaml, wait_for
 
 MODES = ["run", "test", "simulate", "demo", "movie", "measure"]
 

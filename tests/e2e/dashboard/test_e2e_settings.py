@@ -4,9 +4,8 @@ while a session runs, and leaving no process behind once it is taken."""
 from __future__ import annotations
 
 import pytest
-from test_sessions import launch, no_children, put, running, setup, switch
-
-from support import Dashboard, Page, Refused, wait_for
+from dashboard_e2e import Dashboard, Page, Refused, wait_for
+from test_e2e_sessions import launch, no_children, put, running, setup, switch
 
 
 def test_ask_ai_without_a_key_says_so_and_takes_no_question(page: Page) -> None:

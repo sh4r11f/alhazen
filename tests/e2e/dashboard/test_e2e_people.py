@@ -10,8 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-from support import Dashboard, Page
+from dashboard_e2e import Dashboard, Page
 
 NOTES = 'left-handed, "careful"\nsecond line \u2014 caf\u00e9'
 

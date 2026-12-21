@@ -8,8 +8,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-
-from support import Dashboard, Page, Refused, scaffold
+from dashboard_e2e import Dashboard, Page, Refused, scaffold
 
 
 def registry(dashboard: Dashboard) -> list[dict]:

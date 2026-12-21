@@ -9,8 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-from support import Dashboard, Page, read_yaml
+from dashboard_e2e import Dashboard, Page, read_yaml
 
 RIGS = "#/settings/rigs"
 PRESETS = ["lab", "lab-rehearsal", "laptop", "mac", "vpixx"]

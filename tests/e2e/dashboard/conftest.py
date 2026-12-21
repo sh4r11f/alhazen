@@ -17,7 +17,7 @@ ON = os.environ.get("ALHAZEN_E2E") == "1"
 if not ON:
     collect_ignore_glob = ["test_*.py"]
 else:
-    from support import (
+    from dashboard_e2e import (
         ARTIFACTS,
         BROWSERS,
         Dashboard,

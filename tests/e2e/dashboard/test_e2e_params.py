@@ -10,8 +10,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-
-from support import Dashboard, Page, Refused, read_yaml, scaffold
+from dashboard_e2e import Dashboard, Page, Refused, read_yaml, scaffold
 
 TASK = """\
 # The task's own parameters.

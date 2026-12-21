@@ -15,9 +15,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_sessions import launch, put, setup, switch
-
-from support import REPO, Dashboard, Page, wait_for
+from dashboard_e2e import REPO, Dashboard, Page, wait_for
+from test_e2e_sessions import launch, put, setup, switch
 
 sys.path.insert(0, str(REPO / "tests" / "unit"))
 from sftp_standin import StandIn, remote_path  # noqa: E402

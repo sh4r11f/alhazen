@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import pytest
-
-from support import Dashboard, Page
+from dashboard_e2e import Dashboard, Page
 
 GLOBAL = [
     "#/overview",
