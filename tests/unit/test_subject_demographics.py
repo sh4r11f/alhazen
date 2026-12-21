@@ -199,6 +199,23 @@ class TestCsvReadBack:
         (change,) = registry.plan_csv_import("subjects", EXP)["changes"]
         assert change["action"] == "error" and "Age must be" in change["reason"]
 
+    def test_an_unedited_copy_matches_when_subjects_have_different_columns(self, registry):
+        """The copy has one column for every extra column any subject has. Read back
+        unedited, each subject without that column was planned as "Update: extra"
+        (and one whose columns are in another order than the copy's, too)."""
+        registry.add_subject(EXP, {"code": "1"})
+        registry.add_subject(EXP, {"code": "2", "extra": [["hand", "left"]]})
+        both = registry.add_subject(EXP, {"code": "3", "extra": [["group", "a"], ["hand", None]]})
+        plan = registry.plan_csv_import("subjects", EXP)
+        assert [c["action"] for c in plan["changes"]] == ["unchanged"] * 3
+        # An edit to one of those columns is still read, and only that column changes.
+        path = registry.csv_dir / EXP / "subjects.csv"
+        self.rewrite(path, lambda row: row.update(group="b") if row["subject_id"] == "3" else None)
+        plan = registry.plan_csv_import("subjects", EXP)
+        assert [c["action"] for c in plan["changes"]] == ["unchanged", "unchanged", "update"]
+        registry.apply_csv_import("subjects", EXP, plan["digest"], set())
+        assert registry.subject(both["id"])["extra"] == [["group", "b"], ["hand", None]]
+
     def test_a_copy_without_the_columns_does_not_clear_them(self, registry):
         registry.add_subject(EXP, {"code": "1", "age": "27", "sex": "male"})
         path = registry.csv_dir / EXP / "subjects.csv"

@@ -108,7 +108,11 @@ def test_the_exported_copy_is_read_back_after_an_edit(page: Page, dashboard: Das
     before = copy.read_bytes()
     assert f"{code},".encode() in before or code.encode() in before
     # Edited outside the dashboard, as a spreadsheet would: the initials of one subject.
-    edited = before.decode("utf-8-sig").replace("AB", "CD", 1)
+    edited = "\r\n".join(
+        line.replace("AB", "CD", 1) if f",{code}," in line else line
+        for line in before.decode("utf-8-sig").split("\r\n")
+    )
+    assert edited.count("CD") == 1, edited
     copy.write_bytes(b"\xef\xbb\xbf" + edited.encode("utf-8"))
 
     importer(page)
@@ -116,6 +120,8 @@ def test_the_exported_copy_is_read_back_after_an_edit(page: Page, dashboard: Das
     page.page.wait_for_selector("dialog[open] [data-do=csv-apply]")
     shown = page.dialog_text()
     assert f"Update sub-{code}: initials" in shown and "the exported copy" in shown, shown
+    # Nothing else was edited, whatever columns the other subjects have.
+    assert shown.count("Update sub-") == 1, shown
     kept = subject(dashboard, code)
     assert kept and kept["initials"] == "AB"
     page.done("csv-apply")

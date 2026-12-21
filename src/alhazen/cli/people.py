@@ -1885,7 +1885,15 @@ def _csv_change(
         return change
     mine = dict(fields)
     if kind == "subjects":
-        mine = {**fields}
+        # The copy has one column for every extra column any subject of the
+        # experiment has, in one order. A cell left empty under a column this
+        # subject does not have is not a new column, and the copy's order is
+        # not the subject's: neither is an edit.
+        recorded = dict(record["extra"])
+        read = {n: v for n, v in fields["extra"] if v is not None or n in recorded}
+        kept = [[n, read[n]] for n, _ in record["extra"] if n in read]
+        added = [[n, v] for n, v in fields["extra"] if n in read and n not in recorded]
+        mine = {**fields, "extra": kept + added}
         existing = {
             "code": record["code"],
             "initials": record["initials"],
