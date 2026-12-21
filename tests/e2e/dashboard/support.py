@@ -36,41 +36,46 @@ LOADED = "main h1, main [data-act=r4-stop]"
 COVER: dict[str, set[str]] = {k: set() for k in ("acts", "do", "dialogs", "pages", "routes")}
 FOUND: dict[str, set[str]] = {k: set() for k in ("acts", "do", "dialogs")}
 
-# Wraps the page's own tables once per load; what ran is kept in sessionStorage
-# so a reload does not forget it.
-WATCH = """() => {
-  if (window.__e2e) return; window.__e2e = true;
-  const note = (kind, name) => {
-    const k = 'e2e-' + kind, seen = JSON.parse(sessionStorage.getItem(k) || '[]');
-    if (!seen.includes(name)) { seen.push(name); sessionStorage.setItem(k, JSON.stringify(seen)); }
+# Runs before the page's own scripts on every load: wraps the page's tables of
+# actions and dialogs as they fill (some are added late), and tells the test
+# what the page has and what ran.
+WATCH = """(() => {
+  const told = new Set(), wrapped = new WeakSet();
+  const tell = (what, kind, name) => {
+    const key = what + kind + name;
+    if (told.has(key) || !window.e2eNote) return;
+    told.add(key); window.e2eNote(what, kind, name);
   };
   const wrap = (kind, table) => {
+    if (!table) return;
     for (const name of Object.keys(table)) {
       const fn = table[name];
-      if (typeof fn !== 'function') continue;
-      table[name] = function (...a) { note(kind, name); return fn.apply(this, a); };
+      if (typeof fn !== 'function' || wrapped.has(fn)) continue;
+      const watched = function (...a) { tell('ran', kind, name); return fn.apply(this, a); };
+      wrapped.add(watched); table[name] = watched; tell('has', kind, name);
     }
   };
-  wrap('acts', window.K.acts); wrap('do', window.A.DO); wrap('dialogs', window.U5.dialogs);
-}"""
-READ = """() => {
-  const seen = (kind) => JSON.parse(sessionStorage.getItem('e2e-' + kind) || '[]');
-  return {
-    acts: seen('acts'), do: seen('do'), dialogs: seen('dialogs'),
-    found: {
-      acts: Object.keys(window.K.acts), do: Object.keys(window.A.DO),
-      dialogs: Object.keys(window.U5.dialogs),
-    },
+  const look = () => {
+    wrap('acts', window.K && window.K.acts); wrap('do', window.A && window.A.DO);
+    wrap('dialogs', window.U5 && window.U5.dialogs);
   };
-}"""
+  setInterval(look, 100); document.addEventListener('pointerdown', look, true);
+  document.addEventListener('keydown', look, true);
+})()"""
 
 
-# The three routes that do one of several things by the "action" they are sent.
+def note(what: str, kind: str, name: str) -> None:
+    (FOUND if what == "has" else COVER)[kind].add(name)
+
+
+# The routes that do one of several things: by the path's last part, or by the
+# "action" they are sent.
 BY_ACTION = {
     "/api/manage/people": ("workspace_manage.py", "def people_action"),
     "/api/upload/servers": ("workspace_upload.py", "def _servers_post"),
     "/api/upload/login": ("workspace_upload.py", "def login"),
 }
+SENT = ("/api/upload/login",)
 # A run's own routes, which dashboard.py tells apart by how the path ends.
 OF_A_RUN = [
     "GET /api/runs/<id>",
@@ -87,7 +92,7 @@ OF_A_RUN = [
 def route_name(method: str, path: str, body: Any = None) -> str:
     """A request as the inventory names it: no query, no run or config id,
     and the action of a route that does several things."""
-    if path.split("?", 1)[0] in BY_ACTION and isinstance(body, dict) and body.get("action"):
+    if path.split("?", 1)[0] in SENT and isinstance(body, dict) and body.get("action"):
         return f"{method} {path.split('?', 1)[0]} action={body['action']}"
     path = path.split("?", 1)[0]
     parts = path.split("/")
@@ -131,10 +136,17 @@ def server_routes() -> list[str]:
         text = text[text.index(handler) :]
         text = re.split(r"\r?\n    def ", text)[0]
         routes.discard(f"POST {path}")
+        by = " action=" if path in SENT else "/"
         routes.update(
-            f"POST {path} action={found.group(1)}"
+            f"POST {path}{by}{found.group(1)}"
             for found in re.finditer(r'action == "([^"]+)"', text)
         )
+    routes.add("GET /")
+    start = source.index("PAGE_ASSETS = {")
+    table = source[start : source.index(chr(10) + "}", start)]
+    routes.update(
+        f"GET {found.group(1)}" for found in re.finditer(r'^    "(/[^"]+)":', table, re.M)
+    )
     return sorted(routes | set(OF_A_RUN))
 
 
@@ -440,6 +452,8 @@ class Page:
         self.dashboard = dashboard
         self.context = browser.new_context(viewport={"width": width, "height": height})
         self.context.tracing.start(screenshots=True, snapshots=True)
+        self.context.expose_function("e2eNote", note)
+        self.context.add_init_script(WATCH)
         self.page = self.context.new_page()
         self.page.set_default_timeout(10000)
         self.errors: list[str] = []
@@ -470,7 +484,6 @@ class Page:
         self.page.goto(self.dashboard.url)
         self.page.wait_for_selector(LOADED)
         self.settle()
-        self.watch()
         if route:
             self.go(route)
 
@@ -481,18 +494,6 @@ class Page:
         assert self.errors == [], self.errors
         self.page.goto("about:blank")
 
-    def watch(self) -> None:
-        self.page.evaluate(WATCH)
-
-    def gather(self) -> None:
-        try:
-            seen = self.page.evaluate(READ)
-        except Exception:  # noqa: BLE001 - a page that was shut down has nothing more to say
-            return
-        for kind in ("acts", "do", "dialogs"):
-            COVER[kind].update(seen[kind])
-            FOUND[kind].update(seen["found"][kind])
-
     def go(self, route: str) -> None:
         """A page of the dashboard by its hash route, e.g. ``#/setup?project=...``."""
         self.page.evaluate("h => { location.hash = h }", route)
@@ -500,11 +501,9 @@ class Page:
         COVER["pages"].add(self.page.evaluate("location.hash").split("?")[0])
 
     def reload(self) -> None:
-        self.gather()
         self.page.reload()
         self.page.wait_for_selector(LOADED)
         self.settle()
-        self.watch()
 
     def settle(self, ms: int = 400) -> None:
         self.page.wait_for_load_state("networkidle")
@@ -577,7 +576,6 @@ class Page:
             self.page.wait_for_timeout(300)
 
     def close(self, artifacts: Path | None = None) -> None:
-        self.gather()
         if artifacts is not None:
             artifacts.parent.mkdir(parents=True, exist_ok=True)
             # The page may be gone; the trace is still kept.

@@ -186,12 +186,17 @@ def test_a_wrong_password_is_said_and_the_right_one_uploads(
     page.page.get_by_role("button", name="Upload now").click()
     wait_job(page, "verified", 120)
     # What is there is what is here, byte for byte.
-    local = next((experiment / "data-rehearsal").rglob("manifest.yaml")).parent
-    there = archive / "audit_scaffold-rehearsal" / local.relative_to(experiment / "data-rehearsal")
-    files = [f for f in local.rglob("*") if f.is_file()]
-    assert files
-    for file in files:
-        copy = there / file.relative_to(local)
+    there = archive / "audit_scaffold-rehearsal"
+    copies = [f for f in there.rglob("*") if f.is_file()]
+    assert any(f.name == "manifest.yaml" for f in copies), copies
+    # The session's own files are compared byte for byte. The people registry
+    # beside them is a snapshot of a database later sessions keep writing to.
+    registry = {"experiment.sqlite3", "participants.tsv"}
+    assert registry & {f.name for f in copies}
+    for copy in copies:
+        if copy.parent == there and copy.name in registry:
+            continue
+        file = experiment / "data-rehearsal" / copy.relative_to(there)
         assert (
             hashlib.sha256(copy.read_bytes()).digest() == hashlib.sha256(file.read_bytes()).digest()
         )
