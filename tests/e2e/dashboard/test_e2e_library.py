@@ -104,6 +104,34 @@ def test_the_same_folder_spelled_differently_is_one_experiment(
     assert names(dashboard).count("second_task") == 1
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="a share of this machine's own drive")
+def test_a_folder_on_a_network_share_is_registered_and_runs(
+    dashboard: Dashboard, other: Path
+) -> None:
+    """The drive's own share stands in for a file server: the same folder by a UNC path."""
+    here = str(other.resolve())
+    share = chr(92) * 2 + "localhost" + chr(92) + here.replace(":", "$", 1)
+    if not Path(share).is_dir():
+        pytest.skip("this machine does not share its drive")
+    made = dashboard.post("/api/manage/register", {"path": share, "python": ""})
+    assert registry(dashboard)[-1]["path"] == share
+    project = dashboard.project("second_task")
+    run = dashboard.post(
+        "/api/runs",
+        {
+            "project": made["id"],
+            "mode": "simulate",
+            "trials": 1,
+            "headless": True,
+            "task": project.get("default_task"),
+            "parameter_set": project.get("default_parameter_set"),
+            "extra_args": "",
+        },
+    )
+    done = dashboard.wait_run(run["id"], 180)
+    assert done["status"] == "completed", done["log"][-1500:]
+
+
 def test_a_folder_that_is_no_experiment_is_refused(page: Page, dashboard: Dashboard, home: Path):
     before = registry(dashboard)
     empty = home / "pas une expérience"

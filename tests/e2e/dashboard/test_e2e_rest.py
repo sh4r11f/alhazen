@@ -204,7 +204,7 @@ def test_tables_are_pooled_in_the_dialog_and_downloaded(page: Page, dashboard: D
 
 def test_the_site_of_the_last_session_is_used_again(page: Page, dashboard: Dashboard) -> None:
     setup(page, dashboard, "simulate")
-    put(page, "usubject", "s01")
+    put(page, "usubject", "s44")
     put(page, "uinitials", "AB")
     put(page, "trials", "1")
     for name, value in (("x", "3.5"), ("y", "-2"), ("size", "1.5"), ("area", "V4")):
@@ -213,7 +213,7 @@ def test_the_site_of_the_last_session_is_used_again(page: Page, dashboard: Dashb
     assert run["status"] == "completed", run["status"]
     page.reload()
     page.page.wait_for_selector("main [data-act=r4-start]")
-    put(page, "usubject", "s01")
+    put(page, "usubject", "s44")
     unfold(page)
     # A site is this launch's alone: a reload empties it, and Use brings the last one back.
     assert page.page.input_value("main [name=site-x]") == ""
