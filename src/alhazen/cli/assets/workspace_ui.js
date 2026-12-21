@@ -272,9 +272,10 @@
   const sugPlace = (inp, list) => { const r = inp.getBoundingClientRect(), h = Math.min(list.scrollHeight || 0, 240), below = (window.innerHeight || 0) - r.bottom - 12, up = h > below && r.top - 12 > below;
     list.style.left = r.left + 'px'; list.style.width = r.width + 'px'; list.style.top = (up ? Math.max(8, r.top - 6 - h) : r.bottom + 6) + 'px'; };
   const sugClose = (inp) => { const list = sugOf(inp); if (!list) return; list.hidden = true; inp.setAttribute('aria-expanded', 'false'); sugMark(inp, null); };
-  /* Every one, or with `typed` the ones that hold what is in the field. The one already in the field is not a suggestion. */
+  /* Every one, as a list of choices is: the one already in the field is among them, marked as the current one.
+   * With `typed`, the ones that hold what is in the field. */
   const sugOpen = (inp, typed) => { const list = sugOf(inp); if (!list || quiet5) return; const has = pathOf(inp), q = typed ? has.toLowerCase() : ''; let n = 0;
-    for (const li of $$('li[role=option]', list)) { const hit = li.dataset.val !== has && li.dataset.val.toLowerCase().includes(q); li.hidden = !hit; n += hit; }
+    for (const li of $$('li[role=option]', list)) { const hit = li.dataset.val.toLowerCase().includes(q); li.hidden = !hit; n += hit; li.setAttribute('aria-selected', String(li.dataset.val === has)); }
     if (!n) { sugClose(inp); return; } list.hidden = false; sugPlace(inp, list); inp.setAttribute('aria-expanded', 'true'); sugMark(inp, null); };
   const sugTake = (inp, li) => { sugClose(inp); usePath(inp, li.dataset.val, true); };
   document.addEventListener('focusin', (e) => sugOpen(e.target, false));
@@ -516,7 +517,7 @@
   const pathWord = (d) => (d.pick === 'file' ? 'file' : 'folder');
   function pathControl(d, v, a, id) {
     const opts = (d.options || []).filter((o) => o[0] !== ''), word = pathWord(d), title = d.label.replace(/\s*\(optional\)$/, ''), off = noChooser;
-    const list = opts.length ? `<ul role="listbox" class="path5-list" id="${id}-sug" aria-label="${esc(title)}: suggestions" hidden>${opts.map(([val, , desc], i) => `<li role="option" id="${id}-sug-${i}" data-val="${esc(val)}"><span class="l mono">${esc(val)}</span>${desc ? `<span class="d">${esc(desc)}</span>` : ''}</li>`).join('')}</ul>` : '';
+    const list = opts.length ? `<ul role="listbox" class="path5-list" id="${id}-sug" aria-label="${esc(title)}: suggestions" hidden>${opts.map(([val, , desc], i) => `<li role="option" id="${id}-sug-${i}" data-val="${esc(val)}" aria-selected="${val === (v ?? '')}"><span class="l mono">${esc(val)}</span>${desc ? `<span class="d">${esc(desc)}</span>` : ''}<span class="cur">Current</span></li>`).join('')}</ul>` : '';
     return `<span class="path5"><input ${a} class="mono" type="text" autocomplete="off" spellcheck="false" data-pick="${word}" data-title="${esc(title)}" aria-describedby="${id}-why" placeholder="${esc(d.placeholder || `Choose or paste a ${word}…`)}" value="${esc(v ?? '')}" data-exact="${esc(v ?? '')}"${opts.length ? ` role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${id}-sug"` : ''}><button type="button" data-act="u5-browse"${off ? ` disabled title="${esc(off)}"` : ''}>Browse…</button>${list}<span class="fhint path5-why" id="${id}-why" role="status"${off ? '' : ' hidden'}>${esc(off)}</span></span>`;
   }
   function control(d, v, id) {

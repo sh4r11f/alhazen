@@ -22,7 +22,9 @@ async function load(choose = () => ({available: true, cancelled: true}), change 
   const into = (inp) => { inp.focus(); ev(inp, 'focusin'); };
   /* The suggestions showing under a field, as their paths. */
   const shown = (name) => { const list = fld(name).querySelector('.path5-list'); return !list || list.hidden ? [] : [...list.querySelectorAll('li[role=option]')].filter((li) => !li.hidden).map((li) => li.dataset.val); };
-  return {page, fx, posts, $, $$, fld, ev, type, leave, into, shown, values: () => page.window.Forms.of($('#u5dialog')).form.values};
+  /* The one of them marked as the one the field holds. */
+  const current = (name) => { const list = fld(name).querySelector('.path5-list'); return !list ? [] : [...list.querySelectorAll('li[role=option]')].filter((li) => li.getAttribute('aria-selected') === 'true').map((li) => li.dataset.val); };
+  return {page, fx, posts, $, $$, fld, ev, type, leave, into, shown, current, values: () => page.window.Forms.of($('#u5dialog')).form.values};
 }
 const clean = (t) => assert.deepEqual(t.page.problems(), []);
 
@@ -104,7 +106,7 @@ test('Register: the interpreter is an empty field that reads "Find it in the fol
   const rows = [...list.querySelectorAll('li')];
   assert.ok(rows.length >= 1, 'the fixture has an interpreter');
   assert.ok(rows.every((li) => li.dataset.val !== ''), 'no empty row');
-  assert.ok(rows.every((li) => !li.hasAttribute('aria-selected') && !li.querySelector('.tick')), 'no tick rows');
+  assert.ok(rows.every((li) => li.getAttribute('aria-selected') === 'false' && !li.querySelector('.tick')), 'none is the current one: the field is empty');
   assert.equal(box.querySelector('select'), null);
   /* An explicit path overrides the default; Reset brings the empty field back. */
   t.type(inp, '/opt/py/bin/python'); await t.page.settle();
@@ -122,9 +124,11 @@ test('suggestions open when the field takes the keyboard, narrow as it is typed 
   assert.deepEqual(t.shown('localPath'), [], 'shut until the field is used');
   t.into(inp);
   assert.equal(inp.value, '/data/alpha', 'a new one starts with the first folder in use');
-  assert.deepEqual(t.shown('localPath'), ['/data/beta', '/mnt/gamma'], 'the others'); assert.equal(inp.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(t.shown('localPath'), ['/data/alpha', '/data/beta', '/mnt/gamma'], 'every one, the one in the field among them'); assert.equal(inp.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(t.current('localPath'), ['/data/alpha'], 'which is marked as the current one');
   assert.equal(list.querySelector('li.on'), null, 'none is marked until an arrow is pressed');
   t.type(inp, '/DATA'); assert.deepEqual(t.shown('localPath'), ['/data/alpha', '/data/beta'], 'the ones that hold what is typed, in any case');
+  assert.deepEqual(t.current('localPath'), [], 'what is typed is none of them');
   t.type(inp, '/nowhere'); assert.deepEqual(t.shown('localPath'), []); assert.equal(inp.getAttribute('aria-expanded'), 'false');
   /* Enter with no suggestion marked is not taken by the list. */
   let stopped = 0; t.ev(inp, 'keydown', {key: 'Enter', stopPropagation() { stopped += 1; }}); assert.equal(stopped, 0);
@@ -138,15 +142,15 @@ test('suggestions open when the field takes the keyboard, narrow as it is typed 
   assert.equal(inp.value, '/data/beta'); assert.equal(t.values().localPath, '/data/beta');
   assert.deepEqual(t.shown('localPath'), [], 'shut once one is taken'); assert.equal(inp.hasAttribute('aria-activedescendant'), false);
   assert.equal(t.page.document.activeElement, inp);
-  /* ArrowDown opens it again, without the one already in the field; Escape shuts it and leaves the dialog open. */
-  t.ev(inp, 'keydown', {key: 'ArrowDown'}); assert.deepEqual(t.shown('localPath'), ['/data/alpha', '/mnt/gamma']);
+  /* ArrowDown opens it again, whole, with the one now in the field marked; Escape shuts it and leaves the dialog open. */
+  t.ev(inp, 'keydown', {key: 'ArrowDown'}); assert.deepEqual(t.shown('localPath'), ['/data/alpha', '/data/beta', '/mnt/gamma']); assert.deepEqual(t.current('localPath'), ['/data/beta']);
   t.ev(inp, 'keydown', {key: 'Escape', stopPropagation() { stopped += 1; }}); assert.deepEqual(t.shown('localPath'), []); assert.equal(stopped, 2);
   assert.ok(t.page.dialog());
   /* A press on a suggestion takes it; leaving the field shuts the list. */
   t.into(inp); const row = [...list.querySelectorAll('li')].find((li) => li.dataset.val === '/mnt/gamma');
   t.ev(row, 'click'); await t.page.settle();
   assert.equal(t.values().localPath, '/mnt/gamma'); assert.deepEqual(t.shown('localPath'), []);
-  t.into(inp); assert.equal(t.shown('localPath').length, 2); t.leave(inp); assert.deepEqual(t.shown('localPath'), []);
+  t.into(inp); assert.equal(t.shown('localPath').length, 3); assert.deepEqual(t.current('localPath'), ['/mnt/gamma']); t.leave(inp); assert.deepEqual(t.shown('localPath'), []);
   clean(t);
 });
 
@@ -164,11 +168,15 @@ test('Project settings: the interpreter in use is in the field, and can be typed
   const box = t.fld('python'), inp = box.querySelector('.path5 input'), was = t.values().python;
   assert.ok(was, 'the fixture has an interpreter'); assert.equal(inp.value, was);
   assert.equal(box.querySelector('select'), null); assert.equal(box.querySelector('[data-act="u5-browse"]').textContent, 'Browse…');
-  t.into(inp); assert.deepEqual(t.shown('python'), [], 'the one in the field is not suggested to itself');
+  /* A list of choices shows the one chosen: the field's own interpreter is listed, marked as the current one, not an empty list. */
+  t.into(inp); assert.deepEqual(t.shown('python'), [was], 'the list is whole on focus'); assert.deepEqual(t.current('python'), [was], 'and the one in the field is marked');
+  assert.equal(inp.getAttribute('aria-expanded'), 'true'); assert.equal(box.querySelector('.path5-list li[aria-selected=true] .cur').textContent, 'Current');
   assert.equal(t.page.U.dirty(), false);
   t.type(inp, 'C:\\PyOrg312\\python.exe'); await t.page.settle();
   assert.equal(t.values().python, 'C:\\PyOrg312\\python.exe'); assert.equal(t.page.U.dirty(), true);
-  assert.deepEqual(t.shown('python'), []); t.type(inp, ''); assert.deepEqual(t.shown('python'), [was], 'emptied: the one found is offered');
+  assert.deepEqual(t.shown('python'), [], 'typing narrows the list'); t.type(inp, ''); assert.deepEqual(t.shown('python'), [was], 'emptied: the one found is offered'); assert.deepEqual(t.current('python'), [], 'and is no longer the current one');
+  t.type(inp, was.slice(0, -1)); assert.deepEqual(t.shown('python'), [was]); assert.deepEqual(t.current('python'), []);
+  t.type(inp, was); assert.deepEqual(t.current('python'), [was], 'typed in full: marked again');
   clean(t);
 });
 

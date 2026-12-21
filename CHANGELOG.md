@@ -75,7 +75,8 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   no longer lists the folders already registered (reading one again is the
   Overview card's **Reload from disk**), and the interpreters found are
   suggestions under the field, opened by focus or typing and taken with the
-  arrow keys and Enter. An empty interpreter field reads "Find it in the
+  arrow keys and Enter. On focus the list is whole, with the one the field
+  holds marked "Current"; typing narrows it. An empty interpreter field reads "Find it in the
   folder" and still means that. Where the system's chooser cannot open (a
   browser on another computer, a dashboard with no display, no chooser
   installed), Browse… is switched off with the reason as its tooltip and in
@@ -124,6 +125,13 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   tkinter panel was hung from a withdrawn window at a corner of the screen,
   so it opened there, cut off by the screen's edge with its buttons out of
   reach.
+- **Browse… on macOS answers with the path that was picked**, not with the
+  file a symbolic link points to. A virtual environment's `python` is a link
+  to the base interpreter, so picking `.venv/bin/python3.12` put the base
+  interpreter's path in the field, and saving it failed with "cannot import
+  alhazen". The panel is now an open panel that does not resolve aliases; a
+  linked folder stays the link too. The file the field holds is selected as
+  the panel opens, in its own folder.
 - The tkinter chooser, on every platform, opens in the middle of the screen:
   its parent window is one invisible point there, on top, instead of a
   withdrawn window at a corner. On macOS it is given no parent, so it is a
