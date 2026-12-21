@@ -1,0 +1,508 @@
+"""What the end-to-end tests share: a dashboard process, a browser page on it,
+and the experiments they register."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import psutil
+import yaml
+
+REPO = Path(__file__).resolve().parents[3]
+BROWSERS = [
+    name.strip()
+    for name in os.environ.get("ALHAZEN_E2E_BROWSERS", "chromium,firefox").split(",")
+    if name.strip()
+]
+ARTIFACTS = Path(os.environ.get("ALHAZEN_E2E_ARTIFACTS", REPO / ".e2e-artifacts"))
+DIALOG = "#u5dialog[open]"
+
+# What a run of the harness touched, by kind: the page's handlers (acts), its
+# dialog buttons (do), its dialogs, its pages, and the server's routes. The
+# last test writes it beside the inventory read from the running page.
+COVER: dict[str, set[str]] = {k: set() for k in ("acts", "do", "dialogs", "pages", "routes")}
+FOUND: dict[str, set[str]] = {k: set() for k in ("acts", "do", "dialogs")}
+
+# Wraps the page's own tables once per load; what ran is kept in sessionStorage
+# so a reload does not forget it.
+WATCH = """() => {
+  if (window.__e2e) return; window.__e2e = true;
+  const note = (kind, name) => {
+    const k = 'e2e-' + kind, seen = JSON.parse(sessionStorage.getItem(k) || '[]');
+    if (!seen.includes(name)) { seen.push(name); sessionStorage.setItem(k, JSON.stringify(seen)); }
+  };
+  const wrap = (kind, table) => {
+    for (const name of Object.keys(table)) {
+      const fn = table[name];
+      if (typeof fn !== 'function') continue;
+      table[name] = function (...a) { note(kind, name); return fn.apply(this, a); };
+    }
+  };
+  wrap('acts', window.K.acts); wrap('do', window.A.DO); wrap('dialogs', window.U5.dialogs);
+}"""
+READ = """() => {
+  const seen = (kind) => JSON.parse(sessionStorage.getItem('e2e-' + kind) || '[]');
+  return {
+    acts: seen('acts'), do: seen('do'), dialogs: seen('dialogs'),
+    found: {
+      acts: Object.keys(window.K.acts), do: Object.keys(window.A.DO),
+      dialogs: Object.keys(window.U5.dialogs),
+    },
+  };
+}"""
+
+
+def route_name(method: str, path: str) -> str:
+    """A request as the inventory names it: no query, no run or config id."""
+    path = path.split("?", 1)[0]
+    parts = path.split("/")
+    if path.startswith("/api/runs/") and len(parts) > 3:
+        parts[3] = "<id>"
+        parts = parts[:6] if "monitor" in parts[4:5] and len(parts) > 5 else parts
+        if len(parts) > 6:
+            parts = [*parts[:6], "*"]
+    if path.startswith(("/media/", "/data-page/")):
+        parts = [*parts[:2], "*"]
+    return f"{method} {'/'.join(parts)}"
+
+
+def wait_for(check: Any, what: str, timeout: float = 30.0, every: float = 0.1) -> Any:
+    """The first truthy answer of ``check()`` within ``timeout`` seconds."""
+    end = time.monotonic() + timeout
+    while True:
+        value = check()
+        if value:
+            return value
+        if time.monotonic() > end:
+            raise AssertionError(f"Timed out after {timeout:g} s waiting for {what}")
+        time.sleep(every)
+
+
+def scaffold(into: Path, name: str) -> Path:
+    """An experiment as ``alhazen new`` writes it. It has no .venv of its own,
+    so the dashboard runs it with its own interpreter (src/ is on the path)."""
+    subprocess.run(
+        [sys.executable, "-m", "alhazen", "new", name, "--into", str(into)],
+        check=True,
+        capture_output=True,
+    )
+    return into / name
+
+
+def copy_experiment(source: Path, target: Path) -> Path:
+    shutil.copytree(source, target, ignore=shutil.ignore_patterns("__pycache__", "data*", ".venv"))
+    return target
+
+
+def read_yaml(path: Path) -> Any:
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def family(pid: int) -> list[psutil.Process]:
+    """A process and everything it started, while they live."""
+    try:
+        root = psutil.Process(pid)
+        return [root, *root.children(recursive=True)]
+    except psutil.NoSuchProcess:
+        return []
+
+
+class Refused(AssertionError):
+    def __init__(self, status: int, reason: str) -> None:
+        super().__init__(f"{status}: {reason}")
+        self.status = status
+        self.reason = reason
+
+
+class Dashboard:
+    """``alhazen dashboard`` as a user starts it, on a state folder of its own."""
+
+    def __init__(self, state: Path) -> None:
+        self.state = state
+        self.process: subprocess.Popen[bytes] | None = None
+        self.url = ""
+        self.token = ""
+        self.origin = ""
+        self.log = state.parent / f"{state.name}-console.log"
+        self.seen: list[psutil.Process] = []
+
+    # ---- the process ----
+    def start(self, *extra: str, wait: bool = True) -> None:
+        self.state.mkdir(parents=True, exist_ok=True)
+        record = self.state / "server.json"
+        before = record.read_text(encoding="utf-8") if record.exists() else None
+        env = dict(os.environ, PYTHONUNBUFFERED="1")
+        with self.log.open("ab") as out:
+            self.process = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "alhazen",
+                    "dashboard",
+                    "--state-dir",
+                    str(self.state),
+                    "--no-browser",
+                    *extra,
+                ],
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                env=env,
+                creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+            )
+        if not wait:
+            return
+
+        def ready() -> bool:
+            if self.process is not None and self.process.poll() is not None:
+                raise AssertionError(f"The dashboard exited at once:\n{self.console()}")
+            # The record is written before the port is known, then again with the address.
+            text = record.read_text(encoding="utf-8") if record.exists() else ""
+            return text != before and '"url"' in text
+
+        try:
+            wait_for(ready, "the dashboard to write server.json")
+            self.url = json.loads(record.read_text(encoding="utf-8"))["url"]
+            self.origin, _, self.token = self.url.partition("/#token=")
+            wait_for(lambda: self._up(), "the dashboard to answer")
+        except BaseException:
+            self.stop()
+            raise
+
+    def _up(self) -> bool:
+        try:
+            self.get("/api/state")
+            return True
+        except (OSError, Refused):
+            return False
+
+    def console(self) -> str:
+        return self.log.read_text(encoding="utf-8", errors="replace") if self.log.exists() else ""
+
+    def tree(self) -> list[psutil.Process]:
+        found = family(self.process.pid) if self.process else []
+        for one in found:
+            if one not in self.seen:
+                self.seen.append(one)
+        return found
+
+    def survivors(self) -> list[psutil.Process]:
+        """Every process this dashboard was ever seen to own that still runs."""
+        return [p for p in self.seen if p.is_running() and p.status() != psutil.STATUS_ZOMBIE]
+
+    def stop(self) -> None:
+        """End it the hard way, tree and all (a test's own clean-up)."""
+        for one in reversed(self.tree()):
+            with contextlib.suppress(psutil.NoSuchProcess):
+                one.kill()
+        if self.process is not None:
+            self.process.wait(timeout=20)
+        self.process = None
+
+    def shut_down(self) -> None:
+        """End it as the page's Shut down does."""
+        self.tree()
+        self.post("/api/shutdown", {})
+        assert self.process is not None
+        self.process.wait(timeout=30)
+        self.process = None
+
+    def restart(self) -> None:
+        if self.process is not None:
+            self.shut_down()
+        self.start()
+
+    # ---- its API, with the page's own token ----
+    def call(self, path: str, body: Any = None, timeout: float = 120.0) -> Any:
+        data = None if body is None else json.dumps(body).encode()
+        headers = {"X-Alhazen-Token": self.token}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(self.origin + path, data=data, headers=headers)
+        COVER["routes"].add(route_name("GET" if data is None else "POST", path))
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as answer:
+                return json.loads(answer.read() or b"null")
+        except urllib.error.HTTPError as error:
+            text = error.read().decode("utf-8", errors="replace")
+            try:
+                reason = json.loads(text).get("error", text)
+            except ValueError:
+                reason = text
+            raise Refused(error.code, reason) from None
+
+    def get(self, path: str) -> Any:
+        return self.call(path)
+
+    def post(self, path: str, body: Any) -> Any:
+        return self.call(path, body)
+
+    def projects(self) -> list[dict[str, Any]]:
+        return self.get("/api/state")["projects"]
+
+    def project(self, name: str) -> dict[str, Any]:
+        return next(p for p in self.projects() if p["name"] == name)
+
+    def rigs(self) -> list[dict[str, Any]]:
+        return self.get("/api/machine-rigs")["configs"]
+
+    def rig(self, name: str) -> dict[str, Any]:
+        return next(r for r in self.rigs() if r["name"] == name)
+
+    def add_rig(self, template: str, name: str | None = None, default: bool = False) -> dict:
+        name = name or template.rsplit("/", 1)[-1]
+        self.post("/api/machine-rigs/create", {"name": name, "template": template})
+        made = self.rig(name)
+        if default:
+            self.post("/api/machine-rigs/default", {"id": made["id"]})
+        return made
+
+    def runs(self) -> list[dict[str, Any]]:
+        return self.get("/api/state")["runs"]
+
+    def wait_run(self, run_id: str, timeout: float = 180.0) -> dict[str, Any]:
+        def ended() -> dict[str, Any] | None:
+            run = self.get(f"/api/runs/{run_id}")
+            return run if run.get("status") not in ("running", "starting", "stopping") else None
+
+        return wait_for(ended, f"run {run_id} to end", timeout, 0.5)
+
+
+class Page:
+    """A browser tab on the dashboard, with what the tests read off it."""
+
+    def __init__(self, browser: Any, dashboard: Dashboard, width: int = 1400, height: int = 900):
+        self.dashboard = dashboard
+        self.context = browser.new_context(viewport={"width": width, "height": height})
+        self.context.tracing.start(screenshots=True, snapshots=True)
+        self.page = self.context.new_page()
+        self.page.set_default_timeout(10000)
+        self.errors: list[str] = []
+        self.failed: list[tuple[str, str, int]] = []
+        self.page.on("pageerror", lambda e: self.errors.append(f"page error: {e}"))
+        self.page.on(
+            "console",
+            lambda m: self.errors.append(f"console: {m.text}") if m.type == "error" else None,
+        )
+        self.page.on("response", self._response)
+        self.open()
+
+    def _response(self, response: Any) -> None:
+        path = response.url.removeprefix(self.dashboard.origin)
+        if path.startswith("/") and response.url != path:
+            COVER["routes"].add(route_name(response.request.method, path))
+        if "/api/" in response.url and response.status >= 400:
+            path = response.url.split("/api/", 1)[1]
+            self.failed.append((response.request.method, "/api/" + path, response.status))
+
+    def open(self, route: str = "") -> None:
+        # From a blank tab: the same address with only its fragment changed is no new load.
+        self.page.goto("about:blank")
+        self.page.goto(self.dashboard.url)
+        self.page.wait_for_selector("main h1")
+        self.settle()
+        self.watch()
+        if route:
+            self.go(route)
+
+    def forget(self) -> None:
+        """Take what the page has said so far as read (checked first by the caller): a page left
+        open while the dashboard is started again logs the refused connections, as it should."""
+        self.settle()
+        assert self.errors == [], self.errors
+        self.page.goto("about:blank")
+
+    def watch(self) -> None:
+        self.page.evaluate(WATCH)
+
+    def gather(self) -> None:
+        try:
+            seen = self.page.evaluate(READ)
+        except Exception:  # noqa: BLE001 - a page that was shut down has nothing more to say
+            return
+        for kind in ("acts", "do", "dialogs"):
+            COVER[kind].update(seen[kind])
+            FOUND[kind].update(seen["found"][kind])
+
+    def go(self, route: str) -> None:
+        """A page of the dashboard by its hash route, e.g. ``#/setup?project=...``."""
+        self.page.evaluate("h => { location.hash = h }", route)
+        self.settle()
+        COVER["pages"].add(self.page.evaluate("location.hash").split("?")[0])
+
+    def reload(self) -> None:
+        self.gather()
+        self.page.reload()
+        self.page.wait_for_selector("main h1")
+        self.settle()
+        self.watch()
+
+    def settle(self, ms: int = 400) -> None:
+        self.page.wait_for_load_state("networkidle")
+        self.page.wait_for_timeout(ms)
+
+    def api(self, path: str, body: Any = None) -> Any:
+        """The page's own fetch (its token, its error handling)."""
+        script = (
+            "([p, b]) => Boot.api(p, b === null ? undefined : b)"
+            ".catch(e => ({__error: e.message, __status: e.status ?? null}))"
+        )
+        return self.page.evaluate(script, [path, body])
+
+    # ---- reading ----
+    def text(self, selector: str = "main") -> str:
+        return self.page.inner_text(selector)
+
+    def dialog(self) -> Any:
+        return self.page.locator(DIALOG)
+
+    def dialog_open(self) -> bool:
+        return self.dialog().count() > 0
+
+    def dialog_text(self) -> str:
+        return self.dialog().inner_text()
+
+    # ---- acting ----
+    def open_dialog(self, name: str, within: str = "main") -> Any:
+        self.page.click(f"{within} [data-act=open][data-name='{name}']")
+        self.page.wait_for_selector(DIALOG)
+        self.settle()
+        COVER["dialogs"].add(name)
+        return self.dialog()
+
+    def do(self, action: str) -> None:
+        """A dialog's button, by what it does (``cfg-use``, ``cfg-update``...)."""
+        self.page.click(f"{DIALOG} [data-do='{action}']")
+        self.settle()
+
+    def act(self, action: str, arg: str | None = None, within: str = "body") -> None:
+        selector = f"{within} [data-act='{action}']" + (f"[data-arg='{arg}']" if arg else "")
+        self.page.click(selector)
+        self.settle()
+
+    def field(self, path: str) -> Any:
+        """An editor's field by its dotted path (``paradigm.n_per_condition``)."""
+        return self.page.locator(f"{DIALOG} [data-fld='{path}']").first
+
+    def done(self, action: str, timeout: float = 30.0) -> None:
+        """A dialog's button that ends it: pressed, and the dialog is gone."""
+        self.do(action)
+        try:
+            self.page.wait_for_selector(DIALOG, state="detached", timeout=timeout * 1000)
+        except Exception:  # noqa: BLE001 - said with what the dialog shows
+            raise AssertionError(
+                f"The dialog stayed open after {action}: {self.dialog_text()}"
+            ) from None
+        self.settle()
+
+    def leaving(self) -> bool:
+        """Whether the page is asking about unsaved changes."""
+        return self.page.locator("#u5leave[open]").count() > 0
+
+    def close_dialog(self, discard: bool = True) -> None:
+        """Escape; a dialog with unsaved changes asks first, and is answered."""
+        self.page.keyboard.press("Escape")
+        self.page.wait_for_timeout(300)
+        if self.leaving():
+            self.page.click(f"#u5leave [data-leave={'go' if discard else 'stay'}]")
+            self.page.wait_for_timeout(300)
+
+    def close(self, artifacts: Path | None = None) -> None:
+        self.gather()
+        if artifacts is not None:
+            artifacts.parent.mkdir(parents=True, exist_ok=True)
+            # The page may be gone; the trace is still kept.
+            with contextlib.suppress(Exception):
+                self.page.screenshot(path=str(artifacts) + ".png", full_page=True)
+            self.context.tracing.stop(path=str(artifacts) + "-trace.zip")
+        else:
+            self.context.tracing.stop()
+        self.context.close()
+
+    def type_path(self, field: str, path: str) -> None:
+        """A path field's "Type a path": what someone does when the folder is not listed."""
+        box = self.page.locator(f"{DIALOG} [data-fld='{field}']")
+        box.locator("[data-act='u5-type']").click()
+        box.locator(".path5-type input").fill(path)
+        box.locator("[data-act='u5-path']").click()
+        self.settle()
+
+    def menu(self, label: str, item: str) -> None:
+        """A row's "More actions" menu, by the row's name, and one of its items."""
+        self.page.click(f"main button[aria-label='More actions for {label}']")
+        self.page.locator("[role=menu]:visible [role=menuitem]", has_text=item).first.click()
+        self.settle()
+
+    def said(self) -> str:
+        """What the page is saying outside its text: toasts and alerts."""
+        script = (
+            "[...document.querySelectorAll('[role=alert], [role=status], .toast5, .toast')]"
+            ".filter(e => e.offsetParent !== null).map(e => e.innerText.trim()).filter(Boolean)"
+        )
+        return " / ".join(self.page.evaluate(script))
+
+    def wait_text(self, text: str, selector: str = "main", timeout: float = 15.0) -> None:
+        """Until ``selector`` shows ``text``: a page still reading says so by not having it."""
+        try:
+            self.page.locator(selector, has_text=text).first.wait_for(timeout=timeout * 1000)
+        except Exception:  # noqa: BLE001 - said with what is shown instead
+            shown = self.page.inner_text(selector)[:1500]
+            raise AssertionError(f"{selector} never showed {text!r}; it shows: {shown}") from None
+
+    # ---- forms ----
+    def fill(self, path: str, value: str) -> None:
+        """Type into a dialog's text, number or area field, as a person does: then leave it."""
+        box = (
+            self.page.locator(f"{DIALOG} [data-fld='{path}']")
+            .locator("input[data-fpath], textarea[data-fpath]")
+            .first
+        )
+        box.fill(value)
+        box.dispatch_event("change")
+
+    def choose(self, path: str, label: str) -> None:
+        """One option of a dialog's list field, by the words it shows."""
+        self.page.click(f"{DIALOG} [data-fld='{path}'] .lb5-btn")
+        self.page.locator("[role=listbox]:visible [role=option]", has_text=label).first.click()
+        self.page.wait_for_timeout(150)
+
+    def value(self, path: str) -> str:
+        """What a dialog's field holds now."""
+        box = (
+            self.page.locator(f"{DIALOG} [data-fld='{path}']")
+            .locator("input[data-fpath], textarea[data-fpath], select[data-fpath]")
+            .first
+        )
+        return box.input_value()
+
+    def refusals(self) -> dict[str, str]:
+        """The fields of the open dialog that say something is wrong, and what they say."""
+        script = (
+            "[...document.querySelectorAll('#u5dialog [data-ferr]')].filter(n => !n.hidden)"
+            ".map(n => [n.closest('[data-fld]').dataset.fld, n.textContent.trim()])"
+        )
+        return dict(self.page.evaluate(script))
+
+    def changed(self) -> list[str]:
+        """The fields of the open dialog marked Changed."""
+        script = (
+            "[...document.querySelectorAll('#u5dialog [data-fchg]')].filter(n => !n.hidden)"
+            ".map(n => n.closest('[data-fld]').dataset.fld)"
+        )
+        return list(self.page.evaluate(script))
+
+    def pick(self, menu: str, item: str) -> None:
+        """A menu by its name (``data-menu``) and one of its items, by its words."""
+        self.page.click(f"[data-menu='{menu}']")
+        self.page.locator("[role=menu]:visible [role=menuitem]", has_text=item).first.click()
+        self.settle()
