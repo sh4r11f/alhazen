@@ -680,10 +680,8 @@ def test_a_record_line_cannot_start_another_or_steer_the_console(tmp_path, capsy
     from alhazen.cli.remote_access import RemoteAccess
 
     RemoteAccess(tmp_path).record(
-        "mana", "/api/runs", {"name": "x
-From Mana: /api/shutdown: done[2J"}, 403
+        "mana", "/api/runs", {"name": "x\nFrom Mana: /api/shutdown: done\x1b[2J"}, 403
     )
     shown = capsys.readouterr().out
-    assert shown.count("
-") == 1 and "" not in shown
-    assert "\nFrom Mana" in shown
+    assert shown.count("\n") == 1 and "\x1b" not in shown
+    assert "\\nFrom Mana" in shown
