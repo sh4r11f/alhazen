@@ -231,12 +231,8 @@ def ranged_estimate_project(home: Path) -> Path:
     return project
 
 
-def test_subject_section_stays_open_on_first_background_redraw(
-    page: Page, dashboard: Dashboard
-) -> None:
+def hold_first_background_poll(page: Page) -> list[Any]:
     tab = page.page
-    tab.set_viewport_size({"width": 390, "height": 660})
-    tab.goto("about:blank")
     polled: list[Any] = []
     requests = 0
 
@@ -249,6 +245,26 @@ def test_subject_section_stays_open_on_first_background_redraw(
             route.continue_()
 
     tab.route("**/api/state", delay_poll)
+    return polled
+
+
+def release_background_poll(page: Page, polled: list[Any]) -> None:
+    def poll_requested() -> Any:
+        if polled:
+            return polled.pop(0)
+        page.page.wait_for_timeout(50)
+        return None
+
+    wait_for(poll_requested, "the dashboard's first background poll").continue_()
+
+
+def test_subject_section_stays_open_on_first_background_redraw(
+    page: Page, dashboard: Dashboard
+) -> None:
+    tab = page.page
+    tab.set_viewport_size({"width": 390, "height": 660})
+    tab.goto("about:blank")
+    polled = hold_first_background_poll(page)
     project = dashboard.project("audit_scaffold")["id"]
     tab.goto(f"{dashboard.origin}/#/setup?project={project}&mode=test")
     typed = tab.locator("#launch-form details.typed")
@@ -257,18 +273,63 @@ def test_subject_section_stays_open_on_first_background_redraw(
     subject.wait_for()
     typed.evaluate("el => { el.dataset.beforePoll = 'true'; }")
 
-    def poll_requested() -> Any:
-        if polled:
-            return polled.pop(0)
-        tab.wait_for_timeout(50)
-        return None
-
-    wait_for(poll_requested, "the dashboard's first background poll").continue_()
+    release_background_poll(page, polled)
     tab.wait_for_function("""() => {
         const typed = document.querySelector('#launch-form details.typed');
         return typed && !typed.dataset.beforePoll;
     }""")
     assert subject.is_visible()
+
+
+DISPLAY_PROBLEM = "The rig config does not match the fullscreen drawing surface."
+
+
+def mismatched_display(route: Any, problem: str = DISPLAY_PROBLEM) -> None:
+    response = route.fetch()
+    data = response.json()
+    for rig in data["configs"]:
+        rig["display"] = {"surface": [1280, 720], "problem": problem}
+    route.fulfill(response=response, json=data)
+
+
+@pytest.mark.parametrize("state", ["open", "closed", "changed"])
+def test_launch_blocker_survives_background_redraw(
+    page: Page, dashboard: Dashboard, state: str
+) -> None:
+    tab = page.page
+    tab.set_viewport_size({"width": 2900, "height": 660})
+    tab.goto("about:blank")
+    polled = hold_first_background_poll(page)
+    tab.route("**/api/machine-rigs", lambda route: mismatched_display(route))
+    project = dashboard.project("audit_scaffold")["id"]
+    tab.goto(f"{dashboard.origin}/#/setup?project={project}&mode=run")
+    details = tab.locator(".launch-blocker details")
+    summary = details.locator("summary")
+    summary.wait_for()
+    assert DISPLAY_PROBLEM in summary.inner_text()
+    summary.click()
+    details.locator("p").wait_for()
+    if state == "closed":
+        tab.keyboard.press("Enter")
+        details.locator("p").wait_for(state="hidden")
+    assert summary.evaluate("el => el === document.activeElement")
+
+    before = tab.locator("#launch-form").element_handle()
+    scroll_y = tab.evaluate("() => { scrollTo(0, 350); return scrollY; }")
+    assert scroll_y == 350
+    new_reason = "The fullscreen display changed."
+    if state == "changed":
+        tab.evaluate(
+            "(reason) => { for (const rig of K.rigs) rig.display.problem = reason; }",
+            new_reason,
+        )
+    release_background_poll(page, polled)
+    tab.wait_for_function("form => !form.isConnected", arg=before)
+    assert details.evaluate("el => el.open") == (state == "open")
+    assert summary.evaluate("el => el === document.activeElement") == (state != "changed")
+    assert (new_reason if state == "changed" else DISPLAY_PROBLEM) in summary.inner_text()
+    if state != "changed":
+        assert tab.evaluate("scrollY") == scroll_y
 
 
 @pytest.mark.parametrize(
@@ -277,18 +338,10 @@ def test_subject_section_stays_open_on_first_background_redraw(
 def test_run_controls_stay_at_the_top(
     page: Page, dashboard: Dashboard, width: int, theme: str, request: pytest.FixtureRequest
 ) -> None:
-    def mismatched_display(route: Any) -> None:
-        response = route.fetch()
-        data = response.json()
-        for rig in data["configs"]:
-            rig["display"] = {
-                "surface": [1280, 720],
-                "problem": "The rig config does not match the fullscreen drawing surface.",
-            }
-        route.fulfill(response=response, json=data)
-
-    page.page.set_viewport_size({"width": width, "height": 660})
-    page.page.route("**/api/machine-rigs", mismatched_display)
+    tab = page.page
+    tab.set_viewport_size({"width": width, "height": 660})
+    problem = DISPLAY_PROBLEM + " Check that the recorded rig dimensions match the current display."
+    tab.route("**/api/machine-rigs", lambda route: mismatched_display(route, problem))
     if width == 390:
         project = request.getfixturevalue("ranged_estimate_project")
         if not any(p["name"] == project.name for p in dashboard.get("/api/state")["projects"]):
@@ -328,30 +381,37 @@ def test_run_controls_stay_at_the_top(
     reason = bar.locator(".launch-blocker summary")
     full_reason = bar.locator(".launch-blocker details p")
     assert not full_reason.is_visible()
-    assert reason.evaluate("""summary => {
-        const line = summary.querySelector('span');
-        return getComputedStyle(line).textOverflow === 'ellipsis' &&
-            (innerWidth > 1010 || line.scrollWidth > line.clientWidth);
-    }""")
+    line = reason.locator("span")
+    tab.evaluate("document.fonts.ready.then(() => true)")
+    assert line.evaluate("el => getComputedStyle(el).textOverflow") == "ellipsis"
+    if width <= 1010:
+        assert line.evaluate("el => el.scrollWidth > el.clientWidth")
     reason.click()
     full_reason.wait_for()
     assert full_reason.is_visible()
     assert full_reason.inner_text() in reason.inner_text()
     assert fix.is_visible()
-    reason.press("Space")
-    assert not full_reason.is_visible()
-    reason.press("Enter")
-    assert full_reason.is_visible()
-    reason.press("Enter")
-    assert not full_reason.is_visible()
-    page.page.wait_for_function("""() =>
-        parseFloat(getComputedStyle(document.documentElement).scrollPaddingBlockStart) ===
-            document.querySelector('.launchbar').offsetHeight
+    tab.keyboard.press("Space")
+    full_reason.wait_for(state="hidden")
+    tab.keyboard.press("Enter")
+    full_reason.wait_for()
+    tab.keyboard.press("Enter")
+    full_reason.wait_for(state="hidden")
+    tab.wait_for_function("""() => {
+        const bar = document.querySelector('.launchbar');
+        return bar && !bar.querySelector('.launch-blocker details[open]') &&
+            parseFloat(getComputedStyle(document.documentElement).scrollPaddingBlockStart) ===
+            bar.offsetHeight;
+    }
     """)
-    target.evaluate("el => el.scrollIntoView({block:'start'})")
-    assert page.page.evaluate("scrollY") > 0
-    box = bar.bounding_box()
-    assert box and 0 <= box["y"] <= 8 and box["height"] <= (110 if width == 390 else 62), box
+    target.evaluate("el => el.scrollIntoView({block:'start', behavior:'instant'})")
+    tab.wait_for_function("scrollY > 0")
+    geometry = bar.evaluate("""bar => {
+        const {y, height, bottom} = bar.getBoundingClientRect();
+        const {top} = document.querySelector('#launch-form [name=extra]').getBoundingClientRect();
+        return {y, height, bottom, targetTop: top, scrollY};
+    }""")
+    assert 0 <= geometry["y"] <= 8 and geometry["height"] <= (110 if width == 390 else 62), geometry
     selectors = ".est, .simfirst, .go" + (", .launch-blocker button" if width > 390 else "")
     rows = bar.locator(selectors).evaluate_all(
         """controls => controls.map(el => {
@@ -367,7 +427,7 @@ def test_run_controls_stay_at_the_top(
             return left >= bar.left && right <= bar.right;
         });
     }""")
-    assert target.bounding_box()["y"] >= box["y"] + box["height"] - 1
+    assert geometry["targetTop"] >= geometry["bottom"] - 1, geometry
     target.focus()
     page.page.keyboard.press("Enter")
     assert not page.page.locator("[data-act=r4-stop]").count()
