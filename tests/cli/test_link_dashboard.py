@@ -333,7 +333,8 @@ def test_answers_nobody_fetches_are_let_go(world, monkeypatch):
     _big(world, monkeypatch, "x" * 2_000_000)
     names = [_ask(world, "/api/state")["chunks"]["id"] for _ in range(4)]
     assert list(world.rig.forward._kept) == names[-2:]
-    monkeypatch.setattr(link_forward, "KEPT_S", 0.0)
+    # Less than no time: two answers can fall in one tick of the Windows clock.
+    monkeypatch.setattr(link_forward, "KEPT_S", -1.0)
     newest = _ask(world, "/api/state")["chunks"]["id"]
     assert list(world.rig.forward._kept) == [newest]
 
