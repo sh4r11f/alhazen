@@ -361,18 +361,33 @@ def choose_rig(page: Page, name: str) -> None:
 def test_a_training_stage_is_rehearsed_without_initials(
     page: Page, dashboard: Dashboard, trained: str, ladder: Path
 ) -> None:
+    fitted(dashboard, "bench-fits")  # before the page is opened, so its Rig menu offers it
     setup(page, dashboard, "training", "ladder_exp")
-    choose_rig(page, fitted(dashboard, "bench-fits"))
+    # The server's estimate of this very launch: the launch row is read once it has answered.
+    with page.page.expect_response(
+        lambda r: r.url.endswith("/api/estimate") and "(bench-fits)" in r.text()
+    ) as asked:
+        choose_rig(page, "bench-fits")
+    estimate = asked.value.json()
     offered = page.page.evaluate(
         "[...document.querySelectorAll('main select[name=mode] option')].map(o => o.value)"
     )
     assert "training" in offered, offered
     assert {"ladder", "stage", "rehearse"} <= set(shown(page))
     assert "paramSet" not in shown(page)  # the stage names its own
-    # On a development rig the stage itself is refused, in training's words.
-    note = page.text("#launch-note")
-    assert "Training drives a real subject" in note and "keeps rehearsal data only" in note
-    assert "Tick Rehearse" in note
+    # On a development rig the stage itself is refused, and the row says so in the
+    # server's words whichever of the page and the estimate spoke first.
+    assert estimate["status"] == "refused", estimate
+    said = " ".join(estimate["reason"].split())
+    page.wait_text("This launch would be refused")
+    page.page.wait_for_function(
+        "said => (document.querySelector('#launch-note') || {textContent: ''})"
+        r".textContent.replace(/\s+/g, ' ').includes(said)",
+        arg=said,
+    )
+    note = " ".join(page.text("#launch-note").split())
+    assert note.startswith("Cannot start.") and said in note, note
+    assert "this machine's rig (bench-fits) is a development rig" in note
     assert page.page.locator("main [data-act=r4-start]").first.is_disabled()
     put(page, "usubject", "m01")
     put(page, "uinitials", "")
