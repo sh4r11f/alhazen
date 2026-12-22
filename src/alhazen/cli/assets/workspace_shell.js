@@ -572,7 +572,7 @@
   }
   S4.refreshRuns = refreshRuns;
   /* The page around this one put an experiment on this machine: the lists are read again. */
-  window.addEventListener('alhazen-refresh', () => { refreshRuns(true); });
+  window.addEventListener('alhazen-refresh', async () => { await window.Boot.load(['library', 'rig_templates']); refreshRuns(true); });
   /* Another experiment was opened in place: the run this page showed, its estimate and what Results had chosen were the old one's. */
   K.onOpen.push(() => {
     Object.assign(run, {state: 'ready', id: '', key: '', href: '', at: 0, fresh: false, confirm: false, starting: false, stopping: false, error: '', stopAsked: false});

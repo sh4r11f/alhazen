@@ -116,3 +116,13 @@ test('an experiment put on the machine shows when the page around it says so', a
   await settle(); await settle();
   assert.ok(t.page.main().includes('Newly installed'));
 });
+
+test('the library list and the rig presets are read again with it', async () => {
+  let fx = null;
+  const t = await load({hash: '#/overview', change: (f) => { remote()(f); fx = f; }, library: () => {}});
+  fx.library = Object.assign({}, fx.library, {fetched: 12345});
+  fx.rig_templates = Object.assign({}, fx.rig_templates, {suggested: 'newly:lab'});
+  t.page.window.dispatchEvent(new t.page.window.Event('alhazen-refresh'));
+  await settle(); await settle();
+  assert.equal(t.page.window.FX.library.fetched, 12345); assert.equal(t.page.window.FX.rig_templates.suggested, 'newly:lab');
+});
