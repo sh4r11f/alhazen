@@ -27,7 +27,47 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ## Unreleased
 
+### Fixed
+
+- **Test mode on a rig with a simulated display and the mouse tracker.**
+  `--mode test --rig lab-rehearsal` (and any rig extending it) ended in
+  `AttributeError: '_RecordingWindow' object has no attribute
+  'getContentScaleFactor'`: the mouse tracker was handed the simulated
+  display's stand-in for a window. The rig's own comments and docs/modes.md
+  say whole sessions are rehearsed there, so it now runs to its end: the
+  tracker stands down, gaze is recorded blank, the mode line says so, and the
+  data goes under the rehearsal root. Simulate there no longer builds the
+  mouse either when a task has no autopilot tracker. Run and training with
+  something else simulated refuse in one sentence before anything is
+  written, as `--mouse` does. `make_tracker` refuses the pair for any other
+  caller. `tests/unit/test_modes_windowless_rigs.py` runs every mode against
+  those rigs with and without `--headless` and `--windowed`.
+- **Two `alhazen dashboard` started at once opened a dead address.** The one
+  refused the workspace read `server.json` before the other had written its
+  own, found the record of a dashboard killed weeks earlier, and opened and
+  named that address. The holder now replaces the record as soon as it has
+  the lock, and the one refused waits (up to 30 s) for a record whose process
+  exists and whose address answers with its token as this workspace's
+  dashboard before naming or opening it; if none does, it opens nothing and
+  says so. If the holder goes away meanwhile it serves the workspace itself.
+  `--no-browser` opens nothing in any of these.
+
+### Changed
+
+- **`alhazen dashboard` comes up sooner.** Importing `alhazen` no longer
+  imports everything it exports (the names load on first use), pandas and
+  paramiko load when first used, and building the command line no longer
+  imports the analysis for `verify-recording`'s defaults. Measured on a
+  Windows VM by `scripts/profile_dashboard_start.py`: warm, process start to
+  address 0.8 s before and 0.5 s after; with no `.pyc` files, 3.6 to 4.5 s
+  before and 1.8 to 2.0 s after. What the pages show is unchanged.
+
 ### Added
+
+- **`link` in `server.json`.** `true` when the dashboard can be reached
+  through the terminal link, `false` when it was started without it; absent
+  from a dashboard older than this. A tool can tell which it is without
+  starting one.
 
 - **This dashboard from a paired page (Mana's Open dashboard).** The terminal
   link has a `dashboard` call that passes one request (GET or POST) of the

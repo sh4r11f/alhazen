@@ -8,11 +8,18 @@ without a setting. The work is in the phase (task/phases/adjustment.py).
 
 from __future__ import annotations
 
-import numpy as np
-import pandas as pd
+from typing import TYPE_CHECKING
 
+import numpy as np
+
+from alhazen._lazy import lazy_module
 from alhazen.core.engine import TrialResult
 from alhazen.paradigms.base import Condition, RetryPlacement, SimpleSequence
+
+if TYPE_CHECKING:
+    import pandas as pd
+else:
+    pd = lazy_module("pandas")
 
 
 class AdjustmentTrials(SimpleSequence):

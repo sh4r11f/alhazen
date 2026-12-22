@@ -27,6 +27,7 @@ from alhazen.devices.eyetracker.scripted import ScriptedTracker as ScriptedTrack
 from alhazen.devices.eyetracker.viewpixx import ViewPixxTracker
 from alhazen.display.backend import DisplayBackend
 from alhazen.display.screen import Screen
+from alhazen.display.simulated import SimulatedDisplay
 from alhazen.errors import ConfigError
 
 
@@ -79,6 +80,17 @@ def make_tracker(
         if display is None:
             raise ConfigError(
                 "eyetracker backend 'mouse_sim' needs an open display to read the mouse from"
+            )
+        if isinstance(display, SimulatedDisplay):
+            # PsychoPy's Mouse reads a real window; handed the simulated
+            # display's stand-in it fails inside PsychoPy with an
+            # AttributeError. The modes settle this before a session is built
+            # (modes/session.py rig_for_mode); this is for every other caller.
+            raise ConfigError(
+                "eyetracker backend 'mouse_sim' reads the mouse cursor over a window, and a "
+                "simulated display has none. Use a rig with a screen, or simulate the tracker "
+                "with the task's autopilot (--simulate tracker --gaze autopilot, or --mode "
+                "simulate)."
             )
         return MouseSimTracker(display, screen, clock, cfg)
     raise ConfigError(

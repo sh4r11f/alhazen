@@ -41,15 +41,20 @@ import logging
 from collections.abc import Iterable
 from functools import partial
 from itertools import chain, islice
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import pandas as pd
 
+from alhazen._lazy import lazy_module
 from alhazen.core.engine import TrialResult
 from alhazen.paradigms.base import Condition, SimpleSequence, TrialSource, _ItemClock
 from alhazen.paradigms.constant import ConstantStimuli
 from alhazen.paradigms.item_order import Items, spaced_order
+
+if TYPE_CHECKING:
+    import pandas as pd
+else:
+    pd = lazy_module("pandas")
 
 log = logging.getLogger(__name__)
 

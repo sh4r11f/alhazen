@@ -39,6 +39,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from alhazen._recording_defaults import (
+    DEFAULT_ANCHOR_TOLERANCE_MS,
+    DEFAULT_PHOTODIODE_MAX_ABS_MS,
+    DEFAULT_TOLERANCE_MS,
+)
 from alhazen.analysis import photodiode as photodiode_mod
 from alhazen.analysis import streams as streams_mod
 from alhazen.analysis import sync as sync_mod
@@ -49,12 +54,10 @@ from alhazen.errors import DataError
 # Inter-onset intervals and durations: recorded against session clock. Both
 # edges of an interval are written by the same output path after their flips,
 # so what is left is that path's jitter; a frame at 120 Hz is 8.3 ms, and an
-# edge assigned to the wrong flip is off by at least that.
-DEFAULT_TOLERANCE_MS = 4.0
+# edge assigned to the wrong flip is off by at least that: DEFAULT_TOLERANCE_MS.
 # The first onset of a trial against the trial's anchor. Looser: the trial
-# marker is not written on a flip, so the two marks do not share a latency.
-DEFAULT_ANCHOR_TOLERANCE_MS = 20.0
-DEFAULT_PHOTODIODE_MAX_ABS_MS = 50.0
+# marker is not written on a flip, so the two marks do not share a latency:
+# DEFAULT_ANCHOR_TOLERANCE_MS. (The values are in alhazen._recording_defaults.)
 DEFAULT_SIMULTANEOUS_SAMPLES = 2
 
 SAMPLES_SUFFIX = "_presentation_samples.csv"

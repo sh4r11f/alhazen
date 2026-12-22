@@ -348,6 +348,21 @@ def rig_for_mode(
             display = display.model_copy(update={"backend": "simulated"})
             live_monitor = live_monitor.model_copy(update={"auto_open": False})
 
+        if (
+            choice.autopilot
+            and devices.eyetracker is not None
+            and devices.eyetracker.backend == "mouse_sim"
+            and display.backend == "simulated"
+        ):
+            # The rig names the mouse, and there is no window for a cursor.
+            # The autopilot's tracker replaces it when the task supplies one;
+            # when it supplies none, the mouse must still not be built.
+            notes.append(
+                "eyetracker: mouse_sim stands down — there is no window for a cursor, and "
+                "the task's autopilot supplies gaze"
+            )
+            devices = devices.model_copy(update={"eyetracker": None})
+
     # Test mode's own rules for gaze: --mouse, and the mouse on a rig with no
     # tracker. Not when --simulate has already settled who supplies it.
     if mode is Mode.TEST and (mouse or "tracker" not in choice.devices):
@@ -369,6 +384,20 @@ def rig_for_mode(
             devices = devices.model_copy(
                 update={"eyetracker": EyeTrackerConfig(backend="mouse_sim")}
             )
+        elif (
+            devices.eyetracker is not None
+            and devices.eyetracker.backend == "mouse_sim"
+            and display.backend == "simulated"
+        ):
+            # The rig names the mouse and has no window (the shared
+            # lab-rehearsal): there is no cursor to read, and reading the
+            # desktop's would be a real device on a rig that has none. The
+            # same session a rig with no tracker and no window gets.
+            notes.append(
+                "eyetracker: none — this rig names the mouse cursor (mouse_sim) and has no "
+                "window for it to move over, so gaze is blank"
+            )
+            devices = devices.model_copy(update={"eyetracker": None})
         elif devices.eyetracker is None:
             if display.backend == "simulated":
                 notes.append(
@@ -381,6 +410,21 @@ def rig_for_mode(
                     update={"eyetracker": EyeTrackerConfig(backend="mouse_sim")}
                 )
 
+    if (
+        mode.drives_subject
+        and not choice.autopilot
+        and devices.eyetracker is not None
+        and devices.eyetracker.backend == "mouse_sim"
+        and display.backend == "simulated"
+    ):
+        # Run and training with something else simulated (--simulate reward)
+        # on a rig that names the mouse and has no window. Test mode took the
+        # tracker away above; these two pay for gaze, so they refuse.
+        raise ConfigError(
+            "this rig's eye tracker is the mouse cursor (mouse_sim) and its display is "
+            "simulated, so there is no window to read a cursor from. Add --simulate tracker "
+            "--gaze autopilot, or point --rig at a machine with a screen."
+        )
     if (
         devices is not rig.devices
         or display is not rig.display
