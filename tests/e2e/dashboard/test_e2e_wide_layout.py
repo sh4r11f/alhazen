@@ -57,11 +57,42 @@ def test_run_controls_stay_at_the_top(page: Page, dashboard: Dashboard, width: i
         "bar => bar.compareDocumentPosition(document.querySelector('#launch-form')) & 4"
     )
     assert bar.get_by_text("Cannot start.", exact=True).is_visible()
-    assert bar.get_by_role("button", name="Fix", exact=True).is_visible()
+    fix = bar.get_by_role("button", name="Fix", exact=True)
+    assert fix.is_visible()
+    reason = bar.locator(".launch-blocker summary")
+    full_reason = bar.locator(".launch-blocker details p")
+    assert not full_reason.is_visible()
+    assert reason.evaluate("""summary => {
+        const line = summary.querySelector('span');
+        return getComputedStyle(line).textOverflow === 'ellipsis' &&
+            (innerWidth > 1010 || line.scrollWidth > line.clientWidth);
+    }""")
+    reason.click()
+    assert full_reason.is_visible()
+    assert full_reason.inner_text() in reason.inner_text()
+    assert fix.is_visible()
+    reason.press("Space")
+    assert not full_reason.is_visible()
+    reason.press("Enter")
+    assert full_reason.is_visible()
+    reason.press("Enter")
+    assert not full_reason.is_visible()
+    page.page.wait_for_function("""() =>
+        parseFloat(getComputedStyle(document.documentElement).scrollPaddingBlockStart) ===
+            document.querySelector('.launchbar').offsetHeight
+    """)
     target.evaluate("el => el.scrollIntoView({block:'start'})")
     assert page.page.evaluate("scrollY") > 0
     box = bar.bounding_box()
-    assert box and 0 <= box["y"] <= 8 and box["height"] < 265, box
+    assert box and 0 <= box["y"] <= 8 and box["height"] <= (110 if width == 390 else 62), box
+    selectors = ".est, .simfirst, .go" + (", .launch-blocker button" if width > 390 else "")
+    rows = bar.locator(selectors).evaluate_all(
+        """controls => controls.map(el => {
+            const {top, height} = el.getBoundingClientRect();
+            return top + height / 2;
+        })"""
+    )
+    assert len(rows) == (3 if width == 390 else 4) and max(rows) - min(rows) <= 3, rows
     assert target.bounding_box()["y"] >= box["y"] + box["height"] - 1
     target.focus()
     page.page.keyboard.press("Enter")

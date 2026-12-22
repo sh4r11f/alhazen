@@ -28,7 +28,9 @@ def setup(page: Page, dashboard: Dashboard, mode: str, name: str = "audit_scaffo
     pid = dashboard.project(name)["id"]
     page.open(f"#/setup?project={pid}&mode={mode}")
     page.page.wait_for_selector("main [data-act=r4-start]")
-    page.page.evaluate("document.querySelectorAll('main details').forEach(d => { d.open = true })")
+    page.page.evaluate(
+        "document.querySelectorAll('#launch-form details').forEach(d => { d.open = true })"
+    )
     return pid
 
 
