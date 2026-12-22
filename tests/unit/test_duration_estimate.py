@@ -687,6 +687,24 @@ class TestWorkspaceEstimates:
             est_.estimate(request(space, mode="measure", parameters_yaml="a: 1"))
         assert asked == []
 
+    def test_a_stood_in_tracker_takes_no_calibration_preset_as_the_launch_takes_none(
+        self, estimator
+    ):
+        """The page always sends its Calibration menu's preset. The launch leaves
+        it out beside --simulate tracker; an estimate that kept it was refused
+        for a flag nobody chose, and Start run stayed disabled."""
+        est_, space, asked, *_ = estimator
+        est_.estimate(
+            request(
+                space,
+                mode="test",
+                calibration_preset="nine-point",
+                extra_args="--simulate tracker --gaze autopilot",
+            )
+        )
+        assert "--simulate" in asked[0]
+        assert not any(token.startswith("--calibration") for token in asked[0])
+
     def test_the_command_is_the_launchs_with_the_flag_last(self, estimator):
         est_, space, asked, *_ = estimator
         est_.estimate(
