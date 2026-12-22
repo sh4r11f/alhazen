@@ -29,17 +29,48 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Added
 
+- **This dashboard from a paired page (Mana's Open dashboard).** The terminal
+  link has a `dashboard` call that passes one request (GET or POST) of the
+  paired page on to this computer's dashboard and hands back its answer
+  (`cli/link_forward.py`): its pages, its API and the monitors it passes on, so
+  sessions are started and controlled from Mana. The session still runs here;
+  no frame waits for the network. `dashboard_assets` and `dashboard_asset` give
+  the dashboard page's own parts with their sha256. An answer too long for a
+  line (1 MiB) comes in chunks, and a held long poll holds up no other call.
+  The dashboard's token and the monitors' tokens stay on this computer.
+- Requests from Mana are marked `X-Alhazen-Remote: mana`. For them **Browse…**
+  is off with the reason and paths are typed; no chooser or browser window
+  opens on this computer. Every change asked for from Mana is one line on the
+  dashboard's console and in `remote_writes.jsonl` in its state folder
+  (`cli/remote_access.py`).
+- From Mana the dashboard shows and acts on only the experiments in the connected
+  library; requests naming any other are refused. None is added from there: the
+  page has a button that opens the library on the platform, and shows a copy
+  once it is put on this computer.
+- From Mana a running session of an experiment that is not in the library can be
+  watched, not controlled: its monitor, gaze and camera are shown, and every
+  request that acts on it is refused with the reason. The link's `runs` call
+  says so per run (`watch_only`).
+- The library connection is changed only on this computer: connecting and
+  disconnecting are refused from Mana.
+- **`alhazen dashboard --link-view-only`** (also
+  `ALHAZEN_DASHBOARD_LINK=view-only`, or `{"view_only": true}` in `link.json`
+  in the state folder; `alhazen machine link --link-view-only`): Mana can show
+  this machine's dashboard and change nothing. Without it, control is allowed.
+- The link's `camera` topic: the live monitor's eye-camera frames as PNG, only
+  while subscribed, at most 10 a second and 400 kB of pixels each; frames that
+  come in between are dropped and the session never waits.
 - **The live monitor for a paired page, started by the dashboard.** A page
   paired with this computer through a terminal window (Mana Terminal 2.5 or
-  newer) can show a running session's live monitor, view only
-  ([docs/workspace.md](docs/workspace.md#watching-from-a-paired-page-the-terminal-link)).
+  newer) can show a running session's live monitor
+  ([docs/workspace.md](docs/workspace.md#this-dashboard-from-a-paired-page-the-terminal-link)).
   `alhazen dashboard` runs the link for its own state folder, on a background
   thread of its own process (`cli/terminal_link.py`, standard library only;
   never in a session's process, and it starts no process of its own). It joins
   the newest live terminal window on this computer that offers the app
   channel, waits quietly while there is none (one line on the console, a look
   every 3 s), and joins another when its window closes. `GET /api/state` has a
-  new `terminal_link` field: `{enabled, attached, window}`. Turn it off with
+  new `terminal_link` field: `{enabled, attached, window, view_only}`. Turn it off with
   `alhazen dashboard --no-link` or `ALHAZEN_DASHBOARD_LINK=0`.
 - **`alhazen machine link`**: the same link as a command of its own, for a
   dashboard started with `--no-link` (`--sid` names the window). It does not
@@ -48,9 +79,8 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 - The link offers the window the calls `runs`, `snapshot`, `assets` and `asset`
   (the monitor page this dashboard shows for a run, in parts with their
   sha256) and one topic per monitor channel (`gaze`, `trial`, `trial_state`,
-  `commands`, `state`, `streams`), asked only while subscribed. It reads
-  through the dashboard's loopback API and monitor proxy with GET requests
-  only: no controls and no camera yet.
+  `commands`, `state`, `streams`), asked only while subscribed, through the
+  dashboard's loopback API and monitor proxy.
 
 ### Fixed
 

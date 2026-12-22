@@ -266,8 +266,9 @@
   /* The path a field holds. One the page wrote (the chooser's answer, a suggestion, the saved value) is that path as it is:
    * a folder's name can end in a space. Only what a person typed or pasted is cleaned. */
   const pathOf = (inp) => (inp.dataset.exact !== undefined && inp.dataset.exact === inp.value ? inp.value : cleanPath(inp.value));
-  /* Why this page has no chooser (a browser on another computer, no display), once the dashboard has said so. */
-  let noChooser = '';
+  /* Why this page has no chooser (a page open through Mana, a browser on another computer, no display), once the
+   * dashboard has said so: in its state for a page through Mana, else in its answer to the first Browse…. */
+  let noChooser = (((window.FX || {}).experiments || {}).remote || {}).no_browse || '';
   const pathNote = (wrap, why = '') => { const note = wrap.querySelector('.path5-why'); note.hidden = !why; note.textContent = why; };
   const chooserOff = (wrap) => { const why = noChooser, b = wrap.querySelector('[data-act=u5-browse]'); if (!why) return; b.disabled = true; b.title = why; pathNote(wrap, why); };
   /* The field is written by the page here (Browse…, a suggestion taken): its suggestions stay shut. */

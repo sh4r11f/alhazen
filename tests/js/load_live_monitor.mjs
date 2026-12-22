@@ -89,6 +89,7 @@ function fakeStorage(initial) {
  *                      throws, naming the URL.
  * options.search       location.search, e.g. '?token=abc'; the page may
  *                      rewrite it (window.location, window.history.replaced).
+ * options.handed       the query a page with no address is handed (ALHAZEN_QUERY).
  * options.storage      localStorage contents before the script runs.
  */
 export function loadLiveMonitor(options = {}) {
@@ -218,6 +219,7 @@ export function loadLiveMonitor(options = {}) {
     confirm: () => false,
   };
   sandbox.window = sandbox;
+  if (options.handed !== undefined) sandbox.ALHAZEN_QUERY = options.handed;
 
   const context = vm.createContext(sandbox);
   /* index.html's own first script, which the saved copy fills in. */

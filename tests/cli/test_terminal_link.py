@@ -337,16 +337,19 @@ def world(tmp_path):
     server.shutdown()
     server.server_close()
     assert not thread.is_alive(), _where(thread)
-    # Whatever a test did, the link only ever read.
+    # Whatever a test did, the link only ever read: nothing here asked it for a change.
     assert {method for method, _ in rig.requests} <= {"GET"}
 
 
 def test_hello_names_the_app_its_calls_and_topics(world):
     hello = world.window.joined()
     assert hello["app"] == "alhazen"
-    assert hello["calls"] == list(CALLS) == ["runs", "snapshot", "assets", "asset"]
+    assert hello["calls"] == list(CALLS)
+    assert set(CALLS) == {"runs", "snapshot", "assets", "asset", "dashboard", "dashboard_assets",
+                          "dashboard_asset"}  # fmt: skip
     assert hello["topics"] == list(TOPICS)
-    assert set(TOPICS) == {"gaze", "trial", "trial_state", "state", "streams", "commands"}
+    assert set(TOPICS) == {"gaze", "trial", "trial_state", "state", "streams", "commands",
+                           "camera"}  # fmt: skip
     _until(lambda: any("joined terminal window s_window1" in line for line in world.logged))
 
 
@@ -367,7 +370,7 @@ def test_runs_lists_what_the_dashboard_knows_and_no_more(world):
     assert runs[0] == {
         "run_id": RUN, "experiment": "Gabor", "task": "detect", "mode": "simulate",
         "started": "2026-01-01T12:00:00", "finished": None, "state": "running",
-        "active": True, "monitor": True,
+        "active": True, "monitor": True, "watch_only": None,
     }  # fmt: skip
     assert runs[1]["state"] == "completed" and runs[1]["monitor"] is False
     assert reply["result"]["active"] == RUN
@@ -481,7 +484,8 @@ def _is(topic: str, body: dict):
     return test
 
 
-@pytest.mark.parametrize("topic", TOPICS)
+# The camera has its own tests (test_link_dashboard.py): its body is not the channel's JSON.
+@pytest.mark.parametrize("topic", [t for t in TOPICS if t != "camera"])
 def test_a_topic_flows_only_while_subscribed(world, topic, monkeypatch):
     monkeypatch.setattr(terminal_link, "STREAMS_EVERY_S", 0.05)
     window, rig = world.window, world.rig
@@ -683,9 +687,17 @@ def test_the_link_uses_only_the_standard_library_and_alhazen():
     import sys
 
     assert roots - {"alhazen", "__future__"} <= set(sys.stdlib_module_names)
-    # It reads; it has no way to send a POST.
-    source = Path(terminal_link.__file__).read_text(encoding="utf-8")
-    assert 'method="GET"' in source and "data=" not in source
+    # Outside the `dashboard` call (link_forward.py) it reads and sends no POST.
+    asked = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "Request"
+    ]
+    assert asked
+    for call in asked:
+        given = {word.arg: word.value for word in call.keywords}
+        assert "data" not in given and len(call.args) == 1
+        assert isinstance(given["method"], ast.Constant) and given["method"].value == "GET"
 
 
 # ---------------------------------------------------------------- the dashboard's own link
@@ -1109,7 +1121,7 @@ def test_the_dashboard_runs_the_link_says_so_and_ends_it_when_it_stops(tmp_path)
         assert window.joined()["app"] == "alhazen"
         _until(lambda: _dashboard_state(state)["terminal_link"]["attached"], timeout=30)
         assert _dashboard_state(state)["terminal_link"] == {
-            "enabled": True, "attached": True, "window": "s_real"}  # fmt: skip
+            "enabled": True, "attached": True, "window": "s_real", "view_only": False}  # fmt: skip
         assert window.call("runs")["ok"] is True
         # The command finds the dashboard's link and starts none of its own.
         assert main(["machine", "link", "--state-dir", str(state), "--run-dir", str(run_dir)]) == 0
@@ -1160,7 +1172,7 @@ def test_a_dashboard_told_not_to_link_asks_no_window(tmp_path, how):
     try:
         _until(lambda: _has_url(state), timeout=60)
         assert _dashboard_state(state)["terminal_link"] == {
-            "enabled": False, "attached": False, "window": None}  # fmt: skip
+            "enabled": False, "attached": False, "window": None, "view_only": False}  # fmt: skip
         time.sleep(1.0)
         assert window.hello is None
         output = _stop(process)

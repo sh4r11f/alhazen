@@ -38,7 +38,7 @@
   let room = null;
   const monFrame = () => (L.root ? L.root.querySelector('[data-mon-frame]') : null);
   const monRoom = (frame) => Math.max(320, Math.round(window.innerHeight - (frame.getBoundingClientRect().top + window.scrollY) - 8));
-  function monSay(frame, what) { try { frame.contentWindow.postMessage(Object.assign({type: 'alhazen-dashboard'}, what), mon.origin); } catch { /* the frame is gone */ } }
+  function monSay(frame, what) { try { frame.contentWindow.postMessage(Object.assign({type: 'alhazen-dashboard'}, what), Boot.host ? '*' : mon.origin); } catch { /* the frame is gone */ } }
   function monApply(frame) {
     const box = frame.closest('[data-mon]'), bar = box && box.querySelector('[data-monbar]');
     frame.dataset.fit = mon.hello ? 'page' : 'own';
@@ -65,7 +65,7 @@
   function drawMonitor() {
     /* A session asked to stop closes its monitor at once: the frame goes first, so it does not ask a closed port. */
     const url = L.detail && !L.done && !mon.released && L.detail.status === 'running' ? L.detail.monitor || '' : '';
-    if (L.root) L.root.querySelectorAll('[data-mon-open]').forEach((a) => { const open = url ? url + (url.includes('?') ? '&' : '?') + 'theme=' + K.theme() : ''; a.hidden = !url; if (url && a.getAttribute('href') !== open) a.setAttribute('href', open); });
+    if (L.root) L.root.querySelectorAll('[data-mon-open]').forEach((a) => { const open = url ? url + (url.includes('?') ? '&' : '?') + 'theme=' + K.theme() : ''; a.hidden = !url || !!Boot.host; if (url && a.getAttribute('href') !== open) a.setAttribute('href', open); });
     const frame = monFrame(); if (!frame) return;
     const note = frame.parentNode.querySelector('[data-mon-note]');
     /* A run that has ended: its saved monitor in the same frame (L.saved). */
@@ -74,7 +74,7 @@
       /* The frame is emptied, not only hidden: a hidden page would go on asking its closed port. */
       /* The frame's room and the page's place are kept (room) for the saved monitor that follows the last trial. */
       if (!frame.hidden) { if (mon.hello && frame.offsetHeight > 300) room = {h: frame.offsetHeight, y: window.scrollY, top: docTop(frame.parentNode), at: Date.now()};
-        frame.hidden = true; delete frame.dataset.src; if (mon.hello) monSay(frame, {leave: true}); setTimeout(() => { if (!frame.dataset.src) frame.src = 'about:blank'; }, 60); }
+        frame.hidden = true; delete frame.dataset.src; if (mon.hello) monSay(frame, {leave: true}); setTimeout(() => { if (!frame.dataset.src) Boot.frame(frame, 'about:blank'); }, 60); }
       if (note) { note.hidden = false; if (mon.released && L.detail && !L.done) note.innerHTML = '<span>The session is ending; its live monitor has closed.</span>'; }
       const bar = frame.closest('[data-mon]').querySelector('[data-monbar]'); if (bar) bar.hidden = true;
       hold(frame);
@@ -84,12 +84,19 @@
      * the same page for every project, whatever alhazen it is pinned to. Only an alhazen whose monitor the dashboard cannot
      * read is framed as its own page, and the note under the frame says so. */
     const own = !kept && !L.detail.monitor_adapted;
-    const src = kept ? kept : own ? url + (url.includes('?') ? '&' : '?') + 'framed=1' : new URL(`/api/runs/${encodeURIComponent(L.run)}/monitor-page?token=${encodeURIComponent(window.Boot.token())}&framed=1`, location.href).href;
+    const src = kept ? kept : own ? url + (url.includes('?') ? '&' : '?') + 'framed=1' : Boot.href(`/api/runs/${encodeURIComponent(L.run)}/monitor-page?token=${encodeURIComponent(window.Boot.token())}&framed=1`);
     const old = frame.closest('[data-mon]').querySelector('[data-mon-own]');
     if (old) { old.hidden = !own; if (own) old.textContent = `This experiment runs alhazen ${L.detail.alhazen_version || 'of an unknown version'}, whose live monitor the dashboard cannot read; its own page is shown as it is.`; }
-    if (mon.src !== src) { clearTimeout(mon.wait); mon = {src, origin: new URL(src).origin, hello: false, legacy: false, heights: {}, section: 'all', sections: [], bar: '', wait: 0}; }
+    if (own && Boot.host) {
+      /* The session's own page is on its own port, which only its machine reaches. */
+      delete frame.dataset.src; frame.hidden = true;
+      if (note) { note.hidden = false; note.innerHTML = `<span>This experiment runs alhazen ${esc(L.detail.alhazen_version || 'of an unknown version')}, whose live monitor can be shown only on the machine itself.</span>`; }
+      if (old) old.hidden = true;
+      return;
+    }
+    if (mon.src !== src) { clearTimeout(mon.wait); mon = {src, origin: Boot.host ? 'null' : new URL(src).origin, hello: false, legacy: false, heights: {}, section: 'all', sections: [], bar: '', wait: 0}; }
     /* The theme rides on the address the frame is given, not on the one compared: a change of theme is told, not a reload. */
-    if (frame.dataset.src !== src) { frame.dataset.src = src; frame.src = src + (src.includes('?') ? '&' : '?') + 'theme=' + K.theme(); mon.hello = false; }
+    if (frame.dataset.src !== src) { frame.dataset.src = src; Boot.frame(frame, src + (src.includes('?') ? '&' : '?') + 'theme=' + K.theme()); mon.hello = false; }
     if (kept) saved.frame = frame;
     if (frame.hidden) frame.hidden = false;
     if (note && !note.hidden) note.hidden = true;
@@ -151,7 +158,7 @@
     try {
       const a = await Boot.api(`/api/data/page?${query}&name=${encodeURIComponent('figures/live_monitor.html')}&framed=1`);
       /* Without framed=1 the file's snapshot could not be read: it is not framed, and the key to open it stays. */
-      if (saved === mine && a && a.url && /[?&]framed=1$/.test(a.url)) { mine.url = new URL(a.url, location.href).href; drawMonitor(); }
+      if (saved === mine && a && a.url && /[?&]framed=1$/.test(a.url)) { mine.url = Boot.href(a.url); drawMonitor(); }
     } catch { /* the note and its key to open the page stay */ }
   };
   L.section = (key) => {

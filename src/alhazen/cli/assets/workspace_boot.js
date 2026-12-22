@@ -23,6 +23,14 @@
   const TOKEN_KEY = 'alhazen-workspace-token', PROJECT_KEY = 'alhazen-workspace-project';
   const Boot = (window.Boot = {project: '', problems: {}, opening: null, onOpen: [], pages: {home: 'setup', live: 'live'}});
   const FX = (window.FX = {});
+  /* Shown away from its machine (Mana's Open dashboard), this page is a frame with no address of its own, whose
+   * requests are passed on through the terminal link (cli/terminal_link.py). The page around it sets
+   * window.ALHAZEN_HOST before this script: {part(file) the text of one of this page's files, frame(element, path)
+   * fills a frame with a page of the dashboard}. Boot.href and Boot.frame are how the page's modules reach both. */
+  const host = window.ALHAZEN_HOST || null;
+  Boot.host = host;
+  Boot.href = (path) => (host ? path : new URL(path, location.href).href);
+  Boot.frame = (element, path) => { if (host) host.frame(element, path); else element.src = path; };
   /* The theme, before anything is drawn: the first frame is not a light page in the dark theme. */
   try {
     let t = new URLSearchParams(location.search).get('theme') || localStorage.getItem('adc.theme');
@@ -203,6 +211,7 @@
   /* device_view is the live monitor's own device status view, served from its assets: one drawing for both pages. */
   const script = (name) => new Promise((done, fail) => {
     const s = document.createElement('script'), file = name === 'device_view' ? 'device_view.js' : `workspace_${name}.js`;
+    if (host) { s.textContent = `${host.part(file)}\n//# sourceURL=${file}`; document.body.append(s); done(); return; }
     s.src = file; s.onload = done; s.onerror = () => fail(new Error(`${file} did not load`));
     document.body.append(s);
   });
