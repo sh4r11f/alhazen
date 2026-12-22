@@ -121,7 +121,7 @@
     estimate: m === S().mode && S4.est && !S4.est.pending && S4.est.key === JSON.stringify(S4.draft()) ? S4.est.answer : null});
   S4.blocker = (m = S().mode) => {
     const s = S(), other = fx.experiments.active && !K.sessions.some((x) => x.launch === fx.experiments.active);
-    if (!proj.id) return 'No experiment is registered yet. Register one with the + beside Experiments.';
+    if (!proj.id) return B.remote().add ? `No experiment from your library is on this machine. ${B.remote().add}` : 'No experiment is registered yet. Register one with the + beside Experiments.';
     if (!proj.available) return `${proj.title}’s environment is not ready${proj.error ? ': ' + proj.error : ''}. See General, Project settings.`;
     if (other) return 'Another experiment is running a session. Stop it first, or wait until it ends.';
     if (proj.tasks_error) return `Nothing can be launched until run.py’s task table (TASKS) can be read: ${K.errLine(proj.tasks_error)}`;
@@ -459,9 +459,9 @@
   pages.overview = () => {
     const {rows, error, reading} = overviewRows(), open = K.projects.filter((x) => !x.archived), archived = K.projects.filter((x) => x.archived);
     const grid = (list) => `<div class="xgrid">${list.map((x) => tile(x, rows[x.id], reading)).join('')}</div>`;
-    return `<div class="phead xhead"><h1>Overview</h1>${key('Register an experiment…', 'r4-register')}</div>
+    return `<div class="phead xhead"><h1>Overview</h1>${B.remote().add && !open.length ? '' : B.addExperiment()}</div>
       ${error ? `<p class="note"><span class="lamp warn" aria-hidden="true"></span><span>The sessions and data of the experiments could not be read: ${esc(K.errLine(error))}</span></p>` : ''}
-      ${open.length ? grid(open) : `<div class="empty"><h3>${archived.length ? 'Every experiment is archived' : 'No experiment yet'}</h3><p class="muted">Register the folder that holds an experiment’s run.py.</p>${key('Register an experiment…', 'r4-register')}</div>`}
+      ${open.length ? grid(open) : B.remote().add ? `<div class="empty">${B.noExperiment()}</div>` : `<div class="empty"><h3>${archived.length ? 'Every experiment is archived' : 'No experiment yet'}</h3><p class="muted">Register the folder that holds an experiment’s run.py.</p>${key('Register an experiment…', 'r4-register')}</div>`}
       ${archived.length ? `<details class="xarch"><summary>Archived</summary>${grid(archived)}</details>` : ''}`;
   };
   const NAV = [['general', 'General'], ['run', 'Run'], ['data', 'Data'], ['history', 'History']];
@@ -490,7 +490,7 @@
       <div class="side-head"><a class="brand" href="#/overview" aria-label="Alhazen home: Overview"><span class="markbox">${MARK}${RING}</span><span class="brand-name">Alhazen<small>Experiment workspace</small></span></a>
         <button type="button" class="icon flat" id="side-toggle" data-act="r4-side" aria-controls="side">${IC.side}</button></div>
       <a class="runchip display" id="runchip" hidden></a>
-      <div class="nav-head"><span class="label lbl">Experiments</span><button type="button" class="icon flat" data-act="open" data-name="r4-register" aria-label="Register an experiment" title="Register an experiment">${IC.plus}</button></div>
+      <div class="nav-head"><span class="label lbl">Experiments</span>${B.remote().add ? '' : `<button type="button" class="icon flat" data-act="open" data-name="r4-register" aria-label="Register an experiment" title="Register an experiment">${IC.plus}</button>`}</div>
       <nav class="tree" aria-label="Experiments" id="tree"></nav>
       <div class="side-bottom">${cfg.ui ? `<button type="button" class="key setbtn" data-menu="settings" aria-haspopup="menu" aria-expanded="false" title="Settings">${IC.gear}<span class="lbl">Settings</span></button><div id="menu-settings" hidden aria-label="Settings"></div>` : `<details class="menu" id="setmenu"><summary class="key" title="Settings">${IC.gear}<span class="lbl">Settings</span></summary><div class="pop" id="setpop"></div></details>`}
         <p class="conn" title="Connected to localhost"><span class="lamp live" aria-hidden="true"></span><span class="lbl" aria-hidden="true">Connected to localhost</span><span class="sr">Connected to localhost</span></p></div></aside>
@@ -558,7 +558,7 @@
   async function refreshRuns(force) {
     const open = window.Boot.project;
     try { await window.Boot.load(['experiments']); } catch { return; }
-    const act = fx.experiments.active || '', mark = act + '|' + (fx.experiments.runs || []).map((r) => r.id + r.status).join(',');
+    const act = fx.experiments.active || '', mark = act + '|' + (fx.experiments.runs || []).map((r) => r.id + r.status).join(',') + (B.remote().add ? '|' + (B.remote().library || '') + (fx.experiments.projects || []).map((p) => p.id).join(',') : '');
     if (!force && mark === seen) return; seen = mark;
     const was = running; running = act;
     await window.Boot.load(['sessions', 'data_roots']);
@@ -571,6 +571,8 @@
     rerender(true);
   }
   S4.refreshRuns = refreshRuns;
+  /* The page around this one put an experiment on this machine: the lists are read again. */
+  window.addEventListener('alhazen-refresh', () => { refreshRuns(true); });
   /* Another experiment was opened in place: the run this page showed, its estimate and what Results had chosen were the old one's. */
   K.onOpen.push(() => {
     Object.assign(run, {state: 'ready', id: '', key: '', href: '', at: 0, fresh: false, confirm: false, starting: false, stopping: false, error: '', stopAsked: false});

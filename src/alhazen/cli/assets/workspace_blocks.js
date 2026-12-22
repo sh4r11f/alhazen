@@ -12,6 +12,13 @@
   /* A key that does something real: workspace_actions.js holds A[name](el). */
   const act = (label, name, arg, cls = '') => `<button type="button" class="${cls}" data-act="do" data-do="${name}"${arg != null && arg !== '' ? ` data-arg="${esc(arg)}"` : ''}>${label}</button>`;
   B.key = key; B.say = say; B.f = f; B.act = act;
+  /* Through Mana (fx.experiments.remote) experiments are added only from the library on the platform: where the
+   * dashboard offers to register a folder, it says so, with a key that has the page around this one open it. */
+  B.remote = () => (fx.experiments || {}).remote || {};
+  B.fromLibrary = () => { const h = window.Boot.host; return `<div class="row" data-from-library><p class="flush">${esc(B.remote().add)}</p>${h && h.library ? '<button type="button" data-act="from-library">Open My library</button>' : ''}</div>`; };
+  B.addExperiment = () => (B.remote().add ? B.fromLibrary() : key('Register an experiment…', 'r4-register'));
+  B.noExperiment = () => { const why = B.remote().library; return `${why ? `<p class="flush" data-library-why>${esc(why)}</p>` : `<h3>${K.projects.length ? 'Every experiment is archived' : 'No experiment from your library is on this machine'}</h3>`}${B.fromLibrary()}`; };
+  K.acts['from-library'] = () => window.Boot.host.library();
 
   /* ================= Session setup ================= */
   B.fExperiment = () => f('Experiment', `<select data-bind="experiment" name="experiment">${K.opts([[proj.id, `${proj.title} · v${proj.version}`]], S().experiment)}</select>`);

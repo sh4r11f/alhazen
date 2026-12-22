@@ -6,10 +6,12 @@ import {loadWorkspace, answersFrom, fixture} from './load_workspace.mjs';
 import {SAVED_STATE, loadLiveMonitor, settle} from './load_live_monitor.mjs';
 
 const REASON = 'Browse is off from Mana. Type or paste the path.';
-async function load({change = () => {}, detail = null, hash} = {}) {
+async function load({change = () => {}, detail = null, hash, library} = {}) {
   const fx = fixture('current'), parts = [], frames = [], posts = []; change(fx);
-  const page = await loadWorkspace({hash, host: (read) => ({part: (file) => { parts.push(file); return read(file); }, frame: (el, path) => frames.push(path)}),
-    answer: answersFrom(fx, (path, body) => {
+  /* The state is a copy, as over HTTP: the page empties its own object before it fills it again. */
+  const read = (other) => { const from = answersFrom(fx, other); return (path, body) => (path === '/api/state' ? JSON.parse(JSON.stringify(from(path, body))) : from(path, body)); };
+  const page = await loadWorkspace({hash, host: (read) => ({part: (file) => { parts.push(file); return read(file); }, frame: (el, path) => frames.push(path), library}),
+    answer: read((path, body) => {
       if (body !== undefined) { posts.push(path); return {ok: true}; }
       if (detail && path.startsWith(`/api/runs/${detail.id}/monitor`)) return {seq: {}, trial: null};
       if (detail && path.startsWith(`/api/runs/${detail.id}/live`)) return {available: false};
@@ -66,4 +68,51 @@ test('the monitor page takes the query it is handed', async () => {
   await settle();
   assert.equal(page.get('theme'), 'dark'); assert.equal(page.get('token'), 'remote');
   assert.deepEqual(page.window.history.replaced, [], 'a page with no address rewrites none');
+});
+
+const ADD = 'Add experiments from your library on the platform.';
+const remote = (more = {}) => (fx) => { fx.experiments.remote = Object.assign({from: 'mana', view_only: false, no_browse: REASON, add: ADD, library: null}, more); };
+
+test('from Mana every way to add an experiment is one message and a key to the library', async () => {
+  let asked = 0;
+  const t = await load({hash: '#/overview', change: remote(), library: () => { asked += 1; }});
+  const text = () => t.page.document.querySelector('#app').innerHTML;
+  assert.ok(t.page.main().includes(ADD)); assert.ok(!/Register an experiment/.test(text()));
+  const key = t.page.document.querySelector('#main [data-act="from-library"]');
+  assert.equal(key.textContent, 'Open My library'); t.page.K.acts[key.dataset.act](key); assert.equal(asked, 1);
+  await t.page.go('#/settings/experiments');
+  assert.ok(t.page.main().includes(ADD)); assert.ok(!/Register an experiment/.test(text()));
+  await t.page.open('register');
+  const dialog = t.page.document.querySelector('#u5dialog');
+  assert.ok(dialog.innerHTML.includes(ADD)); assert.equal(dialog.querySelector('[data-fld="folder"]'), null);
+  assert.deepEqual(t.page.problems(), []);
+});
+
+test('a machine with no library says so in one line, with the same key', async () => {
+  const why = 'This machine is not connected to your library on the platform, so no experiments are shown.';
+  const t = await load({hash: '#/overview', change: (fx) => { remote({library: why})(fx); fx.experiments.projects = []; fx.experiments.runs = []; fx.experiments.active = null; }, library: () => {}});
+  const said = t.page.document.querySelector('#main [data-library-why]');
+  assert.equal(said.textContent, why); assert.ok(!/No experiment/.test(t.page.main()));
+  assert.equal(t.page.document.querySelectorAll('#main [data-act="from-library"]').length, 1);
+  assert.deepEqual(t.page.problems(), []);
+});
+
+test('a page around it that cannot open the library gets the message alone', async () => {
+  const t = await load({hash: '#/overview', change: remote()});
+  assert.ok(t.page.main().includes(ADD)); assert.equal(t.page.document.querySelector('[data-act="from-library"]'), null);
+});
+
+test('at the machine itself an experiment is registered as before', async () => {
+  const t = await load({hash: '#/overview'});
+  assert.ok(/Register an experiment/.test(t.page.main())); assert.ok(!t.page.main().includes(ADD));
+});
+
+test('an experiment put on the machine shows when the page around it says so', async () => {
+  let state = null;
+  const t = await load({hash: '#/overview', change: (fx) => { remote()(fx); state = fx.experiments; }, library: () => {}});
+  const more = Object.assign({}, state.projects[0], {id: 'f'.repeat(16), title: 'Newly installed', name: 'newly', path: '/copies/newly'});
+  state.projects = state.projects.concat([more]);
+  t.page.window.dispatchEvent(new t.page.window.Event('alhazen-refresh'));
+  await settle(); await settle();
+  assert.ok(t.page.main().includes('Newly installed'));
 });
