@@ -638,6 +638,7 @@ def build_session(
     iti_error_timeout: ErrorTimeout | None = None,
     iti_timed_from: str = "trial_end",
     max_consecutive_failures: int | None = None,
+    autopilot: str | None = None,
     rest_resume_after_s: float | None = None,
     score: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     reward_pulses: RewardPulses | None = None,
@@ -2097,6 +2098,9 @@ def build_session(
             # How long a rest between blocks waits before it resumes by itself;
             # None waits for a person. Set by simulate mode (modes/session.py).
             rest_resume_after_s=rest_resume_after_s,
+            # The class whose simulation() plays the subject, or None with a
+            # person in the chair (session/streaks.py AutopilotStreak).
+            autopilot=autopilot,
             max_consecutive_failures=(
                 max_consecutive_failures
                 if max_consecutive_failures is not None

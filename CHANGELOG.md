@@ -27,6 +27,28 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ## Unreleased
 
+### Changed
+
+- **A session whose simulated subject never completes a trial now stops.**
+  With the task's autopilot supplying gaze (`--mode simulate`, and `--gaze
+  autopilot` in the other modes, with a window or `--headless`), a
+  `simulation()` whose gaze never satisfied fixation ended every trial
+  `NO_FIXATION`, each was served again, and the session ran until it was
+  killed: a task's `max_consecutive_failures` only pauses, and with nobody in
+  the chair the pause resumes by itself. Now 50 trials in a row that were not
+  completed end the session, with the count of each outcome and what to look
+  at: "Stopped: 50 trials in a row were not completed (50 NO_FIXATION). The
+  simulated participant never did what the task waits for. Check the gaze
+  that MyTask.simulation() returns against the fixation window." The files
+  are closed and the trials so far kept under the rehearsal root,
+  `session.json` has `"status": "stopped"` and the reason, and the command
+  exits 1 where it used to print `session complete`, so the dashboard shows
+  the run as failed with the reason. The streak follows the rules of
+  `max_consecutive_failures` (a completed or `DROPPED_FRAMES` trial ends it;
+  `PAUSED` and device-cut trials do neither) on a count of its own, and the
+  task's limit works as before. There is no setting for it, and a session
+  with a person in the chair is not limited.
+
 ### Fixed
 
 - **Test mode on a rig with a simulated display and the mouse tracker.**
