@@ -137,7 +137,7 @@
     }
     if (['test', 'simulate'].includes(m) && (!(Number(s.trials) >= 1) || (cfg.ui && !Number.isInteger(Number(s.trials))))) return `Trials per condition must be ${cfg.ui ? 'a whole number, ' : ''}1 or more. Fix it in stage 3, Run options.`;
     if (m === 'measure' && !(s.measurements || []).length) return 'Tick at least one measurement to run.';
-    if (m === 'training' && !s.rehearse && !K.rig(s.rig).values.real_data) return `Training drives a real subject, and rig config “${s.rig}” keeps rehearsal data only. Tick Rehearse to try the stage on this machine, or choose another in stage 4, Rig.`;
+    if (m === 'training' && !s.rehearse && !K.rig(s.rig).values.real_data) return K.rig(s.rig).training_refusal; /* the server's own words (machine_status), so the line is the one its estimate and the launch refuse with */
     if (m === 'run' && !K.rig(s.rig).values.real_data) return `Rig config “${s.rig}” keeps rehearsal data only, so it cannot collect a real session. Choose another in stage 4, Rig.`;
     return '';
   };

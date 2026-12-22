@@ -388,6 +388,8 @@ def test_a_training_stage_is_rehearsed_without_initials(
     note = " ".join(page.text("#launch-note").split())
     assert note.startswith("Cannot start.") and said in note, note
     assert "this machine's rig (bench-fits) is a development rig" in note
+    assert "tick Rehearse, or use Test or Simulate" in note
+    assert page.page.evaluate("K.rig('bench-fits').training_refusal") == estimate["reason"]
     assert page.page.locator("main [data-act=r4-start]").first.is_disabled()
     put(page, "usubject", "m01")
     put(page, "uinitials", "")

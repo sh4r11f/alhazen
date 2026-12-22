@@ -392,3 +392,48 @@ class TestJuiceInHistory:
             workspace.projects[0]["id"], stage.id, folder.relative_to(stage.path).as_posix()
         )
         assert detail["juice"] is None
+
+
+class TestOneWordingOnADevelopmentRig:
+    """Training on this machine's development rig is refused in one wording: the
+    launch, the estimate and the line the page is sent for its launch row."""
+
+    def test_the_launch_the_estimate_and_the_pages_line_say_the_same(self, workspace):
+        from alhazen.cli.workspace_estimate import DurationEstimator, EstimateRequest
+
+        project = workspace.projects[0]["id"]
+        workspace.setup_machine({"name": "dev", "template": f"{project}:configs/rig-laptop.yaml"})
+        shown = next(c for c in workspace.machine_status()["configs"] if c["name"] == "dev")
+        line = shown["training_refusal"]
+        # The rig by name, and both ways to try the stage here.
+        assert "this machine's rig (dev) is a development rig" in line
+        assert "tick Rehearse, or use Test or Simulate" in line
+
+        with pytest.raises(ValueError) as refused:
+            workspace._command(
+                launch(workspace, rig="", rig_config="dev"), workspace.directory / "job"
+            )
+        assert str(refused.value) == line
+
+        answer = DurationEstimator(workspace).estimate(
+            EstimateRequest(
+                project=project,
+                mode="training",
+                rig="",
+                rig_config="dev",
+                ladder="Shaping (monkey)",
+                stage="look",
+            )
+        )
+        assert answer["status"] == "refused" and answer["reason"] == line
+
+    def test_run_mode_is_refused_as_before(self, workspace):
+        project = workspace.projects[0]["id"]
+        workspace.setup_machine({"name": "dev", "template": f"{project}:configs/rig-laptop.yaml"})
+        with pytest.raises(ValueError) as refused:
+            workspace._command(
+                launch(workspace, mode="run", rig="", rig_config="dev", ladder=None, stage=None),
+                workspace.directory / "job",
+            )
+        assert "To try the session on this machine, use Test or Simulate;" in str(refused.value)
+        assert "Rehearse" not in str(refused.value)

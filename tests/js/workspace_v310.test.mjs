@@ -495,3 +495,19 @@ test('a config editor’s search keeps its text and its filter when the page is 
     assert.equal(t.page.dialog(), '', `${name}: closing does not ask`);
   }
 });
+
+test('Training on a development rig is refused in the server’s own words, so the launch row says one thing before and after the estimate answers', async () => {
+  const LINE = 'training mode drives a real subject, and this machine\'s rig (mac) is a development rig: its settings say `real_data: false`. Nothing was started and nothing was written.\n  To try the stage on this machine, tick Rehearse, or use Test or Simulate; their data goes to the rehearsal root.';
+  const t = await load((fx) => { for (const c of fx.rig_configs.configs) c.training_refusal = LINE.replace('(mac)', `(${c.name})`); });
+  await t.page.go('#/setup'); await t.page.settle();
+  const {K, S4} = t.page, rig = K.rig(K.setup.rig);
+  assert.equal(rig.values.real_data, false, 'the rig keeps rehearsal data only');
+  K.setup.rehearse = false;
+  assert.equal(S4.blocker('training'), rig.training_refusal, 'the page’s line is the one the server sent with the rig config');
+  assert.ok(S4.blocker('training').includes(`this machine's rig (${rig.name})`), 'it names the rig');
+  assert.match(S4.blocker('training'), /tick Rehearse, or use Test or Simulate/);
+  /* The estimate's refusal is the same text (tests/unit/test_workspace_training.py holds the server to it): the gate says nothing else. */
+  assert.equal(t.page.window.Gate.refusal({usesRig: true, estimate: {status: 'refused', reason: rig.training_refusal}}).reason, S4.blocker('training'));
+  K.setup.rehearse = true;
+  assert.notEqual(S4.blocker('training'), rig.training_refusal, 'a rehearsal of the stage is not refused for the rig');
+});
