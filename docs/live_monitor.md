@@ -345,11 +345,15 @@ A live monitor saved before the twins existed still draws, from the raw values.
 
 ### Reading them
 
-Panels are laid out two to a row, collapsing to one on a narrow window, and
-each chart is measured against the card it was placed in — so a plot is as
-large as the space it has, on any screen. Every chart on a page gets the same
-drawing box, and every card reserves the same room for a legend and a caveat
-line, so a row reads as a plate of figures rather than as a pile of cards.
+The trial view comes first. The panels below it add columns as the window
+widens rather than stretching the plots. Each plot fills the space left in
+its card after the stats, legend, note and footer. Notes show one line;
+select the note to read it in full. Warnings are flagged even while the note
+is closed. Table and export controls share the footer where they fit.
+
+In a live session, empty cards are compact in their original slots. A chart
+can fill its slot when data first arrives without moving the cards below it.
+In a saved session, empty cards appear after the cards with data.
 
 ### Groups
 

@@ -73,15 +73,12 @@ async function api(path, options) {
   return response;
 }
 
-/**
- * One plot height for every panel on the page.
- *
- * Deliberately not per-chart: panels sit two to a row, and a row whose plots
- * begin and end on the same lines reads as a figure plate rather than as a
- * pile. It scales with the width they share, so the drawing area keeps a
- * readable aspect on any screen without the panels drifting out of step.
- */
-function plotHeight(width) {
+/* The on-page plot takes the room left by the card's labels and actions.
+ * An export has no card, so its geometry follows its journal column width. */
+function plotHeight(width, host) {
+  if (!exportMode && host && host.clientHeight > PAD.top + PAD.bottom) {
+    return host.clientHeight - PAD.top - PAD.bottom;
+  }
   if (FRAMED) return Math.max(110, Math.min(240, Math.round(width * 0.42)));
   return Math.max(210, Math.min(340, Math.round(width * 0.5)));
 }
@@ -99,8 +96,8 @@ let exportMode = false;
 /** The height of the whole drawing, ticks and axis title included. Every
  *  chart uses it, including the ones with no axis to label, so two panels
  *  side by side end on the same line rather than nearly so. */
-function chartHeight(width) {
-  return PAD.top + plotHeight(width) + PAD.bottom;
+function chartHeight(width, host) {
+  return PAD.top + plotHeight(width, host) + PAD.bottom;
 }
 
 const SANS = '"Helvetica Neue", Helvetica, Arial, "Liberation Sans", system-ui, sans-serif';
@@ -432,16 +429,26 @@ function drawFrame(svg, box, opts) {
   svgEl('line', { x1: x0, x2: x0, y1: ySpan[0], y2: ySpan[1], class: 'spine' }, svg);
   svgEl('line', { x1: xSpan[0], x2: xSpan[1], y1: y1, y2: y1, class: 'spine' }, svg);
   if (opts.xLabel) {
-    svgEl('text', {
+    const label = svgEl('text', {
       x: (x0 + x1) / 2, y: y1 + 40, class: 'axis-text', 'text-anchor': 'middle',
-    }, svg).textContent = opts.xLabel;
+    }, svg);
+    fitAxisLabel(label, opts.xLabel, x1 - x0);
   }
   if (opts.yLabel) {
     const y = (y0 + y1) / 2;
-    svgEl('text', {
+    const label = svgEl('text', {
       x: 13, y: y, class: 'axis-text', 'text-anchor': 'middle',
       transform: 'rotate(-90 13 ' + y + ')',
-    }, svg).textContent = opts.yLabel;
+    }, svg);
+    fitAxisLabel(label, opts.yLabel, y1 - y0 + PAD.top * 2 - 4);
+  }
+}
+
+function fitAxisLabel(label, text, available) {
+  label.textContent = text;
+  if (available > 0 && textWidth(text, LABEL_FONT) > available) {
+    label.setAttribute('textLength', available);
+    label.setAttribute('lengthAdjust', 'spacingAndGlyphs');
   }
 }
 
@@ -597,7 +604,7 @@ function drawLineChart(legendHost, host, data) {
   }
 
   const left = leftPad(yTicks);
-  const plotH = plotHeight(width);
+  const plotH = plotHeight(width, host);
   const box = { x0: left, x1: width - PAD.right, y0: PAD.top, y1: PAD.top + plotH };
   /* The trial axis the same way, in whole trials: 0 to 80, not 1 to 79. */
   const xDomain = niceDomain(xLo, xHi, Math.max(2, Math.floor((box.x1 - box.x0) / 78)), true);
@@ -607,7 +614,7 @@ function drawLineChart(legendHost, host, data) {
   const xScale = (v) => box.x0 + (v - xLo) / (xHi - xLo) * (box.x1 - box.x0);
   const yScale = (v) => box.y1 - (v - yLo) / (yHi - yLo) * (box.y1 - box.y0);
 
-  const svg = svgEl('svg', { width: width, height: chartHeight(width) }, host);
+  const svg = svgEl('svg', { width: width, height: chartHeight(width, host) }, host);
   drawFrame(svg, box, {
     xScale, yScale, xTicks, yTicks, xLabel: data.x_label, yLabel: data.y_label,
   });
@@ -751,9 +758,9 @@ function drawBars(legendHost, host, data) {
    * are centred in the height every panel shares, so a card with three
    * categories still lines up with its neighbour; an exported figure is
    * cropped to its rows. */
-  const band = Math.min(30, (chartHeight(width) - PAD.bottom) / items.length);
+  const band = Math.min(30, (chartHeight(width, host) - PAD.bottom) / items.length);
   const thickness = Math.max(4, Math.round(band * 0.62));
-  const height = exportMode ? band * items.length + 8 : chartHeight(width);
+  const height = exportMode ? band * items.length + 8 : chartHeight(width, host);
   const top = (height - band * items.length) / 2;
   const labelFont = LABEL_FONT;
   let labelWidth = 0;
@@ -828,13 +835,13 @@ function drawHistogram(legendHost, host, data) {
   const step = yTicks.length > 1 ? yTicks[1] - yTicks[0] : yHi;
   while (yTicks[yTicks.length - 1] < yHi) yTicks.push(yTicks[yTicks.length - 1] + step);
   const left = leftPad(yTicks);
-  const plotH = plotHeight(width);
+  const plotH = plotHeight(width, host);
   const box = { x0: left, x1: width - PAD.right, y0: PAD.top + 8, y1: PAD.top + plotH };
   const xScale = (v) => box.x0 + (v - xLo) / (xHi - xLo || 1) * (box.x1 - box.x0);
   const yScale = (v) => box.y1 - (v / (yTicks[yTicks.length - 1] || 1)) * (box.y1 - box.y0);
   const xTicks = niceTicks(xLo, xHi, Math.max(2, Math.floor((box.x1 - box.x0) / 74)));
 
-  const svg = svgEl('svg', { width: width, height: chartHeight(width) }, host);
+  const svg = svgEl('svg', { width: width, height: chartHeight(width, host) }, host);
   drawFrame(svg, box, { xScale, yScale, xTicks, yTicks, xLabel: data.x_label, yLabel: data.y_label });
 
   const color = slotColor(1);
@@ -909,7 +916,7 @@ function drawScatter(legendHost, host, data) {
 
   const yTicks0 = niceTicks(yLo, yHi, 4);
   const left = leftPad(yTicks0);
-  const plotH = squarePlotHeight(width);
+  const plotH = squarePlotHeight(width, host);
   const box = { x0: left, x1: width - PAD.right, y0: PAD.top, y1: PAD.top + plotH };
 
   if (data.equal_aspect) {
@@ -931,7 +938,7 @@ function drawScatter(legendHost, host, data) {
   const yTicks = niceTicks(yLo, yHi, 4);
   const xTicks = niceTicks(xLo, xHi, Math.max(2, Math.floor((box.x1 - box.x0) / 74)));
 
-  const svg = svgEl('svg', { width: width, height: chartHeight(width) }, host);
+  const svg = svgEl('svg', { width: width, height: chartHeight(width, host) }, host);
   drawFrame(svg, box, {
     xScale, yScale, xTicks, yTicks, xLabel: data.x_label, yLabel: data.y_label,
   });
@@ -1061,7 +1068,7 @@ function drawVectors(legendHost, host, data) {
   if (!series.length) return drawEmpty(host, 'No data yet');
 
   const width = host.clientWidth || 380;
-  const plotH = squarePlotHeight(width);
+  const plotH = squarePlotHeight(width, host);
   const box = { x0: PAD.left, x1: width - PAD.right, y0: PAD.top, y1: PAD.top + plotH };
   const cx = (box.x0 + box.x1) / 2;
   const cy = (box.y0 + box.y1) / 2;
@@ -1070,7 +1077,7 @@ function drawVectors(legendHost, host, data) {
   const rPx = Math.min((box.x1 - box.x0) / 2, (box.y1 - box.y0) / 2);
   const scale = rPx / (data.radius || 1);
 
-  const svg = svgEl('svg', { width: width, height: chartHeight(width) }, host);
+  const svg = svgEl('svg', { width: width, height: chartHeight(width, host) }, host);
 
   /* The polar grid is reference, not data: light rules for the rings and
    * the two lines through the origin, so the vectors are the darkest ink. */
@@ -1191,7 +1198,7 @@ function drawTraces(legendHost, host, data) {
   const limit = data.limit || 10;
   const ticks0 = niceTicks(-limit, limit, 4);
   const left = leftPad(ticks0);
-  const plotH = squarePlotHeight(width);
+  const plotH = squarePlotHeight(width, host);
   const box = { x0: left, x1: width - PAD.right, y0: PAD.top, y1: PAD.top + plotH };
   /* One scale for both axes, centred on the screen centre, so a degree left
    * is as long as a degree up and fixation sits in the middle. */
@@ -1203,7 +1210,7 @@ function drawTraces(legendHost, host, data) {
   const xTicks = niceTicks(-halfX, halfX, Math.max(2, Math.floor((box.x1 - box.x0) / 74)));
   const yTicks = niceTicks(-halfY, halfY, 4);
 
-  const svg = svgEl('svg', { width: width, height: chartHeight(width) }, host);
+  const svg = svgEl('svg', { width: width, height: chartHeight(width, host) }, host);
   drawFrame(svg, box, { xScale, yScale, xTicks, yTicks, xLabel: data.x_label, yLabel: data.y_label });
   svgEl('line', { x1: xScale(0), x2: xScale(0), y1: box.y0, y2: box.y1, class: 'rule' }, svg);
   svgEl('line', { x1: box.x0, x2: box.x1, y1: yScale(0), y2: yScale(0), class: 'rule' }, svg);
@@ -1361,7 +1368,7 @@ function drawDots(legendHost, host, data) {
     yTicks = domain.ticks;
   }
   const left = leftPad(yTicks);
-  const plotH = plotHeight(width);
+  const plotH = plotHeight(width, host);
   const box = { x0: left, x1: width - PAD.right, y0: PAD.top, y1: PAD.top + plotH };
 
   /* One colour per factor. A panel that groups by a single factor keeps the
@@ -1412,7 +1419,7 @@ function drawDots(legendHost, host, data) {
   };
   const yScale = (v) => box.y1 - (v - yLo) / (yHi - yLo) * (box.y1 - box.y0);
 
-  const svg = svgEl('svg', { width: width, height: chartHeight(width) }, host);
+  const svg = svgEl('svg', { width: width, height: chartHeight(width, host) }, host);
   drawFrame(svg, box, { xScale: (i) => slotCentre(i), yScale, xTicks: [], yTicks, yLabel: data.y_label });
   if (yLo < 0 && yHi > 0) {
     /* Bars on both sides of zero need the baseline drawn, or a short negative
@@ -1874,7 +1881,7 @@ function drawHeatmap(legendHost, host, data) {
   const range = heatRange(maps, data);
 
   const width = host.clientWidth || 380;
-  const height = chartHeight(width);
+  const height = chartHeight(width, host);
   const svg = svgEl('svg', { width: width, height: height }, host);
   const stops = heatStops();
 
@@ -2113,7 +2120,7 @@ function drawHeatmap(legendHost, host, data) {
  *  tells the reader nothing the digits don't, and spends a panel doing it. */
 function drawStat(legendHost, host, data) {
   const tile = htmlEl('div', 'stat-tile', null, host);
-  tile.style.height = chartHeight(host.clientWidth || 380) + 'px';
+  tile.style.height = chartHeight(host.clientWidth || 380, host) + 'px';
   /* The same status vocabulary the stats strip uses ("critical"), so a
    * calibration that failed or a drift correction that was refused is red
    * in the tile, not only in its wording. */
@@ -3297,10 +3304,7 @@ async function cameraLoop(signal) {
 }
 
 function drawEmpty(host, message, status) {
-  /* The same height as a drawn plot, so a panel with nothing to show yet does
-   * not pull its row out of alignment. */
   const box = htmlEl('div', 'empty', message || 'No data yet', host);
-  box.style.height = chartHeight(host.clientWidth || 380) + 'px';
   /* "critical" for a panel that could not be drawn: the same status the
    * stats strip and the verdict tiles use, so it reads red like them. */
   if (status) box.dataset.status = status;
@@ -3735,8 +3739,9 @@ function exportFigure(entry, format, columns) {
 /** The export row under a chart panel. */
 function addExportActions(entry) {
   if (!EXPORTABLE.has(entry.data.form)) return;
-  const row = htmlEl('div', 'figure-export', null, entry.card);
-  htmlEl('span', null, 'Export figure', row);
+  const row = htmlEl('div', 'figure-export', null, entry.footer);
+  row.setAttribute('role', 'group');
+  row.setAttribute('aria-label', 'Export figure');
   [
     ['svg', 'single', 'SVG, 89 mm'],
     ['svg', 'double', 'SVG, 183 mm'],
@@ -3769,7 +3774,7 @@ function drawJuice(legendHost, host, data) {
   if (!trials.length && !(data.failures || []).length) return drawEmpty(host, 'No juice delivered yet');
   const kinds = (data.kinds || []).map((k) => k.key);
   const width = host.clientWidth || 380;
-  const height = chartHeight(width);
+  const height = chartHeight(width, host);
   const xs = cumulative.map((p) => p[0]).concat(trials.map((t) => t.x));
   const xLo = Math.min(...xs);
   const xHi = Math.max(...xs, xLo + 1);
@@ -3801,10 +3806,11 @@ function drawJuice(legendHost, host, data) {
   if (data.y2_label) {
     const y = (box.y0 + box.y1) / 2;
     const x = width - 10;
-    svgEl('text', {
+    const label = svgEl('text', {
       x: x, y: y, class: 'axis-text', 'text-anchor': 'middle',
       transform: 'rotate(90 ' + x + ' ' + y + ')',
-    }, svg).textContent = data.y2_label;
+    }, svg);
+    fitAxisLabel(label, data.y2_label, box.y1 - box.y0 + PAD.top * 2 - 4);
   }
   /* Bars: one per paid trial, stacked by kind, square ends. */
   const span = Math.max(1, xTicks.hi - xTicks.lo);
@@ -3918,13 +3924,19 @@ function drawEyeResults(card, data) {
   if (data.eye_note) htmlEl('p', 'eye-note', data.eye_note, card);
 }
 
-function buildPanel(panel, index, openTables) {
+function buildPanel(panel, index, openTables, openNotes) {
   const card = htmlEl('section', 'panel');
   /* The title alone: panels are not lettered (a, b, c …), at the owner's
    * request (2026-10-06). */
   const heading = htmlEl('h2', null, null, card);
   htmlEl('span', null, sentenceStart(panel.title), heading);
   const data = panel.data || { form: 'empty', message: 'No data yet' };
+  const compact = !data.setup && (data.form === 'empty' || data.form === 'error' ||
+    !DRAW[data.form] || (data.form === 'image' && !data.stream && !data.pixels));
+  if ((data.form !== 'image' && !data.setup) || compact) card.classList.add('chart-card');
+  if (compact) card.classList.add('compact');
+  const slot = compact && STATIC_STATE === null ? htmlEl('div', 'panel-slot') : card;
+  if (slot !== card) slot.appendChild(card);
 
   /* The camera setup's card keeps the strip's room before its first frame
    * says when it was read, so that frame moves nothing under it. */
@@ -3945,12 +3957,25 @@ function buildPanel(panel, index, openTables) {
    * later cannot append it below the table view. */
   const host = htmlEl('div', 'plot', null, card);
   const legendHost = htmlEl('div', 'legend-slot', null, card);
-  htmlEl('p', 'note', data.note || '', card);
-  drawTable(card, data, index, openTables.has(index));
+  if (data.note) {
+    const note = htmlEl('details', 'panel-note', null, card);
+    note.dataset.panel = String(index);
+    note.open = openNotes.has(index);
+    const warning = (data.stats || []).some(stat => stat.status === 'critical') ||
+      /\b(?:dropped frames?|not waiting for vsync|frames? longer than 2\.5 periods)\b/i.test(data.note);
+    if (warning) note.dataset.status = 'critical';
+    htmlEl('summary', null, (warning ? 'Warning: ' : '') + data.note, note);
+    htmlEl('p', 'note-full', data.note, note);
+  }
+  const footer = htmlEl('footer', 'panel-footer', null, card);
+  drawTable(footer, data, index, openTables.has(index));
   const entry = {
     card: card,
+    slot: slot,
+    footer: footer,
     host: host,
     legendHost: legendHost,
+    compact: compact,
     data: data,
     section: panel.section || 'Other',
     title: panel.title || '',
@@ -3978,7 +4003,12 @@ function paintPanel(entry) {
     if (data.setup) drawCameraSetupOnly(entry.host, data);
     return;
   }
+  const height = entry.host.clientHeight;
   DRAW[data.form](entry.legendHost, entry.host, data);
+  if (entry.card.classList.contains('chart-card') && height !== entry.host.clientHeight) {
+    entry.host.replaceChildren();
+    DRAW[data.form](htmlEl('div', null), entry.host, data);
+  }
 }
 
 let state = null;
@@ -4096,6 +4126,10 @@ function render() {
   document.querySelectorAll('details.table[open]').forEach((node) => {
     openTables.add(Number(node.dataset.panel));
   });
+  const openNotes = new Set();
+  document.querySelectorAll('details.panel-note[open]').forEach((node) => {
+    openNotes.add(Number(node.dataset.panel));
+  });
   /* Where the reader had scrolled to. Rebuilding the grid empties the
    * document for an instant, and a browser laying out an empty document
    * clamps the scroll position to zero — so without this the page jumps back
@@ -4109,6 +4143,7 @@ function render() {
    * the half-typed number away: the state is republished about once a second
    * while paused. */
   const active = document.activeElement;
+  const noteFocus = active && active.closest && active.closest('details.panel-note');
   const editing = active && active.dataset && active.dataset.setting
     ? { setting: active.dataset.setting, value: active.value }
     : null;
@@ -4126,9 +4161,10 @@ function render() {
     keptScroll.set(node.dataset.keepScroll, node.scrollTop || 0);
   });
 
-  panels = (state.panels || []).map((panel, index) => buildPanel(panel, index, openTables));
+  panels = (state.panels || []).map((panel, index) => buildPanel(panel, index, openTables, openNotes));
   renderSections(panels);
   const shown = panels.filter((entry) => section === 'all' || entry.section === section);
+  if (STATIC_STATE !== null) shown.sort((a, b) => Number(a.compact) - Number(b.compact));
   const eye = shown.find(p => p.data.setup && p.data.setup.device === 'eyelink');
   if (eye) {
     eye.card.classList.add('el-panel');
@@ -4137,7 +4173,7 @@ function render() {
       eyeResultButtons(eye, shown);
     }
   }
-  byId('grid').replaceChildren(...shown.map((entry) => entry.card));
+  byId('grid').replaceChildren(...shown.map((entry) => entry.slot));
   /* The Trial view is not rebuilt here; it is only shown or hidden, and only
    * on the live page (the saved copy has no trial running). */
   const wasHidden = byId('trial-view').hasAttribute('hidden');
@@ -4155,6 +4191,10 @@ function render() {
   panels = shown;
   panels.forEach(paintPanel);
   if (mapFocus) TargetMap.refocus(mapFocus);
+  if (noteFocus) {
+    const summary = document.querySelector('details.panel-note[data-panel="' + noteFocus.dataset.panel + '"] summary');
+    if (summary) summary.focus({ preventScroll: true });
+  }
   if (editing) {
     const input = document.querySelector('input[data-setting="' + editing.setting + '"]');
     if (input && !input.disabled) {
@@ -4178,14 +4218,18 @@ function render() {
    * they are drawn, and restoring against a half-laid-out document would
    * clamp to a maximum that is about to grow. */
   if (scroller.scrollTop !== scrollTop) scroller.scrollTop = scrollTop;
-  if (FRAMED) { holdCardHeights(); tellFrame(); }
+  if (FRAMED) tellFrame();
 }
 
 /* Charts are sized in pixels, so a resized window is a redraw — of the plots
  * only, which leaves the reader's open table views alone. One frame of
  * debounce keeps a drag from redrawing every panel per pointer event. */
 let resizeHandle = 0;
+let layoutWidth = 0;
 new ResizeObserver(() => {
+  const width = document.documentElement.clientWidth;
+  if (width === layoutWidth) return;
+  layoutWidth = width;
   cancelAnimationFrame(resizeHandle);
   resizeHandle = requestAnimationFrame(() => panels.forEach(paintPanel));
 }).observe(document.body);
@@ -4834,6 +4878,12 @@ function drawTrialStage() {
   const host = byId('trial-stage');
   if (!host) return;
   host.replaceChildren();
+  const maxHeight = trialStageMaxHeight();
+  const section = byId('trial-view');
+  /* Reserve the picture's room before the first trial drawing arrives. */
+  if (FRAMED && section && section.style && section.style.setProperty) {
+    section.style.setProperty('--stage-h', maxHeight + 'px');
+  }
   const view = trialView.view;
   drawTrialHead(view);
   applyKeyboardSet();
@@ -4845,12 +4895,6 @@ function drawTrialStage() {
     return;
   }
   const width = host.clientWidth || 640;
-  const maxHeight = trialStageMaxHeight();
-  const section = byId('trial-view');
-  /* Framed, the page says how tall the box is; alone, the stylesheet does. */
-  if (FRAMED && section && section.style && section.style.setProperty) {
-    section.style.setProperty('--stage-h', maxHeight + 'px');
-  }
   const fit = trialFit(view.screen.width_dva, view.screen.height_dva, width, maxHeight);
   trialView.fit = fit;
   trialView.maxHeight = maxHeight;
@@ -6277,26 +6321,6 @@ async function poll() {
 /* The workspace's screen height left for this page, as it last said. */
 let framedViewport = 0;
 let framedTold = '';
-/* Every card as tall as the tallest seen at this width, so a panel whose
- * first data arrives (an empty box becoming a chart with a legend and a
- * table) moves nothing below it. The cards are rebuilt on every state, so the
- * height is kept on the grid, not on a card. */
-let heldCards = { width: 0, height: 0 };
-function holdCardHeights() {
-  const grid = byId('grid');
-  if (!grid || !grid.style || !grid.style.setProperty) return;
-  const width = (grid.parentNode && grid.parentNode.clientWidth) || 0;
-  if (Math.abs(width - heldCards.width) > 1) {
-    heldCards = { width: width, height: 0 };
-    grid.style.removeProperty('--card-hold');
-  }
-  let tallest = heldCards.height;
-  panels.forEach((entry) => { tallest = Math.max(tallest, entry.card.offsetHeight || 0); });
-  if (tallest > heldCards.height) {
-    heldCards.height = tallest;
-    grid.style.setProperty('--card-hold', tallest + 'px');
-  }
-}
 /* The Trial view the same way: its strips (response, frames, stream) come
  * and go with the trial's phase, and the plots under it must not move. */
 let heldTrial = { width: 0, height: 0, section: '' };
@@ -6350,7 +6374,7 @@ if (FRAMED) {
     if (handed && handed !== theme) { theme = handed; applyTheme(theme, false); }
     if (typeof data.viewport === 'number' && data.viewport > 0 && data.viewport !== framedViewport) {
       framedViewport = data.viewport;
-      if (trialView.view) drawTrialStage();
+      drawTrialStage();
     }
     if (typeof data.section === 'string' && data.section !== section) {
       section = data.section;

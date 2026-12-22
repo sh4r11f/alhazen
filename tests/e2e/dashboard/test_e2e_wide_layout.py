@@ -1,0 +1,159 @@
+"""Measure the dashboard and monitor in a real browser, with simulated trial data."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from dashboard_e2e import Dashboard, Page, wait_for
+from test_e2e_sessions import launch, put, setup, switch
+
+from alhazen.cli.monitor_proxy import saved_page
+
+BOXES = """() => [...document.querySelectorAll('#grid .panel')].map(card => {
+    const {x, y, width, height} = card.getBoundingClientRect();
+    const footer = card.querySelector('footer');
+    const before = [...card.children].filter(n => n !== footer && n.offsetHeight).at(-1);
+    const drawing = card.querySelector('.plot > svg');
+    return {
+        title: card.querySelector('h2').textContent,
+        x, y, width, height,
+        gap: footer.offsetHeight &&
+            footer.getBoundingClientRect().top - before.getBoundingClientRect().bottom,
+        svgGap: drawing && (drawing.parentElement.getBoundingClientRect().bottom -
+            drawing.getBoundingClientRect().bottom),
+    };
+})"""
+
+
+@pytest.mark.parametrize("width", [390, 1010, 2900])
+def test_run_controls_stay_at_the_top(page: Page, dashboard: Dashboard, width: int) -> None:
+    page.page.set_viewport_size({"width": width, "height": 660})
+    setup(page, dashboard, "run")
+    bar = page.page.locator(".launchbar")
+    form = page.page.locator("#launch-form")
+    target = form.locator("[name=extra]")
+    assert bar.evaluate(
+        "bar => bar.compareDocumentPosition(document.querySelector('#launch-form')) & 4"
+    )
+    assert bar.get_by_text("Cannot start.", exact=True).is_visible()
+    assert bar.get_by_role("button", name="Fix", exact=True).is_visible()
+    target.evaluate("el => el.scrollIntoView({block:'start'})")
+    assert page.page.evaluate("scrollY") > 0
+    box = bar.bounding_box()
+    assert box and 0 <= box["y"] <= 8 and box["height"] < 265, box
+    assert target.bounding_box()["y"] >= box["y"] + box["height"] - 1
+    target.focus()
+    page.page.keyboard.press("Enter")
+    assert not page.page.locator("[data-act=r4-stop]").count()
+
+
+def test_simulated_monitor_cards_stay_put_and_fill_their_room(
+    page: Page, dashboard: Dashboard, experiment: Path
+) -> None:
+    pid = setup(page, dashboard, "simulate")
+    put(page, "usubject", "widelayout")
+    put(page, "uinitials", "AB")
+    switch(page, "headless", True)
+    context = page.page.context
+    captures: dict[int, list[dict[str, Any]]] = {}
+    layout: dict[int, dict[str, Any]] = {}
+
+    def record(n: int, boxes: list[dict[str, Any]], regions: dict[str, Any]) -> None:
+        captures.setdefault(n, boxes)
+        layout.setdefault(n, regions)
+
+    context.expose_function("recordWideCards", record)
+    context.add_init_script(rf"""addEventListener('DOMContentLoaded', () => {{
+        const grid = document.getElementById('grid'), counts = document.getElementById('counts');
+        if (!grid || !counts) return;
+        const boxes = {BOXES};
+        new MutationObserver(() => {{
+            const n = Number(counts.textContent.match(/^(\d+) trials/)?.[1]);
+            if (!n || !grid.children.length) return;
+            const regions = Object.fromEntries([...document.querySelectorAll(
+                '#guide-band, #trial-view, #trial-stage, .trial-under, .trial-controls'
+            )].map(el => [el.id || el.className, el.offsetHeight]));
+            window.recordWideCards(n, boxes(), {{...regions, innerHeight, scrollY}});
+        }}).observe(grid, {{childList:true}});
+    }});""")
+    tab = page.page
+    tab.set_viewport_size({"width": 1010, "height": 900})
+    run_id = launch(page, dashboard)["id"]
+    try:
+        tab.locator("[data-act=r4-stop]").wait_for()
+        page.go(f"#/live?project={pid}")
+        tab.frame_locator(".monpane iframe").locator(".panel h2").first.wait_for()
+
+        def finished() -> dict[str, Any] | None:
+            tab.wait_for_timeout(100)
+            detail = dashboard.get(f"/api/runs/{run_id}")
+            return detail if detail["status"] not in ("running", "starting", "stopping") else None
+
+        done = wait_for(finished, "the simulated run to end", 90)
+        assert done["status"] == "completed", done["log"][-1500:]
+    finally:
+        if dashboard.get(f"/api/runs/{run_id}")["status"] in ("running", "starting"):
+            dashboard.post("/api/stop", {"id": run_id})
+            dashboard.wait_run(run_id)
+
+    folder = next((experiment / "data-rehearsal").rglob("sub-widelayout/ses-*/run-*"))
+    state = json.loads((folder / "figures/live_monitor_state.json").read_text(encoding="utf-8"))
+    assert not page.errors, page.errors
+    last = state["n_trials"]
+    assert last > 1 and 1 in captures and last in captures, (last, sorted(captures))
+
+    def places(cards: list[dict[str, Any]]) -> dict[str, tuple[float, float, float]]:
+        return {c["title"]: (c["x"], c["y"], c["width"]) for c in cards}
+
+    first = places(captures[1])
+    for n, cards in captures.items():
+        assert places(cards) == first, (n, json.dumps(layout))
+
+    state.pop("calibration_routine", None)
+    histogram = next(p for p in state["panels"] if p["title"] == "Frame intervals")
+    histogram["section"] = "Behaviour"
+    histogram["data"]["note"] += "; 42 dropped frames — the flip is not waiting for vsync"
+    old_page = f"<script>const STATIC_STATE = {json.dumps(state)};</script>"
+    rebuilt = saved_page(old_page)
+    assert rebuilt is not None and '"section": "Behavior"' in rebuilt
+    context.route(
+        "**/wide-saved*", lambda route: route.fulfill(content_type="text/html", body=rebuilt)
+    )
+    context.route(
+        "**/wide-frame",
+        lambda route: route.fulfill(
+            content_type="text/html",
+            body="<style>body{margin:0}iframe{display:block;width:100%;height:3000px;border:0}</style>"
+            '<iframe src="wide-saved?framed=1"></iframe>',
+        ),
+    )
+    saved = context.new_page()
+    try:
+        for width, columns in ((1010, 3), (2900, 5)):
+            saved.set_viewport_size({"width": width, "height": 900})
+            saved.goto(f"{dashboard.origin}/wide-frame")
+            frame = saved.frame_locator("iframe")
+            grid = frame.locator("#grid")
+            grid.locator(".panel").first.wait_for()
+            cards = grid.evaluate(BOXES)
+            assert len({c["x"] for c in cards if c["y"] == cards[0]["y"]}) >= columns
+            assert all(c["width"] <= 560 and 0 <= c["gap"] < 24 for c in cards), cards
+            assert all(c["svgGap"] is None or c["svgGap"] < 2 for c in cards), cards
+            note = frame.locator(".panel-note[data-status=critical]").filter(
+                has_text="42 dropped frames"
+            )
+            summary = note.locator("summary")
+            assert summary.is_visible() and summary.inner_text().startswith("Warning:")
+            summary.press("Enter")
+            assert note.locator(".note-full").is_visible()
+            summary.click()
+            assert note.locator(".note-full").is_hidden()
+        saved.goto(f"{dashboard.origin}/wide-saved")
+        grid = saved.locator("#grid")
+        grid.locator(".panel").first.wait_for()
+        assert all(c["width"] <= 560 and 0 <= c["gap"] < 24 for c in grid.evaluate(BOXES))
+    finally:
+        saved.close()
