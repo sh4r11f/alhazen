@@ -230,7 +230,7 @@ main { flex: 1 1 auto; min-width: 0; padding: 22px 28px 56px; }
 /* Panels                                                              */
 /* ------------------------------------------------------------------ */
 
-.grid {
+.grid, .empty-grid {
   display: grid;
   grid-template-columns: var(--chart-columns);
   gap: 12px;
@@ -242,8 +242,8 @@ main {
   --chart-room: clamp(350px, calc(340px + 4vw), 420px);
 }
 
-/* Live placeholders keep their grid cell when the first observation arrives. */
-.panel-slot { min-width: 0; min-height: var(--chart-room); }
+.empty-grid { grid-column: 1 / -1; }
+.empty-grid > .panel { align-self: stretch; justify-content: space-between; }
 .panel.chart-card:not(.compact) { height: var(--chart-room); }
 .chart-card > :not(.plot) { flex: none; }
 .chart-card > .plot { flex: 1; min-height: 0; }
@@ -1456,22 +1456,17 @@ html[data-framed] .trial-controls button.control {
 }
 html[data-framed] .trial-controls button.control kbd { min-width: 0; padding: 1px 4px; white-space: nowrap; }
 html[data-framed] main {
-  display: grid;
-  grid-template-columns: var(--chart-columns);
+  display: flex;
+  flex-direction: column;
   gap: 12px;
-  align-items: start;
 }
-html[data-framed] main > * { grid-column: 1 / -1; margin: 0; }
-html[data-framed] main > .trial-view { grid-column: span 2; max-width: 1000px; width: 100%; }
-html[data-framed] main > .grid { display: contents; }
+html[data-framed] main > * { margin: 0; }
+html[data-framed] main > .trial-view { max-width: 1000px; width: 100%; }
 html[data-framed] .panel { padding: 12px 14px 10px; }
 html[data-framed] .stats { gap: 14px; margin: 6px 0 0; min-height: 36px; }
 .chart-card > .stats { min-height: 0; max-height: 98px; overflow: auto; }
 @media (min-width: 978px) and (max-width: 1067px) {
   html[data-framed] main { --chart-columns: repeat(3, minmax(0, 1fr)); }
-}
-@media (max-width: 715px) {
-  html[data-framed] main > .trial-view { grid-column: 1 / -1; }
 }
 html:not([data-framed]) .trial-view { max-width: 1050px; }
 
@@ -1863,6 +1858,17 @@ button.control { font-size: 15px; min-height: 38px; }
 /* The dashboard's frame is as tall as its page, so the window's height says
  * nothing there: the page gives the picture's height (drawTrialStage). */
 html[data-framed] { --under-h: 84px; --guide-h: 150px; }
+html[data-framed] .trial-view { --stage-h: 256px; }
+html[data-framed] .trial-controls .control-record { height: 24px; margin-top: 4px; }
+@media (min-width: 1001px) {
+  html[data-framed] .trial-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    column-gap: 8px;
+  }
+  html[data-framed] .trial-controls > .control-grid:not(.control-context) { grid-column: 1 / -1; }
+  html[data-framed] .trial-controls .control-record { height: 38px; margin-top: 6px; }
+}
 html[data-framed] .trial-camera-box { margin-top: 0; }
 @media print {
   .trial-under, .camera-slots, .camera-record, .control-record { height: auto; overflow: visible; }
@@ -2204,6 +2210,35 @@ html[data-eye-console=true] button.control {min-height:36px;height:auto;white-sp
 .el-result-value {font-weight:400;color:var(--ink-2);font-variant-numeric:tabular-nums}
 .el-chevron {margin-left:auto}
 html[data-eye-console=true] .grid > .panel[hidden]{display:none!important}
+
+html[data-framed]:not([data-eye-console="true"]) .guide-band[data-reserved="true"] {
+  position: relative;
+  display: block;
+  margin: 0;
+}
+html[data-framed]:not([data-eye-console="true"]) .guide-band[data-reserved="true"] > .guide-idle {
+  display: block;
+  height: 34px;
+  padding: 5px 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-framed]:not([data-eye-console="true"]) .guide-band[data-reserved="true"] > :is(.procedure, .routine):not([hidden]) {
+  position: absolute;
+  z-index: 4;
+  inset-inline-end: 0;
+  width: min(100%, 540px);
+  top: calc(100% + 4px);
+  background: var(--surface);
+  box-shadow: var(--sh-panel);
+}
+html[data-framed]:not([data-eye-console="true"]) .guide-band[data-reserved="true"] > .procedure:not([hidden]) ~ .routine {
+  top: calc(100% + var(--guide-h) + 8px);
+}
+html[data-framed]:not([data-eye-console="true"]) .guide-band[data-reserved="true"] > .routine[hidden] {
+  display: none;
+}
 
 /* Standalone tracker rig: reserve the lower commands, including Back, in
  * addition to the header, guide and readout. Use the same reservation

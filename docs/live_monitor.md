@@ -351,9 +351,10 @@ its card after the stats, legend, note and footer. Notes show one line;
 select the note to read it in full. Warnings are flagged even while the note
 is closed. Table and export controls share the footer where they fit.
 
-In a live session, empty cards are compact in their original slots. A chart
-can fill its slot when data first arrives without moving the cards below it.
-In a saved session, empty cards appear after the cards with data.
+Empty cards are compact and grouped below the charts, without reserving plot
+space. During a live session, a chart joins the end of the populated group
+when its first data arrives, leaving the existing charts in place. Saved
+sessions use the configured order within each group.
 
 ### Groups
 
@@ -1048,7 +1049,7 @@ button.
 
 | Region | Its room |
 | --- | --- |
-| Procedure guide and calibration routine | One band above the Trial view, kept for the whole session once the tracker has procedures. Between procedures it holds the session's line. The guide scrolls inside it. |
+| Procedure guide and calibration routine | In the dashboard frame a compact status line stays above the Trial view; the expanded guide and routine open over the page without moving the plots. Standalone, the guide scrolls inside a band reserved once the tracker advertises procedures. |
 | Trial view head and banner | One line each; a long condition or banner is cut with an ellipsis. |
 | The picture | A box whose height follows the window's height only. The screen is drawn in it at its own aspect, centred. |
 | Under the picture | One room for the strips, the legend and the status line; it scrolls. |

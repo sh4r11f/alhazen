@@ -15,17 +15,35 @@ from alhazen.cli.monitor_proxy import saved_page
 BOXES = """() => [...document.querySelectorAll('#grid .panel')].map(card => {
     const {x, y, width, height} = card.getBoundingClientRect();
     const footer = card.querySelector('footer');
+    const children = [...card.children].filter(n => n.offsetHeight)
+        .map(n => n.getBoundingClientRect());
     const before = [...card.children].filter(n => n !== footer && n.offsetHeight).at(-1);
     const drawing = card.querySelector('.plot > svg');
     return {
         title: card.querySelector('h2').textContent,
+        empty: card.classList.contains('compact'),
         x, y, width, height,
         gap: footer.offsetHeight &&
             footer.getBoundingClientRect().top - before.getBoundingClientRect().bottom,
+        innerGap: Math.max(0, ...children.slice(1).map((rect, i) => rect.top - children[i].bottom)),
         svgGap: drawing && (drawing.parentElement.getBoundingClientRect().bottom -
             drawing.getBoundingClientRect().bottom),
     };
 })"""
+
+
+def assert_card_spacing(cards: list[dict[str, Any]]) -> None:
+    assert cards
+    assert [c["empty"] for c in cards] == sorted(c["empty"] for c in cards)
+    assert all(0 <= c["gap"] < 24 for c in cards), cards
+    assert all(c["innerGap"] <= 24 for c in cards), cards
+    assert all(c["svgGap"] is None or c["svgGap"] < 2 for c in cards), cards
+    for c in cards:
+        below = next(
+            (other for other in cards if other["x"] == c["x"] and other["y"] > c["y"]), None
+        )
+        if below:
+            assert 0 <= below["y"] - c["y"] - c["height"] <= 24, (c, below)
 
 
 @pytest.mark.parametrize("width", [390, 1010, 2900])
@@ -58,6 +76,23 @@ def test_simulated_monitor_cards_stay_put_and_fill_their_room(
     put(page, "uinitials", "AB")
     switch(page, "headless", True)
     context = page.page.context
+    promoted = "Performance"
+
+    def delay_first_chart(route: Any) -> None:
+        response = route.fetch()
+        if response.status != 200:
+            route.fulfill(response=response)
+            return
+        snapshot = response.json()
+        if snapshot["n_trials"] <= 1:
+            for panel in snapshot["panels"]:
+                if panel["title"] == promoted:
+                    panel["data"] = {"form": "empty", "message": "No data yet"}
+        else:
+            snapshot["procedure"] = {"heading": "Validation", "instruction": "Look at the target."}
+        route.fulfill(response=response, json=snapshot)
+
+    context.route("**/monitor/api/state?*", delay_first_chart)
     captures: dict[int, list[dict[str, Any]]] = {}
     layout: dict[int, dict[str, Any]] = {}
 
@@ -76,6 +111,7 @@ def test_simulated_monitor_cards_stay_put_and_fill_their_room(
             const regions = Object.fromEntries([...document.querySelectorAll(
                 '#guide-band, #trial-view, #trial-stage, .trial-under, .trial-controls'
             )].map(el => [el.id || el.className, el.offsetHeight]));
+            regions.procedure = !document.getElementById('procedure').hidden;
             window.recordWideCards(n, boxes(), {{...regions, innerHeight, scrollY}});
         }}).observe(grid, {{childList:true}});
     }});""")
@@ -84,7 +120,7 @@ def test_simulated_monitor_cards_stay_put_and_fill_their_room(
     run_id = launch(page, dashboard)["id"]
     try:
         tab.locator("[data-act=r4-stop]").wait_for()
-        page.go(f"#/live?project={pid}")
+        tab.evaluate("route => { location.hash = route }", f"#/live?project={pid}")
         tab.frame_locator(".monpane iframe").locator(".panel h2").first.wait_for()
 
         def finished() -> dict[str, Any] | None:
@@ -106,11 +142,16 @@ def test_simulated_monitor_cards_stay_put_and_fill_their_room(
     assert last > 1 and 1 in captures and last in captures, (last, sorted(captures))
 
     def places(cards: list[dict[str, Any]]) -> dict[str, tuple[float, float, float]]:
-        return {c["title"]: (c["x"], c["y"], c["width"]) for c in cards}
+        return {c["title"]: (c["x"], c["y"], c["width"]) for c in cards if not c["empty"]}
 
     first = places(captures[1])
     for n, cards in captures.items():
-        assert places(cards) == first, (n, json.dumps(layout))
+        assert {title: places(cards).get(title) for title in first} == first, (n, layout)
+        assert_card_spacing(cards)
+    assert first and promoted not in first and promoted in places(captures[last])
+    assert list(places(captures[last])).index(promoted) >= len(first)
+    assert not layout[1]["procedure"] and layout[last]["procedure"]
+    assert layout[1]["guide-band"] == layout[last]["guide-band"] <= 40
 
     state.pop("calibration_routine", None)
     histogram = next(p for p in state["panels"] if p["title"] == "Frame intervals")
@@ -140,8 +181,8 @@ def test_simulated_monitor_cards_stay_put_and_fill_their_room(
             grid.locator(".panel").first.wait_for()
             cards = grid.evaluate(BOXES)
             assert len({c["x"] for c in cards if c["y"] == cards[0]["y"]}) >= columns
-            assert all(c["width"] <= 560 and 0 <= c["gap"] < 24 for c in cards), cards
-            assert all(c["svgGap"] is None or c["svgGap"] < 2 for c in cards), cards
+            assert all(c["width"] <= 560 for c in cards), cards
+            assert_card_spacing(cards)
             note = frame.locator(".panel-note[data-status=critical]").filter(
                 has_text="42 dropped frames"
             )
@@ -154,6 +195,8 @@ def test_simulated_monitor_cards_stay_put_and_fill_their_room(
         saved.goto(f"{dashboard.origin}/wide-saved")
         grid = saved.locator("#grid")
         grid.locator(".panel").first.wait_for()
-        assert all(c["width"] <= 560 and 0 <= c["gap"] < 24 for c in grid.evaluate(BOXES))
+        cards = grid.evaluate(BOXES)
+        assert all(c["width"] <= 560 for c in cards)
+        assert_card_spacing(cards)
     finally:
         saved.close()

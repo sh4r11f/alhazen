@@ -3924,6 +3924,8 @@ function drawEyeResults(card, data) {
   if (data.eye_note) htmlEl('p', 'eye-note', data.eye_note, card);
 }
 
+const populatedPanels = new Map();
+
 function buildPanel(panel, index, openTables, openNotes) {
   const card = htmlEl('section', 'panel');
   /* The title alone: panels are not lettered (a, b, c …), at the owner's
@@ -3931,12 +3933,16 @@ function buildPanel(panel, index, openTables, openNotes) {
   const heading = htmlEl('h2', null, null, card);
   htmlEl('span', null, sentenceStart(panel.title), heading);
   const data = panel.data || { form: 'empty', message: 'No data yet' };
-  const compact = !data.setup && (data.form === 'empty' || data.form === 'error' ||
+  const empty = !data.setup && (data.form === 'empty' || data.form === 'error' ||
     !DRAW[data.form] || (data.form === 'image' && !data.stream && !data.pixels));
+  const key = JSON.stringify([panel.section, panel.title]);
+  if (STATIC_STATE === null && !empty && !populatedPanels.has(key)) {
+    populatedPanels.set(key, populatedPanels.size);
+  }
+  const order = populatedPanels.get(key);
+  const compact = empty && order === undefined;
   if ((data.form !== 'image' && !data.setup) || compact) card.classList.add('chart-card');
   if (compact) card.classList.add('compact');
-  const slot = compact && STATIC_STATE === null ? htmlEl('div', 'panel-slot') : card;
-  if (slot !== card) slot.appendChild(card);
 
   /* The camera setup's card keeps the strip's room before its first frame
    * says when it was read, so that frame moves nothing under it. */
@@ -3971,11 +3977,11 @@ function buildPanel(panel, index, openTables, openNotes) {
   drawTable(footer, data, index, openTables.has(index));
   const entry = {
     card: card,
-    slot: slot,
     footer: footer,
     host: host,
     legendHost: legendHost,
     compact: compact,
+    order: order,
     data: data,
     section: panel.section || 'Other',
     title: panel.title || '',
@@ -4164,7 +4170,7 @@ function render() {
   panels = (state.panels || []).map((panel, index) => buildPanel(panel, index, openTables, openNotes));
   renderSections(panels);
   const shown = panels.filter((entry) => section === 'all' || entry.section === section);
-  if (STATIC_STATE !== null) shown.sort((a, b) => Number(a.compact) - Number(b.compact));
+  if (STATIC_STATE === null) shown.sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity));
   const eye = shown.find(p => p.data.setup && p.data.setup.device === 'eyelink');
   if (eye) {
     eye.card.classList.add('el-panel');
@@ -4173,7 +4179,14 @@ function render() {
       eyeResultButtons(eye, shown);
     }
   }
-  byId('grid').replaceChildren(...shown.map((entry) => entry.slot));
+  const populated = shown.filter(entry => !entry.compact).map(entry => entry.card);
+  const empty = shown.filter(entry => entry.compact).map(entry => entry.card);
+  if (empty.length) {
+    const group = htmlEl('div', 'empty-grid');
+    group.append(...empty);
+    populated.push(group);
+  }
+  byId('grid').replaceChildren(...populated);
   /* The Trial view is not rebuilt here; it is only shown or hidden, and only
    * on the live page (the saved copy has no trial running). */
   const wasHidden = byId('trial-view').hasAttribute('hidden');
@@ -4246,23 +4259,21 @@ new ResizeObserver(() => {
  * and after a failure until the session resumes or the next procedure
  * starts. Nothing here reads the status line. */
 
-/* The guide and the routine choice stand in one band of a fixed height above
- * the Trial view. A session whose tracker has procedures keeps the band for
- * as long as the page is open, whether or not a procedure is running, so a
- * procedure that starts or ends moves nothing under it. Kept from the first
- * state that shows the session has one; a session with no tracker never
- * reserves it. */
+/* Standalone, reserve the guide's room once the tracker advertises it. In
+ * the frame a compact status line anchors the guide and routine overlays
+ * even if a tracker first announces its procedure after the plots arrive. */
 let guideBandReserved = false;
 function reserveGuideBand(guided, routed, current) {
   const band = byId('guide-band');
   if (!band) return;
-  if (STATIC_STATE === null && (guided || routed || (current && current.calibration_routine))) {
+  if (STATIC_STATE === null && (FRAMED || guided || routed || (current && current.calibration_routine))) {
     guideBandReserved = true;
   }
   band.dataset.reserved = String(guideBandReserved);
   band.dataset.idle = String(!guided);
   const idle = byId('guide-idle');
-  if (idle) idle.textContent = guided ? '' : (current && current.message) || 'No eye-tracker procedure is running.';
+  if (idle) idle.textContent = guided ? 'Eye-tracker procedure in progress.'
+    : (current && current.message) || 'No eye-tracker procedure is running.';
 }
 
 /** The rig keys an instruction names, drawn as keys. Whole words only, so a
@@ -6177,7 +6188,12 @@ function fillControlsHost(host) {
     htmlEl('span', 'command-name', commandLabel(record.name) + from, item);
     htmlEl('span', 'command-note', record.result + ' · ' + record.note, item);
   });
-  if (!log.children.length) log.remove();
+  if (!log.children.length) {
+    log.remove();
+    if (FRAMED && host.id === 'trial-controls' && !controlFeedback) {
+      htmlEl('p', 'control-feedback', 'No commands yet.', record);
+    }
+  }
 }
 
 /* The commands that answer one screen only (live_monitor/controls.py
