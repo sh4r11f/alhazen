@@ -61,7 +61,7 @@ trial one:
 | mode | what it drives | what it substitutes, and says so |
 |---|---|---|
 | `run` | the rig, exactly as written — and refuses a development rig (`real_data: false`) before anything is written | nothing |
-| `test` | the rig, with a person in the chair | on a rig with no tracker, the mouse cursor stands in for gaze; `--mouse` asks for that on a rig whose tracker is off; on a rig with no pump, a task that pays mid-trial gets a simulated one |
+| `test` | the rig, with a person in the chair | on a rig with no tracker, the mouse cursor stands in for gaze; `--mouse` asks for that on a rig whose tracker is off; on a rig with no pump, a task that pays mid-trial gets a simulated one; on a rig whose display is simulated (the shared `lab-rehearsal`) it is refused before anything is written, whatever the tracker and the task: there is no window for a person to sit at. Use `--mode simulate --headless` there, or a rig with a screen; `--mode test --simulate tracker --gaze autopilot` (or `--simulate all`) still runs, because the task's autopilot supplies gaze |
 | `simulate` | nothing that acts on or reads a subject | the task's autopilot for the tracker; the pump and the sync lines are logged rather than fired (and a task that pays mid-trial gets a simulated pump on a rig with none); the recorder is marked absent; a live spike stream is dropped; `--headless` takes the window and the browser away too |
 | `measure`, `demo`, `movie` | the panel (`movie`: not even that) | nothing |
 

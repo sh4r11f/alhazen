@@ -112,6 +112,33 @@ MODE_SUMMARIES = {
     Mode.TRAINING: "one stage of the monkey training ladder, paid on that stage's success",
 }
 
+# Test mode on a rig whose display is simulated, with nobody simulated to
+# supply gaze. Refused for every task and every tracker: a person cannot sit
+# through a session with no window, and a task that waits for fixation would
+# time out and be served the same trial again without end. One sentence, said
+# by rig_for_mode, which the command line, the workspace's launch and the
+# duration estimate all go through.
+TEST_NEEDS_A_WINDOW = (
+    "test mode is for a person to sit through, and this rig's display is simulated, so "
+    "there is no window to sit at: use Simulate (--mode simulate --headless), or point "
+    "--rig at a machine with a screen."
+)
+
+
+def window_refusal(mode: Mode, *, simulated_display: bool, autopilot: bool) -> str | None:
+    """Why ``mode`` cannot run on a rig with no window — or None when it can.
+
+    ``simulated_display`` is the rig's display as the launch will drive it;
+    ``autopilot`` is whether the task's autopilot plays the subject
+    (``--simulate tracker --gaze autopilot``, ``--simulate all --gaze
+    autopilot``). Called by ``rig_for_mode`` and by the workspace before it
+    files a run, so both say the same sentence.
+    """
+    if mode is Mode.TEST and simulated_display and not autopilot:
+        return TEST_NEEDS_A_WINDOW
+    return None
+
+
 # Why each of the other five modes cannot take --headless. Spelled out per
 # mode rather than as one generic refusal: "demo cannot run headless" is
 # obvious, but "test cannot" is a question, and the answer is the point.

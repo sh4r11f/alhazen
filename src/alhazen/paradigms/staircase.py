@@ -43,13 +43,18 @@ what "correct" meant, so the definition stays in the task, in one place.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import pandas as pd
 
+from alhazen._lazy import lazy_module
 from alhazen.core.engine import TrialResult
 from alhazen.paradigms.base import Condition, _success_from_outcome, _verdict
+
+if TYPE_CHECKING:
+    import pandas as pd
+else:
+    pd = lazy_module("pandas")
 
 
 def convergence_point(

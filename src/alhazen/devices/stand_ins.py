@@ -281,10 +281,14 @@ def stand_in_refusal(
         these, them, each = "these devices are stand-ins", "them", "each device"
     else:
         these, them, each = "this device is a stand-in", "it", "the device"
+    # Test mode is a person at a window; with the display a stand-in there is
+    # none, so the rehearsal named is the one that needs nobody.
+    windowless = any(identity.device == "display" for identity in found)
+    rehearse = "--mode simulate --headless" if windowless else "--mode test"
     return (
         f"{mode} mode {what}, and {these} in {rig}: {which}. A session on a stand-in "
         f"would be filed as measured data. Nothing was started and nothing was written.\n"
-        f"  To rehearse on {them}, use --mode test, or add --simulate (naming what to stand "
+        f"  To rehearse on {them}, use {rehearse}, or add --simulate (naming what to stand "
         f"in for) to keep this mode: the data then goes to the rehearsal root and "
         f"session.json records what was simulated. Code that calls build_session itself "
         f"passes rehearsal=True for the same.\n"

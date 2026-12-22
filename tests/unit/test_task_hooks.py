@@ -34,7 +34,7 @@ from alhazen.core.events import EventSchema
 from alhazen.errors import ConfigError
 from alhazen.modes import Mode
 from alhazen.modes.session import build_mode_session, undeclared_instructions_warning
-from alhazen.modes.simulation import Simulation
+from alhazen.modes.simulation import NOTHING_SIMULATED, SimulateChoice, Simulation
 from alhazen.paradigms.config import SchedulerConfig
 from alhazen.session.builder import build_session
 from alhazen.task.task import (
@@ -131,6 +131,18 @@ def rig_file(tmp_path: Path, backend: str = "simulated") -> Path:
         )
     )
     return path
+
+
+# A test session is refused on a simulated display unless the task's
+# autopilot supplies gaze (alhazen.modes.window_refusal): the test sessions
+# here are the ones it does.
+IN_THE_CHAIR = ["--simulate", "tracker", "--gaze", "autopilot"]
+
+
+def autopilot_for(mode: Mode) -> SimulateChoice:
+    if mode is Mode.TEST:
+        return SimulateChoice.parse("tracker", "autopilot")
+    return NOTHING_SIMULATED
 
 
 def rig(tmp_path: Path) -> RigConfig:
@@ -356,7 +368,7 @@ class TestEveryEntryPointShowsThem:
 
         code = main(
             ["run", "--task", "talking-task", "--mode", "test", "--rig", str(rig_file(tmp_path))]
-            + ["--sub", "s01", "--ses", "1", "--initials", "SO"]
+            + ["--sub", "s01", "--ses", "1", "--initials", "SO", *IN_THE_CHAIR]
         )
 
         assert code == 0, capsys.readouterr().err
@@ -394,7 +406,12 @@ class TestEveryEntryPointShowsThem:
     @pytest.mark.parametrize("mode", [Mode.RUN, Mode.TEST, Mode.SIMULATE])
     def test_build_mode_session_in_every_mode_that_runs_trials(self, tmp_path, mode):
         built = build_mode_session(
-            mode, rig=rig(tmp_path), task=TalkingTask(Params()), subject="t01", session=1
+            mode,
+            rig=rig(tmp_path),
+            task=TalkingTask(Params()),
+            subject="t01",
+            session=1,
+            simulate=autopilot_for(mode),
         )
 
         assert built.runner._instructions.startswith(TEXT)
@@ -524,6 +541,7 @@ class TestRunModeNamesATaskThatNeverSaid:
                 subject="t01",
                 session=1,
                 instructions=given,
+                simulate=autopilot_for(mode),
             )
 
         assert self.warnings(caplog) == []
@@ -541,6 +559,7 @@ class TestATaskWrittenBeforeTheHooksIsUnchanged:
         code = main(
             ["run", "--task", "silent-task", "--mode", mode, "--rig", str(rig_file(tmp_path))]
             + ["--sub", "s01", "--ses", "1", "--initials", "SO"]
+            + (IN_THE_CHAIR if mode == "test" else [])
         )
 
         assert code == 0, capsys.readouterr().err
@@ -859,7 +878,7 @@ class TestEveryEntryPointUsesTheTasksParamsFile:
 
         code = main(
             ["run", "--task", "silent-task", "--mode", "test", "--rig", str(rig_file(tmp_path))]
-            + ["--sub", "s01", "--ses", "1", "--initials", "SO"]
+            + ["--sub", "s01", "--ses", "1", "--initials", "SO", *IN_THE_CHAIR]
         )
 
         assert code == 0, capsys.readouterr().err
@@ -1134,7 +1153,7 @@ class TestTheTasksParamsHook:
         seen = self.spy_on_the_session(monkeypatch)
         code = main(
             ["run", "--task", "silent-task", "--mode", "test", "--rig", str(rig_file(tmp_path))]
-            + ["--sub", "s01", "--ses", "1", "--initials", "SO"]
+            + ["--sub", "s01", "--ses", "1", "--initials", "SO", *IN_THE_CHAIR]
         )
 
         assert code == 0

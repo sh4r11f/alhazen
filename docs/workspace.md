@@ -21,7 +21,12 @@ touches.
 **One server per workspace.** Starting `alhazen dashboard` while another
 already serves the same workspace (`--state-dir`) does not start a second one:
 it prints which process holds the workspace, opens that dashboard's page in the
-browser (unless `--no-browser`), and exits with code 1.
+browser (unless `--no-browser`, which opens nothing in any case), and exits
+with code 1. It names and opens an address only once that address answers as
+this workspace's dashboard: when the other one is still starting it waits for
+it, up to 30 s, and if no address answers by then it opens nothing and says
+so. The record a dashboard that was killed left behind is never used for this;
+the one that takes the workspace replaces it at once.
 
 **Stopping it.** Ctrl+C in its terminal stops the server and any active run.
 **Shut down**, at the right of the page's top bar, does the same for a server
@@ -32,7 +37,10 @@ is running, so a click never ends one; stop the session on its Run page first.
 The workspace's `server.json` names the holder's `pid`, its page `url`, the
 `alhazen` version it runs, and `shutdown: true` when it accepts
 `POST /api/shutdown` (with the page token), so a tool that started it can stop
-it the same way. When a library is connected, a closing dashboard (Shut down or
+it the same way. `link` is `true` when the dashboard can be reached through the
+terminal link and `false` when it was started without it (`--no-link`); a
+dashboard from before the link writes no `link`. `url` and `link` are written
+once the port is bound: for a moment after a start the record has neither. When a library is connected, a closing dashboard (Shut down or
 Ctrl+C) tells it so: which machine, which alhazen, and the sessions run since it
 started, with how each ended and its outcome counts. That takes at most a few
 seconds and never stops the shutdown; the console says whether it was told, and

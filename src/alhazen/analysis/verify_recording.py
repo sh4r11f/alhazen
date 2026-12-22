@@ -30,6 +30,7 @@ import pandas as pd
 import yaml
 from pydantic import ValidationError
 
+from alhazen._recording_defaults import DEFAULT_MIN_WIDTH_SAMPLES
 from alhazen.analysis import presentations as presentations_mod
 from alhazen.analysis import streams as streams_mod
 from alhazen.analysis import sync as sync_mod
@@ -41,7 +42,6 @@ from alhazen.devices.sync_bench_schema import (
 )
 from alhazen.errors import DataError
 
-DEFAULT_MIN_WIDTH_SAMPLES = 2
 DEFAULT_SIMULTANEOUS_TOLERANCE_SAMPLES = 2
 
 

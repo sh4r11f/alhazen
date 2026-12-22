@@ -42,6 +42,7 @@ from alhazen.config.models import RigConfig
 from alhazen.modes import Mode
 from alhazen.modes.rehearsal import shrink_params
 from alhazen.modes.session import _STAND_INS, SIMULATION_REST_RESUME_S, rig_for_mode
+from alhazen.modes.simulation import NOTHING_SIMULATED, SimulateChoice
 from alhazen.paradigms.base import Condition
 from alhazen.task.duration import (
     AdaptiveSchedule,
@@ -209,6 +210,7 @@ def estimate_trials(
     trials_per_condition: int = 1,
     headless: bool = False,
     mouse: bool = False,
+    simulate: SimulateChoice = NOTHING_SIMULATED,
     rig_name: str = "",
     params_source: str | None = None,
 ) -> dict[str, Any]:
@@ -222,7 +224,7 @@ def estimate_trials(
     if not mode.runs_trials:
         raise ValueError(f"{mode.value} runs no trials")
     hz = float(rig.monitor.refresh_rate_hz)
-    effective, _notes = rig_for_mode(mode, rig, headless=headless, mouse=mouse)
+    effective, _notes = rig_for_mode(mode, rig, headless=headless, mouse=mouse, simulate=simulate)
     reductions: list[str] = []
     if not mode.drives_subject:
         params, changed = shrink_params(
