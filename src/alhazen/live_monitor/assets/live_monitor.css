@@ -244,7 +244,7 @@ main {
 
 .empty-grid { grid-column: 1 / -1; }
 .empty-grid > .panel { align-self: stretch; justify-content: space-between; }
-.panel.chart-card:not(.compact) { height: var(--chart-room); }
+.panel.chart-card:not(.compact, :has(> .plot > .tm)) { height: var(--chart-room); }
 .chart-card > :not(.plot) { flex: none; }
 .chart-card > .plot { flex: 1; min-height: 0; }
 .chart-card:not(.compact) .plot > .empty { height: 100%; }

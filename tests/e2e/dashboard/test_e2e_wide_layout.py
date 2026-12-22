@@ -11,6 +11,7 @@ from dashboard_e2e import Dashboard, Page, wait_for
 from test_e2e_sessions import launch, put, setup, switch
 
 from alhazen.cli.monitor_proxy import saved_page
+from alhazen.live_monitor.runtime import page_html
 
 BOXES = """() => [...document.querySelectorAll('#grid .panel')].map(card => {
     const {x, y, width, height} = card.getBoundingClientRect();
@@ -44,6 +45,76 @@ def assert_card_spacing(cards: list[dict[str, Any]]) -> None:
         )
         if below:
             assert 0 <= below["y"] - c["y"] - c["height"] <= 24, (c, below)
+
+
+def test_framed_target_map_fits_its_card(page: Page, dashboard: Dashboard) -> None:
+    state = {
+        "status": "complete",
+        "panels": [
+            {
+                "title": "Validation",
+                "section": "Eye tracker",
+                "data": {
+                    "form": "scatter",
+                    "target_map": {
+                        "kind": "validation",
+                        "eyes": [
+                            {
+                                "eye": "right",
+                                "label": "Right eye",
+                                "worst_target": 1,
+                                "targets": [
+                                    {
+                                        "n": 1,
+                                        "at": [0, 0],
+                                        "state": "collected",
+                                        "offset": [0.1, 0.2],
+                                        "error_deg": 0.22,
+                                    },
+                                    {"n": 2, "at": [5, 0], "state": "missing"},
+                                ],
+                            }
+                        ],
+                    },
+                    "note": "Validation results",
+                },
+            },
+            {"title": "Drift correction", "data": {"form": "empty"}},
+        ],
+    }
+    context = page.page.context
+    context.route(
+        "**/target-map-frame",
+        lambda route: route.fulfill(
+            content_type="text/html",
+            body='<iframe src="target-map-monitor?framed=1" '
+            'style="width:330px;height:1200px"></iframe>',
+        ),
+    )
+    context.route(
+        "**/target-map-monitor?*",
+        lambda route: route.fulfill(content_type="text/html", body=page_html(json.dumps(state))),
+    )
+    page.page.goto(f"{dashboard.origin}/target-map-frame")
+    frame = page.page.frame_locator("iframe")
+    target = frame.locator(".tm-target[data-n='2']")
+    target.press("Enter")
+    assert "Target 2" in frame.locator(".tm-loupe-head").inner_text()
+    card = frame.locator(".panel").filter(has=frame.locator(".tm[data-loupe=below]"))
+    bounds = card.evaluate("""card => {
+        const bottom = selector => card.querySelector(selector).getBoundingClientRect().bottom;
+        const top = selector => card.querySelector(selector).getBoundingClientRect().top;
+        return {
+            loupe: bottom('.tm-loupe'),
+            totals: bottom('.tm'),
+            note: top('.panel-note'),
+            card: card.getBoundingClientRect().bottom,
+            following: document.querySelector('.empty-grid .panel').getBoundingClientRect().top,
+        };
+    }""")
+    assert bounds["loupe"] < bounds["totals"] <= bounds["note"] < bounds["card"], bounds
+    assert bounds["card"] < bounds["following"], bounds
+    assert not page.errors, page.errors
 
 
 @pytest.mark.parametrize("width", [390, 1010, 2900])
