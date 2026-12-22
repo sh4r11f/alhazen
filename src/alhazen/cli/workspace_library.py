@@ -78,6 +78,9 @@ SDK_TIMEOUT_S = 300
 RETRY_S = 60
 # How long a remote page's request waits for the first read of the library (seconds).
 FIRST_READ_S = 10.0
+# How old the list may be for a remote page, which must stop seeing a copy taken out of the
+# library: older than this, it is read again.
+REMOTE_READ_S = 60
 # How long a closing dashboard waits for the platform to take its report.
 REPORT_TIMEOUT_S = 5.0
 # How long an upload may take to reach the platform (a large experiment on a slow link).
@@ -327,6 +330,8 @@ class Library:
             problem = problem or "Your library is still being read."
             return {"connected": True, "problem": problem, "projects": set()}
         ids, unlisted = self._in_library(source, forks)
+        if time.time() - fetched > REMOTE_READ_S and self._may_retry():
+            self._refresh_in_background()
         self._read_again_for(unlisted)
         return {"connected": True, "problem": None, "projects": ids}
 
@@ -354,10 +359,17 @@ class Library:
         with self._lock:
             if self._refreshing or not unlisted - self._asked_for:
                 return
-            if self._error and self._tried and time.monotonic() - self._tried < RETRY_S:
-                return
+        if not self._may_retry():
+            return
+        with self._lock:
             self._asked_for |= unlisted
         self._refresh_in_background()
+
+    def _may_retry(self) -> bool:
+        """False for RETRY_S after a read that failed."""
+        with self._lock:
+            failed, tried = self._error is not None, self._tried
+        return not failed or tried is None or time.monotonic() - tried >= RETRY_S
 
     def registered(self, copy_id: Any) -> bool:
         """Whether the folder copy ``copy_id`` is downloaded to is registered already, so a

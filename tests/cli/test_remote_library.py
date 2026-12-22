@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from alhazen.cli import remote_access
+from alhazen.cli import remote_access, workspace_library
 from alhazen.cli.dashboard import DashboardServer
 from alhazen.cli.remote_access import ADD_FROM_LIBRARY, NO_LIBRARY, NOT_IN_LIBRARY
 from alhazen.cli.workspace import Workspace
@@ -289,3 +289,28 @@ def test_a_copy_that_left_the_library_is_not_shown_and_not_asked_for_again(rig):
         assert rig.listed() == [SENT]
     rig.server.library.close()
     assert rig.client.reads == 3
+
+
+def test_a_copy_taken_out_of_the_library_stops_being_shown(rig, monkeypatch):
+    assert rig.listed() == [OURS, SENT]
+    del rig.client.copies["dots"]
+    assert rig.listed() == [OURS, SENT] and rig.client.reads == 1
+    monkeypatch.setattr(workspace_library, "REMOTE_READ_S", 0)
+    until = time.monotonic() + 10
+    while rig.listed() != [SENT]:
+        assert time.monotonic() < until
+        time.sleep(0.02)
+    assert rig.ask("/api/runs", {"project": OURS})[0] == 403
+
+
+def test_an_old_list_is_not_asked_for_again_right_after_a_failed_read(rig, monkeypatch):
+    assert rig.listed() == [OURS, SENT]
+    monkeypatch.setattr(workspace_library, "REMOTE_READ_S", 0)
+    rig.client.problem = "Offline"
+    for _ in range(5):
+        assert rig.listed() == [OURS, SENT]
+    rig.server.library.close()
+    reads = rig.client.reads
+    for _ in range(5):
+        assert rig.listed() == [OURS, SENT]
+    assert rig.client.reads == reads
