@@ -555,13 +555,17 @@
   }
   /* The dashboard's state, read again: on its own every two seconds, and after a start or a stop. */
   let seen = '', running = fx.experiments.active || '';
+  /* The experiments a page from Mana is shown: when they change (one left the library, one was put here), the library list and the rig presets are read again too. */
+  const offered = () => (B.remote().add ? (B.remote().library || '') + (fx.experiments.projects || []).map((p) => p.id).join(',') : '');
+  let listed = offered();
   async function refreshRuns(force) {
     const open = window.Boot.project;
     try { await window.Boot.load(['experiments']); } catch { return; }
-    const act = fx.experiments.active || '', mark = act + '|' + (fx.experiments.runs || []).map((r) => r.id + r.status).join(',') + (B.remote().add ? '|' + (B.remote().library || '') + (fx.experiments.projects || []).map((p) => p.id).join(',') : '');
+    const act = fx.experiments.active || '', mark = act + '|' + (fx.experiments.runs || []).map((r) => r.id + r.status).join(',') + '|' + offered();
     if (!force && mark === seen) return; seen = mark;
     const was = running; running = act;
-    await window.Boot.load(['sessions', 'data_roots']);
+    const changed = offered() !== listed; listed = offered();
+    await window.Boot.load(['sessions', 'data_roots'].concat(changed ? ['library', 'rig_templates'] : []));
     /* Another experiment was opened meanwhile: what was read is not its own, and it has been built from its own parts. */
     if (open !== window.Boot.project) return;
     K.drop('/api/runs/'); K.drop('/api/data/'); K.drop(OVERVIEW); K.build();

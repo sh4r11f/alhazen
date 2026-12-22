@@ -142,3 +142,16 @@ test('a list still being read when an experiment is installed is asked for again
   assert.equal(t.page.window.FX.rig_templates.suggested, 'newly:lab');
   assert.deepEqual(t.page.problems(), []);
 });
+
+test('an experiment that left the library leaves the list of copies too, the next time the page looks', async () => {
+  let fx = null, state = null;
+  const copy = (id, project) => ({id, title: 'Copy ' + id, disk: {state: 'current', path: '/copies/' + id, data: {}}, project, job: null});
+  const t = await load({hash: '#/settings/experiments', change: (f) => { remote()(f); fx = f; state = f.experiments;
+    f.library = Object.assign({}, f.library, {configured: true, items: [copy('kept', state.projects[0].id), copy('gone', 'e'.repeat(16))]});
+    state.projects = state.projects.concat([Object.assign({}, state.projects[0], {id: 'e'.repeat(16), name: 'gone', path: '/copies/gone'})]); }, library: () => {}});
+  assert.ok(t.page.main().includes('Copy gone'));
+  state.projects = state.projects.slice(0, -1); fx.library = Object.assign({}, fx.library, {items: [copy('kept', state.projects[0].id)]});
+  await t.page.S4.refreshRuns(false); await settle();
+  assert.ok(t.page.main().includes('Copy kept')); assert.ok(!t.page.main().includes('Copy gone'));
+  assert.deepEqual(t.page.problems(), []);
+});
