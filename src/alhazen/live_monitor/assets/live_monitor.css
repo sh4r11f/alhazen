@@ -567,9 +567,9 @@ svg.camera-eyes {
 
 /* The table view: every value on every chart is also readable as text. */
 .panel-footer {
+  container: panel-footer / inline-size;
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
+  gap: 8px;
   align-items: baseline;
   margin-top: 8px;
 }
@@ -579,6 +579,7 @@ details.table summary {
   color: var(--muted);
   font-size: 12.5px;
   list-style: none;
+  white-space: nowrap;
 }
 details.table summary::marker { content: ""; }
 details.table summary::before { content: "▸ "; }
@@ -692,9 +693,8 @@ details.table th { color: var(--muted); font-weight: 600; }
 /* Small text actions under a chart panel. */
 .figure-export {
   display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 12px;
+  gap: 8px;
   color: var(--muted);
   font-size: 12px;
 }
@@ -707,8 +707,17 @@ details.table th { color: var(--muted); font-weight: 600; }
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 2px;
+  white-space: nowrap;
 }
 .figure-export button:hover { color: var(--ink); }
+.figure-export .export-short { display: none; }
+@container panel-footer (width < 345px) {
+  .panel-footer:has(.figure-export) .table-count { display: none; }
+}
+@container panel-footer (width < 280px) {
+  .figure-export .export-full { display: none; }
+  .figure-export .export-short { display: inline; }
+}
 
 /* Where a panel is redrawn for export: laid out, so it can be measured, but
  * never on screen. */

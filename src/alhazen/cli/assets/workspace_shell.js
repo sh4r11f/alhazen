@@ -321,9 +321,11 @@
       return st === 'done' || st === 'stopped' ? go + back : back;
     }
     const sim = soft('Launch row, Simulate first', () => (!active && ['run', 'test'].includes(m) ? `<button type="button" class="simfirst big" data-act="r4-simfirst"${S4.gate('simulate') ? ' disabled aria-describedby="launch-note"' : ''} title="Run the whole session with a simulated subject first; its data stays out of the rig’s own">Simulate first</button>` : ''), '');
+    const groupActions = layout === 'row' && sim;
     const est = soft('Launch row, estimate', () => {
       const word = esc(S4.estWord()), brief = word === 'This launch would be refused' ? '<span class="num est-brief" aria-hidden="true">Refused</span>' : '';
-      return `<button type="button" class="est" data-act="open" data-name="r4-estimate" title="How the estimate is made" aria-label="Estimate: ${word}"><span class="k">Estimate</span><span class="num${brief ? ' est-full' : ''}">${word}</span>${brief}</button>`;
+      const label = groupActions ? '<span class="est-label-full">Estimate</span><span class="est-label-short">Est.</span>' : 'Estimate';
+      return `<button type="button" class="est" data-act="open" data-name="r4-estimate" title="How the estimate is made" aria-label="Estimate: ${word}"><span class="k">${label}</span><span class="num${brief ? ' est-full' : ''}">${word}</span>${brief}</button>`;
     }, '');
     const sum = soft('Launch row, summary', () => `<p class="sum" aria-live="polite">${window.Gate.word(active, !!blk)}: ${esc(S4.summary())}</p>`, '');
     const note = soft('Launch row, note', () => { let note = '';
@@ -334,7 +336,8 @@
     else if (!active && S4.caution()) note = `<p class="note" id="launch-note"><span class="lamp warn" aria-hidden="true"></span><span>${esc(S4.caution())} <button type="button" data-act="open" data-name="r4-env">Details</button></span></p>`;
     else if (!active && S4.reminder()) note = `<p class="note" id="launch-note" data-reminder><span class="lamp off" aria-hidden="true"></span><span>${esc(S4.reminder())}</span></p>`;
     return note; }, '');
-    return `<div class="txt">${active ? '' : sum}${note}</div>${est}${sim}${go}${blk ? '' : soft('Launch row, state', () => S4.stateChip(), '')}`;
+    const actions = groupActions ? `<div class="launch-actions">${est}${sim}${go}</div>` : est + sim + go;
+    return `<div class="txt">${active ? '' : sum}${note}</div>${actions}${blk ? '' : soft('Launch row, state', () => S4.stateChip(), '')}`;
   }
   function renderLaunch() {
     window.Safe.soft('Launch row, estimate', askEstimate);

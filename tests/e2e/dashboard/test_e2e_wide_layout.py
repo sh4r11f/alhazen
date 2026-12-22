@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from dashboard_e2e import Dashboard, Page, wait_for
+from dashboard_e2e import Dashboard, Page, scaffold, wait_for
 from test_e2e_sessions import launch, put, setup, switch
 
 from alhazen.cli.monitor_proxy import saved_page
@@ -45,6 +45,18 @@ def assert_card_spacing(cards: list[dict[str, Any]]) -> None:
         )
         if below:
             assert 0 <= below["y"] - c["y"] - c["height"] <= 24, (c, below)
+
+
+def assert_reward_footer(grid: Any) -> None:
+    reward = grid.locator(".panel").filter(has_text="Reward earned")
+    controls = reward.locator("footer summary, footer button")
+    boxes = controls.evaluate_all("""controls => controls.map(el => {
+        const {x, y, right, height} = el.getBoundingClientRect();
+        return {x, y: y + height / 2, right};
+    })""")
+    footer = reward.locator("footer").bounding_box()
+    assert len(boxes) == 4 and max(b["y"] for b in boxes) - min(b["y"] for b in boxes) < 3, boxes
+    assert all(footer["x"] <= b["x"] < b["right"] <= footer["x"] + footer["width"] for b in boxes)
 
 
 def test_framed_target_map_fits_its_card(page: Page, dashboard: Dashboard) -> None:
@@ -195,10 +207,73 @@ def test_framed_procedure_does_not_cover_trial(
     assert not page.errors, page.errors
 
 
-@pytest.mark.parametrize("width", [390, 1010, 2900])
-def test_run_controls_stay_at_the_top(page: Page, dashboard: Dashboard, width: int) -> None:
+@pytest.fixture(scope="session")
+def ranged_estimate_project(home: Path) -> Path:
+    project = scaffold(home, "ranged_estimate")
+    task = project / "src/ranged_estimate/task.py"
+    source = task.read_text(encoding="utf-8")
+    hook = '    name = "ranged-estimate"\n'
+    assert hook in source
+    task.write_text(
+        source.replace(
+            hook,
+            hook
+            + """
+    def trial_timing(self, condition, refresh_rate_hz):
+        from alhazen.task.duration import TrialTiming, wait
+
+        return TrialTiming([wait("Fixation", 238, minimum_s=33)])
+""",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    return project
+
+
+@pytest.mark.parametrize(
+    ("width", "theme"), [(390, "light"), (390, "dark"), (1010, "light"), (2900, "light")]
+)
+def test_run_controls_stay_at_the_top(
+    page: Page, dashboard: Dashboard, width: int, theme: str, request: pytest.FixtureRequest
+) -> None:
     page.page.set_viewport_size({"width": width, "height": 660})
-    setup(page, dashboard, "run")
+    if width == 390:
+
+        def mismatched_display(route: Any) -> None:
+            response = route.fetch()
+            data = response.json()
+            for rig in data["configs"]:
+                rig["display"] = {
+                    "surface": [1280, 720],
+                    "problem": "The rig config does not match the fullscreen drawing surface.",
+                }
+            route.fulfill(response=response, json=data)
+
+        project = request.getfixturevalue("ranged_estimate_project")
+        if not any(p["name"] == project.name for p in dashboard.get("/api/state")["projects"]):
+            dashboard.post("/api/manage/register", {"path": str(project), "python": ""})
+        page.page.route("**/api/machine-rigs", mismatched_display)
+        with page.page.expect_response(
+            lambda response: (
+                response.url.endswith("/api/estimate")
+                and response.request.post_data_json.get("mode") == "test"
+            )
+        ) as asked:
+            setup(page, dashboard, "test", project.name)
+        put(page, "usubject", "LongSubjectNameForTheNarrowLaunchBar")
+        put(page, "uinitials", "AB")
+        page.page.locator("#launch-form [name=uinitials]").blur()
+        estimate = asked.value.json()
+        duration = estimate["headline"]
+        assert duration == "67 s – 8 min", estimate
+        page.page.get_by_role("button", name=f"Estimate: {duration}", exact=True).wait_for()
+        page.page.evaluate("document.documentElement.style.scrollbarGutter = 'stable'")
+    else:
+        setup(page, dashboard, "run")
+    if theme == "dark":
+        page.page.evaluate("K.acts['r4-theme']({dataset:{arg:'dark'}})")
+        page.page.wait_for_function("document.documentElement.dataset.theme === 'dark'")
     bar = page.page.locator(".launchbar")
     form = page.page.locator("#launch-form")
     target = form.locator("[name=extra]")
@@ -208,6 +283,9 @@ def test_run_controls_stay_at_the_top(page: Page, dashboard: Dashboard, width: i
     assert bar.get_by_text("Cannot start.", exact=True).is_visible()
     fix = bar.get_by_role("button", name="Fix", exact=True)
     assert fix.is_visible()
+    if width == 390:
+        assert fix.get_attribute("data-name") == "r4-rig"
+        page.page.evaluate("scrollTo(0, 450)")
     reason = bar.locator(".launch-blocker summary")
     full_reason = bar.locator(".launch-blocker details p")
     assert not full_reason.is_visible()
@@ -217,6 +295,7 @@ def test_run_controls_stay_at_the_top(page: Page, dashboard: Dashboard, width: i
             (innerWidth > 1010 || line.scrollWidth > line.clientWidth);
     }""")
     reason.click()
+    full_reason.wait_for()
     assert full_reason.is_visible()
     assert full_reason.inner_text() in reason.inner_text()
     assert fix.is_visible()
@@ -242,6 +321,13 @@ def test_run_controls_stay_at_the_top(page: Page, dashboard: Dashboard, width: i
         })"""
     )
     assert len(rows) == (3 if width == 390 else 4) and max(rows) - min(rows) <= 3, rows
+    assert bar.locator(selectors).evaluate_all("""controls => {
+        const bar = controls[0].closest('.launchbar').getBoundingClientRect();
+        return controls.every(el => {
+            const {left, right} = el.getBoundingClientRect();
+            return left >= bar.left && right <= bar.right;
+        });
+    }""")
     assert target.bounding_box()["y"] >= box["y"] + box["height"] - 1
     target.focus()
     page.page.keyboard.press("Enter")
@@ -335,6 +421,12 @@ def test_simulated_monitor_cards_stay_put_and_fill_their_room(
     histogram = next(p for p in state["panels"] if p["title"] == "Frame intervals")
     histogram["section"] = "Behaviour"
     histogram["data"]["note"] += "; 42 dropped frames — the flip is not waiting for vsync"
+    reward = next(p for p in state["panels"] if p["title"] == "Reward earned")
+    if reward["data"]["form"] == "empty":
+        reward["data"] = {
+            "form": "line",
+            "series": [{"name": "reward delivered", "points": [[i, i * 0.3] for i in range(22)]}],
+        }
     old_page = f"<script>const STATIC_STATE = {json.dumps(state)};</script>"
     rebuilt = saved_page(old_page)
     assert rebuilt is not None and '"section": "Behavior"' in rebuilt
@@ -361,6 +453,7 @@ def test_simulated_monitor_cards_stay_put_and_fill_their_room(
             assert len({c["x"] for c in cards if c["y"] == cards[0]["y"]}) >= columns
             assert all(c["width"] <= 560 for c in cards), cards
             assert_card_spacing(cards)
+            assert_reward_footer(grid)
             note = frame.locator(".panel-note[data-status=critical]").filter(
                 has_text="42 dropped frames"
             )
@@ -370,11 +463,14 @@ def test_simulated_monitor_cards_stay_put_and_fill_their_room(
             assert note.locator(".note-full").is_visible()
             summary.click()
             assert note.locator(".note-full").is_hidden()
-        saved.goto(f"{dashboard.origin}/wide-saved")
-        grid = saved.locator("#grid")
-        grid.locator(".panel").first.wait_for()
-        cards = grid.evaluate(BOXES)
-        assert all(c["width"] <= 560 for c in cards)
-        assert_card_spacing(cards)
+        for width in (1010, 2900):
+            saved.set_viewport_size({"width": width, "height": 900})
+            saved.goto(f"{dashboard.origin}/wide-saved")
+            grid = saved.locator("#grid")
+            grid.locator(".panel").first.wait_for()
+            cards = grid.evaluate(BOXES)
+            assert all(c["width"] <= 560 for c in cards)
+            assert_card_spacing(cards)
+            assert_reward_footer(grid)
     finally:
         saved.close()

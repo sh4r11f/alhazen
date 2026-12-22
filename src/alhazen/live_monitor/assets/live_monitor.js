@@ -3454,7 +3454,10 @@ function drawTable(card, data, index, open) {
   const details = htmlEl('details', 'table', null, card);
   details.open = open;
   details.dataset.panel = String(index);
-  htmlEl('summary', null, 'Table (' + content.rows.length + ' rows)', details);
+  const count = ' (' + content.rows.length + ' rows)';
+  const summary = htmlEl('summary', null, 'Table', details);
+  summary.setAttribute('aria-label', 'Table' + count);
+  htmlEl('span', 'table-count', count, summary);
   const scroll = htmlEl('div', 'table-scroll', null, details);
   const table = htmlEl('table', null, null, scroll);
   const head = htmlEl('tr', null, null, htmlEl('thead', null, null, table));
@@ -3743,12 +3746,16 @@ function addExportActions(entry) {
   row.setAttribute('role', 'group');
   row.setAttribute('aria-label', 'Export figure');
   [
-    ['svg', 'single', 'SVG, 89 mm'],
-    ['svg', 'double', 'SVG, 183 mm'],
-    ['png', 'single', 'PNG, 600 dpi'],
-  ].forEach(([format, columns, label]) => {
-    const button = htmlEl('button', null, label, row);
+    ['svg', 'single', 'SVG, 89 mm', 'SVG 89'],
+    ['svg', 'double', 'SVG, 183 mm', 'SVG 183'],
+    ['png', 'single', 'PNG, 600 dpi', 'PNG'],
+  ].forEach(([format, columns, label, short]) => {
+    const button = htmlEl('button', null, null, row);
     button.type = 'button';
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    htmlEl('span', 'export-full', label, button);
+    htmlEl('span', 'export-short', short, button);
     button.onclick = () => exportFigure(entry, format, columns);
   });
 }
