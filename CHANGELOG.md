@@ -84,6 +84,11 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Fixed
 
+- Live monitor plots now fill responsive cards instead of leaving a band of
+  unused space beneath the chart. Compact empty cards stay below populated
+  charts, and warnings remain visible when chart notes are collapsed.
+- The dashboard keeps launch and stop controls at the top of the session
+  page, and keeps Setup and General fields readable on very wide screens.
 - The live monitor's gaze: a trial's last samples reach the page when the
   trial ends, not with the next trial's first frame. They used to wait through
   the inter-trial interval (about 530 ms late at an ITI of 500 ms), and the
