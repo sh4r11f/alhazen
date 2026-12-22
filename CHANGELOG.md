@@ -47,6 +47,12 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   library; requests naming any other are refused. None is added from there: the
   page has a button that opens the library on the platform, and shows a copy
   once it is put on this computer.
+- From Mana a running session of an experiment that is not in the library can be
+  watched, not controlled: its monitor, gaze and camera are shown, and every
+  request that acts on it is refused with the reason. The link's `runs` call
+  says so per run (`watch_only`).
+- The library connection is changed only on this computer: connecting and
+  disconnecting are refused from Mana.
 - **`alhazen dashboard --link-view-only`** (also
   `ALHAZEN_DASHBOARD_LINK=view-only`, or `{"view_only": true}` in `link.json`
   in the state folder; `alhazen machine link --link-view-only`): Mana can show

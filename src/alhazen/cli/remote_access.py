@@ -7,7 +7,9 @@ dashboard
 - opens nothing on this computer's screen (native_chooser.py refuses at once);
 - refuses every change while this machine is view only from Mana (``RemoteAccess``);
 - shows and acts on only the experiments that are in the connected library, and adds
-  none (``LibraryOnly``): they are added from the library, on the platform;
+  none (``LibraryOnly``): they are added from the library, on the platform. A session of
+  another experiment can be watched while it runs, and not controlled;
+- keeps the library connection as it is;
 - writes one line for every change asked for, on its console and in
   ``remote_writes.jsonl`` in its state folder, naming where it came from.
 
@@ -41,9 +43,16 @@ NOT_IN_LIBRARY = (
     "This experiment is not in your library on the platform, so it cannot be used from Mana. "
     "Use it at the machine."
 )
+WATCH_ONLY = (
+    "This experiment is not in your library on the platform, so it can be watched from Mana "
+    "but not controlled. Use the machine to control it."
+)
+LIBRARY_AT_MACHINE = "Change the library connection at the machine."
 NO_LIBRARY = (
     "This machine is not connected to your library on the platform, so no experiments are shown."
 )
+# What a remote page is told of a running session it can only watch: what Watch live shows.
+_WATCHED = ("id", "name", "task", "mode", "started", "finished", "status")
 _VIEW_ONLY_VALUES = {"view-only", "view_only", "viewonly", "view"}
 # POSTs that change nothing: checks, previews and estimates the pages ask for as they draw.
 _READING_POSTS = frozenset(
@@ -160,7 +169,11 @@ class LibraryOnly:
 
     ``check_read`` and ``check_write`` raise PermissionError, with the reason, for a request
     about any other registered experiment or one of its runs, and for every way to add one;
-    ``filtered`` takes the others out of an answer that lists several."""
+    ``filtered`` takes the others out of an answer that lists several.
+
+    The session running now is the exception: whatever its experiment, its monitor is read
+    (Watch live). When the experiment is not in the library, every write to it is refused
+    with ``WATCH_ONLY``, which is also how its entry in the state is marked."""
 
     def __init__(self, workspace: Any, library: Any) -> None:
         self.workspace = workspace
@@ -176,21 +189,34 @@ class LibraryOnly:
         if known and project_id not in self.allowed():
             raise PermissionError(NOT_IN_LIBRARY)
 
-    def _run(self, run_id: Any) -> None:
+    def _run(self, run_id: Any, *, watching: bool = False) -> None:
         run = self.workspace.runs.get(run_id) if isinstance(run_id, str) else None
-        if run is not None and run["project"] not in self.allowed():
+        if run is None or run["project"] in self.allowed():
+            return
+        if run_id != self.workspace.active:
             raise PermissionError(NOT_IN_LIBRARY)
+        if not watching:
+            raise PermissionError(WATCH_ONLY)
 
-    def _run_in(self, path: str) -> None:
+    def _run_in(self, path: str, *, reading: bool = False) -> None:
         for prefix in ("/api/runs/", "/media/"):
             if path.startswith(prefix):
-                self._run(path.removeprefix(prefix).split("/", 1)[0])
+                run_id, _, part = path.removeprefix(prefix).partition("/")
+                watching = prefix == "/api/runs/" and (
+                    part in ("", "live", "monitor", "monitor-page")
+                    or part.startswith("monitor/api/")
+                )
+                self._run(run_id, watching=reading and watching)
+
+    @staticmethod
+    def _watched(run: Mapping[str, Any]) -> dict[str, Any]:
+        return {**{name: run.get(name) for name in _WATCHED}, "watch_only": WATCH_ONLY}
 
     def check_read(self, path: str, query: Mapping[str, list[str]]) -> None:
         if path == "/api/manage/folder":
             raise PermissionError(ADD_FROM_LIBRARY)
         self._project(query.get("project", [""])[0])
-        self._run_in(path)
+        self._run_in(path, reading=True)
 
     def check_write(self, path: str, body: Mapping[str, Any], uploading: Any = None) -> None:
         """``uploading``: the experiment whose sessions are being uploaded now, if any."""
@@ -198,6 +224,8 @@ class LibraryOnly:
             raise PermissionError(ADD_FROM_LIBRARY)
         if path == "/api/library/download" and not self.library.registered(body.get("id")):
             raise PermissionError(ADD_FROM_LIBRARY)
+        if path in ("/api/library/connect", "/api/library/disconnect"):
+            raise PermissionError(LIBRARY_AT_MACHINE)
         self._project(body.get("project"))
         self._run_in(path)
         if path == "/api/projects/remove":
@@ -216,19 +244,27 @@ class LibraryOnly:
         if path == "/api/state":
             view = self.library.remote_view()
             ids = view["projects"]
-            runs = [r for r in answer["runs"] if r["project"] in ids]
             active = answer["active"]
+            runs = [
+                r if r["project"] in ids else self._watched(r)
+                for r in answer["runs"]
+                if r["project"] in ids or r["id"] == active
+            ]
             return {
                 **answer,
                 "projects": [p for p in answer["projects"] if p["id"] in ids],
                 "runs": runs,
-                "active": active if any(r["id"] == active for r in runs) else None,
                 "remote": {
                     **answer["remote"],
                     "add": ADD_FROM_LIBRARY,
+                    "library_change": LIBRARY_AT_MACHINE,
                     "library": NO_LIBRARY if not view["connected"] else view["problem"],
                 },
             }
+        if path.startswith("/api/runs/"):
+            if answer.get("project") in self.allowed():
+                return answer
+            return {**self._watched(answer), "monitor": bool(answer.get("monitor"))}
         if path == "/api/manage/overview":
             ids = self.allowed()
             return {**answer, "projects": [p for p in answer["projects"] if p["id"] in ids]}

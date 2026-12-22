@@ -370,7 +370,7 @@ def test_runs_lists_what_the_dashboard_knows_and_no_more(world):
     assert runs[0] == {
         "run_id": RUN, "experiment": "Gabor", "task": "detect", "mode": "simulate",
         "started": "2026-01-01T12:00:00", "finished": None, "state": "running",
-        "active": True, "monitor": True,
+        "active": True, "monitor": True, "watch_only": None,
     }  # fmt: skip
     assert runs[1]["state"] == "completed" and runs[1]["monitor"] is False
     assert reply["result"]["active"] == RUN

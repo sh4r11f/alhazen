@@ -30,7 +30,8 @@ runs the link, and stops when a dashboard that does takes the state folder.
 Calls:
 
     runs()                  the active and recent runs: run_id, experiment, task, mode,
-                            started, finished, state, active, monitor (available or not)
+                            started, finished, state, active, monitor (available or not),
+                            watch_only (why a paired page cannot control it, or None)
     snapshot(run_id)        the monitor's current /api/state and /api/streams
     assets(run_id)          the names, sizes and sha256 of the page's parts
     asset(run_id, name)     one part of the Live Monitor page this dashboard shows for the
@@ -77,7 +78,7 @@ from alhazen import __version__
 from alhazen.cli.link_camera import CAMERA_FPS, camera_picture
 from alhazen.cli.link_forward import Forwarder, LinkError, is_text
 from alhazen.cli.machine_agent import EXIT_NO_CONNECTION, Dashboard
-from alhazen.cli.remote_access import LINK_ENV, RemoteAccess, view_only_env
+from alhazen.cli.remote_access import LINK_ENV, REMOTE_HEADER, RemoteAccess, view_only_env
 
 APP = "alhazen"
 CALLS = (
@@ -128,6 +129,9 @@ _OFF = {"0", "off", "no", "false"}
 _VERSION = re.compile(r"^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?")
 # Longer than the monitor holds a quiet state request (15 s) and the proxy's own limit.
 GET_TIMEOUT_S = 35.0
+# How long runs() waits to be told whether the paired page may control the session: the
+# dashboard may be reading its library for the first time.
+WATCH_ONLY_WAIT_S = 3.0
 GONE = "X-Alhazen-Monitor"
 ASSET_TYPES = {
     "index.html": "text/html; charset=utf-8",
@@ -300,14 +304,19 @@ class Rig:
     def running(self) -> bool:
         return self.dashboard.address() is not None
 
-    def get(self, path: str, timeout: float = GET_TIMEOUT_S) -> tuple[int, bytes, Any]:
-        """(status, body, headers) of one GET. LinkError when the dashboard is not there."""
+    def get(
+        self, path: str, timeout: float = GET_TIMEOUT_S, *, remote: bool = False
+    ) -> tuple[int, bytes, Any]:
+        """(status, body, headers) of one GET, with ``remote`` as the paired page is answered
+        (remote_access.py). LinkError when the dashboard is not there."""
         found = self.dashboard.address()
         if found is None:
             raise LinkError("The dashboard is not running")
         origin, token = found
         request = urllib.request.Request(  # noqa: S310 - loopback http only (Dashboard.address)
-            origin + path, headers={"X-Alhazen-Token": token}, method="GET"
+            origin + path,
+            headers={"X-Alhazen-Token": token, **({REMOTE_HEADER: "mana"} if remote else {})},
+            method="GET",
         )
         try:
             with self._open(request, timeout=timeout) as response:
@@ -319,8 +328,8 @@ class Rig:
             why = getattr(error, "reason", None) or error
             raise LinkError(f"The dashboard cannot be reached: {why}") from None
 
-    def json(self, path: str, timeout: float = GET_TIMEOUT_S) -> Any:
-        status, body, _headers = self.get(path, timeout)
+    def json(self, path: str, timeout: float = GET_TIMEOUT_S, *, remote: bool = False) -> Any:
+        status, body, _headers = self.get(path, timeout, remote=remote)
         if status != 200:
             reason = ""
             with contextlib.suppress(ValueError, AttributeError):
@@ -385,10 +394,15 @@ class Rig:
         for run in (state.get("runs") or [])[:RUNS_LISTED]:
             if not isinstance(run, dict) or not isinstance(run.get("id"), str):
                 continue
-            monitor = False
+            monitor, watch_only = False, None
             if run["id"] == active:
+                about = "/api/runs/" + run["id"]
                 with contextlib.suppress(LinkError, AttributeError):
-                    monitor = bool(self.json("/api/runs/" + run["id"], timeout=10).get("monitor"))
+                    monitor = bool(self.json(about, timeout=10).get("monitor"))
+                # As the paired page is answered: it says when that page can only watch.
+                with contextlib.suppress(LinkError, AttributeError):
+                    said = self.json(about, WATCH_ONLY_WAIT_S, remote=True).get("watch_only")
+                    watch_only = said if isinstance(said, str) else None
             listed.append(
                 {
                     "run_id": run["id"],
@@ -400,6 +414,7 @@ class Rig:
                     "state": run.get("status"),
                     "active": run["id"] == active,
                     "monitor": monitor,
+                    "watch_only": watch_only,
                 }
             )
         return {

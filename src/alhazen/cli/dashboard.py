@@ -641,7 +641,8 @@ class Handler(BaseHTTPRequestHandler):
                 run_id = path.removeprefix("/api/runs/")[: -len("/live")]
                 self._json(self.server.live.report(run_id))
             elif path.startswith("/api/runs/"):
-                self._json(workspace.detail(path.removeprefix("/api/runs/")))
+                detail = workspace.detail(path.removeprefix("/api/runs/"))
+                self._json(only.filtered(path, detail) if source else detail)
             elif path.startswith("/media/"):
                 parts = path.split("/", 3)
                 if len(parts) != 4 or parts[2] not in workspace.runs:

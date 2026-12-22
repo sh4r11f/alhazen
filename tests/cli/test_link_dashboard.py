@@ -257,7 +257,11 @@ def test_the_dashboards_token_never_reaches_the_window(world, monkeypatch):
 
 
 def test_a_monitors_own_token_never_reaches_the_window(world, monkeypatch):
-    monkeypatch.setattr(world.workspace, "detail", world.monitor.detail)
+    def detail(run_id: str) -> dict:
+        return {**world.monitor.detail(run_id), "project": "p"}
+
+    monkeypatch.setattr(world.workspace, "detail", detail)
+    monkeypatch.setattr(world.server.library_only, "allowed", lambda: {"p"})
     said = _json(_ask(world, f"/api/runs/{RUN}"))["monitor"]
     assert said.startswith("http://127.0.0.1:") and said.endswith("/?token=remote")
     with world.window.cond:

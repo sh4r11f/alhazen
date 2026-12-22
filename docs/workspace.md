@@ -1080,7 +1080,7 @@ runs, a run's monitor page and the monitor's channels through
 
 **What a page from Mana can do.** The terminal window reaches only its owner's own
 machines, so a request through it comes from this machine's owner and may do what the
-dashboard's own page may, with the experiments of the library. Five things differ for
+dashboard's own page may, with the experiments of the library. Seven things differ for
 every request the link passes on (it marks them `X-Alhazen-Remote: mana`):
 
 - No chooser or browser window opens on this computer: **Browse…** is off with the reason,
@@ -1088,10 +1088,19 @@ every request the link passes on (it marks them `X-Alhazen-Remote: mana`):
   here, as any session does.
 - Only the experiments in the connected library are shown: the copies downloaded from it,
   and the experiments uploaded to it from this computer. One registered from a folder here
-  and not in the library is in no list (nor are its runs), and a request that names it, or
-  one of its runs, is refused (403) with the reason. The dashboard decides this for every
+  and not in the library is in no list (nor are its finished runs), and a request that names
+  it, or one of them, is refused (403) with the reason. The dashboard decides this for every
   request; the page only shows it. With no library connected, or while its list cannot be
   read, no experiment is shown and one line says why.
+- A session of an experiment that is not in the library can be watched while it runs, not
+  controlled. **Watch live** shows its monitor (gaze, trials, camera) and says *View only:
+  not in your library*. Every request that would act on it is refused (403) with the reason:
+  the monitor's commands, pause and stop, `/api/stop`, `/api/measure/answer` and any POST
+  under `/api/runs/<id>/`. The dashboard's own state gives a remote page only the run's id,
+  experiment name, task, mode, times and status, marked `watch_only`; its console, its files
+  and its experiment stay out. Use this computer to control it.
+- The library connection is changed only on this computer: `/api/library/connect` and
+  `/api/library/disconnect` are refused with "Change the library connection at the machine."
 - No experiment is added from there. In place of every *Register an experiment* the page
   says "Add experiments from your library on the platform.", with a button that opens **My
   library** there; the requests that would add one (`/api/projects`,

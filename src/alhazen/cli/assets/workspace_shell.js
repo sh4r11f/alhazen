@@ -123,7 +123,8 @@
     const s = S(), other = fx.experiments.active && !K.sessions.some((x) => x.launch === fx.experiments.active);
     if (!proj.id) return B.remote().add ? `No experiment from your library is on this machine. ${B.remote().add}` : 'No experiment is registered yet. Register one with the + beside Experiments.';
     if (!proj.available) return `${proj.title}’s environment is not ready${proj.error ? ': ' + proj.error : ''}. See General, Project settings.`;
-    if (other) return 'Another experiment is running a session. Stop it first, or wait until it ends.';
+    if (other) { const why = ((fx.experiments.runs || []).find((r) => r.id === fx.experiments.active) || {}).watch_only;
+      return why ? `Another experiment is running a session. ${why}` : 'Another experiment is running a session. Stop it first, or wait until it ends.'; }
     if (proj.tasks_error) return `Nothing can be launched until run.py’s task table (TASKS) can be read: ${K.errLine(proj.tasks_error)}`;
     if (!isScript(m) && !K.rigs.length) return 'This machine has no rig config yet. Add one in Settings, Rigs.';
     const gate = S4.gate(m); if (gate) return gate.reason;

@@ -102,6 +102,28 @@ test('a page around it that cannot open the library gets the message alone', asy
   assert.ok(t.page.main().includes(ADD)); assert.equal(t.page.document.querySelector('[data-act="from-library"]'), null);
 });
 
+const WATCH = 'This experiment is not in your library on the platform, so it can be watched from Mana but not controlled. Use the machine to control it.';
+test('a session of an experiment outside the library holds the next one back, and the reason says where it is controlled', async () => {
+  const t = await load({change: (fx) => { remote()(fx); fx.experiments.active = RUN;
+    fx.experiments.runs = [{id: RUN, name: 'local-only', task: '', mode: 'simulate', status: 'running', started: new Date().toISOString(), finished: null, watch_only: WATCH}]; }});
+  await t.page.go('#/setup');
+  assert.equal(t.page.S4.blocker(), 'Another experiment is running a session. ' + WATCH);
+  await t.page.go('#/overview');
+  assert.ok(!t.page.document.querySelector('#app').innerHTML.includes('local-only'));
+  assert.deepEqual(t.page.problems(), []);
+});
+
+test('the library connection is not changed from Mana: its dialog says where it is', async () => {
+  const where = 'Change the library connection at the machine.';
+  const t = await load({change: remote({library_change: where})});
+  await t.page.open('library-connect');
+  const dialog = t.page.document.querySelector('#u5dialog');
+  assert.ok(dialog.innerHTML.includes(where));
+  assert.equal(dialog.querySelector('input'), null); assert.ok(!/library-disconnect/.test(dialog.innerHTML));
+  const own = await load(); await own.page.open('library-connect');
+  assert.ok(/library-disconnect/.test(own.page.document.querySelector('#u5dialog').innerHTML));
+});
+
 test('at the machine itself an experiment is registered as before', async () => {
   const t = await load({hash: '#/overview'});
   assert.ok(/Register an experiment/.test(t.page.main())); assert.ok(!t.page.main().includes(ADD));
