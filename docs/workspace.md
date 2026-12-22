@@ -1088,10 +1088,11 @@ every request the link passes on (it marks them `X-Alhazen-Remote: mana`):
   here, as any session does.
 - Only the experiments in the connected library are shown: the copies downloaded from it,
   and the experiments uploaded to it from this computer. One registered from a folder here
-  and not in the library is in no list (nor are its finished runs), and a request that names
-  it, or one of them, is refused (403) with the reason. The dashboard decides this for every
-  request; the page only shows it. With no library connected, or while its list cannot be
-  read, no experiment is shown and one line says why.
+  and not in the library is in no list (nor are its finished runs, in the dashboard's state or
+  the link's `runs` call), and a request that names it, or one of them, is refused (403) with
+  the reason. The dashboard decides this for every request; the page only shows it. With no
+  library connected, or while its list cannot be read, no experiment is shown and one line
+  says why.
 - A session of an experiment that is not in the library can be watched while it runs, not
   controlled. **Watch live** shows its monitor (gaze, trials, camera) and says *View only:
   not in your library*. Every request that would act on it is refused (403) with the reason:

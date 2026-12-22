@@ -29,9 +29,10 @@ runs the link, and stops when a dashboard that does takes the state folder.
 
 Calls:
 
-    runs()                  the active and recent runs: run_id, experiment, task, mode,
-                            started, finished, state, active, monitor (available or not),
-                            watch_only (why a paired page cannot control it, or None)
+    runs()                  the active run and the recent runs of the library's experiments:
+                            run_id, experiment, task, mode, started, finished, state,
+                            active, monitor (available or not), watch_only (why a paired
+                            page cannot control it, or None)
     snapshot(run_id)        the monitor's current /api/state and /api/streams
     assets(run_id)          the names, sizes and sha256 of the page's parts
     asset(run_id, name)     one part of the Live Monitor page this dashboard shows for the
@@ -129,9 +130,6 @@ _OFF = {"0", "off", "no", "false"}
 _VERSION = re.compile(r"^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?")
 # Longer than the monitor holds a quiet state request (15 s) and the proxy's own limit.
 GET_TIMEOUT_S = 35.0
-# How long runs() waits to be told whether the paired page may control the session: the
-# dashboard may be reading its library for the first time.
-WATCH_ONLY_WAIT_S = 3.0
 GONE = "X-Alhazen-Monitor"
 ASSET_TYPES = {
     "index.html": "text/html; charset=utf-8",
@@ -388,21 +386,19 @@ class Rig:
         return said if isinstance(said, dict) and said.get("enabled") is True else None
 
     def runs(self) -> dict[str, Any]:
-        state = self.json("/api/state", timeout=10)
+        """The runs the paired page may know of: the library's, and the active one whatever its
+        experiment. The dashboard leaves out the others, and says when a page can only watch."""
+        # No short timeout: it waits for the library's first read (Library.remote_view).
+        state = self.json("/api/state", remote=True)
         active = state.get("active")
         listed = []
         for run in (state.get("runs") or [])[:RUNS_LISTED]:
             if not isinstance(run, dict) or not isinstance(run.get("id"), str):
                 continue
-            monitor, watch_only = False, None
+            monitor = False
             if run["id"] == active:
-                about = "/api/runs/" + run["id"]
                 with contextlib.suppress(LinkError, AttributeError):
-                    monitor = bool(self.json(about, timeout=10).get("monitor"))
-                # As the paired page is answered: it says when that page can only watch.
-                with contextlib.suppress(LinkError, AttributeError):
-                    said = self.json(about, WATCH_ONLY_WAIT_S, remote=True).get("watch_only")
-                    watch_only = said if isinstance(said, str) else None
+                    monitor = bool(self.json("/api/runs/" + run["id"], timeout=10).get("monitor"))
             listed.append(
                 {
                     "run_id": run["id"],
@@ -414,7 +410,7 @@ class Rig:
                     "state": run.get("status"),
                     "active": run["id"] == active,
                     "monitor": monitor,
-                    "watch_only": watch_only,
+                    "watch_only": run.get("watch_only"),
                 }
             )
         return {
