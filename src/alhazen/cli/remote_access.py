@@ -133,10 +133,11 @@ class RemoteAccess:
         }
         outcome = "done" if entry["done"] else f"refused ({status})"
         details = "".join(f" {key}={value}" for key, value in named.items())
-        # ASCII: a Windows console in a legacy code page cannot print every name.
+        # ASCII: a Windows console in a legacy code page cannot print every name. Escaped: what
+        # the caller named cannot start a line of its own or steer the console.
         line = f"From {entry['from']}: {entry['path']}{details}: {outcome}"
         with self._lock:
-            print(line.encode("ascii", "backslashreplace").decode("ascii"), flush=True)
+            print(line.encode("unicode_escape").decode("ascii"), flush=True)
             try:
                 with (self.directory / RECORD_FILE).open("a", encoding="utf-8") as stream:
                     stream.write(json.dumps(entry) + "\n")
