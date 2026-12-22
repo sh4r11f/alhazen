@@ -43,6 +43,10 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   opens on this computer. Every change asked for from Mana is one line on the
   dashboard's console and in `remote_writes.jsonl` in its state folder
   (`cli/remote_access.py`).
+- From Mana the dashboard shows and acts on only the experiments in the connected
+  library; requests naming any other are refused. None is added from there: the
+  page has a button that opens the library on the platform, and shows a copy
+  once it is put on this computer.
 - **`alhazen dashboard --link-view-only`** (also
   `ALHAZEN_DASHBOARD_LINK=view-only`, or `{"view_only": true}` in `link.json`
   in the state folder; `alhazen machine link --link-view-only`): Mana can show
