@@ -148,8 +148,12 @@ def running(rig):
     def run(run_id: str) -> _Monitor:
         folder = rig.state / "runs" / run_id
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / "console.log").write_text(f"Live monitor: {url}\nprivate\n", encoding="utf-8")
-        rig.workspace.runs[run_id].update(status="running", subject="private", task="detect")
+        (folder / "console.log").write_text(
+            f"Live monitor: {url}\nonly-at-the-rig\n", encoding="utf-8"
+        )
+        rig.workspace.runs[run_id].update(
+            status="running", subject="only-at-the-rig", task="detect"
+        )
         rig.workspace.active = run_id
         return monitor
 
@@ -175,7 +179,7 @@ def test_a_running_session_of_another_experiment_is_shown_and_its_experiment_is_
     runs = {r["id"]: r for r in state["runs"]}
     assert set(runs) == {"1" * 32, OTHER}
     assert runs[OTHER] == WATCHED and "watch_only" not in runs["1" * 32]
-    assert LOCAL not in json.dumps(state) and "private" not in json.dumps(state)
+    assert LOCAL not in json.dumps(state) and "only-at-the-rig" not in json.dumps(state)
     at_the_machine = rig.ask("/api/state", remote=False)[1]
     assert LOCAL in [r["project"] for r in at_the_machine["runs"]]
     assert "watch_only" not in json.dumps(at_the_machine)
@@ -196,7 +200,7 @@ def test_the_monitor_of_another_experiments_session_is_read_and_its_record_is_no
         f"/api/schema?project={LOCAL}",
     ):
         assert rig.ask(path)[0] == 403, path
-    assert "private" in rig.ask(f"/api/runs/{OTHER}", remote=False)[1]["log"]
+    assert "only-at-the-rig" in rig.ask(f"/api/runs/{OTHER}", remote=False)[1]["log"]
 
 
 @pytest.mark.parametrize(
