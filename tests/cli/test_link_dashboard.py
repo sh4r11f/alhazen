@@ -34,6 +34,8 @@ from alhazen.cli.workspace import Workspace
 
 RUN = "20260101-120000-abcd"
 MONITOR_TOKEN = "monitor-secret-token"
+# The state of a dashboard with nothing in it, for the tests that add to it.
+EMPTY = {"projects": [], "runs": [], "active": None}
 
 
 class _Monitor:
@@ -245,7 +247,7 @@ def test_a_dashboard_that_is_not_running_is_an_error_that_says_so(world):
 
 def test_the_dashboards_token_never_reaches_the_window(world, monkeypatch):
     token = world.server.token
-    monkeypatch.setattr(world.workspace, "state", lambda: {"runs": [], "said": f"/m?token={token}"})
+    monkeypatch.setattr(world.workspace, "state", lambda: {**EMPTY, "said": f"/m?token={token}"})
     answer = _ask(world, "/api/state")
     assert _json(answer)["said"] == "/m?token=remote"
     # The page's stand-in for it is not taken for the token either.
@@ -280,7 +282,7 @@ def lines(world, monkeypatch):
 
 
 def _big(world, monkeypatch, text: str) -> None:
-    monkeypatch.setattr(world.workspace, "state", lambda: {"runs": [], "big": text})
+    monkeypatch.setattr(world.workspace, "state", lambda: {**EMPTY, "big": text})
 
 
 @pytest.mark.parametrize("unit", ["x", "é", '"', "\x01"])

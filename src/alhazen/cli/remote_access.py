@@ -6,6 +6,8 @@ dashboard
 
 - opens nothing on this computer's screen (native_chooser.py refuses at once);
 - refuses every change while this machine is view only from Mana (``RemoteAccess``);
+- shows and acts on only the experiments that are in the connected library, and adds
+  none (``LibraryOnly``): they are added from the library, on the platform;
 - writes one line for every change asked for, on its console and in
   ``remote_writes.jsonl`` in its state folder, naming where it came from.
 
@@ -34,6 +36,14 @@ VIEW_ONLY_REASON = (
 )
 # Why Browse… is off for a remote page: the chooser would open on this computer's screen.
 NO_BROWSE = "Browse opens on the rig's own screen, so it is off from Mana. Type or paste the path."
+ADD_FROM_LIBRARY = "Add experiments from your library on the platform."
+NOT_IN_LIBRARY = (
+    "This experiment is not in your library on the platform, so it cannot be used from Mana. "
+    "Use it at the machine."
+)
+NO_LIBRARY = (
+    "This machine is not connected to your library on the platform, so no experiments are shown."
+)
 _VIEW_ONLY_VALUES = {"view-only", "view_only", "viewonly", "view"}
 # POSTs that change nothing: checks, previews and estimates the pages ask for as they draw.
 _READING_POSTS = frozenset(
@@ -143,3 +153,102 @@ class RemoteAccess:
                     stream.write(json.dumps(entry) + "\n")
             except OSError as error:
                 print(f"The record of remote changes could not be written: {error}", flush=True)
+
+
+class LibraryOnly:
+    """What a remote page gets of this machine's experiments: those in the connected library.
+
+    ``check_read`` and ``check_write`` raise PermissionError, with the reason, for a request
+    about any other registered experiment or one of its runs, and for every way to add one;
+    ``filtered`` takes the others out of an answer that lists several."""
+
+    def __init__(self, workspace: Any, library: Any) -> None:
+        self.workspace = workspace
+        self.library = library
+
+    def allowed(self) -> set[str]:
+        ids: set[str] = self.library.remote_view()["projects"]
+        return ids
+
+    def _project(self, project_id: Any) -> None:
+        # An id that names nothing is answered as it always is.
+        known = any(p["id"] == project_id for p in list(self.workspace.projects))
+        if known and project_id not in self.allowed():
+            raise PermissionError(NOT_IN_LIBRARY)
+
+    def _run(self, run_id: Any) -> None:
+        run = self.workspace.runs.get(run_id) if isinstance(run_id, str) else None
+        if run is not None and run["project"] not in self.allowed():
+            raise PermissionError(NOT_IN_LIBRARY)
+
+    def _run_in(self, path: str) -> None:
+        for prefix in ("/api/runs/", "/media/"):
+            if path.startswith(prefix):
+                self._run(path.removeprefix(prefix).split("/", 1)[0])
+
+    def check_read(self, path: str, query: Mapping[str, list[str]]) -> None:
+        if path == "/api/manage/folder":
+            raise PermissionError(ADD_FROM_LIBRARY)
+        self._project(query.get("project", [""])[0])
+        self._run_in(path)
+
+    def check_write(self, path: str, body: Mapping[str, Any], uploading: Any = None) -> None:
+        """``uploading``: the experiment whose sessions are being uploaded now, if any."""
+        if path in ("/api/projects", "/api/manage/register") and not body.get("project"):
+            raise PermissionError(ADD_FROM_LIBRARY)
+        if path == "/api/library/download" and not self.library.registered(body.get("id")):
+            raise PermissionError(ADD_FROM_LIBRARY)
+        self._project(body.get("project"))
+        self._run_in(path)
+        if path == "/api/projects/remove":
+            self._project(body.get("id"))
+        elif path == "/api/stop":
+            self._run(body.get("id"))
+        elif path == "/api/measure/answer":
+            self._run(body.get("run"))
+        elif path == "/api/machine-rigs/create":
+            self._project(str(body.get("template") or "").partition(":")[0])
+        elif path == "/api/upload/cancel":
+            self._project(uploading)
+
+    def filtered(self, path: str, answer: dict[str, Any]) -> dict[str, Any]:
+        """The answer to a GET of ``path``, without the experiments not in the library."""
+        if path == "/api/state":
+            view = self.library.remote_view()
+            ids = view["projects"]
+            runs = [r for r in answer["runs"] if r["project"] in ids]
+            active = answer["active"]
+            return {
+                **answer,
+                "projects": [p for p in answer["projects"] if p["id"] in ids],
+                "runs": runs,
+                "active": active if any(r["id"] == active for r in runs) else None,
+                "remote": {
+                    **answer["remote"],
+                    "add": ADD_FROM_LIBRARY,
+                    "library": NO_LIBRARY if not view["connected"] else view["problem"],
+                },
+            }
+        if path == "/api/manage/overview":
+            ids = self.allowed()
+            return {**answer, "projects": [p for p in answer["projects"] if p["id"] in ids]}
+        if path == "/api/machine-rigs/templates":
+            ids = self.allowed()
+            kept = [t for t in answer["templates"] if t.get("project") in (None, *ids)]
+            suggested = answer["suggested"]
+            return {
+                **answer,
+                "templates": kept,
+                "suggested": suggested if any(t["id"] == suggested for t in kept) else None,
+            }
+        if path == "/api/library":
+            ids = self.allowed()
+            parts = {name: answer[name] for name in ("local", "uploads") if name in answer}
+            return {
+                **answer,
+                **{name: {k: v for k, v in x.items() if k in ids} for name, x in parts.items()},
+            }
+        if path == "/api/upload/job":
+            job = answer["job"]
+            return answer if job is None or job["project"] in self.allowed() else {"job": None}
+        return answer

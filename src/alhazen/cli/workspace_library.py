@@ -61,6 +61,7 @@ from alhazen.platform_client.library import (
     LibraryError,
     LibrarySource,
 )
+from alhazen.platform_client.safety import is_id
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -75,6 +76,8 @@ SDK_TIMEOUT_S = 300
 # A failed background read of the list is tried again when the page next asks, at most
 # this often (the Refresh button asks at once).
 RETRY_S = 60
+# How long a remote page's request waits for the first read of the library (seconds).
+FIRST_READ_S = 10.0
 # How long a closing dashboard waits for the platform to take its report.
 REPORT_TIMEOUT_S = 5.0
 # How long an upload may take to reach the platform (a large experiment on a slow link).
@@ -236,6 +239,8 @@ class Library:
         self._caps: dict[str, Any] = {}
         self._uploads: dict[str, dict[str, Any]] = {}
         self._keys: dict[str, str] = {}
+        # Copies on disk the list did not name and was read again for (remote_view).
+        self._asked_for: set[str] = set()
 
     # ------------------------------------------------------------------ reading
     def source(self) -> LibrarySource | None:
@@ -297,6 +302,72 @@ class Library:
         with self._lock:
             return {"fetched": self._fetched, "error": self._error}
 
+    def remote_view(self, wait: float = FIRST_READ_S) -> dict[str, Any]:
+        """What a remote page may see of this machine's experiments: ``projects``, the ids of
+        those in the connected library (downloaded from it, or uploaded to it from here), and
+        ``connected`` and ``problem``, why none can be told. Until the list has been read
+        nothing is known to be in it, so its first read is waited for."""
+        try:
+            source = self.source()
+        except LibraryError as error:
+            return {"connected": True, "problem": str(error), "projects": set()}
+        if source is None:
+            return {"connected": False, "problem": None, "projects": set()}
+        if self._due(source):
+            self._refresh_in_background()
+        until = time.monotonic() + wait
+        while True:
+            with self._lock:
+                forks, fetched, problem = self._forks, self._fetched, self._error
+                reading = self._refreshing > 0
+            if fetched is not None or not reading or time.monotonic() > until:
+                break
+            time.sleep(0.02)
+        if fetched is None:
+            problem = problem or "Your library is still being read."
+            return {"connected": True, "problem": problem, "projects": set()}
+        ids, unlisted = self._in_library(source, forks)
+        self._read_again_for(unlisted)
+        return {"connected": True, "problem": None, "projects": ids}
+
+    def _in_library(
+        self, source: LibrarySource, forks: dict[str, dict[str, Any]]
+    ) -> tuple[set[str], set[str]]:
+        """The registered experiments that are in the library, and the copies registered here
+        that the list does not name."""
+        uploaded = _uploaded(forks)
+        ids: set[str] = set()
+        unlisted: set[str] = set()
+        for project in list(self.workspace.projects):
+            root = Path(str(project.get("path") or ""))
+            copy = (library.read_marker(root) or {}).get("id")
+            copy = copy if isinstance(copy, str) else None
+            if copy in forks or (uploaded and self._key(source, root) in uploaded):
+                ids.add(project["id"])
+            elif copy is not None:
+                unlisted.add(copy)
+        return ids, unlisted
+
+    def _read_again_for(self, unlisted: set[str]) -> None:
+        """Read the list again for a copy it does not name: one put on this machine since the
+        last read. Once for each copy: one still not named after that has left the library."""
+        with self._lock:
+            if self._refreshing or not unlisted - self._asked_for:
+                return
+            if self._error and self._tried and time.monotonic() - self._tried < RETRY_S:
+                return
+            self._asked_for |= unlisted
+        self._refresh_in_background()
+
+    def registered(self, copy_id: Any) -> bool:
+        """Whether the folder copy ``copy_id`` is downloaded to is registered already, so a
+        download updates an experiment and adds none."""
+        source = self.source()
+        if source is None or not is_id(copy_id):
+            return False
+        root = source.copy_dir(copy_id).resolve()
+        return any(Path(p["path"]).resolve() == root for p in list(self.workspace.projects))
+
     def _due(self, source: LibrarySource) -> bool:
         """Note the connection the page sees; True when its list should be read now: a
         connection not read yet (new, or changed since: the old list is dropped), or a
@@ -308,6 +379,7 @@ class Library:
                 if self._seen is not None:
                     self._forks, self._fetched, self._error = {}, None, None
                 self._seen, self._tried = source.fingerprint, None
+                self._asked_for = set()
             if self._refreshing:
                 return False
             if self._tried is None:
@@ -383,12 +455,12 @@ class Library:
             forks, caps = _read(self._client_factory(source))
         except LibraryError as error:
             with self._lock:
-                self._error = str(error)
+                self._error, self._asked_for = str(error), set()
             raise
         except Exception as error:  # noqa: BLE001 - the page must hear of every failure
             message = f"The library could not be read: {error}"
             with self._lock:
-                self._error = message
+                self._error, self._asked_for = message, set()
             raise LibraryError(message) from error
         self._accept(source, forks, caps)
 
@@ -455,11 +527,7 @@ class Library:
         """Where each registered experiment is in the library, by project id: ``state``
         (local, library, shared, published), the copy (``copy``, ``via`` download or
         upload), its listing's ``version`` and a ``link`` to it on the platform."""
-        uploaded: dict[str, str] = {}
-        for copy_id, fork in forks.items():
-            upload = (fork.get("origin") or {}).get("upload")
-            if isinstance(upload, dict) and isinstance(upload.get("key"), str):
-                uploaded[upload["key"]] = copy_id
+        uploaded = _uploaded(forks)
         out: dict[str, dict[str, Any]] = {}
         for project in list(self.workspace.projects):
             root = Path(str(project.get("path") or ""))
@@ -897,6 +965,16 @@ class Library:
     def close(self, timeout: float = 1.0) -> None:
         for thread in self._threads:
             thread.join(timeout)
+
+
+def _uploaded(forks: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """The copies made by an upload, by the key of the experiment uploaded."""
+    found: dict[str, str] = {}
+    for copy_id, fork in forks.items():
+        upload = (fork.get("origin") or {}).get("upload")
+        if isinstance(upload, dict) and isinstance(upload.get("key"), str):
+            found[upload["key"]] = copy_id
+    return found
 
 
 def _read(client: Any) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:

@@ -34,6 +34,7 @@ from alhazen.cli.people import Conflict
 from alhazen.cli.remote_access import (
     NO_BROWSE,
     VIEW_ONLY_REASON,
+    LibraryOnly,
     RemoteAccess,
     is_write,
     remote_source,
@@ -306,6 +307,8 @@ class DashboardServer(ThreadingHTTPServer):
         self.uploads = Uploads(workspace, self.data, connection=self._rig_connection)
         # The owner's library on a platform (workspace_library.py).
         self.library = Library(workspace)
+        # The experiments a remote page sees and acts on: the library's (remote_access.py).
+        self.library_only = LibraryOnly(workspace, self.library)
         # The Account page: what the library's account is and holds, read only
         # (workspace_account.py); every change is made on the platform.
         self.account = AccountView(self.library)
@@ -410,11 +413,17 @@ class Handler(BaseHTTPRequestHandler):
     timeout = 30
     # The change a remote page asked for, once it is known to be one (_post).
     _remote_write: tuple[str, str, dict[str, Any]] | None = None
-    _answered = 500
 
     def send_response(self, code: int, message: str | None = None) -> None:
-        self._answered = int(code)
+        # Before the answer goes out: whoever reads the record next finds it there.
+        self._record_remote(int(code))
         super().send_response(code, message)
+
+    def _record_remote(self, status: int) -> None:
+        if self._remote_write is not None:
+            source, path, body = self._remote_write
+            self._remote_write = None
+            self.server.remote.record(source, path, body, status)
 
     def log_message(self, *args: Any) -> None:
         # Request paths may carry a media token; never put it in console logs.
@@ -512,6 +521,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             path, query = self._request()
             workspace = self.server.workspace
+            source = remote_source(self.headers)
+            only = self.server.library_only
+            if source:
+                only.check_read(path, query)
             if path == "/api/state":
                 # The workspace's state, and whether this dashboard's link has a
                 # terminal window: {"enabled", "attached", "window", "view_only"}.
@@ -522,7 +535,6 @@ class Handler(BaseHTTPRequestHandler):
                         "view_only": self.server.remote.view_only(),
                     },
                 }
-                source = remote_source(self.headers)
                 if source:
                     # The page then turns Browse… off with the reason (workspace_ui.js).
                     state["remote"] = {
@@ -530,6 +542,7 @@ class Handler(BaseHTTPRequestHandler):
                         "view_only": self.server.remote.view_only(),
                         "no_browse": NO_BROWSE,
                     }
+                    state = only.filtered(path, state)
                 self._json(state)
             elif path == "/api/schema":
                 self._json(
@@ -559,7 +572,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/machine-rigs/templates":
                 # The rigs a new config can start from: registered experiments' and
                 # alhazen's shared rigs (the only place they are offered).
-                self._json(workspace.machine_template_list())
+                templates = workspace.machine_template_list()
+                self._json(only.filtered(path, templates) if source else templates)
             elif path == "/api/machine-rigs/history":
                 self._json(workspace.machine_history(query.get("id", [""])[0]))
             elif path == "/api/machine-rigs/version":
@@ -652,11 +666,13 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 self._file(target, kind, csp=DATA_FILE_CSP)
             elif path.startswith("/api/manage/"):
-                self._json(self.server.manage.get(path.removeprefix("/api/manage/"), query))
+                managed = self.server.manage.get(path.removeprefix("/api/manage/"), query)
+                self._json(only.filtered(path, managed) if source else managed)
             elif path.startswith("/api/upload/"):
-                self._json(self.server.uploads.get(path.removeprefix("/api/upload/"), query))
+                sent = self.server.uploads.get(path.removeprefix("/api/upload/"), query)
+                self._json(only.filtered(path, sent) if source else sent)
             elif path == "/api/library":
-                self._json(self.server.library.get())
+                self._library(self.server.library.get(), source)
             elif path == "/api/account":
                 self._json(self.server.account.get())
             elif path == "/api/library/upload":
@@ -722,6 +738,12 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             self._fault(exc)
 
+    def _library(self, answer: dict[str, Any], source: str) -> None:
+        """The library as the page shows it, to a remote page without the experiments
+        that are not in it."""
+        only = self.server.library_only
+        self._json(only.filtered("/api/library", answer) if source else answer)
+
     def _body(self) -> dict[str, Any]:
         """Read exactly the declared JSON body before dispatching an action."""
         lengths = self.headers.get_all("Content-Length", [])
@@ -746,10 +768,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self._post()
         finally:
-            if self._remote_write is not None:
-                source, path, body = self._remote_write
-                self._remote_write = None
-                self.server.remote.record(source, path, body, self._answered)
+            self._record_remote(500)
 
     def _post(self) -> None:
         try:
@@ -765,6 +784,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._remote_write = (source, path, body)
                 if self.server.remote.view_only():
                     raise PermissionError(VIEW_ONLY_REASON)
+            if source:
+                job = self.server.uploads.job()["job"] or {}
+                self.server.library_only.check_write(path, body, job.get("project"))
             workspace = self.server.workspace
             if path.startswith("/api/runs/") and "/monitor/api/" in path:
                 run_id, name = path.removeprefix("/api/runs/").split("/monitor/api/", 1)
@@ -855,7 +877,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path.startswith("/api/upload/"):
                 self._json(self.server.uploads.post(path.removeprefix("/api/upload/"), body))
             elif path == "/api/library/refresh":
-                self._json(self.server.library.refresh())
+                self._library(self.server.library.refresh(), source)
             elif path == "/api/account/refresh":
                 self._json(self.server.account.get(refresh=True))
             elif path == "/api/ai/chat":
@@ -876,7 +898,7 @@ class Handler(BaseHTTPRequestHandler):
                     label if isinstance(label, str) else None,
                 )
                 self.server.library_changed()
-                self._json(answer)
+                self._library(answer, source)
             elif path == "/api/library/upload":
                 # Upload a registered experiment into the connected library: a private
                 # listing in the account, a new version of it when uploaded before.
@@ -891,7 +913,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/library/disconnect":
                 answer = self.server.library.disconnect()
                 self.server.library_changed()
-                self._json(answer)
+                self._library(answer, source)
             elif path == "/api/library/download":
                 if not isinstance(body.get("id"), str) or not isinstance(
                     body.get("replace", False), bool
