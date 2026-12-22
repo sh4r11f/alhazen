@@ -354,7 +354,7 @@
     const st = run.state, s = cur();
     if (st === 'ready' || !s) return `<div class="out-head"><h2>Run output</h2><span class="runline">The run opens here when you press Start run.</span></div>`;
     const trials = B.trialMode(s.mode), what = `${esc(lastLine(s))} · ${when(s.started)}`;
-    if (st === 'running') return `<div class="out-head"><h2>Run output</h2><span class="spacer"></span><button type="button" class="key" data-act="r4-monitor">Open the Live monitor in a new tab</button><a class="key golive" href="#/live${runQ()}">${IC.live}Open Live session</a></div>
+    if (st === 'running') return `<div class="out-head"><h2>Run output</h2><span class="spacer"></span>${window.Boot.host ? '' : '<button type="button" class="key" data-act="r4-monitor">Open the Live monitor in a new tab</button>'}<a class="key golive" href="#/live${runQ()}">${IC.live}Open Live session</a></div>
       <p class="runline statusline" data-setup-status><b data-live="state">Running</b> · <span class="num" data-r4-clock>00:00</span>${trials ? ' · ' + trialLine : ''} · ${what}</p>
       <div class="display log h420" data-live="console" tabindex="0" role="log" aria-label="Console"></div>${cmdFold(s)}`;
     if (st === 'refused' || s.status === 'failed' || s.failure) return `<div class="out-head"><h2>Run output</h2>${runTag(s)}<span class="spacer"></span><button type="button" class="key" data-act="r4-dismiss">Dismiss</button></div>
