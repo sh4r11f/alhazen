@@ -126,3 +126,19 @@ test('the library list and the rig presets are read again with it', async () => 
   await settle(); await settle();
   assert.equal(t.page.window.FX.library.fetched, 12345); assert.equal(t.page.window.FX.rig_templates.suggested, 'newly:lab');
 });
+
+test('a list still being read when an experiment is installed is asked for again until it holds the copy', async () => {
+  let fx = null;
+  const t = await load({hash: '#/settings/experiments', change: (f) => { remote()(f); fx = f; }, library: () => {}});
+  const copy = {id: 'newly', title: 'Newly copied', disk: {state: 'current', path: '/copies/newly', data: {}}, project: null, job: null};
+  fx.library = Object.assign({}, fx.library, {configured: true, items: [], refreshing: true});
+  t.page.window.dispatchEvent(new t.page.window.Event('alhazen-refresh'));
+  await settle(); await settle();
+  assert.ok(!t.page.main().includes('Newly copied'));
+  fx.library = Object.assign({}, fx.library, {items: [copy], refreshing: false});
+  fx.rig_templates = Object.assign({}, fx.rig_templates, {suggested: 'newly:lab'});
+  await t.page.settle();
+  assert.ok(t.page.main().includes('Newly copied'));
+  assert.equal(t.page.window.FX.rig_templates.suggested, 'newly:lab');
+  assert.deepEqual(t.page.problems(), []);
+});

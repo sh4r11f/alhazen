@@ -672,6 +672,9 @@ class Handler(BaseHTTPRequestHandler):
                 sent = self.server.uploads.get(path.removeprefix("/api/upload/"), query)
                 self._json(only.filtered(path, sent) if source else sent)
             elif path == "/api/library":
+                if source:
+                    # First, so the answer says when this starts a read of the list.
+                    self.server.library.remote_view()
                 self._library(self.server.library.get(), source)
             elif path == "/api/account":
                 self._json(self.server.account.get())

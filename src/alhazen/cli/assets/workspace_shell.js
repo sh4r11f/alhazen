@@ -571,8 +571,14 @@
     rerender(true);
   }
   S4.refreshRuns = refreshRuns;
-  /* The page around this one put an experiment on this machine: the lists are read again. */
-  window.addEventListener('alhazen-refresh', async () => { await window.Boot.load(['library', 'rig_templates']); refreshRuns(true); });
+  /* The page around this one put an experiment on this machine: the lists are read again, until the machine has read its library again too. */
+  let installing = 0;
+  async function installed() {
+    clearTimeout(installing);
+    await window.Boot.load(['library', 'rig_templates']); await refreshRuns(true);
+    if (fx.library.refreshing) { clearTimeout(installing); installing = setTimeout(installed, 1500); }
+  }
+  window.addEventListener('alhazen-refresh', installed);
   /* Another experiment was opened in place: the run this page showed, its estimate and what Results had chosen were the old one's. */
   K.onOpen.push(() => {
     Object.assign(run, {state: 'ready', id: '', key: '', href: '', at: 0, fresh: false, confirm: false, starting: false, stopping: false, error: '', stopAsked: false});

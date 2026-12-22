@@ -276,6 +276,23 @@ def test_an_experiment_installed_meanwhile_is_shown_without_asking(rig, tmp_path
         time.sleep(0.02)
 
 
+def test_the_library_answer_says_when_it_is_being_read_for_a_new_copy(rig, tmp_path):
+    rig.listed()
+    rig.client.copies["later"] = {"title": "Later", "head": {"id": "r1", "path": "F~later~r1"}}
+    rig.add("d" * 16, tmp_path / "later")
+    _marker(tmp_path / "later", "later")
+    rig.client.held.clear()
+    answer = rig.ask("/api/library")[1]
+    assert "later" not in [x["id"] for x in answer["items"]] and answer["refreshing"]
+    rig.client.held.set()
+    until = time.monotonic() + 10
+    while answer["refreshing"]:
+        assert time.monotonic() < until
+        time.sleep(0.02)
+        answer = rig.ask("/api/library")[1]
+    assert "later" in [x["id"] for x in answer["items"]]
+
+
 def test_a_copy_that_left_the_library_is_not_shown_and_not_asked_for_again(rig):
     rig.listed()
     del rig.client.copies["dots"]
