@@ -67,13 +67,14 @@
   const hashNow = () => (cfg.ui ? cfg.ui.clean(location.hash) : location.hash);
   /* Drawing the same page again is not a move to another: the page keeps its place. */
   /* What was typed and not saved is not lost to a redraw: the page's own text boxes get it back, with the caret, and a redraw
-   * nobody asked for (bg: something read arrived, a run ended) leaves a dialog that holds edits as it is (U.close). */
+   * nobody asked for (bg: something read arrived, a run ended) leaves a dialog that holds edits as it is (U.close). A box that
+   * holds the keyboard keeps it though nothing is typed in it yet (or what was is its draft, drawn as its own): what is typed next goes in it. */
   /* A choice of the session's form is taken when its box is left. One being typed when the page is drawn again is taken then, so the form drawn holds it and the box keeps the caret. */
   const BOUND = 'main input[data-bind][name]:not([type=checkbox]):not([type=radio])';
   const takeBound = () => { let any = false; document.querySelectorAll(BOUND).forEach((n) => { if (n.disabled || n.readOnly || n.value === n.defaultValue) return; K.setup[n.dataset.bind] = n.value; any = true; }); if (any) K.store.set('setup.' + proj.id, K.setup); };
   const TYPED = 'main textarea[name], main input[type=text][data-keep][name], ' + BOUND;
-  const typed = () => { const seen = {}; return [...document.querySelectorAll(TYPED)].map((n) => { const i = (seen[n.name] = (seen[n.name] || 0) + 1) - 1; return n.disabled || n.readOnly || n.value === n.defaultValue ? null : {name: n.name, i, value: n.value, focus: n === document.activeElement, a: n.selectionStart, b: n.selectionEnd, top: n.scrollTop}; }).filter(Boolean); };
-  const retype = (was) => { for (const t of was) { const n = [...document.querySelectorAll(TYPED)].filter((x) => x.name === t.name)[t.i]; if (!n || n.disabled || n.readOnly || n.value !== n.defaultValue) continue; n.value = t.value; n.scrollTop = t.top; if (t.focus && !document.querySelector('dialog[open]')) { n.focus({preventScroll: true}); try { n.setSelectionRange(t.a, t.b); } catch { /* not a text control */ } } } };
+  const typed = () => { const seen = {}; return [...document.querySelectorAll(TYPED)].map((n) => { const i = (seen[n.name] = (seen[n.name] || 0) + 1) - 1; const same = n.value === n.defaultValue, focus = n === document.activeElement; return n.disabled || n.readOnly || (same && !focus) ? null : {name: n.name, i, value: n.value, same, focus, a: n.selectionStart, b: n.selectionEnd, top: n.scrollTop}; }).filter(Boolean); };
+  const retype = (was) => { for (const t of was) { const n = [...document.querySelectorAll(TYPED)].filter((x) => x.name === t.name)[t.i]; if (!n || n.disabled || n.readOnly || n.value !== n.defaultValue) continue; if (!t.same) n.value = t.value; n.scrollTop = t.top; if (t.focus && !document.querySelector('dialog[open]')) { n.focus({preventScroll: true}); try { n.setSelectionRange(t.a, t.b); } catch { /* not a text control */ } } } };
   /* Nor is what an upload is asking (trust this host, a code, the preview's Upload now): its box, with its keys, goes back where the redraw left an empty one. */
   const UPBOX = 'main [data-up-box]';
   const asking = () => [...document.querySelectorAll(UPBOX)].filter((n) => n.dataset.upBox && n.firstChild);
@@ -136,7 +137,7 @@
     }
     if (['test', 'simulate'].includes(m) && (!(Number(s.trials) >= 1) || (cfg.ui && !Number.isInteger(Number(s.trials))))) return `Trials per condition must be ${cfg.ui ? 'a whole number, ' : ''}1 or more. Fix it in stage 3, Run options.`;
     if (m === 'measure' && !(s.measurements || []).length) return 'Tick at least one measurement to run.';
-    if (m === 'training' && !s.rehearse && !K.rig(s.rig).values.real_data) return `Training drives a real subject, and rig config “${s.rig}” keeps rehearsal data only. Tick Rehearse to try the stage on this machine, or choose another in stage 4, Rig.`;
+    if (m === 'training' && !s.rehearse && !K.rig(s.rig).values.real_data) return K.rig(s.rig).training_refusal; /* the server's own words (machine_status), so the line is the one its estimate and the launch refuse with */
     if (m === 'run' && !K.rig(s.rig).values.real_data) return `Rig config “${s.rig}” keeps rehearsal data only, so it cannot collect a real session. Choose another in stage 4, Rig.`;
     return '';
   };

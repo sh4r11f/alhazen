@@ -446,6 +446,38 @@ test('text typed on a page is kept, with what is unsaved in a dialog, when the p
   assert.equal(t.$('[name="exp-desc"]').value, 'typed straight after load', 'and the page behind it kept its text');
 });
 
+test('a box that holds the keyboard keeps it when the page is drawn again, empty or holding its draft: what is typed next goes in it', async () => {
+  const t = await load(); await t.page.go('#/general'); let d = t.page.document;
+  /* Clicked in, nothing typed yet, and something read arrives. */
+  let box = t.$('[name="exp-notes"]'); box.value = box.defaultValue; box.focus();
+  t.page.K.rerender(true); await t.page.settle();
+  let now = t.$('[name="exp-notes"]');
+  assert.notEqual(now, box, 'the page was drawn again');
+  assert.equal(d.activeElement, now, 'the box drawn in its place holds the keyboard');
+  assert.equal(now.value, now.defaultValue, 'and nothing was put in it');
+  /* Typed during the redraw: the keys land in the box, and the next redraw keeps them and the keyboard. */
+  d.activeElement.value += 'typed as it was drawn'; box = now;
+  t.page.K.rerender(true); await t.page.settle();
+  now = t.$('[name="exp-notes"]');
+  assert.notEqual(now, box); assert.equal(d.activeElement, now);
+  assert.equal(now.value, box.defaultValue + 'typed as it was drawn');
+  /* A session's notes are drawn again with their draft as the box's own text: the box still holds the keyboard. */
+  const n = await load(undefined, (path) => { if (path.startsWith('/api/data/notes')) return {text: '', saved: null, name: 'run.notes.md'}; throw Object.assign(new Error('Not found'), {status: 404}); });
+  t.page = n.page; t.$ = n.$; d = n.page.document;
+  const s = t.page.K.sessions.find((x) => x.hasData); await t.page.go('#/sessions/' + s.id); await t.page.settle();
+  const q = `[name="notes-${s.id}"]`; box = t.$(q); assert.ok(box, 'the notes box');
+  box.focus(); box.value = 'first words'; box.dispatchEvent({type: 'input', target: box, bubbles: true});
+  for (const more of [' and more', ' and more still']) {
+    t.page.K.rerender(true); await t.page.settle();
+    now = t.$(q); assert.notEqual(now, box); assert.equal(d.activeElement, now, 'the notes box holds the keyboard');
+    now.value += more; now.dispatchEvent({type: 'input', target: now, bubbles: true}); box = now;
+  }
+  assert.equal(t.$(q).value, 'first words and more and more still');
+  /* A box that does not hold the keyboard is not given it. */
+  d.activeElement.blur(); t.page.K.rerender(true); await t.page.settle();
+  assert.notEqual(d.activeElement, t.$(q));
+});
+
 test('a config editor’s search keeps its text and its filter when the page is drawn again, and is not an unsaved edit', async () => {
   for (const [name, arg] of [['r4-params', () => ''], ['r4-rig', (t) => t.page.K.rigs[0].name]]) {
     const t = await load(undefined, (path) => { if (path.startsWith('/api/config')) return {values: {}}; throw Object.assign(new Error('Not found'), {status: 404}); });
@@ -462,4 +494,20 @@ test('a config editor’s search keeps its text and its filter when the page is 
     t.page.close(); await t.page.settle();
     assert.equal(t.page.dialog(), '', `${name}: closing does not ask`);
   }
+});
+
+test('Training on a development rig is refused in the server’s own words, so the launch row says one thing before and after the estimate answers', async () => {
+  const LINE = 'training mode drives a real subject, and this machine\'s rig (mac) is a development rig: its settings say `real_data: false`. Nothing was started and nothing was written.\n  To try the stage on this machine, tick Rehearse, or use Test or Simulate; their data goes to the rehearsal root.';
+  const t = await load((fx) => { for (const c of fx.rig_configs.configs) c.training_refusal = LINE.replace('(mac)', `(${c.name})`); });
+  await t.page.go('#/setup'); await t.page.settle();
+  const {K, S4} = t.page, rig = K.rig(K.setup.rig);
+  assert.equal(rig.values.real_data, false, 'the rig keeps rehearsal data only');
+  K.setup.rehearse = false;
+  assert.equal(S4.blocker('training'), rig.training_refusal, 'the page’s line is the one the server sent with the rig config');
+  assert.ok(S4.blocker('training').includes(`this machine's rig (${rig.name})`), 'it names the rig');
+  assert.match(S4.blocker('training'), /tick Rehearse, or use Test or Simulate/);
+  /* The estimate's refusal is the same text (tests/unit/test_workspace_training.py holds the server to it): the gate says nothing else. */
+  assert.equal(t.page.window.Gate.refusal({usesRig: true, estimate: {status: 'refused', reason: rig.training_refusal}}).reason, S4.blocker('training'));
+  K.setup.rehearse = true;
+  assert.notEqual(S4.blocker('training'), rig.training_refusal, 'a rehearsal of the stage is not refused for the rig');
 });

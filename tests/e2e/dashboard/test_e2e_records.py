@@ -39,6 +39,13 @@ def folder(experiment: Path, subject: str) -> Path:
     return sorted((experiment / "data-rehearsal").glob(f"*/sub-{subject}/ses-*/run-*/"))[-1]
 
 
+def drawn(page: Page) -> None:
+    """Everything the page asked for has arrived and is drawn: no part still says "Reading…"."""
+    page.page.wait_for_function(
+        "() => !document.querySelector('main p.muted[role=status]:not([hidden])')"
+    )
+
+
 def unfold(page: Page) -> None:
     closed = page.page.locator("main details:not([open]) > summary")
     while closed.count():
@@ -118,6 +125,12 @@ def test_notes_are_kept_beside_the_run_and_emptied_away(
     page.open(f"#/sessions/{rid}")
     page.page.wait_for_selector(box)
     assert page.page.input_value(box) == "" and not notes.exists()
+    # Clicked in, and the page is drawn again as a read arrives: the box keeps the keyboard.
+    page.page.click(box)
+    page.page.evaluate("window.K.rerender(true)")
+    page.page.keyboard.type("typed as the page was drawn again")
+    assert page.page.input_value(box) == "typed as the page was drawn again"
+    drawn(page)
     page.page.fill(box, words)
     page.page.click(f"main [data-do=notes-save][data-arg='{rid}']")
     wait_for(notes.exists, "the notes file")

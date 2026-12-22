@@ -1938,12 +1938,27 @@ def _machine_real_data_refusal(mode: Mode, rig: RigConfig, launch_rig: LaunchRig
     rather than an experiment's files (docs/rigs.md §5, docs/workspace.md)."""
     if not mode.drives_subject or rig.real_data:
         return None
+    return machine_real_data_refusal_text(mode, launch_rig.name)
+
+
+def machine_real_data_refusal_text(mode: Mode, name: str) -> str:
+    """The words `_machine_real_data_refusal` refuses in, for the machine's rig
+    config called ``name``. The one place they are written: a launch and the
+    estimate raise them, and the page is sent training's with each rig config
+    (`Workspace.machine_status`), so its launch row says the same before either
+    has answered."""
     what = "records real data" if mode is Mode.RUN else "drives a real subject"
+    instead = (
+        "To try the stage on this machine, tick Rehearse, or use Test or Simulate; their data "
+        "goes to the rehearsal root."
+        if mode is Mode.TRAINING
+        else "To try the session on this machine, use Test or Simulate; their data goes to the "
+        "rehearsal root."
+    )
     lines = [
-        f"{mode.value} mode {what}, and this machine's rig ({launch_rig.name}) is a development "
+        f"{mode.value} mode {what}, and this machine's rig ({name}) is a development "
         "rig: its settings say `real_data: false`. Nothing was started and nothing was written.",
-        "To try the session on this machine, use Test or Simulate; their data goes to the "
-        "rehearsal root.",
+        instead,
         "If this machine is one subjects are recorded on, set `real_data: true` in this "
         "machine's rig config (Settings, Rigs, its Edit…), with a comment "
         "saying why. A session cannot change it.",
@@ -3313,6 +3328,11 @@ class Workspace:
             # tells its drawing size: what a fullscreen run would refuse for,
             # said before the launch (alhazen.display.drawing_size).
             config["display"] = display_check((config.get("values") or {}).get("monitor"), sizes)
+            # What Training without Rehearse is refused with on this config when it
+            # keeps rehearsal data only: the launch row's line, in the refusal's words.
+            config["training_refusal"] = machine_real_data_refusal_text(
+                Mode.TRAINING, config["name"]
+            )
         # Why that is not said on this machine, where it usually is.
         status["display_unchecked"] = unchecked_reason()
         status["sync"] = (
