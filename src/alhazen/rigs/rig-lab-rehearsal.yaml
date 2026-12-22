@@ -17,9 +17,9 @@
 #   python run.py --mode simulate --headless \
 #       --rig lab-rehearsal --sub rehearsal --ses 1
 #
-# `--mode test` runs here too, to its end, and writes under data-rehearsal:
-# there is no window for the mouse cursor named below to move over, so the
-# tracker stands down and gaze is recorded blank (docs/modes.md).
+# `--mode test` is refused here: it is for a person to sit through, and this
+# display has no window. Add `--simulate tracker --gaze autopilot` to it, or
+# use the command above (docs/modes.md).
 #
 # Everything that is not a device is IDENTICAL to rig-lab.yaml — the same
 # monitor geometry, the same photodiode corner. What this rehearses is THAT

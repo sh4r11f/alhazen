@@ -45,6 +45,7 @@ def start(state: Path, env: dict[str, str], *flags: str) -> subprocess.Popen:
         stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
+        errors="replace",
     )
 
 

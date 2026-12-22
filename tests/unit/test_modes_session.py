@@ -24,7 +24,7 @@ from alhazen.config.models import (
 )
 from alhazen.core.events import EventSchema
 from alhazen.errors import ConfigError
-from alhazen.modes import Mode, flag_refusal
+from alhazen.modes import TEST_NEEDS_A_WINDOW, Mode, flag_refusal
 from alhazen.modes.rehearsal import rehearsal_root
 from alhazen.modes.session import build_mode_session, next_run, rig_for_mode
 from alhazen.modes.simulation import SIMULATABLE, SimulateChoice, Simulation
@@ -454,11 +454,10 @@ class TestMouseAsGaze:
         # And only the tracker: the pump still pumps for a person.
         assert spy.kwargs["rig"].devices.reward.backend == "nidaq"
 
-    def test_a_simulated_display_has_no_window_for_a_cursor(self, tmp_path):
-        built, spy = build(tmp_path, Mode.TEST, display=DisplayConfig(backend="simulated"))
-
-        assert spy.kwargs["rig"].devices.eyetracker is None
-        assert "no window for a mouse cursor" in built.describe()
+    def test_a_simulated_display_has_no_window_to_sit_at(self, tmp_path):
+        with pytest.raises(ConfigError) as refused:
+            build(tmp_path, Mode.TEST, display=DisplayConfig(backend="simulated"))
+        assert str(refused.value) == TEST_NEEDS_A_WINDOW
 
     def test_asking_for_the_mouse_with_no_window_is_refused(self, tmp_path):
         with pytest.raises(ConfigError, match="--mouse needs a window"):
@@ -771,10 +770,10 @@ class TestTheBreaksValidationInEachMode:
         with trials_path.open(newline="", encoding="utf-8") as f:
             assert [row["block"] for row in csv.DictReader(f)] == ["1", "1", "2", "2"]
 
-    def test_test_mode_with_no_tracker_and_no_window_for_a_mouse_is_refused(self, tmp_path):
-        # A rig with a simulated display and no tracker: no mouse can stand
-        # in, so there is nothing to validate, and the session says so.
-        with pytest.raises(ConfigError, match="no eye tracker to validate"):
+    def test_test_mode_with_no_tracker_and_no_window_is_refused_for_the_window(self, tmp_path):
+        # A rig with a simulated display and no tracker: the session is
+        # refused for having no window before its breaks are looked at.
+        with pytest.raises(ConfigError, match="no window to sit at"):
             build_mode_session(
                 Mode.TEST,
                 rig=rig(tmp_path, display=DisplayConfig(backend="simulated")),

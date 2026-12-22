@@ -33,14 +33,19 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   `--mode test --rig lab-rehearsal` (and any rig extending it) ended in
   `AttributeError: '_RecordingWindow' object has no attribute
   'getContentScaleFactor'`: the mouse tracker was handed the simulated
-  display's stand-in for a window. The rig's own comments and docs/modes.md
-  say whole sessions are rehearsed there, so it now runs to its end: the
-  tracker stands down, gaze is recorded blank, the mode line says so, and the
-  data goes under the rehearsal root. Simulate there no longer builds the
-  mouse either when a task has no autopilot tracker. Run and training with
-  something else simulated refuse in one sentence before anything is
-  written, as `--mouse` does. `make_tracker` refuses the pair for any other
-  caller. `tests/unit/test_modes_windowless_rigs.py` runs every mode against
+  display's stand-in for a window. Test mode is for a person to sit through,
+  so on any rig whose display is simulated it is now refused before anything
+  is written, in one sentence naming `--mode simulate --headless` or a rig
+  with a screen, whatever the tracker and the task. That includes a
+  simulated display with no tracker, which used to start with blank gaze and
+  never end for a task that waits for fixation. `--mode test --simulate
+  tracker --gaze autopilot` (or `--simulate all`) still runs there. The
+  command line, the workspace's launch and the duration estimate say the
+  same sentence. Simulate there no longer builds the mouse when a task has
+  no autopilot tracker. Run and training with something else simulated
+  refuse in one sentence too, and run mode's refusals no longer recommend
+  `--mode test` on a rig with no window. `make_tracker` refuses the pair for
+  any other caller. `tests/unit/test_modes_windowless_rigs.py` runs every mode against
   those rigs with and without `--headless` and `--windowed`.
 - **Two `alhazen dashboard` started at once opened a dead address.** The one
   refused the workspace read `server.json` before the other had written its

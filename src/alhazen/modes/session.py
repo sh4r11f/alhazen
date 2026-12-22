@@ -62,7 +62,7 @@ from alhazen.data import naming
 from alhazen.data.paths import session_dir
 from alhazen.devices.stand_ins import device_identities, stand_in_refusal
 from alhazen.errors import ConfigError
-from alhazen.modes import Mode, flag_refusal, real_data_refusal
+from alhazen.modes import Mode, flag_refusal, real_data_refusal, window_refusal
 from alhazen.modes.rehearsal import Reduction, rehearsal_root, shrink_params
 from alhazen.modes.simulation import (
     GAZE_AUTOPILOT,
@@ -384,32 +384,19 @@ def rig_for_mode(
             devices = devices.model_copy(
                 update={"eyetracker": EyeTrackerConfig(backend="mouse_sim")}
             )
-        elif (
-            devices.eyetracker is not None
-            and devices.eyetracker.backend == "mouse_sim"
-            and display.backend == "simulated"
-        ):
-            # The rig names the mouse and has no window (the shared
-            # lab-rehearsal): there is no cursor to read, and reading the
-            # desktop's would be a real device on a rig that has none. The
-            # same session a rig with no tracker and no window gets.
-            notes.append(
-                "eyetracker: none — this rig names the mouse cursor (mouse_sim) and has no "
-                "window for it to move over, so gaze is blank"
+        elif devices.eyetracker is None and display.backend != "simulated":
+            notes.append("eyetracker: the mouse cursor stands in for gaze — this rig has none")
+            devices = devices.model_copy(
+                update={"eyetracker": EyeTrackerConfig(backend="mouse_sim")}
             )
-            devices = devices.model_copy(update={"eyetracker": None})
-        elif devices.eyetracker is None:
-            if display.backend == "simulated":
-                notes.append(
-                    "eyetracker: none — this rig has no tracker and no window for a "
-                    "mouse cursor, so gaze is blank"
-                )
-            else:
-                notes.append("eyetracker: the mouse cursor stands in for gaze — this rig has none")
-                devices = devices.model_copy(
-                    update={"eyetracker": EyeTrackerConfig(backend="mouse_sim")}
-                )
 
+    # No window and nobody simulated to supply gaze. Whatever the rig's
+    # tracker is and whatever the task waits for: not guessed at.
+    no_window = window_refusal(
+        mode, simulated_display=display.backend == "simulated", autopilot=choice.autopilot
+    )
+    if no_window is not None:
+        raise ConfigError(no_window)
     if (
         mode.drives_subject
         and not choice.autopilot
@@ -418,8 +405,8 @@ def rig_for_mode(
         and display.backend == "simulated"
     ):
         # Run and training with something else simulated (--simulate reward)
-        # on a rig that names the mouse and has no window. Test mode took the
-        # tracker away above; these two pay for gaze, so they refuse.
+        # on a rig that names the mouse and has no window: they pay for gaze,
+        # and there is no cursor to read.
         raise ConfigError(
             "this rig's eye tracker is the mouse cursor (mouse_sim) and its display is "
             "simulated, so there is no window to read a cursor from. Add --simulate tracker "

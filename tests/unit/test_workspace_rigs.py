@@ -24,6 +24,7 @@ from alhazen.cli.workspace import REGISTER_AGAIN, Launch, Workspace
 from alhazen.config.models import EyeTrackerConfig
 from alhazen.config.rigs import SHARED_RIG_DIR, rig_mapping
 from alhazen.errors import ConfigError
+from alhazen.modes import TEST_NEEDS_A_WINDOW
 
 RIG = Path(__file__).parents[2] / "examples/minimal_fixation/rig-sim.yaml"
 
@@ -376,7 +377,11 @@ class TestARunOnADevelopmentRig:
             "To record a subject, choose a rig that collects real data in the Rig menu: "
             "experiment/lab, experiment/sim."
         )
-        assert lines[2] == "To try the session on this machine, choose Test session or Simulate."
+        # The mac here has a simulated display: nobody can sit a test at it.
+        assert lines[2] == (
+            "To try the session on this rig, choose Simulate: its display is simulated, so "
+            "nobody can sit a test session at it."
+        )
         assert "configs/rig-mac.yaml saying `extends: mac` and `real_data: true`" in lines[3]
 
     def test_the_page_gets_the_refusal_over_http(self, http, workspace, development_mac):  # noqa: F811
@@ -396,7 +401,16 @@ class TestARunOnADevelopmentRig:
             "alhazen/mac (alhazen's shared rig) is a development rig" in (json.loads(body)["error"])
         )
 
-    @pytest.mark.parametrize("mode", ["test", "simulate", "demo", "movie", "measure"])
+    def test_a_test_session_is_refused_there_for_its_missing_window(
+        self, workspace, development_mac
+    ):
+        # Not for being a development rig: this mac's display is simulated.
+        request = launch(workspace, "alhazen/mac", mode="test", subject="01", initials="HD")
+        with pytest.raises(ValueError, match="no window to sit at"):
+            workspace.start(request)
+        assert workspace.runs == {}
+
+    @pytest.mark.parametrize("mode", ["simulate", "demo", "movie", "measure"])
     def test_every_other_mode_launches_there(self, workspace, development_mac, mode):
         request = launch(
             workspace, "alhazen/mac", mode=mode, subject="01", initials="HD", headless=False
@@ -446,11 +460,39 @@ class TestARunOnARigThatNamesAStandIn:
         )
         assert "--simulate" in workspace._command(request, workspace.directory)
 
-    def test_test_mode_launches_there(self, workspace):
-        request = launch(
-            workspace, "configs/rig-sim.yaml", mode="test", subject="01", initials="HD"
-        )
-        assert rig_argument(workspace._command(request, workspace.directory))
+    def test_test_mode_is_refused_there_before_a_run_is_filed(self, workspace):
+        # For a person to sit through, and the display has no window: the
+        # sentence run.py says (alhazen.modes.window_refusal), before the click.
+        with pytest.raises(ValueError) as refused:
+            workspace.start(
+                launch(workspace, "configs/rig-sim.yaml", mode="test", subject="01", initials="HD")
+            )
+        assert str(refused.value) == TEST_NEEDS_A_WINDOW
+        assert workspace.runs == {}
+        assert list((workspace.directory / "runs").iterdir()) == []
+
+    @pytest.mark.parametrize(
+        ("extra", "autopilot"),
+        [
+            ("--simulate tracker --gaze autopilot", True),
+            ("--simulate=all --gaze=autopilot", True),
+            ("--simulate tracker --gaze mouse", False),
+            ("--simulate reward", False),
+            ("--gaze autopilot", False),
+            ("", False),
+            ('--simulate "tracker', False),
+        ],
+    )
+    def test_only_the_autopilot_in_the_chair_passes_that_gate(self, extra, autopilot):
+        assert workspace_module._autopilot_supplies_gaze(extra) is autopilot
+
+    def test_a_refused_run_on_a_rig_with_no_window_names_simulate_alone(self, workspace):
+        with pytest.raises(ValueError) as refused:
+            workspace.start(
+                launch(workspace, "configs/rig-sim.yaml", mode="run", subject="01", initials="HD")
+            )
+        assert "--mode simulate --headless" in str(refused.value)
+        assert "--mode test" not in str(refused.value)
 
 
 class TestTheSummary:

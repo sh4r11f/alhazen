@@ -101,7 +101,7 @@ from alhazen.data.participants import check_participant
 from alhazen.devices.stand_ins import device_identities, stand_in_refusal
 from alhazen.display.drawing_size import display_check, drawing_sizes, unchecked_reason
 from alhazen.errors import AlhazenError, ConfigError
-from alhazen.modes import Mode, flag_refusal, real_data_refusal
+from alhazen.modes import Mode, flag_refusal, real_data_refusal, window_refusal
 from alhazen.modes.rehearsal import rehearsal_root
 
 log = logging.getLogger(__name__)
@@ -1476,6 +1476,23 @@ def _simulates_the_tracker(extra_args: str) -> bool:
     return bool(names & {"tracker", "all"})
 
 
+def _autopilot_supplies_gaze(extra_args: str) -> bool:
+    """Whether a launch's extra arguments put the task's autopilot in the
+    chair (``--gaze autopilot``): the one test session a rig with no window
+    can run. Extras that cannot be read are left to run.py, as above."""
+    try:
+        tokens = _extra_arguments(extra_args, frozenset())
+    except ValueError:
+        return False
+    gaze = None
+    for at, token in enumerate(tokens):
+        if token == "--gaze" and at + 1 < len(tokens):
+            gaze = tokens[at + 1]
+        elif token.startswith("--gaze="):
+            gaze = token.split("=", 1)[1]
+    return gaze == "autopilot" and _simulates_the_tracker(extra_args)
+
+
 def _extra_arguments(text: str, reserved: frozenset[str]) -> list[str]:
     """The free-form arguments as argv, with any flag the launcher owns refused by name.
 
@@ -2030,7 +2047,9 @@ def _describe_rigs(root: Path, shared: dict[str, Path] | None) -> list[dict[str,
     return entries
 
 
-def _real_data_instead(root: Path, shared: dict[str, Path] | None) -> list[str]:
+def _real_data_instead(
+    root: Path, shared: dict[str, Path] | None, *, windowless: bool = False
+) -> list[str]:
     """What to choose instead of a Run launch refused on a development rig,
     in the page's words: the lines ``real_data_refusal`` puts between its
     first sentence and the deliberate exception.
@@ -2055,6 +2074,13 @@ def _real_data_instead(root: Path, shared: dict[str, Path] | None) -> list[str]:
     if unreadable:
         files = ", ".join(str(ref.path) for ref in unreadable)
         line += f" Not considered, because they cannot be read: {files}."
+    if windowless:
+        # Test session is a person at a window, and this rig has none.
+        return [
+            line,
+            "To try the session on this rig, choose Simulate: its display is simulated, so "
+            "nobody can sit a test session at it.",
+        ]
     return [line, "To try the session on this machine, choose Test session or Simulate."]
 
 
@@ -2845,6 +2871,16 @@ class Workspace:
         checked = validate_rig(
             _as_the_project_reads_it(merged, project.get("alhazen_version")), ref.path
         )
+        # A test session on a rig with no window is refused here: nobody can sit
+        # through it, and run.py refuses it (alhazen.modes.window_refusal).
+        if request.mode == Mode.TEST.value:
+            no_window = window_refusal(
+                Mode.TEST,
+                simulated_display=checked.display.backend == "simulated",
+                autopilot=_autopilot_supplies_gaze(request.extra_args),
+            )
+            if no_window is not None:
+                raise ValueError(no_window)
         # Run mode on a development rig (`real_data: false` — the laptop the
         # Rig menu opens on, the mac, the lab rehearsal), refused here with
         # the words the session itself would use, before a run record or
@@ -2864,7 +2900,9 @@ class Workspace:
                     Mode(request.mode),
                     checked,
                     ref,
-                    instead=lambda: _real_data_instead(root, shared),
+                    instead=lambda: _real_data_instead(
+                        root, shared, windowless=checked.display.backend == "simulated"
+                    ),
                 )
             if refusal is not None:
                 raise ValueError(refusal)

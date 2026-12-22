@@ -534,7 +534,7 @@ class TestEventLinesCarryOver:
         run = finish(
             workspace,
             workspace.start(
-                Launch(project=pid, mode="test", subject="s1", initials="AB", rig_values=values)
+                Launch(project=pid, mode="simulate", subject="s1", initials="AB", rig_values=values)
             ),
         )
         assert run["rig_carried"] == {
@@ -576,7 +576,7 @@ class TestChoosingAConfig:
             workspace.start(
                 Launch(
                     project=pid,
-                    mode="test",
+                    mode="simulate",
                     subject="s1",
                     initials="AB",
                     rig_config="lab",

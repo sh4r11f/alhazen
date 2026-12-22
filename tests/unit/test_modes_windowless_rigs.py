@@ -4,10 +4,11 @@
 The case this exists for: ``--mode test`` on the shared lab-rehearsal rig (a
 simulated display and ``mouse_sim`` for a tracker) built the mouse tracker
 against a display with no window and died inside PsychoPy with an
-AttributeError. Test mode on that rig is documented (the rig file, and run
-mode's own refusal, which names ``--mode test``), so it runs: the tracker
-stands down, gaze is blank, and the session is filed under the rehearsal
-root. No cursor is ever read from a display that has no window.
+AttributeError. Test mode is for a person to sit through, and a person
+cannot take part without a window, so on a simulated display it is refused
+before anything is written, whatever the tracker and the task, unless the
+task's autopilot supplies gaze. No cursor is ever read from a display that
+has no window.
 """
 
 from __future__ import annotations
@@ -27,9 +28,9 @@ from alhazen.devices.eyetracker import make_tracker
 from alhazen.display.screen import Screen
 from alhazen.display.simulated import SimulatedDisplay
 from alhazen.errors import ConfigError, DisplayError
-from alhazen.modes import Mode
+from alhazen.modes import TEST_NEEDS_A_WINDOW, Mode, window_refusal
 from alhazen.modes.session import rig_for_mode
-from alhazen.modes.simulation import SimulateChoice, Simulation
+from alhazen.modes.simulation import SIMULATABLE, SimulateChoice, Simulation
 from alhazen.paradigms.config import SchedulerConfig
 from support import RunForFrames
 
@@ -104,6 +105,10 @@ def expected(mode, flags, which):
         return "no window in this test"
     if mode == "movie":
         return "movie"
+    if mode == "test":
+        # For a person to sit through, and there is no window to sit at:
+        # whatever the tracker, whatever the task.
+        return TEST_NEEDS_A_WINDOW
     return FINISHES
 
 
@@ -169,21 +174,75 @@ def test_no_combination_ends_in_a_traceback(
         assert not list((tmp_path / "data").rglob("session.json"))
 
 
+@pytest.mark.parametrize("which", RIGS)
+@pytest.mark.parametrize("simulate", ["tracker", "all"])
+def test_test_mode_finishes_when_the_autopilot_is_the_subject(
+    tmp_path, capsys, monkeypatch, no_window, no_real_cursor, which, simulate
+):
+    """The one test session a rig with no window runs: someone supplies gaze."""
+    from alhazen.cli.modes import run_experiment
+
+    monkeypatch.chdir(tmp_path)
+    code = run_experiment(
+        task_class=WindowlessTask,
+        default_rig=rig_file(tmp_path, which),
+        argv=["--task", "windowless-task", "--mode", "test", "--sub", "t01", "--ses", "1"]
+        + ["--initials", "TT", "--simulate", simulate, "--gaze", "autopilot"],
+    )
+    captured = capsys.readouterr()
+    said = captured.out + captured.err
+    assert code == 0, said
+    assert "session complete" in said
+    rehearsal = tmp_path / "data-rehearsal"
+    assert list(rehearsal.rglob("session.json")), said
+    assert list(rehearsal.rglob("*_trials.csv")), said
+
+
 class TestTheMouseOnARigWithNoWindow:
     def lab_rehearsal(self):
         return load_rig(shared_rig_files()["lab-rehearsal"])
 
-    def test_test_mode_takes_the_tracker_away_and_says_so(self):
-        rig, notes = rig_for_mode(Mode.TEST, self.lab_rehearsal())
+    def test_test_mode_is_refused_naming_what_to_use(self):
+        with pytest.raises(ConfigError) as refusal:
+            rig_for_mode(Mode.TEST, self.lab_rehearsal())
 
-        assert rig.devices.eyetracker is None
-        assert any("mouse_sim" in note and "gaze is blank" in note for note in notes)
+        said = str(refusal.value)
+        assert said == TEST_NEEDS_A_WINDOW
+        assert "--mode simulate --headless" in said
+        assert "a machine with a screen" in said
+        assert said.count(". ") == 0
 
-    def test_test_mode_with_something_else_simulated_does_the_same(self):
+    def test_test_mode_with_something_else_simulated_is_refused_too(self):
         choice = SimulateChoice(frozenset({"reward"}), None)
+        with pytest.raises(ConfigError, match="no window to sit at"):
+            rig_for_mode(Mode.TEST, self.lab_rehearsal(), simulate=choice)
+
+    @pytest.mark.parametrize("tracker", [None, "mouse_sim", "scripted", "eyelink"])
+    def test_test_mode_is_refused_whatever_the_tracker(self, tracker):
+        rig = self.lab_rehearsal()
+        configured = None if tracker is None else EyeTrackerConfig(backend=tracker)
+        rig = rig.model_copy(
+            update={"devices": rig.devices.model_copy(update={"eyetracker": configured})}
+        )
+        with pytest.raises(ConfigError, match="no window to sit at"):
+            rig_for_mode(Mode.TEST, rig)
+
+    @pytest.mark.parametrize("devices", [{"tracker"}, set(SIMULATABLE)])
+    def test_test_mode_runs_when_the_autopilot_supplies_gaze(self, devices):
+        choice = SimulateChoice(frozenset(devices), "autopilot")
         rig, _ = rig_for_mode(Mode.TEST, self.lab_rehearsal(), simulate=choice)
 
         assert rig.devices.eyetracker is None
+
+    def test_the_gate_the_workspace_and_the_command_line_share(self):
+        assert window_refusal(Mode.TEST, simulated_display=True, autopilot=False) == (
+            TEST_NEEDS_A_WINDOW
+        )
+        assert window_refusal(Mode.TEST, simulated_display=True, autopilot=True) is None
+        assert window_refusal(Mode.TEST, simulated_display=False, autopilot=False) is None
+        for mode in Mode:
+            if mode is not Mode.TEST:
+                assert window_refusal(mode, simulated_display=True, autopilot=False) is None
 
     def test_the_mouse_is_still_refused_when_asked_for(self):
         with pytest.raises(ConfigError, match="--mouse needs a window"):

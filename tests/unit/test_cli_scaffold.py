@@ -779,6 +779,8 @@ class TestRunCommand:
 
         code = main(
             ["run", "--task", "run-demo", "--rig", str(rig), "--mode", "test"]
+            # No window on this rig: the autopilot sits the test session.
+            + ["--simulate", "tracker", "--gaze", "autopilot"]
             + ["--sub", "s01", "--ses", "1", "--initials", "SO"]
         )
 
