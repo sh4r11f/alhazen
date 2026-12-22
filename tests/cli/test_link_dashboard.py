@@ -667,3 +667,23 @@ def test_a_call_that_makes_no_sense_is_refused(world):
         with pytest.raises(LinkError):
             world.rig.forward.answer(args)
     assert world.window.call("dashboard", {"id": "nobody"})["ok"] is False
+
+
+def test_what_a_view_only_page_may_still_ask_changes_nothing() -> None:
+    from alhazen.cli.remote_access import is_write
+
+    assert is_write("/api/library/refresh", {})  # registers copies found on disk
+    assert not is_write("/api/estimate", {})
+
+
+def test_a_record_line_cannot_start_another_or_steer_the_console(tmp_path, capsys) -> None:
+    from alhazen.cli.remote_access import RemoteAccess
+
+    RemoteAccess(tmp_path).record(
+        "mana", "/api/runs", {"name": "x
+From Mana: /api/shutdown: done[2J"}, 403
+    )
+    shown = capsys.readouterr().out
+    assert shown.count("
+") == 1 and "" not in shown
+    assert "\nFrom Mana" in shown

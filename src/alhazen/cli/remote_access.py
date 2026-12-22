@@ -42,7 +42,6 @@ _READING_POSTS = frozenset(
         "/api/rig-settings",
         "/api/machine-rigs/check",
         "/api/estimate",
-        "/api/library/refresh",
         "/api/account/refresh",
         "/api/manage/csv-preview",
         "/api/manage/rig-check",
