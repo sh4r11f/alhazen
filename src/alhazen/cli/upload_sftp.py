@@ -39,10 +39,9 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import paramiko
-
+from alhazen._lazy import lazy_module
 from alhazen.cli.upload_transport import (
     BLOCK,
     PARTIAL_DIR,
@@ -55,6 +54,11 @@ from alhazen.cli.upload_transport import (
     check_relative,
     parse_sha256,
 )
+
+if TYPE_CHECKING:
+    import paramiko
+else:
+    paramiko = lazy_module("paramiko")
 
 KNOWN_HOSTS_FILE = "upload_known_hosts"
 KEEPALIVE_S = 30

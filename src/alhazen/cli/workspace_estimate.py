@@ -46,6 +46,7 @@ from alhazen.cli.workspace import (
     _child_env,
     _extra_arguments,
     _machine_real_data_refusal,
+    _simulates_the_tracker,
     check_measurements,
     parse_parameters,
     script_actions,
@@ -208,6 +209,10 @@ class DurationEstimator:
                 mode = Mode.SIMULATE
             else:
                 request = request.model_copy(update={"headless": False})
+        # As the launch does (Workspace._command): the page always sends its
+        # Calibration menu's preset, and a stood-in tracker calibrates nothing.
+        if request.calibration_preset is not None and _simulates_the_tracker(request.extra_args):
+            request = request.model_copy(update={"calibration_preset": None})
         calibration_args = _calibration_arguments(
             request.calibration_target, request.calibration_preset
         )

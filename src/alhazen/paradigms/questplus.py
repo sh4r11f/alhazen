@@ -35,13 +35,18 @@ are sums over that grid, in the grid's own units.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
-import pandas as pd
 
+from alhazen._lazy import lazy_module
 from alhazen.core.engine import TrialResult
 from alhazen.paradigms.base import Condition, _success_from_outcome, _verdict
+
+if TYPE_CHECKING:
+    import pandas as pd
+else:
+    pd = lazy_module("pandas")
 
 StimScale = Literal["linear", "log10", "dB"]
 InterleaveOrder = Literal["random", "round_robin"]

@@ -5,21 +5,18 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from alhazen.analysis.presentations import (
+from alhazen._recording_defaults import (
     DEFAULT_ANCHOR_TOLERANCE_MS,
+    DEFAULT_MIN_WIDTH_SAMPLES,
     DEFAULT_PHOTODIODE_MAX_ABS_MS,
     DEFAULT_TOLERANCE_MS,
-    PresentationOptions,
-)
-from alhazen.analysis.verify_recording import (
-    DEFAULT_MIN_WIDTH_SAMPLES,
-    VerificationLimits,
-    load_limits,
-    verify_recording,
-    verify_sync_bench,
 )
 from alhazen.errors import AlhazenError
+
+if TYPE_CHECKING:
+    from alhazen.analysis.verify_recording import VerificationLimits
 
 
 def register_verify_recording(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -132,6 +129,8 @@ def register_verify_recording(sub: argparse._SubParsersAction[argparse.ArgumentP
 
 
 def _resolve_limits(args: argparse.Namespace) -> VerificationLimits | None:
+    from alhazen.analysis.verify_recording import VerificationLimits, load_limits
+
     base = load_limits(args.limits).to_dict() if args.limits else {}
     flag_map = {
         "max_residual_rms_ms": args.max_residual_rms_ms,
@@ -152,6 +151,11 @@ def _resolve_limits(args: argparse.Namespace) -> VerificationLimits | None:
 
 
 def run_verify_recording(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    # Here and not at the top: registering the command's arguments (every
+    # `alhazen` command does) must not import the analysis.
+    from alhazen.analysis.presentations import PresentationOptions
+    from alhazen.analysis.verify_recording import verify_recording, verify_sync_bench
+
     sync_bits: dict[str, int] = {}
     for item in args.sync_bit:
         name, _, bit = item.partition("=")

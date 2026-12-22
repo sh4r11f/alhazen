@@ -1357,7 +1357,12 @@ def _dispatch_session(
         None
         if args.simulate_choice
         else real_data_refusal(
-            mode, rig, args.rig_ref, instead=lambda: _real_data_instead(args, root)
+            mode,
+            rig,
+            args.rig_ref,
+            instead=lambda: _real_data_instead(
+                args, root, windowless=rig.display.backend == "simulated"
+            ),
         )
     )
     if refusal is not None:
@@ -1482,7 +1487,9 @@ def _calibration_images(text: str | None) -> list[str] | None:
     return names
 
 
-def _real_data_instead(args: argparse.Namespace, root: Callable[[], Path]) -> list[str]:
+def _real_data_instead(
+    args: argparse.Namespace, root: Callable[[], Path], *, windowless: bool = False
+) -> list[str]:
     """What to type instead of a run-mode command refused on a development
     rig, in the command line's words: the lines ``real_data_refusal`` puts
     between its first sentence and the deliberate exception.
@@ -1518,10 +1525,18 @@ def _real_data_instead(args: argparse.Namespace, root: Callable[[], Path]) -> li
             names = ", ".join(str(ref.path) for ref in unreadable)
             line += f" Not considered, because they cannot be read: {names}."
         lines.append(line)
-    lines.append(
-        "To try the session on this machine, use --mode test or --mode simulate; "
-        "their data goes to the rehearsal root."
-    )
+    if windowless:
+        # Test mode is a person at a window, and this rig has none.
+        lines.append(
+            "To try the session on this rig, use --mode simulate --headless (its display is "
+            "simulated, so nobody can sit a test session at it); the data goes to the "
+            "rehearsal root."
+        )
+    else:
+        lines.append(
+            "To try the session on this machine, use --mode test or --mode simulate; "
+            "their data goes to the rehearsal root."
+        )
     return lines
 
 

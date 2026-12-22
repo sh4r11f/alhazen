@@ -1373,10 +1373,12 @@ class Undeclared(Pursuit):
     mid_trial_reward = False
 
 
-def rig(tmp_path, reward: RewardHwConfig | None) -> RigConfig:
+def rig(tmp_path, reward: RewardHwConfig | None, *, window: bool = False) -> RigConfig:
+    # ``window``: a display a person can sit at, which a test session needs
+    # (alhazen.modes.window_refusal). Only asked for where build_session is a spy.
     return RigConfig(
         monitor=MONITOR,
-        display=DisplayConfig(backend="simulated"),
+        display=DisplayConfig(backend="psychopy" if window else "simulated"),
         devices=DevicesConfig(reward=reward),
         data_root=tmp_path,
     )
@@ -1575,7 +1577,7 @@ class TestRehearsalModes:
 
         built = build_mode_session(
             mode,
-            rig=rig(tmp_path, None),
+            rig=rig(tmp_path, None, window=mode is Mode.TEST),
             task=Rehearsable(Params()),
             subject="t01",
             session=1,
@@ -1619,7 +1621,7 @@ class TestRehearsalModes:
 
         build_mode_session(
             Mode.TEST,
-            rig=rig(tmp_path, None),
+            rig=rig(tmp_path, None, window=True),
             task=Undeclared(Params()),
             subject="t01",
             session=1,

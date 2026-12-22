@@ -21,6 +21,7 @@ import pytest
 from alhazen import Condition, Duration, Model, Task, outcomes
 from alhazen.cli.modes import run_experiment
 from alhazen.config.loader import load_rig
+from alhazen.config.models import DisplayConfig
 from alhazen.core.events import EventSchema
 from alhazen.modes import Mode
 from alhazen.modes import estimate as est
@@ -106,6 +107,13 @@ def rig(tmp_path: Path, extra: str = "", refresh: float = 60.0) -> Path:
     path = tmp_path / f"rig-{int(refresh)}.yaml"
     path.write_text(text + extra, encoding="utf-8")
     return path
+
+
+def with_a_window(path: Path) -> Any:
+    """The rig with a real display: test mode is refused on a simulated one
+    (alhazen.modes.window_refusal), and estimating opens nothing."""
+    loaded = load_rig(path)
+    return loaded.model_copy(update={"display": DisplayConfig()})
 
 
 # ----------------------------------------------------------------------
@@ -309,7 +317,7 @@ class TestEstimateTrials:
     def test_test_mode_counts_the_reduced_session(self, tmp_path):
         task = TimedTask(TimedParams())
         answer = est.estimate_trials(
-            Mode.TEST, task, task.params, load_rig(rig(tmp_path)), trials_per_condition=1
+            Mode.TEST, task, task.params, with_a_window(rig(tmp_path)), trials_per_condition=1
         )
         assert answer["counts"]["trials"] == 8
         assert answer["basis"]["reductions"] == ["paradigm.n_per_condition: 3 -> 1"]
@@ -424,7 +432,7 @@ class TestConditionCounts:
     def test_test_mode_counts_the_reduced_plan(self, tmp_path):
         task = TimedTask(TimedParams())
         answer = est.estimate_trials(
-            Mode.TEST, task, task.params, load_rig(rig(tmp_path)), trials_per_condition=1
+            Mode.TEST, task, task.params, with_a_window(rig(tmp_path)), trials_per_condition=1
         )
         groups = answer["counts"]["per_condition"]["groups"]
         assert sum(g["trials"] * g["conditions"] for g in groups) == answer["counts"]["trials"]
@@ -679,6 +687,24 @@ class TestWorkspaceEstimates:
             est_.estimate(request(space, mode="measure", parameters_yaml="a: 1"))
         assert asked == []
 
+    def test_a_stood_in_tracker_takes_no_calibration_preset_as_the_launch_takes_none(
+        self, estimator
+    ):
+        """The page always sends its Calibration menu's preset. The launch leaves
+        it out beside --simulate tracker; an estimate that kept it was refused
+        for a flag nobody chose, and Start run stayed disabled."""
+        est_, space, asked, *_ = estimator
+        est_.estimate(
+            request(
+                space,
+                mode="test",
+                calibration_preset="nine-point",
+                extra_args="--simulate tracker --gaze autopilot",
+            )
+        )
+        assert "--simulate" in asked[0]
+        assert not any(token.startswith("--calibration") for token in asked[0])
+
     def test_the_command_is_the_launchs_with_the_flag_last(self, estimator):
         est_, space, asked, *_ = estimator
         est_.estimate(
@@ -812,3 +838,38 @@ class TestRealChild:
         assert made and not any(Path(m).exists() for m in made)
         assert not (root / "data").exists() and not (tmp_path / "data").exists()
         assert not list((tmp_path / "state" / "runs").iterdir())
+
+
+class TestATestSessionOnARigWithNoWindow:
+    def test_the_estimate_refuses_it_in_the_launchs_words(self, capsys, tmp_path, monkeypatch):
+        from alhazen.modes import TEST_NEEDS_A_WINDOW
+
+        monkeypatch.chdir(tmp_path)
+        code, answer = ask(capsys, tmp_path, "--mode", "test", "--task", "timed")
+        assert code == 0
+        assert answer["status"] == "refused"
+        assert answer["reason"] == TEST_NEEDS_A_WINDOW
+        assert not (tmp_path / "data-rehearsal").exists()
+
+    def test_the_command_line_estimates_it_with_the_autopilot(self, capsys, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        code, answer = ask(
+            capsys,
+            tmp_path,
+            *("--mode", "test", "--task", "timed", "--simulate", "tracker", "--gaze", "autopilot"),
+        )
+        assert code == 0
+        assert answer["status"] == "ok"
+
+    def test_it_is_estimated_when_the_autopilot_supplies_gaze(self, tmp_path):
+        from alhazen.modes.simulation import SimulateChoice
+
+        task = TimedTask(TimedParams())
+        answer = est.estimate_trials(
+            Mode.TEST,
+            task,
+            task.params,
+            load_rig(rig(tmp_path)),
+            simulate=SimulateChoice(frozenset({"tracker"}), "autopilot"),
+        )
+        assert answer["status"] == "ok"

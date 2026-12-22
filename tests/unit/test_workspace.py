@@ -42,6 +42,7 @@ RIG = Path(__file__).parents[2] / "examples/minimal_fixation/rig-sim.yaml"
 # The real probe, kept from before the fixture stubs it, for the tests of the
 # probe itself.
 REAL_PROBE = workspace_module.probe_interpreter
+WINDOW_RIG = "bench/rig-window.yaml"
 
 
 @pytest.fixture
@@ -66,6 +67,14 @@ def workspace(tmp_path, monkeypatch):
     # A rig in a subdirectory: its relative path has a separator, which is
     # where Windows and POSIX records used to differ.
     (root / "configs/rigs/rig-lab.yaml").write_bytes(RIG.read_bytes())
+    # The same rig with a window: a test session is refused on a simulated
+    # display (alhazen.modes.window_refusal). Outside configs/, so the Rig
+    # menu lists what it did.
+    (root / "bench").mkdir()
+    (root / WINDOW_RIG).write_text(
+        RIG.read_text(encoding="utf-8").replace("backend: simulated", "backend: psychopy"),
+        encoding="utf-8",
+    )
     (root / "configs/task.yaml").write_text("speed: 3\nduration: {ms: 100}\n")
     (root / "run.py").write_text(
         "import json, sys\nfrom pathlib import Path\n"
@@ -81,11 +90,13 @@ def workspace(tmp_path, monkeypatch):
 
 
 def request_for(workspace, **overrides):
+    # A test session is a person at a window, so it gets the rig that has one.
+    rig = WINDOW_RIG if overrides.get("mode") == "test" else "configs/rig-sim.yaml"
     return Launch(
         **{
             "project": workspace.projects[0]["id"],
             "mode": "movie",
-            "rig": "configs/rig-sim.yaml",
+            "rig": rig,
             **overrides,
         }
     )
@@ -108,7 +119,9 @@ def calibration_offer() -> dict:
 def eyelink_rig(root: Path) -> Path:
     """configs/rig-eyelink.yaml: the example rig with an EyeLink, a tracker
     that draws a calibration target (never connected here)."""
-    text = RIG.read_text(encoding="utf-8")
+    # With a window, as a rig with an EyeLink has: a test session is refused
+    # on a simulated display (alhazen.modes.window_refusal).
+    text = RIG.read_text(encoding="utf-8").replace("backend: simulated", "backend: psychopy")
     assert "devices:" not in text
     path = root / "configs/rig-eyelink.yaml"
     path.write_text(text + "\ndevices:\n  eyetracker:\n    backend: eyelink\n", encoding="utf-8")
@@ -710,7 +723,9 @@ class TestCommandContract:
         # After <python> -u run.py, before the extras.
         args = parser.parse_args(command[3 : -len(extras)])
         assert args.mode == mode and args.seed == 3 and args.windowed
-        assert args.rig.endswith("rig-sim.yaml") and args.no_live_monitor_browser
+        window = mode == "test"  # request_for: a test session gets the rig with a window
+        assert args.rig.endswith("rig-window.yaml" if window else "rig-sim.yaml")
+        assert args.no_live_monitor_browser
         assert (args.params is not None) == (mode != "measure")
         if Mode(mode).runs_trials:
             assert args.sub == "s01" and args.ses == 2 and args.initials == "HD"

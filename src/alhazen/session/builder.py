@@ -612,6 +612,15 @@ def task_validation_points(task: Task) -> tuple[tuple[float, float], ...]:
     return tuple(points)
 
 
+def _rehearsals(rig_cfg: RigConfig) -> str:
+    """The modes that stand a simulated dispenser in, as a refusal names
+    them. Not test mode on a rig with no window: nobody can sit through it
+    there (alhazen.modes.window_refusal)."""
+    if rig_cfg.display.backend == "simulated":
+        return "--mode simulate, which stands in a simulated one"
+    return "--mode simulate or --mode test, which stand in a simulated one"
+
+
 def build_session(
     *,
     rig: RigConfig | str | Path,
@@ -1000,8 +1009,7 @@ def build_session(
         raise ConfigError(
             f"task {task_name!r} runs with subject_kind: monkey, which is paid through the "
             f"rig's reward line, but the rig has none (devices.reward). Run it on a rig with "
-            f"a reward line (lab), or rehearse with --mode simulate or --mode test, which "
-            f"stand in a simulated one."
+            f"a reward line (lab), or rehearse with {_rehearsals(rig_cfg)}."
         )
     if (
         subject_kind is SubjectKind.MONKEY
@@ -1043,7 +1051,7 @@ def build_session(
         raise ConfigError(
             f"task {task_name!r} declares mid_trial_reward = True, but the rig has no "
             f"reward dispenser (devices.reward). Add one to the rig config, or rehearse with "
-            f"--mode simulate or --mode test, which stand in a simulated one."
+            f"{_rehearsals(rig_cfg)}."
         )
 
     # A session clock that moves only when it is told to (FakeClock's

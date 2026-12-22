@@ -13,9 +13,11 @@ import secrets
 import socketserver
 import sys
 import threading
+import time
 import traceback
+import urllib.request
 import webbrowser
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -39,7 +41,7 @@ from alhazen.cli.remote_access import (
     is_write,
     remote_source,
 )
-from alhazen.cli.terminal_link import OwnedLink, link_enabled
+from alhazen.cli.terminal_link import OwnedLink, link_enabled, pid_alive
 from alhazen.cli.workspace import (
     MEDIA_TYPES,
     Launch,
@@ -120,6 +122,10 @@ PAGE_ASSETS = {
 # says only that *someone* has the workspace; this says who, so the refusal
 # can tell the person which window to go back to or which process to stop.
 HOLDER_RECORD = "server.json"
+# How long a second `alhazen dashboard` waits for the one holding the
+# workspace to give an address that answers, and each ask of that address.
+HOLDER_WAIT_S = 30.0
+HOLDER_ANSWER_S = 2.0
 # Every response's policy: the page and its assets, nothing from elsewhere.
 PAGE_CSP = (
     "default-src 'self'; img-src 'self'; "
@@ -156,9 +162,13 @@ SAVED_PAGE_CSP = (
 SAVED_FRAMED_CSP = SAVED_PAGE_CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
 
 
-def record_holder(directory: Path, *, url: str | None = None) -> None:
+def record_holder(directory: Path, *, url: str | None = None, link: bool | None = None) -> None:
     """Record this process as the workspace's holder, with its page's address
-    once the server has bound a port (the lock is taken before that)."""
+    once the server has bound a port (the lock is taken before that).
+
+    Written first as soon as the lock is held, replacing whatever a holder
+    that was killed left behind: from then on the file never names anyone but
+    this process."""
     # `alhazen` and `shutdown` let whoever finds this server (a second
     # `alhazen dashboard`, a tool that started it in the background) tell which
     # alhazen it runs and that POST /api/shutdown can stop it.
@@ -170,6 +180,12 @@ def record_holder(directory: Path, *, url: str | None = None) -> None:
     }
     if url is not None:
         record["url"] = url
+    if link is not None:
+        # Whether this dashboard can be reached through the terminal link (it
+        # runs its own, terminal_link.OwnedLink): what tells a dashboard Mana
+        # can show from one started with --no-link, or by an alhazen from
+        # before the link (which writes no `link` at all), without starting it.
+        record["link"] = link
     # The record carries the page's URL, token included: owner-only, like the token itself.
     _write_owner_only(directory / HOLDER_RECORD, json.dumps(record, indent=2))
 
@@ -189,37 +205,71 @@ def _write_owner_only(path: Path, text: str) -> None:
         raise
 
 
-def _holder_note(directory: Path) -> str:
-    """Describe the server holding `directory` from its record, for the
-    refusal message. A missing record (a holder from before the record
-    existed) leaves the message with just the directory; an unreadable one
-    is reported rather than passed over, so a corrupt file is noticed."""
-    path = directory / HOLDER_RECORD
-    try:
-        record = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return ""
-    except (OSError, ValueError) as exc:
-        return f" (its record {path} could not be read: {exc})"
-    if not isinstance(record, dict):
-        return f" (its record {path} is not an object)"
-    note = f" — process {record.get('pid')}, started {record.get('started')}"
-    if record.get("url"):
-        note += f", at {record['url']}. Open that address"
-    else:
-        note += ". Wait for it to finish starting"
-    return note
-
-
-def _holder_url(directory: Path) -> str | None:
-    """The page address in the holder's record, or None when there is none
-    (no record, an unreadable one, or a holder still binding its port)."""
+def _read_holder(directory: Path) -> dict[str, Any] | None:
+    """The holder's record, or None when there is none that can be read (it is
+    replaced whole, so that is a holder that has not written one yet)."""
     try:
         record = json.loads((directory / HOLDER_RECORD).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    url = record.get("url") if isinstance(record, dict) else None
+    return record if isinstance(record, dict) else None
+
+
+def _record_url(record: dict[str, Any] | None) -> str | None:
+    url = record.get("url") if record else None
     return url if isinstance(url, str) and url.startswith("http://127.0.0.1:") else None
+
+
+def holder_answers(url: str, directory: Path, timeout: float = HOLDER_ANSWER_S) -> bool:
+    """Whether the dashboard of `directory` answers at `url` now.
+
+    Asked with the page token the record carries, of the address it names:
+    only the server that wrote that record knows the token, so an answer is
+    the holder's. An address nobody listens on, one another program has since
+    been given, and a dashboard of some other workspace all fail here."""
+    origin, _, token = url.partition("/#token=")
+    request = urllib.request.Request(origin + "/api/state", headers={"X-Alhazen-Token": token})
+    # No proxy, whatever the environment says: this is the loopback.
+    ask = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+    try:
+        with ask(request, timeout=timeout) as answer:
+            state = json.loads(answer.read())
+    except (OSError, ValueError):
+        return False
+    if not isinstance(state, dict):
+        return False
+    theirs = state.get("directory")
+    return theirs is None or Path(str(theirs)) == directory
+
+
+def wait_for_holder(
+    directory: Path,
+    deadline: float,
+    *,
+    poll_s: float = 0.1,
+    alive: Callable[[Any], bool] = pid_alive,
+    answers: Callable[[str, Path], bool] = holder_answers,
+) -> tuple[str, dict[str, Any] | None]:
+    """Wait for the dashboard that holds `directory` to give an address that
+    answers: ("answers", its record), ("free", None) when the lock was let go
+    meanwhile, or ("silent", the last record read) at `deadline`.
+
+    The record found beside a held lock is not yet the holder's word: for a
+    moment after the lock is taken it can still be the one a dashboard killed
+    weeks ago left there, naming a process id that may since have been given
+    to something else and an address nobody listens on. So a record counts
+    only once its process exists and its address answers with its token."""
+    record = None
+    while True:
+        record = _read_holder(directory)
+        url = _record_url(record)
+        if record is not None and url and alive(record.get("pid")) and answers(url, directory):
+            return "answers", record
+        if not lock_held(directory):
+            return "free", None
+        if time.monotonic() >= deadline:
+            return "silent", record
+        time.sleep(poll_s)
 
 
 class WorkspaceInUse(ValueError):
@@ -230,33 +280,67 @@ class WorkspaceInUse(ValueError):
         self.url = url
 
 
+def _take_lock(lock: Any) -> None:
+    """Take the workspace's lock on the open `server.lock`; OSError when held."""
+    if sys.platform == "win32":
+        import msvcrt
+
+        # The byte that is locked has to exist; written once, not on every
+        # ask (opened for appending, each write would add one).
+        if lock.seek(0, os.SEEK_END) == 0:
+            lock.write(b"\0")
+            lock.flush()
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _release_lock(lock: Any) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+def lock_held(directory: Path) -> bool:
+    """Whether some process holds `directory`'s lock now (asked by taking it
+    and letting it go at once)."""
+    try:
+        with (directory / "server.lock").open("a+b") as lock:
+            _take_lock(lock)
+            _release_lock(lock)
+    except OSError:
+        return True
+    return False
+
+
 @contextmanager
 def workspace_lock(directory: Path) -> Iterator[None]:
     """Hold an OS lock, released even on a crash, before recovering history.
 
     While held, `server.json` beside it names this process; a second server
-    refused the lock reads it to say what to open or stop."""
+    refused the lock reads it to say what to open or stop (`serve`)."""
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / "server.lock").open("a+b") as lock:
         try:
-            if sys.platform == "win32":
-                import msvcrt
-
-                lock.write(b"\0")
-                lock.flush()
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _take_lock(lock)
         except OSError as exc:
             raise WorkspaceInUse(
-                f"A dashboard already has this workspace open: {directory}"
-                f"{_holder_note(directory)}, stop that process, or run with --state-dir "
-                "to use another workspace.",
-                _holder_url(directory),
+                f"A dashboard already has this workspace open: {directory}. Stop that "
+                "process, or run with --state-dir to use another workspace.",
+                None,
             ) from exc
+        # At once, before anything slow: the record a killed dashboard left
+        # is gone from here on, so nobody who finds the lock held reads it as
+        # this one's.
         record_holder(directory)
         try:
             yield
@@ -264,11 +348,7 @@ def workspace_lock(directory: Path) -> Iterator[None]:
             # The record goes before the lock does: a stale one would name a
             # dead process to the next server, which must simply take over.
             (directory / HOLDER_RECORD).unlink(missing_ok=True)
-            if sys.platform == "win32":
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+            _release_lock(lock)
 
 
 class DashboardServer(ThreadingHTTPServer):
@@ -1010,18 +1090,43 @@ class Handler(BaseHTTPRequestHandler):
 
 def serve(args: argparse.Namespace) -> int:
     directory = Path(args.state_dir) if args.state_dir else Path.home() / ".alhazen" / "dashboard"
-    try:
-        with workspace_lock(directory.expanduser().resolve()):
-            return _serve(args, directory)
-    except WorkspaceInUse as exc:
-        # Someone asked for the dashboard and one is already serving this
-        # workspace: show them that one (the refusal still says which process
-        # holds it, and the exit code stays 1).
-        if exc.url and not args.no_browser:
-            opened = with_rig_config(exc.url, getattr(args, "rig_config", None))
+    resolved = directory.expanduser().resolve()
+    deadline = time.monotonic() + HOLDER_WAIT_S
+    while True:
+        try:
+            with workspace_lock(resolved):
+                return _serve(args, directory)
+        except WorkspaceInUse:
+            # Someone asked for the dashboard and another process has this
+            # workspace: show them that one, once it is known to be there.
+            found, record = wait_for_holder(resolved, deadline)
+        if found == "free" and time.monotonic() < deadline:
+            # The holder went away while this waited (it was closing, or
+            # failed to start): the workspace is this one's to serve.
+            continue
+        holder = ""
+        if record is not None and pid_alive(record.get("pid")):
+            holder = f" — process {record.get('pid')}, started {record.get('started')}"
+        if found != "answers":
+            raise WorkspaceInUse(
+                f"Another alhazen dashboard holds this workspace ({resolved}){holder}, and "
+                f"gave no address that answers within {HOLDER_WAIT_S:.0f} s, so nothing was "
+                "opened. Stop that process, or run with --state-dir to use another workspace.",
+                None,
+            )
+        url = _record_url(record)
+        assert url is not None
+        # With --no-browser nothing is opened, here as anywhere else.
+        if not args.no_browser:
+            opened = with_rig_config(url, getattr(args, "rig_config", None))
             webbrowser.open(opened)
             print(f"Opened the dashboard that is already running: {opened}", flush=True)
-        raise
+        raise WorkspaceInUse(
+            f"A dashboard already has this workspace open: {resolved}{holder}, at {url}. "
+            "Open that address, stop that process, or run with --state-dir to use "
+            "another workspace.",
+            url,
+        )
 
 
 def with_rig_config(url: str, rig_config: str | None) -> str:
@@ -1054,14 +1159,13 @@ def _serve(args: argparse.Namespace, directory: Path) -> int:
     )
     # Now that the port is known, the holder record can carry the address a
     # second `alhazen dashboard` should open instead of starting its own.
-    record_holder(workspace.directory, url=server.url)
+    link = link_enabled(bool(getattr(args, "no_link", False)))
+    record_holder(workspace.directory, url=server.url, link=link)
     server.rig_sync.start()
     server.uploads.server_sync.start()
     # After the holder record has the address: the link reads the dashboard through it.
     # A thread of this process, never of a session's.
-    server.terminal_link = OwnedLink(
-        workspace.directory, enabled=link_enabled(bool(getattr(args, "no_link", False)))
-    )
+    server.terminal_link = OwnedLink(workspace.directory, enabled=link)
     server.terminal_link.start()
     if server.remote.view_only():
         print("Terminal link: view only; nothing can be changed here from Mana.", flush=True)

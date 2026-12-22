@@ -186,6 +186,11 @@ class TestBuildModeSessionRefusesARigThatNamesAStandIn:
             if device == "display"
             else {"devices": DevicesConfig(**{device: config})}
         )
+        if device == "display":
+            # Nobody can sit a test session at a display with no window.
+            with pytest.raises(ConfigError, match="no window to sit at"):
+                build_mode(tmp_path, Mode.TEST, **kw)
+            return
         built, _spy = build_mode(tmp_path, Mode.TEST, **kw)
         assert built.rehearsal
         assert built.data_root == rehearsal_root(tmp_path / "data")

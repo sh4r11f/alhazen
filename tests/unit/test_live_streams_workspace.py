@@ -99,7 +99,7 @@ class TestTheRunPageStartsFromTheRigThenTheLastChoice:
         run = workspace.start(
             request_for(
                 workspace,
-                mode="test",
+                mode="simulate",
                 subject="s01",
                 initials="HD",
                 parameters={"speed": 2},

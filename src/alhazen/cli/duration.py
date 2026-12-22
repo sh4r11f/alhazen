@@ -74,9 +74,23 @@ def _estimate(args: argparse.Namespace, task_class: Any, mode: Mode) -> dict[str
     from alhazen.config.loader import load_rig
     from alhazen.config.rigs import resolve_rig
     from alhazen.modes import estimate
+    from alhazen.modes.session import rig_for_mode
+    from alhazen.modes.simulation import NOTHING_SIMULATED, SimulateChoice
 
+    # Who supplies gaze decides what a rig with no window can run. A choice
+    # that cannot be read is left to the launch itself, which says why.
+    try:
+        simulate = SimulateChoice.parse(
+            getattr(args, "simulate", None), getattr(args, "gaze", None)
+        )
+    except ValueError:
+        simulate = NOTHING_SIMULATED
     refusal = flag_refusal(
-        mode, headless=args.headless, mouse=args.mouse, calibration=_calibration_flags(args)
+        mode,
+        headless=args.headless,
+        mouse=args.mouse,
+        calibration=_calibration_flags(args),
+        simulate=simulate,
     )
     if refusal is not None:
         return _refused(mode, refusal)
@@ -92,7 +106,14 @@ def _estimate(args: argparse.Namespace, task_class: Any, mode: Mode) -> dict[str
     ref = resolve_rig(args.rig, root)
     rig = _apply_calibration_args(args, load_rig(ref.path), root)
     args.rig_ref = ref
-    refusal = real_data_refusal(mode, rig, ref, instead=lambda: _real_data_instead(args, root))
+    refusal = real_data_refusal(
+        mode,
+        rig,
+        ref,
+        instead=lambda: _real_data_instead(
+            args, root, windowless=rig.display.backend == "simulated"
+        ),
+    )
     if refusal is not None:
         return _refused(mode, refusal)
 
@@ -102,6 +123,13 @@ def _estimate(args: argparse.Namespace, task_class: Any, mode: Mode) -> dict[str
         return estimate.estimate_measure(
             rig, installed_jobs(), list(args.measure), parse_inputs(args.measure_input)
         )
+    if mode.runs_trials:
+        # What the launch itself would refuse of this rig (a test session on
+        # a display with no window), in its words and before the click.
+        try:
+            rig_for_mode(mode, rig, headless=args.headless, mouse=args.mouse, simulate=simulate)
+        except ConfigError as exc:
+            return _refused(mode, str(exc))
     if mode is Mode.DEMO:
         return estimate.open_ended(mode)
     if mode is Mode.MOVIE:
@@ -120,6 +148,7 @@ def _estimate(args: argparse.Namespace, task_class: Any, mode: Mode) -> dict[str
         trials_per_condition=args.trials_per_condition,
         headless=args.headless,
         mouse=args.mouse,
+        simulate=simulate,
         rig_name=ref.name,
         params_source=source,
     )
