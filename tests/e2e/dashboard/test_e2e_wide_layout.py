@@ -117,6 +117,84 @@ def test_framed_target_map_fits_its_card(page: Page, dashboard: Dashboard) -> No
     assert not page.errors, page.errors
 
 
+@pytest.mark.parametrize("width", [440, 1650])
+def test_framed_procedure_does_not_cover_trial(
+    page: Page, dashboard: Dashboard, width: int
+) -> None:
+    state: dict[str, Any] = {"revision": 1, "status": "running", "has_eye_tracker": True}
+    trial = {
+        "trial_index": 1,
+        "source": "procedure",
+        "screen": {"width_dva": 40, "height_dva": 24},
+        "procedure": {"id": 1, "targets": [{"n": 1, "at": [0, 10], "state": "active"}]},
+    }
+    tab = page.page
+    tab.set_viewport_size({"width": width + 30, "height": 900})
+    context = tab.context
+    context.route(
+        "**/guide-frame",
+        lambda route: route.fulfill(
+            content_type="text/html",
+            body='<iframe src="guide-monitor?framed=1" '
+            f'style="width:{width}px;height:1200px"></iframe>',
+        ),
+    )
+    context.route(
+        "**/guide-monitor?*",
+        lambda route: route.fulfill(content_type="text/html", body=page_html("null")),
+    )
+
+    def monitor_api(route: Any) -> None:
+        url = route.request.url
+        if "/api/state?" in url:
+            route.fulfill(json=state)
+        elif "/api/trial?" in url and "&after=0&" in url:
+            route.fulfill(json=trial)
+        elif "/api/streams?" in url:
+            route.fulfill(json={"gaze_traces": False, "camera": False})
+        else:
+            route.fulfill(status=204)
+
+    context.route("**/api/**", monitor_api)
+    tab.goto(f"{dashboard.origin}/guide-frame")
+    frame = tab.frame_locator("iframe")
+    band = frame.locator("#guide-band")
+    active_target = frame.locator("#trial-stage .tm-walk[data-state=active]")
+    active_target.wait_for()
+    idle_height = band.bounding_box()["height"]
+    assert idle_height <= 40
+    trial_view = frame.locator("#trial-view")
+    idle_y = trial_view.bounding_box()["y"]
+    state.update(
+        revision=2,
+        status="calibrating",
+        procedure={
+            "kind": "calibration",
+            "instruction": "Look at the target. Press SPACE to accept.",
+            "step": 1,
+            "n": 5,
+        },
+        calibration_routine={"advance": "manual"},
+    )
+    frame.locator("#procedure").wait_for()
+    frame.locator("#routine").wait_for()
+    separation = """trial => {
+        const a = trial.getBoundingClientRect();
+        return ['procedure', 'routine'].map(id => {
+            const b = document.getElementById(id).getBoundingClientRect();
+            return Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom,
+                a.top - b.bottom);
+        });
+    }"""
+    assert min(trial_view.evaluate(separation)) >= 0
+    if width == 1650:
+        assert band.bounding_box()["height"] == idle_height
+        assert trial_view.bounding_box()["y"] == idle_y
+    frame.locator("#trial-trail").click(trial=True)
+    assert active_target.is_visible()
+    assert not page.errors, page.errors
+
+
 @pytest.mark.parametrize("width", [390, 1010, 2900])
 def test_run_controls_stay_at_the_top(page: Page, dashboard: Dashboard, width: int) -> None:
     page.page.set_viewport_size({"width": width, "height": 660})
@@ -190,8 +268,6 @@ def test_simulated_monitor_cards_stay_put_and_fill_their_room(
             for panel in snapshot["panels"]:
                 if panel["title"] == promoted:
                     panel["data"] = {"form": "empty", "message": "No data yet"}
-        else:
-            snapshot["procedure"] = {"heading": "Validation", "instruction": "Look at the target."}
         route.fulfill(response=response, json=snapshot)
 
     context.route("**/monitor/api/state?*", delay_first_chart)
@@ -252,7 +328,7 @@ def test_simulated_monitor_cards_stay_put_and_fill_their_room(
         assert_card_spacing(cards)
     assert first and promoted not in first and promoted in places(captures[last])
     assert list(places(captures[last])).index(promoted) >= len(first)
-    assert not layout[1]["procedure"] and layout[last]["procedure"]
+    assert not layout[1]["procedure"] and not layout[last]["procedure"]
     assert layout[1]["guide-band"] == layout[last]["guide-band"] <= 40
 
     state.pop("calibration_routine", None)

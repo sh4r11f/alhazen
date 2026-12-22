@@ -1049,7 +1049,7 @@ button.
 
 | Region | Its room |
 | --- | --- |
-| Procedure guide and calibration routine | In the dashboard frame a compact status line stays above the Trial view; the expanded guide and routine open over the page without moving the plots. Standalone, the guide scrolls inside a band reserved once the tracker advertises procedures. |
+| Procedure guide and calibration routine | In the dashboard frame the idle status stays compact. During a procedure the guide and routine open beside the Trial view when there is room. In a narrower frame they take space above it, so the targets and controls remain visible. Standalone, the guide scrolls inside a band reserved once the tracker advertises procedures. |
 | Trial view head and banner | One line each; a long condition or banner is cut with an ellipsis. |
 | The picture | A box whose height follows the window's height only. The screen is drawn in it at its own aspect, centred. |
 | Under the picture | One room for the strips, the legend and the status line; it scrolls. |

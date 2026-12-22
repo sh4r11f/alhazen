@@ -4259,9 +4259,10 @@ new ResizeObserver(() => {
  * and after a failure until the session resumes or the next procedure
  * starts. Nothing here reads the status line. */
 
-/* Standalone, reserve the guide's room once the tracker advertises it. In
- * the frame a compact status line anchors the guide and routine overlays
- * even if a tracker first announces its procedure after the plots arrive. */
+/* Standalone, reserve the guide's room once the tracker advertises it.
+ * A live frame keeps a compact idle line even before the tracker advertises
+ * a procedure. When active the guide fits beside the Trial view only in a
+ * wide frame; otherwise it takes its own space above the picture. */
 let guideBandReserved = false;
 function reserveGuideBand(guided, routed, current) {
   const band = byId('guide-band');

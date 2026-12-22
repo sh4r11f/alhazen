@@ -2225,19 +2225,31 @@ html[data-framed]:not([data-eye-console="true"]) .guide-band[data-reserved="true
   text-overflow: ellipsis;
 }
 html[data-framed]:not([data-eye-console="true"]) .guide-band[data-reserved="true"] > :is(.procedure, .routine):not([hidden]) {
-  position: absolute;
-  z-index: 4;
-  inset-inline-end: 0;
-  width: min(100%, 540px);
-  top: calc(100% + 4px);
   background: var(--surface);
   box-shadow: var(--sh-panel);
 }
-html[data-framed]:not([data-eye-console="true"]) .guide-band[data-reserved="true"] > .procedure:not([hidden]) ~ .routine {
-  top: calc(100% + var(--guide-h) + 8px);
-}
 html[data-framed]:not([data-eye-console="true"]) .guide-band[data-reserved="true"] > .routine[hidden] {
   display: none;
+}
+@media (width < 1580px) {
+  html[data-framed]:not([data-eye-console="true"]) .guide-band[data-idle="false"] > .guide-idle {
+    display: none;
+  }
+  html[data-framed]:not([data-eye-console="true"]) .guide-band[data-reserved="true"] > .routine:not([hidden]) {
+    margin-top: 8px;
+  }
+}
+@media (width >= 1580px) {
+  html[data-framed]:not([data-eye-console="true"]) .guide-band[data-reserved="true"] > :is(.procedure, .routine):not([hidden]) {
+    position: absolute;
+    z-index: 4;
+    inset-inline-end: 0;
+    width: 540px;
+    top: calc(100% + 4px);
+  }
+  html[data-framed]:not([data-eye-console="true"]) .guide-band[data-reserved="true"] > .procedure:not([hidden]) ~ .routine {
+    top: calc(100% + var(--guide-h) + 8px);
+  }
 }
 
 /* Standalone tracker rig: reserve the lower commands, including Back, in
