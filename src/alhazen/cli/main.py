@@ -129,8 +129,15 @@ def main(argv: list[str] | None = None) -> int:
     dashboard.add_argument(
         "--no-link",
         action="store_true",
-        help="do not join a Mana Terminal window on this computer to show it the live "
-        "monitor (also: ALHAZEN_DASHBOARD_LINK=0)",
+        help="do not join a Mana Terminal window on this computer, so Mana cannot open this "
+        "dashboard (also: ALHAZEN_DASHBOARD_LINK=0)",
+    )
+    dashboard.add_argument(
+        "--link-view-only",
+        action="store_true",
+        help="let a page paired through Mana Terminal show this dashboard but change "
+        'nothing (also: ALHAZEN_DASHBOARD_LINK=view-only, or {"view_only": true} in '
+        "link.json in the state directory)",
     )
     dashboard.add_argument(
         "--rig-config",

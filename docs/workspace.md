@@ -1006,12 +1006,14 @@ and show a dialog, and cannot navigate the workspace or open windows from it.
 Running `python run.py` from a terminal is unchanged: the monitor then opens in
 its own browser tab as before.
 
-### Watching from a paired page: the terminal link
+### This dashboard from a paired page: the terminal link
 
 A terminal program that pairs this computer with a remote page (Mana Terminal 2.5 or
 newer) lets a program here join its window over the loopback. The terminal link is that
-program for the live monitor: a remote page can then show a running session's live
-monitor, view only.
+program for the dashboard: from Mana, **Open dashboard** then shows this dashboard and
+uses it (start a session, its controls, the settings), and **Watch live** shows a running
+session's live monitor. Sessions still run on this computer: only the page's requests
+travel, and no frame waits for the network.
 
 **The dashboard runs it.** `alhazen dashboard` starts the link for its own state folder,
 on a background thread of the dashboard's process; it ends when the dashboard stops. It
@@ -1029,8 +1031,8 @@ to do:
   on this computer), is left alone until it is started again.
 
 `GET /api/state` says where it stands in `terminal_link`:
-`{"enabled": true, "attached": true, "window": "s_1a2b"}` (`window` is `null` while it
-waits; `enabled` is `false` when it is switched off).
+`{"enabled": true, "attached": true, "window": "s_1a2b", "view_only": false}` (`window` is
+`null` while it waits; `enabled` is `false` when it is switched off).
 
 To switch it off, start the dashboard with `--no-link`, or set
 `ALHAZEN_DASHBOARD_LINK=0` (also `off`, `no`, `false`) in its environment.
@@ -1061,18 +1063,46 @@ runs, a run's monitor page and the monitor's channels through
   `live_monitor.js`, `fonts.css`, each with its sha256, so the remote view runs the
   monitor code of this machine; a part over 700 000 bytes is listed as `too_large` and
   not sent);
+- `dashboard_assets()` and `dashboard_asset(name)`: the same for the dashboard's own page,
+  with `view_only` (below);
+- `dashboard(method, path, query, headers, json or body)`: one GET or POST to the
+  dashboard, with its page token added here. The answer is its status, headers and body
+  (base64 when it is not text). One too long for a line of 1 MiB is fetched in chunks, up
+  to 64 MiB; a request may be 1 MiB. Each call is answered on its own thread, so a held
+  long poll holds up nothing;
 - topics, one per channel: `gaze`, `trial`, `trial_state`, `commands`, `state`,
-  `streams`. Each publication is `{run_id, seq, body}`: the JSON the channel answered and
+  `streams`, `camera`. Each publication is `{run_id, seq, body}`: the JSON the channel answered and
   the number the page would send back; `{run_id, ended: true}` when the run ends. A
   channel is asked only while someone is subscribed to its topic, with the waits the
-  page uses.
+  page uses. `camera` is the eye camera's newest frame as a PNG in base64, at most 10 a
+  second; a frame of more than 400 000 bytes of pixels is sent at every 2nd (3rd, ...)
+  pixel, and frames that come while one is being sent are dropped.
 
-**View only.** The link sends the dashboard GET requests and nothing else: it cannot
-press a control, switch a stream or move the tracker, and it does not carry the eye
-camera. Controls and the camera come in later stages. The session is not touched: the
-link is one more reader of the monitor's own server, which runs in a process of its own,
-beside the session. No path, host name or monitor address leaves the machine. Without the
-link, the dashboard and sessions work exactly as before.
+**What a page from Mana can do.** The terminal window reaches only its owner's own
+machines, so a request through it comes from this machine's owner and may do what the
+dashboard's own page may. Three things differ for every request the link passes on (it
+marks them `X-Alhazen-Remote: mana`):
+
+- No chooser or browser window opens on this computer: **Browse…** is off with the reason,
+  and a path is typed or pasted. A session started from Mana does show its stimulus window
+  here, as any session does.
+- Every change asked for is one line on the dashboard's console (`From Mana: ...`) and in
+  `remote_writes.jsonl` in the state folder: when, which request, and whether it was done.
+  Settings' values are not written there.
+- The dashboard's token and the monitors' tokens are taken out of what is sent.
+
+What the dashboard shows (paths, names, records) is sent to the paired page when it asks.
+
+**View only.** To let Mana show this machine and change nothing, do one of these on the
+machine; none can be changed from Mana:
+
+- start the dashboard with `--link-view-only` (`alhazen machine link` takes it too);
+- set `ALHAZEN_DASHBOARD_LINK=view-only` in its environment;
+- write `{"view_only": true}` in `link.json` in the dashboard's state folder. It is read
+  for every request, so it holds without a restart, however the dashboard is started. A
+  `link.json` that cannot be read makes the machine view only.
+
+Without the link, the dashboard and sessions work exactly as before.
 
 ### Compare two sessions
 
@@ -1454,7 +1484,7 @@ runs/<unique-id>/
 
 Use `--state-dir PATH` for a different workspace, `--port PORT` for a fixed
 port, `--no-browser` to print the URL without opening it, or `--no-link` to leave
-out the [terminal link](#watching-from-a-paired-page-the-terminal-link). One server holds a
+out the [terminal link](#this-dashboard-from-a-paired-page-the-terminal-link). One server holds a
 workspace at a time: a second `alhazen dashboard` on the same workspace is refused,
 and the refusal names the process that has it and the address of its page, so you
 can open that page, stop that process, or start another workspace with

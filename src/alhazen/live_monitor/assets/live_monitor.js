@@ -34,10 +34,16 @@ const PAD = { top: 16, right: 22, bottom: 52, left: 52 };
  * view, the eye camera and the first plots share one screen, never scrolls on
  * its own, and tells the workspace its height (see "Framed" at the end).
  * Opened on its own, with or without the parameter, nothing changes. */
+/* What this page was asked for with. A frame filled with the page itself (the
+ * workspace shown from Mana, workspace_boot.js "ALHAZEN_HOST") has no address;
+ * whoever filled it hands the query over before this script. */
+const HANDED_QUERY = typeof window !== 'undefined' && typeof window.ALHAZEN_QUERY === 'string'
+  ? window.ALHAZEN_QUERY : null;
+const pageQuery = () => new URLSearchParams(HANDED_QUERY === null ? location.search : HANDED_QUERY);
 const FRAMED = (() => {
   try {
     return typeof STATIC_STATE !== 'undefined'
-      && new URLSearchParams(location.search).get('framed') === '1'
+      && pageQuery().get('framed') === '1'
       && !!window.parent && window.parent !== window;
   } catch (e) { return false; }
 })();
@@ -5908,7 +5914,7 @@ let theme = 'auto';
 try { theme = localStorage.getItem('alhazen-theme') || 'auto'; } catch (e) { /* private mode */ }
 if (!THEMES.includes(theme)) theme = 'auto';
 const openedTheme = (() => {
-  try { return handedTheme(new URLSearchParams(location.search).get('theme')); } catch (e) { return null; }
+  try { return handedTheme(pageQuery().get('theme')); } catch (e) { return null; }
 })();
 if (openedTheme) theme = openedTheme;
 applyTheme(theme, !openedTheme);
@@ -5939,10 +5945,10 @@ window.matchMedia('(prefers-color-scheme: dark)')
  * the address bar: a URL left there is seen by anyone looking at the screen,
  * lands in the browser's history and in any screenshot or copied link. The
  * saved copy in figures/ has no token in its URL, so it is never rewritten. */
-const pageParams = new URLSearchParams(location.search);
+const pageParams = pageQuery();
 let token = pageParams.get('token') || sessionStorage.getItem('alhazen-token');
 if (token) sessionStorage.setItem('alhazen-token', token);
-if (pageParams.has('token')) {
+if (HANDED_QUERY === null && pageParams.has('token')) {
   pageParams.delete('token');
   const rest = pageParams.toString();
   /* replaceState, not a navigation: the page is not reloaded and the Back
@@ -6331,10 +6337,12 @@ function tellFrame() {
 if (FRAMED) {
   /* The workspace says which group to show (its bar took the place of the
    * Panels list) and how tall its screen is. Only a local page may: the same
-   * rule as the frame-ancestors policy this page is served with. */
+   * rule as the frame-ancestors policy this page is served with. A page
+   * handed its query was put in its frame by its parent, which has no origin
+   * to check. */
   window.addEventListener('message', (event) => {
     if (event.source !== window.parent) return;
-    if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(event.origin || '')) return;
+    if (HANDED_QUERY === null && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(event.origin || '')) return;
     const data = event.data || {};
     if (data.type !== 'alhazen-dashboard') return;
     if (data.leave) { pageLeaving = true; return; }

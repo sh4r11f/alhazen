@@ -1,5 +1,5 @@
-"""``alhazen machine link``: a running session's Live Monitor, offered read-only to a
-terminal window on this computer.
+"""``alhazen machine link``: this computer's dashboard and a running session's Live Monitor,
+offered to a terminal window on this computer.
 
 A terminal program that pairs this computer with a remote page (Mana Terminal 2.5 and
 later) lets a local program join its window over the loopback: the window writes a run
@@ -15,11 +15,9 @@ is shared, and only the standard library is used.
 
 Like the machine agent (machine_agent.py) it works only through the dashboard of one state
 folder: it finds the dashboard by its holder record and asks its loopback API what the
-dashboard's own page asks: ``GET /api/state``, ``GET /api/runs/<id>``,
-``GET /api/runs/<id>/monitor-page`` and ``GET /api/runs/<id>/monitor/api/<channel>``
-(monitor_proxy.py). It never sends a POST: a remote viewer watches and cannot press
-anything. Controls and the camera are later stages. Nothing in a session knows this
-program exists.
+dashboard's own page asks. The dashboard on this computer starts, pauses and stops the
+session; the link only carries requests to it, so no frame ever waits for the network.
+Nothing in a session knows this program exists.
 
 It runs in one of two places, never in a session's process. ``alhazen dashboard`` starts
 it for its own state folder on a background thread (``OwnedLink``): it joins the newest
@@ -29,7 +27,7 @@ and to which window. ``alhazen machine link`` is the same link as a command of i
 for a dashboard started with ``--no-link``; it does not start when the dashboard already
 runs the link, and stops when a dashboard that does takes the state folder.
 
-Calls (all read-only):
+Calls:
 
     runs()                  the active and recent runs: run_id, experiment, task, mode,
                             started, finished, state, active, monitor (available or not)
@@ -38,13 +36,21 @@ Calls (all read-only):
     asset(run_id, name)     one part of the Live Monitor page this dashboard shows for the
                             run, as text (or base64 with ``encoding: "base64"``), with
                             its content type and sha256
+    dashboard_assets()      the same list for the dashboard's own page, and ``view_only``:
+                            whether this machine refuses changes from a paired page
+    dashboard_asset(name)   one of its parts (a font is base64)
+    dashboard(...)          one request to the dashboard, and its answer: the only call that
+                            can change something (link_forward.py)
 
 Topics, one per feed of the monitor, published only while the window says someone is
-subscribed: ``gaze``, ``trial``, ``trial_state``, ``commands``, ``state``, ``streams``.
+subscribed: ``gaze``, ``trial``, ``trial_state``, ``commands``, ``state``, ``streams``,
+``camera``.
 Each publication's data is ``{"run_id", "seq", "body"}``: ``body`` is the JSON the
 endpoint answered and ``seq`` the number the page would send back as ``after`` (for
 ``state``, as ``revision``). ``{"run_id", "ended": true}`` is published once when the run
-ends. ``ts`` is ``time.monotonic()`` when the line is sent.
+ends. ``ts`` is ``time.monotonic()`` when the line is sent. ``camera``'s body is one picture
+(link_camera.py), at most ``CAMERA_FPS`` a second: the monitor keeps only the newest frame,
+so those that arrive while one is being sent are dropped and the session never waits.
 """
 
 from __future__ import annotations
@@ -68,10 +74,21 @@ from pathlib import Path
 from typing import Any
 
 from alhazen import __version__
+from alhazen.cli.link_camera import CAMERA_FPS, camera_picture
+from alhazen.cli.link_forward import Forwarder, LinkError, is_text
 from alhazen.cli.machine_agent import EXIT_NO_CONNECTION, Dashboard
+from alhazen.cli.remote_access import LINK_ENV, RemoteAccess, view_only_env
 
 APP = "alhazen"
-CALLS = ("runs", "snapshot", "assets", "asset")
+CALLS = (
+    "runs",
+    "snapshot",
+    "assets",
+    "asset",
+    "dashboard",
+    "dashboard_assets",
+    "dashboard_asset",
+)
 # topic -> (the monitor's channel, the query parameter that carries the last number seen,
 # wait_ms as the page asks it; None where the page sends none).
 FEEDS: dict[str, tuple[str, str, int | None]] = {
@@ -81,6 +98,7 @@ FEEDS: dict[str, tuple[str, str, int | None]] = {
     "commands": ("commands", "after", 2000),
     "state": ("state", "revision", None),
     "streams": ("streams", "", None),
+    "camera": ("camera", "after", 2000),
 }
 TOPICS = tuple(FEEDS)
 # The page reads the stream switches after each new state; with no state to follow, the
@@ -93,6 +111,8 @@ LINE_MAX = 1_000_000
 # JSON around it). A larger one is listed with ``too_large`` and refused by name.
 ASSET_MAX = 700_000
 RUNS_LISTED = 20
+# How long the dashboard page's parts are kept between asks (they change with its version).
+PAGE_KEPT_S = 60.0
 RETRY_S = 1.0
 # How often the dashboard's own link looks for a window while it has none.
 POLL_S = 3.0
@@ -102,9 +122,8 @@ IDLE_S = 1.0
 JOIN_S = 10.0
 # The first terminal version whose window offers the app channel.
 MIN_WINDOW = (2, 5, 0)
-# The dashboard's switch, beside `alhazen dashboard --no-link`: any of these values turns
+# The dashboard's switch (LINK_ENV), beside `alhazen dashboard --no-link`: any of these values turns
 # its link off.
-LINK_ENV = "ALHAZEN_DASHBOARD_LINK"
 _OFF = {"0", "off", "no", "false"}
 _VERSION = re.compile(r"^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?")
 # Longer than the monitor holds a quiet state request (15 s) and the proxy's own limit.
@@ -124,10 +143,6 @@ _FONT_FACE = re.compile(r"@font-face\s*\{[^{}]*\}\s*")
 _API_BASE = re.compile(r"<script>const API_BASE = [^<]*</script>\n?")
 
 Log = Callable[[str], None]
-
-
-class LinkError(Exception):
-    """A call that cannot be answered; its text is the caller's error."""
 
 
 def default_run_dir() -> Path:
@@ -262,15 +277,25 @@ def _sha256(text: str) -> str:
 
 
 class Rig:
-    """The dashboard of one state folder, read the way its own page reads it: GET only."""
+    """The dashboard of one state folder, asked the way its own page asks it."""
 
-    def __init__(self, state_dir: Path, opener: Callable[..., Any] | None = None) -> None:
+    def __init__(
+        self,
+        state_dir: Path,
+        opener: Callable[..., Any] | None = None,
+        *,
+        view_only: bool = False,
+    ) -> None:
         self.dashboard = Dashboard(state_dir)
         # The loopback is never reached through a proxy, whatever the environment names.
         self._open = opener or urllib.request.build_opener(urllib.request.ProxyHandler({})).open
         self._lock = threading.Lock()
         self._active: tuple[float, str | None] = (0.0, None)
         self._parts: tuple[float, str, dict[str, str]] | None = None
+        self._page: tuple[float, dict[str, tuple[str, bytes]]] | None = None
+        self.forward = Forwarder(
+            self.dashboard.address, self._open, RemoteAccess(state_dir), view_only=view_only
+        )
 
     def running(self) -> bool:
         return self.dashboard.address() is not None
@@ -377,7 +402,17 @@ class Rig:
                     "monitor": monitor,
                 }
             )
-        return {"runs": listed, "active": active, "alhazen": __version__}
+        return {
+            "runs": listed,
+            "active": active,
+            "alhazen": __version__,
+            "view_only": self._view_only(state),
+        }
+
+    def _view_only(self, state: Any) -> bool:
+        """Whether changes from a paired page are refused, by this link or its dashboard."""
+        said = state.get("terminal_link") if isinstance(state, dict) else None
+        return self.forward.view_only or (isinstance(said, dict) and said.get("view_only") is True)
 
     def snapshot(self, run_id: str) -> dict[str, Any]:
         base = f"/api/runs/{run_id}/monitor/api/"
@@ -442,6 +477,65 @@ class Rig:
             answer["data"] = base64.b64encode(text.encode("utf-8")).decode("ascii")
         else:
             answer["text"] = text
+        return answer
+
+    # ------------------------------------------------------------------ the dashboard's page
+    def page(self) -> dict[str, tuple[str, bytes]]:
+        """The dashboard page's parts as the running dashboard serves them, name -> (content
+        type, bytes): the document is ``index.html``, the others have the names it asks for
+        them by."""
+        # Not at the top: the dashboard imports this module.
+        from alhazen.cli.dashboard import PAGE_ASSETS
+
+        now = time.monotonic()
+        with self._lock:
+            kept = self._page
+        if kept is not None and now - kept[0] < PAGE_KEPT_S:
+            return kept[1]
+        parts = {}
+        for path, (_file, kind) in PAGE_ASSETS.items():
+            status, body, _headers = self.get(path)
+            if status == 200:
+                parts["index.html" if path == "/" else path.lstrip("/")] = (kind, body)
+        if "index.html" not in parts:
+            raise LinkError("The dashboard did not serve its page")
+        with self._lock:
+            self._page = (now, parts)
+        return parts
+
+    def dashboard_assets(self) -> dict[str, Any]:
+        return {
+            "alhazen": __version__,
+            "view_only": self._view_only(self.json("/api/state", timeout=10)),
+            "assets": [
+                {
+                    "name": name,
+                    "content_type": kind,
+                    "size": len(body),
+                    "sha256": hashlib.sha256(body).hexdigest(),
+                    "too_large": len(body) > ASSET_MAX,
+                }
+                for name, (kind, body) in self.page().items()
+            ],
+        }
+
+    def dashboard_asset(self, name: str, encoding: str = "") -> dict[str, Any]:
+        parts = self.page()
+        if name not in parts:
+            raise LinkError("No dashboard asset of that name")
+        kind, body = parts[name]
+        if len(body) > ASSET_MAX:
+            raise LinkError(f"{name} is larger than {ASSET_MAX} bytes, the most this sends")
+        answer: dict[str, Any] = {
+            "name": name,
+            "content_type": kind,
+            "size": len(body),
+            "sha256": hashlib.sha256(body).hexdigest(),
+        }
+        if encoding == "base64" or not is_text(kind):
+            answer.update(encoding="base64", data=base64.b64encode(body).decode("ascii"))
+        else:
+            answer.update(encoding="text", text=body.decode("utf-8"))
         return answer
 
 
@@ -544,6 +638,15 @@ class Link:
             return self.rig.asset(
                 _run_id(args), str(args.get("name") or ""), str(args.get("encoding") or "text")
             )
+        if name == "dashboard":
+            return self.rig.forward.answer(args)
+        if name == "dashboard_assets":
+            return self.rig.dashboard_assets()
+        if name == "dashboard_asset":
+            args = args if isinstance(args, dict) else {}
+            return self.rig.dashboard_asset(
+                str(args.get("name") or ""), str(args.get("encoding") or "")
+            )
         raise LinkError("No call of that name; there are " + ", ".join(CALLS))
 
     def _call(self, sock: socket.socket, message: dict[str, Any]) -> None:
@@ -579,6 +682,7 @@ class Link:
         run_id: str | None = None
         last = 0
         shown: Any = None
+        due = 0.0  # when the camera's next frame may be asked for
         while not stop.is_set() and not self.stopped.is_set():
             active = self.rig.active()
             if active != run_id:
@@ -597,6 +701,11 @@ class Link:
             query = ""
             if marker:
                 query = f"?{marker}={last}" + (f"&wait_ms={wait_ms}" if wait_ms is not None else "")
+            if topic == "camera":
+                query += "&format=rgb"  # colour where the tracker has it, as the page asks
+                if stop.wait(max(0.0, due - time.monotonic())):
+                    return
+                due = time.monotonic() + 1.0 / CAMERA_FPS
             try:
                 status, body, headers = self.rig.get(
                     f"/api/runs/{run_id}/monitor/api/{channel}{query}"
@@ -623,7 +732,9 @@ class Link:
                 run_id = None
                 continue
             answer: Any = None
-            if status == 200:
+            if status == 200 and topic == "camera":
+                answer = camera_picture(body, headers)
+            elif status == 200:
                 with contextlib.suppress(ValueError):
                     answer = json.loads(body)
             if answer is None:
@@ -645,8 +756,8 @@ class Link:
                 if seq == shown:  # a quiet wait is answered with the state it had
                     continue
                 shown = seq
-            elif topic == "trial":
-                given = headers.get("X-Trial-Seq") or ""
+            elif topic in ("trial", "camera"):
+                given = headers.get("X-Trial-Seq" if topic == "trial" else "X-Frame-Seq") or ""
                 seq = int(given) if given.isdigit() else last + 1
             else:
                 seq = answer.get("seq") if isinstance(answer, dict) else None
@@ -912,6 +1023,11 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--sid", default=None, help="the terminal window to join (default: the newest one)"
     )
+    parser.add_argument(
+        "--link-view-only",
+        action="store_true",
+        help="let the paired page watch but change nothing on this machine",
+    )
     parser.add_argument("--run-dir", default=None, help=argparse.SUPPRESS)
 
 
@@ -924,7 +1040,9 @@ def run(state: Path, args: argparse.Namespace) -> int:
         print("LINK: --sid is a terminal window's session id", file=sys.stderr)
         return EXIT_NO_CONNECTION
     run_dir = Path(args.run_dir).expanduser() if args.run_dir else default_run_dir()
-    link = Link(state, run_dir=run_dir, sid=sid, log=log)
+    view_only = bool(getattr(args, "link_view_only", False)) or view_only_env()
+    rig = Rig(state, view_only=view_only)
+    link = Link(state, run_dir=run_dir, sid=sid, log=log, rig=rig)
     owned = link.rig.owned_link()
     if owned is not None:
         # One link for a state folder: the dashboard's.
@@ -946,8 +1064,13 @@ def run(state: Path, args: argparse.Namespace) -> int:
         )
         return EXIT_NO_CONNECTION
     log(
-        f"alhazen {__version__} terminal link; dashboard state {state}. View only: it reads "
-        "the live monitor and sends nothing to the session. Ctrl+C stops it."
+        f"alhazen {__version__} terminal link; dashboard state {state}. "
+        + (
+            "View only: the paired page can change nothing here."
+            if view_only
+            else "The paired page can use this dashboard (--link-view-only only shows it)."
+        )
+        + " Ctrl+C stops it."
     )
     threading.Thread(
         target=_yield_to_the_dashboard, args=(link, state, log), name="link-owner", daemon=True

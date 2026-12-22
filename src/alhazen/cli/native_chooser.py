@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from alhazen.cli.people import Conflict
+from alhazen.cli.remote_access import NO_BROWSE, remote_source
 
 
 class Headers(Protocol):
@@ -446,6 +447,8 @@ class NativeChooser:
             "Choose a folder" if kind == "folder" else "Choose a file"
         )
         what = f"The {kind} chooser"
+        if remote_source(headers):
+            return _unavailable(NO_BROWSE)
         forwarded = headers is not None and any(headers.get(name) for name in FORWARD_HEADERS)
         if forwarded or not is_loopback(client):
             return _unavailable(

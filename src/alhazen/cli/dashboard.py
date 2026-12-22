@@ -31,6 +31,13 @@ from alhazen.cli.machine_rig_sync import RigSync
 from alhazen.cli.monitor_proxy import GONE, Gone, MonitorProxy, saved_page
 from alhazen.cli.native_chooser import NativeChooser
 from alhazen.cli.people import Conflict
+from alhazen.cli.remote_access import (
+    NO_BROWSE,
+    VIEW_ONLY_REASON,
+    RemoteAccess,
+    is_write,
+    remote_source,
+)
 from alhazen.cli.terminal_link import OwnedLink, link_enabled
 from alhazen.cli.workspace import (
     MEDIA_TYPES,
@@ -276,13 +283,16 @@ class DashboardServer(ThreadingHTTPServer):
     # it Windows refuses the bind, as other systems do with it.
     allow_reuse_address = sys.platform != "win32"
 
-    def __init__(self, workspace: Workspace, port: int = 0):
+    def __init__(self, workspace: Workspace, port: int = 0, *, link_view_only: bool = False):
         self.workspace = workspace
         self.token = secrets.token_urlsafe(32)
         # The Data view's reads of saved sessions (workspace_data.py).
         self.data = DataView(workspace)
         # The management pages' reads and writes (workspace_manage.py).
         self.manage = Management(workspace, self.data)
+        # Requests from a remote page, through the terminal link: whether they may change
+        # anything here, and the record of what they changed (remote_access.py).
+        self.remote = RemoteAccess(workspace.directory, view_only=link_view_only)
         # Browse…: the system's folder and file chooser (native_chooser.py).
         self.chooser = NativeChooser()
         # The Run page's duration estimate (workspace_estimate.py).
@@ -398,6 +408,13 @@ class Handler(BaseHTTPRequestHandler):
     # handler thread — for as long as it stays connected. Generous for a
     # loopback client; one that stalls this long has gone away.
     timeout = 30
+    # The change a remote page asked for, once it is known to be one (_post).
+    _remote_write: tuple[str, str, dict[str, Any]] | None = None
+    _answered = 500
+
+    def send_response(self, code: int, message: str | None = None) -> None:
+        self._answered = int(code)
+        super().send_response(code, message)
 
     def log_message(self, *args: Any) -> None:
         # Request paths may carry a media token; never put it in console logs.
@@ -497,10 +514,23 @@ class Handler(BaseHTTPRequestHandler):
             workspace = self.server.workspace
             if path == "/api/state":
                 # The workspace's state, and whether this dashboard's link has a
-                # terminal window: {"enabled", "attached", "window"}.
-                self._json(
-                    {**workspace.state(), "terminal_link": self.server.terminal_link.status()}
-                )
+                # terminal window: {"enabled", "attached", "window", "view_only"}.
+                state = {
+                    **workspace.state(),
+                    "terminal_link": {
+                        **self.server.terminal_link.status(),
+                        "view_only": self.server.remote.view_only(),
+                    },
+                }
+                source = remote_source(self.headers)
+                if source:
+                    # The page then turns Browse… off with the reason (workspace_ui.js).
+                    state["remote"] = {
+                        "from": source,
+                        "view_only": self.server.remote.view_only(),
+                        "no_browse": NO_BROWSE,
+                    }
+                self._json(state)
             elif path == "/api/schema":
                 self._json(
                     workspace.schema(
@@ -714,6 +744,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         try:
+            self._post()
+        finally:
+            if self._remote_write is not None:
+                source, path, body = self._remote_write
+                self._remote_write = None
+                self.server.remote.record(source, path, body, self._answered)
+
+    def _post(self) -> None:
+        try:
             # The body is read before the request is judged. Refusing with its
             # bytes still unread in the socket makes Windows reset the
             # connection on close, and the browser then reports "Failed to
@@ -721,6 +760,11 @@ class Handler(BaseHTTPRequestHandler):
             # WinError 10053 on the auth refusals).
             body = self._body()
             path, _ = self._request()
+            source = remote_source(self.headers)
+            if source and is_write(path, body):
+                self._remote_write = (source, path, body)
+                if self.server.remote.view_only():
+                    raise PermissionError(VIEW_ONLY_REASON)
             workspace = self.server.workspace
             if path.startswith("/api/runs/") and "/monitor/api/" in path:
                 run_id, name = path.removeprefix("/api/runs/").split("/monitor/api/", 1)
@@ -979,7 +1023,9 @@ def _serve(args: argparse.Namespace, directory: Path) -> int:
     threading.Thread(
         target=workspace.recheck_psychopy, name="psychopy-recheck", daemon=True
     ).start()
-    server = DashboardServer(workspace, args.port)
+    server = DashboardServer(
+        workspace, args.port, link_view_only=bool(getattr(args, "link_view_only", False))
+    )
     # Now that the port is known, the holder record can carry the address a
     # second `alhazen dashboard` should open instead of starting its own.
     record_holder(workspace.directory, url=server.url)
@@ -991,6 +1037,8 @@ def _serve(args: argparse.Namespace, directory: Path) -> int:
         workspace.directory, enabled=link_enabled(bool(getattr(args, "no_link", False)))
     )
     server.terminal_link.start()
+    if server.remote.view_only():
+        print("Terminal link: view only; nothing can be changed here from Mana.", flush=True)
     print(
         f"Alhazen dashboard: {with_rig_config(server.url, getattr(args, 'rig_config', None))}",
         flush=True,

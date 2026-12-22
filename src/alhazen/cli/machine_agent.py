@@ -745,14 +745,14 @@ def add_parser(sub: Any) -> None:
     login.add_argument("--state-dir", default=None, help="the dashboard's state folder")
     login.add_argument("--apply", action="store_true", help="also run the command it prints")
     login.add_argument("--remove", action="store_true", help="stop starting the agent at login")
-    # `alhazen machine link`: the Live Monitor, read-only, for a terminal window on this
+    # `alhazen machine link`: the dashboard and the Live Monitor for a terminal window on this
     # computer (alhazen.cli.terminal_link).
     from alhazen.cli.terminal_link import add_arguments as add_link_arguments
 
     add_link_arguments(
         actions.add_parser(
             "link",
-            help="let a terminal window on this computer watch the live monitor (view only)",
+            help="let a page paired through a terminal window here use the dashboard",
         )
     )
 

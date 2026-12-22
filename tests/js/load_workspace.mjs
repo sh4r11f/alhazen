@@ -43,7 +43,7 @@ process.on('unhandledRejection', (e) => { if (current) current.push(e); else thr
 
 class Storage { constructor() { this.m = new Map(); } getItem(k) { return this.m.has(k) ? this.m.get(k) : null; } setItem(k, v) { this.m.set(k, String(v)); } removeItem(k) { this.m.delete(k); } clear() { this.m.clear(); } key(i) { return [...this.m.keys()][i] ?? null; } get length() { return this.m.size; } }
 
-export async function loadWorkspace({answer, hash = '#/setup', project = ''} = {}) {
+export async function loadWorkspace({answer, hash = '#/setup', project = '', host = null} = {}) {
   /* The page's own body (workspace.html), without its script tag: the frame the page opens in. */
   const document = new Document(/<body[^>]*>([\s\S]*?)<script /.exec(read('workspace.html'))[1].replace(/<!--[\s\S]*?-->/g, ''));
   const thrown = [], consoleErrors = [], refused = [], asked = [], listeners = {}, timers = new Map(); let timerId = 0, pending = 0, reloads = 0;
@@ -79,6 +79,7 @@ export async function loadWorkspace({answer, hash = '#/setup', project = ''} = {
     Event: class { constructor(type, init) { Object.assign(this, {type}, init); } }, HashChangeEvent: class { constructor(type, init) { Object.assign(this, {type, oldURL: '', newURL: ''}, init); } }, CustomEvent: class { constructor(type, init) { Object.assign(this, {type}, init); } },
     EventSource: class { close() {} addEventListener() {} }, FileReader: class { readAsText() {} }, Image: class {}, HTMLElement: class {}, Node: {ELEMENT_NODE: 1, TEXT_NODE: 3},
   };
+  if (host) window.ALHAZEN_HOST = host(read);
   window.window = window; window.self = window; window.globalThis = window; window.top = window;
   if (project) window.localStorage.setItem('alhazen-workspace-project', project);
   /* An address of the page's own is opened in a tab that already holds the token; `hash: null` opens the launcher's address (#token=…). */
@@ -86,7 +87,7 @@ export async function loadWorkspace({answer, hash = '#/setup', project = ''} = {
   current = thrown;
   const context = vm.createContext(window);
   const run = (name) => vm.runInContext(read(name), context, {filename: name});
-  document.onScript = (el) => { const name = el.src.split('/').pop(); const ok = guard(() => { run(name); return true; }); queueMicrotask(() => { if (ok && el.onload) el.onload(); else if (!ok && el.onerror) el.onerror(); }); };
+  document.onScript = (el) => { if (!el.src) { guard(() => vm.runInContext(el.textContent, context)); return; } const name = el.src.split('/').pop(); const ok = guard(() => { run(name); return true; }); queueMicrotask(() => { if (ok && el.onload) el.onload(); else if (!ok && el.onerror) el.onerror(); }); };
 
   /* Let what was started finish: answers, then the timers they set (a search box's delay, the dialog's own setTimeout). */
   async function settle(rounds = 40) {
