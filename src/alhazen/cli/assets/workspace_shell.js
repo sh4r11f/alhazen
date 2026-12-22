@@ -4,7 +4,7 @@
  * differ only in how they lay out the Run page:
  *
  *   S4.mount({n, name, startSub, run(ctx) -> html})
- *   S4.form({cols, end})   the form, in one column or two
+ *   S4.form({cols, head})  the form, in one column or two
  *   S4.launch(layout)      estimate, summary, reason, Simulate first, Start/Stop
  *                          layout: 'row' | 'end' | 'head'
  *   S4.output({...})       the Run output block; S4.recent() the Recent runs
@@ -246,7 +246,7 @@
   /* While a typed subject is in force the Subject menu is not the one that launches: greyed, and it says why. */
   const SUBJ_TYPED_WHY = 'The subject typed under “Type an unregistered subject instead” launches. Clear it to choose from this menu.';
   const SUBJ_TYPED = ` disabled title="${SUBJ_TYPED_WHY}"`;
-  S4.form = ({cols = 1, end = '', head = ''} = {}) => {
+  S4.form = ({cols = 1, head = ''} = {}) => {
     /* Every stage is drawn on its own, so a stage that fails leaves the others and the launch row. */
     const part = window.Safe.part;
     const s = S(), last = refused() || K.last, presets = K.presets;
@@ -295,11 +295,11 @@
     const training = part('Session setup, training', () => (lad ? stage('training', '<label for="f-ladder">Training stage</label>', `<div class="frow">${f('Ladder', `<select id="f-ladder" data-bind="ladder" name="ladder">${K.opts(proj.ladders.map((l) => [l.label, l.title || l.label]), lad.label)}</select>`)}${f('Stage', `<select data-bind="stage" name="stage">${K.opts((lad.stages || []).map((x) => [x.id, x.title || x.label || x.id]), s.stage || ((lad.stages || [])[0] || {}).id)}</select>`)}</div><div class="checks">${sw('rehearse', 'Rehearse with a simulated subject')}</div>${lad.description ? `<p class="taskline">${esc(lad.description)}</p>` : ''}`, 'mode=training') : ''));
     const measure = part('Session setup, measure', () => stage('measure', 'Measurements', `<p class="taskline">Run in a fixed order into one report.</p><div class="mlist">${(proj.measurements || []).map((m) => `<label class="check"><input type="checkbox" name="mx-${esc(m.key)}" data-measure="${esc(m.key)}"${(s.measurements || []).includes(m.key) ? ' checked' : ''}> <span>${esc(m.title)} <span class="muted">· ${esc(m.group)}</span></span></label>`).join('')}</div>`, 'mode=measure'));
     return `<section class="panel cfg${cols === 2 ? ' two' : ''}" aria-labelledby="cfg-title"><div class="panel-head"><h2 id="cfg-title">Configure a run</h2><p class="lastline">${last ? `Same as the last ${last.failure ? 'launch' : 'run'}: ${esc(lastLine(last))} · ${whenShort(last.started)}` : 'No run yet: these are the experiment’s own defaults.'}</p>${head}</div>
-      <form id="launch-form" class="cfg-cols"><div class="cfg-col">${mode}${who}${options}</div><div class="cfg-col">${rig}${task}${training}${measure}</div></form>${end}</section>`;
+      <form id="launch-form" class="cfg-cols"><div class="cfg-col">${mode}${who}${options}</div><div class="cfg-col">${rig}${task}${training}${measure}</div></form></section>`;
   };
 
   /* ---- The launch row: estimate, summary, reason, Simulate first, Start/Stop ---- */
-  S4.launch = (layout) => `<div class="launch ${layout}" data-launch="${layout}"></div>`;
+  S4.launch = (layout) => `<section class="panel launchbar" aria-label="Run controls"><div class="launch ${layout}" data-launch="${layout}"></div></section>`;
   S4.stateChip = () => {
     const st = run.state, map = {ready: window.Gate.chip(!!S4.blocker()), running: ['live', 'Running'], done: ['live', 'Completed'], refused: ['bad', 'Refused'], stopped: ['warn', 'Stopped']}[st === 'done' && cur() && cur().failure ? 'failed' : st] || ['bad', 'Failed'];
     const t = st === 'running' ? '<span class="num" data-r4-clock>00:00</span>' : st === 'done' || st === 'stopped' ? `<span class="num">${mmss((cur() || {seconds: 0}).seconds)}</span>` : '';
@@ -320,21 +320,66 @@
       const back = `<a class="key" href="${cfg.startSub ? S4.runHref({}, 'configure') : S4.runHref({wide: null})}">${st === 'done' || st === 'stopped' ? 'Change settings' : 'Configure a run'}</a>`;
       return st === 'done' || st === 'stopped' ? go + back : back;
     }
-    const sim = soft('Launch row, Simulate first', () => (!active && ['run', 'test'].includes(m) ? `<button type="button" class="simfirst${layout === 'row' ? ' big' : ''}" data-act="r4-simfirst"${S4.gate('simulate') ? ' disabled aria-describedby="launch-note"' : ''} title="Run the whole session with a simulated subject first; its data stays out of the rig’s own">Simulate first</button>` : ''), '');
-    const est = soft('Launch row, estimate', () => `<button type="button" class="est" data-act="open" data-name="r4-estimate" title="How the estimate is made"><span class="k">Estimate</span><span class="num">${esc(S4.estWord())}</span></button>`, '');
+    const sim = soft('Launch row, Simulate first', () => (!active && ['run', 'test'].includes(m) ? `<button type="button" class="simfirst big" data-act="r4-simfirst"${S4.gate('simulate') ? ' disabled aria-describedby="launch-note"' : ''} title="Run the whole session with a simulated subject first; its data stays out of the rig’s own">Simulate first</button>` : ''), '');
+    const groupActions = layout === 'row' && sim;
+    const est = soft('Launch row, estimate', () => {
+      const word = esc(S4.estWord()), brief = word === 'This launch would be refused' ? '<span class="num est-brief" aria-hidden="true">Refused</span>' : '';
+      const label = groupActions ? '<span class="est-label-full">Estimate</span><span class="est-label-short">Est.</span>' : 'Estimate';
+      return `<button type="button" class="est" data-act="open" data-name="r4-estimate" title="How the estimate is made" aria-label="Estimate: ${word}"><span class="k">${label}</span><span class="num${brief ? ' est-full' : ''}">${word}</span>${brief}</button>`;
+    }, '');
     const sum = soft('Launch row, summary', () => `<p class="sum" aria-live="polite">${window.Gate.word(active, !!blk)}: ${esc(S4.summary())}</p>`, '');
     const note = soft('Launch row, note', () => { let note = '';
-    if (blk) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>Cannot start.</b> ${esc(blk)}${(S4.gate() || {}).fix ? ` <button type="button" class="key small" data-act="open" data-name="${S4.gate().fix}">Fix</button>` : ''}</span></p>`;
+    if (blk) note = `<div class="note bad launch-blocker"><span class="lamp bad" aria-hidden="true"></span><details><summary><span id="launch-note"><b>Cannot start.</b> ${esc(blk)}</span></summary><p>${esc(blk)}</p></details>${(S4.gate() || {}).fix ? `<button type="button" class="key small" data-act="open" data-name="${S4.gate().fix}">Fix</button>` : ''}</div>`;
     else if (st === 'refused' && refused()) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>The last launch was refused:</b> ${esc(String(refused().failure.reason).split(' — ')[0].split(/\.\s/)[0].replace(/\.$/, ''))}. Fix it in stage ${stageOf('rig')}, Rig (Settings or Measure rig).</span></p>`;
     else if (run.error) note = `<p class="note bad" id="launch-note"><span class="lamp bad" aria-hidden="true"></span><span><b>Not started.</b> ${esc(K.errLine(run.error))}</span></p>`;
     else if (!active && K.rig(S().rig).problem) note = `<p class="note" id="launch-note"><span class="lamp warn" aria-hidden="true"></span><span>${esc(K.rigProblem(S().rig))}. <button type="button" data-act="open" data-name="r4-env">Details</button></span></p>`;
     else if (!active && S4.caution()) note = `<p class="note" id="launch-note"><span class="lamp warn" aria-hidden="true"></span><span>${esc(S4.caution())} <button type="button" data-act="open" data-name="r4-env">Details</button></span></p>`;
     else if (!active && S4.reminder()) note = `<p class="note" id="launch-note" data-reminder><span class="lamp off" aria-hidden="true"></span><span>${esc(S4.reminder())}</span></p>`;
     return note; }, '');
-    if (layout === 'row') return `${go}${sim}${est}<div class="txt">${active ? '' : sum}${note}</div>${soft('Launch row, state', () => S4.stateChip(), '')}`;
-    return `<div class="line1">${sum}${est}</div>${note}${go}${sim}`;
+    const actions = groupActions ? `<div class="launch-actions">${est}${sim}${go}</div>` : est + sim + go;
+    return `<div class="txt">${active ? '' : sum}${note}</div>${actions}${blk ? '' : soft('Launch row, state', () => S4.stateChip(), '')}`;
   }
-  function renderLaunch() { window.Safe.soft('Launch row, estimate', askEstimate); document.querySelectorAll('[data-launch]').forEach((n) => { n.innerHTML = launchInner(n.dataset.launch); }); tick(); }
+  function renderLaunch() {
+    window.Safe.soft('Launch row, estimate', askEstimate);
+    document.querySelectorAll('[data-launch]').forEach((n) => {
+      const active = document.activeElement, control = active && n.contains(active) && active.dataset;
+      const blocker = n.querySelector('.launch-blocker details');
+      const summary = blocker?.querySelector('summary');
+      const open = blocker?.open;
+      const reason = summary?.textContent;
+      n.innerHTML = launchInner(n.dataset.launch);
+      const nextBlocker = n.querySelector('.launch-blocker details');
+      if (nextBlocker && summary) {
+        const nextSummary = nextBlocker.querySelector('summary');
+        nextBlocker.open = open && nextSummary.textContent === reason;
+        if (active === summary) nextSummary.focus({preventScroll: true});
+      }
+      if (control && control.act) {
+        const next = [...n.querySelectorAll('[data-act]')].find((el) => el.dataset.act === control.act && el.dataset.name === control.name);
+        if (next) next.focus({preventScroll: true});
+      }
+    });
+    tick();
+  }
+
+  let launchBar;
+  function launchClearance() {
+    document.documentElement.style.setProperty('--launch-clearance', launchBar ? launchBar.offsetHeight + 'px' : '0px');
+  }
+  const launchSize = new ResizeObserver(launchClearance);
+  function watchLaunch(main) {
+    launchSize.disconnect();
+    launchBar = main.querySelector('.launchbar');
+    if (launchBar) launchSize.observe(launchBar);
+    launchClearance();
+  }
+  document.addEventListener('focusin', (e) => {
+    const el = e.target;
+    if (!launchBar || !el.closest('main') || launchBar.contains(el)) return;
+    if (el.getBoundingClientRect().top < launchBar.getBoundingClientRect().bottom) {
+      el.scrollIntoView({block: 'start'});
+    }
+  });
 
   /* ---- Run output ---- */
   const cmdOf = (s) => { const d = s.launch ? K.need(`/api/runs/${s.launch}`) : null; return d && d.command ? d : null; };
@@ -654,7 +699,7 @@
     try { draw(); } catch (x) { window.Safe.report(`Page ${path}`, x); html = window.Safe.html(`Page ${path}`, x); }
     window.Safe.each('The page frame', [() => chrome(p0, parts)]);
     main.innerHTML = html;
-    document.body.classList.toggle('has-launch', !!main.querySelector('.launch.row, .launch.end'));
+    watchLaunch(main);
     window.Safe.each('The page frame', [() => { document.title = `${document.getElementById('crumb').lastElementChild.textContent} · Alhazen dashboard`; }, live]);
     if (open) cfg.ui.restoreLater(open);
   }

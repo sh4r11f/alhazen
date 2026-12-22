@@ -345,11 +345,16 @@ A live monitor saved before the twins existed still draws, from the raw values.
 
 ### Reading them
 
-Panels are laid out two to a row, collapsing to one on a narrow window, and
-each chart is measured against the card it was placed in — so a plot is as
-large as the space it has, on any screen. Every chart on a page gets the same
-drawing box, and every card reserves the same room for a legend and a caveat
-line, so a row reads as a plate of figures rather than as a pile of cards.
+The trial view comes first. The panels below it add columns as the window
+widens rather than stretching the plots. Each plot fills the space left in
+its card after the stats, legend, note and footer. Notes show one line;
+select the note to read it in full. Warnings are flagged even while the note
+is closed. Table and export controls share the footer where they fit.
+
+Empty cards are compact and grouped below the charts, without reserving plot
+space. During a live session, a chart joins the end of the populated group
+when its first data arrives, leaving the existing charts in place. Saved
+sessions use the configured order within each group.
 
 ### Groups
 
@@ -1044,7 +1049,7 @@ button.
 
 | Region | Its room |
 | --- | --- |
-| Procedure guide and calibration routine | One band above the Trial view, kept for the whole session once the tracker has procedures. Between procedures it holds the session's line. The guide scrolls inside it. |
+| Procedure guide and calibration routine | In the dashboard frame the idle status stays compact. During a procedure the guide and routine open beside the Trial view when there is room. In a narrower frame they take space above it, so the targets and controls remain visible. Standalone, the guide scrolls inside a band reserved once the tracker advertises procedures. |
 | Trial view head and banner | One line each; a long condition or banner is cut with an ellipsis. |
 | The picture | A box whose height follows the window's height only. The screen is drawn in it at its own aspect, centred. |
 | Under the picture | One room for the strips, the legend and the status line; it scrolls. |

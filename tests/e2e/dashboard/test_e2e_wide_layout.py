@@ -1,0 +1,476 @@
+"""Measure the dashboard and monitor in a real browser, with simulated trial data."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from dashboard_e2e import Dashboard, Page, scaffold, wait_for
+from test_e2e_sessions import launch, put, setup, switch
+
+from alhazen.cli.monitor_proxy import saved_page
+from alhazen.live_monitor.runtime import page_html
+
+BOXES = """() => [...document.querySelectorAll('#grid .panel')].map(card => {
+    const {x, y, width, height} = card.getBoundingClientRect();
+    const footer = card.querySelector('footer');
+    const children = [...card.children].filter(n => n.offsetHeight)
+        .map(n => n.getBoundingClientRect());
+    const before = [...card.children].filter(n => n !== footer && n.offsetHeight).at(-1);
+    const drawing = card.querySelector('.plot > svg');
+    return {
+        title: card.querySelector('h2').textContent,
+        empty: card.classList.contains('compact'),
+        x, y, width, height,
+        gap: footer.offsetHeight &&
+            footer.getBoundingClientRect().top - before.getBoundingClientRect().bottom,
+        innerGap: Math.max(0, ...children.slice(1).map((rect, i) => rect.top - children[i].bottom)),
+        svgGap: drawing && (drawing.parentElement.getBoundingClientRect().bottom -
+            drawing.getBoundingClientRect().bottom),
+    };
+})"""
+
+
+def assert_card_spacing(cards: list[dict[str, Any]]) -> None:
+    assert cards
+    assert [c["empty"] for c in cards] == sorted(c["empty"] for c in cards)
+    assert all(0 <= c["gap"] < 24 for c in cards), cards
+    assert all(c["innerGap"] <= 24 for c in cards), cards
+    assert all(c["svgGap"] is None or c["svgGap"] < 2 for c in cards), cards
+    for c in cards:
+        below = next(
+            (other for other in cards if other["x"] == c["x"] and other["y"] > c["y"]), None
+        )
+        if below:
+            assert 0 <= below["y"] - c["y"] - c["height"] <= 24, (c, below)
+
+
+def assert_reward_footer(grid: Any) -> None:
+    reward = grid.locator(".panel").filter(has_text="Reward earned")
+    controls = reward.locator("footer summary, footer button")
+    boxes = controls.evaluate_all("""controls => controls.map(el => {
+        const {x, y, right, height} = el.getBoundingClientRect();
+        return {x, y: y + height / 2, right};
+    })""")
+    footer = reward.locator("footer").bounding_box()
+    assert len(boxes) == 4 and max(b["y"] for b in boxes) - min(b["y"] for b in boxes) < 3, boxes
+    assert all(footer["x"] <= b["x"] < b["right"] <= footer["x"] + footer["width"] for b in boxes)
+
+
+def test_framed_target_map_fits_its_card(page: Page, dashboard: Dashboard) -> None:
+    state = {
+        "status": "complete",
+        "panels": [
+            {
+                "title": "Validation",
+                "section": "Eye tracker",
+                "data": {
+                    "form": "scatter",
+                    "target_map": {
+                        "kind": "validation",
+                        "eyes": [
+                            {
+                                "eye": "right",
+                                "label": "Right eye",
+                                "worst_target": 1,
+                                "targets": [
+                                    {
+                                        "n": 1,
+                                        "at": [0, 0],
+                                        "state": "collected",
+                                        "offset": [0.1, 0.2],
+                                        "error_deg": 0.22,
+                                    },
+                                    {"n": 2, "at": [5, 0], "state": "missing"},
+                                ],
+                            }
+                        ],
+                    },
+                    "note": "Validation results",
+                },
+            },
+            {"title": "Drift correction", "data": {"form": "empty"}},
+        ],
+    }
+    context = page.page.context
+    context.route(
+        "**/target-map-frame",
+        lambda route: route.fulfill(
+            content_type="text/html",
+            body='<iframe src="target-map-monitor?framed=1" '
+            'style="width:330px;height:1200px"></iframe>',
+        ),
+    )
+    context.route(
+        "**/target-map-monitor?*",
+        lambda route: route.fulfill(content_type="text/html", body=page_html(json.dumps(state))),
+    )
+    page.page.goto(f"{dashboard.origin}/target-map-frame")
+    frame = page.page.frame_locator("iframe")
+    target = frame.locator(".tm-target[data-n='2']")
+    target.press("Enter")
+    assert "Target 2" in frame.locator(".tm-loupe-head").inner_text()
+    card = frame.locator(".panel").filter(has=frame.locator(".tm[data-loupe=below]"))
+    bounds = card.evaluate("""card => {
+        const bottom = selector => card.querySelector(selector).getBoundingClientRect().bottom;
+        const top = selector => card.querySelector(selector).getBoundingClientRect().top;
+        return {
+            loupe: bottom('.tm-loupe'),
+            totals: bottom('.tm'),
+            note: top('.panel-note'),
+            card: card.getBoundingClientRect().bottom,
+            following: document.querySelector('.empty-grid .panel').getBoundingClientRect().top,
+        };
+    }""")
+    assert bounds["loupe"] < bounds["totals"] <= bounds["note"] < bounds["card"], bounds
+    assert bounds["card"] < bounds["following"], bounds
+    assert not page.errors, page.errors
+
+
+@pytest.mark.parametrize("width", [440, 1650])
+def test_framed_procedure_does_not_cover_trial(
+    page: Page, dashboard: Dashboard, width: int
+) -> None:
+    state: dict[str, Any] = {"revision": 1, "status": "running", "has_eye_tracker": True}
+    trial = {
+        "trial_index": 1,
+        "source": "procedure",
+        "screen": {"width_dva": 40, "height_dva": 24},
+        "procedure": {"id": 1, "targets": [{"n": 1, "at": [0, 10], "state": "active"}]},
+    }
+    tab = page.page
+    tab.set_viewport_size({"width": width + 30, "height": 900})
+    context = tab.context
+    context.route(
+        "**/guide-frame",
+        lambda route: route.fulfill(
+            content_type="text/html",
+            body='<iframe src="guide-monitor?framed=1" '
+            f'style="width:{width}px;height:1200px"></iframe>',
+        ),
+    )
+    context.route(
+        "**/guide-monitor?*",
+        lambda route: route.fulfill(content_type="text/html", body=page_html("null")),
+    )
+
+    def monitor_api(route: Any) -> None:
+        url = route.request.url
+        if "/api/state?" in url:
+            route.fulfill(json=state)
+        elif "/api/trial?" in url and "&after=0&" in url:
+            route.fulfill(json=trial)
+        elif "/api/streams?" in url:
+            route.fulfill(json={"gaze_traces": False, "camera": False})
+        else:
+            route.fulfill(status=204)
+
+    context.route("**/api/**", monitor_api)
+    tab.goto(f"{dashboard.origin}/guide-frame")
+    frame = tab.frame_locator("iframe")
+    band = frame.locator("#guide-band")
+    active_target = frame.locator("#trial-stage .tm-walk[data-state=active]")
+    active_target.wait_for()
+    idle_height = band.bounding_box()["height"]
+    assert idle_height <= 40
+    trial_view = frame.locator("#trial-view")
+    idle_y = trial_view.bounding_box()["y"]
+    state.update(
+        revision=2,
+        status="calibrating",
+        procedure={
+            "kind": "calibration",
+            "instruction": "Look at the target. Press SPACE to accept.",
+            "step": 1,
+            "n": 5,
+        },
+        calibration_routine={"advance": "manual"},
+    )
+    frame.locator("#procedure").wait_for()
+    frame.locator("#routine").wait_for()
+    separation = """trial => {
+        const a = trial.getBoundingClientRect();
+        return ['procedure', 'routine'].map(id => {
+            const b = document.getElementById(id).getBoundingClientRect();
+            return Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom,
+                a.top - b.bottom);
+        });
+    }"""
+    assert min(trial_view.evaluate(separation)) >= 0
+    if width == 1650:
+        assert band.bounding_box()["height"] == idle_height
+        assert trial_view.bounding_box()["y"] == idle_y
+    frame.locator("#trial-trail").click(trial=True)
+    assert active_target.is_visible()
+    assert not page.errors, page.errors
+
+
+@pytest.fixture(scope="session")
+def ranged_estimate_project(home: Path) -> Path:
+    project = scaffold(home, "ranged_estimate")
+    task = project / "src/ranged_estimate/task.py"
+    source = task.read_text(encoding="utf-8")
+    hook = '    name = "ranged-estimate"\n'
+    assert hook in source
+    task.write_text(
+        source.replace(
+            hook,
+            hook
+            + """
+    def trial_timing(self, condition, refresh_rate_hz):
+        from alhazen.task.duration import TrialTiming, wait
+
+        return TrialTiming([wait("Fixation", 238, minimum_s=33)])
+""",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    return project
+
+
+@pytest.mark.parametrize(
+    ("width", "theme"), [(390, "light"), (390, "dark"), (1010, "light"), (2900, "light")]
+)
+def test_run_controls_stay_at_the_top(
+    page: Page, dashboard: Dashboard, width: int, theme: str, request: pytest.FixtureRequest
+) -> None:
+    page.page.set_viewport_size({"width": width, "height": 660})
+    if width == 390:
+
+        def mismatched_display(route: Any) -> None:
+            response = route.fetch()
+            data = response.json()
+            for rig in data["configs"]:
+                rig["display"] = {
+                    "surface": [1280, 720],
+                    "problem": "The rig config does not match the fullscreen drawing surface.",
+                }
+            route.fulfill(response=response, json=data)
+
+        project = request.getfixturevalue("ranged_estimate_project")
+        if not any(p["name"] == project.name for p in dashboard.get("/api/state")["projects"]):
+            dashboard.post("/api/manage/register", {"path": str(project), "python": ""})
+        page.page.route("**/api/machine-rigs", mismatched_display)
+        with page.page.expect_response(
+            lambda response: (
+                response.url.endswith("/api/estimate")
+                and response.request.post_data_json.get("mode") == "test"
+            )
+        ) as asked:
+            setup(page, dashboard, "test", project.name)
+        put(page, "usubject", "LongSubjectNameForTheNarrowLaunchBar")
+        put(page, "uinitials", "AB")
+        page.page.locator("#launch-form [name=uinitials]").blur()
+        estimate = asked.value.json()
+        duration = estimate["headline"]
+        assert duration == "67 s – 8 min", estimate
+        page.page.get_by_role("button", name=f"Estimate: {duration}", exact=True).wait_for()
+        page.page.evaluate("document.documentElement.style.scrollbarGutter = 'stable'")
+    else:
+        setup(page, dashboard, "run")
+    if theme == "dark":
+        page.page.evaluate("K.acts['r4-theme']({dataset:{arg:'dark'}})")
+        page.page.wait_for_function("document.documentElement.dataset.theme === 'dark'")
+    bar = page.page.locator(".launchbar")
+    form = page.page.locator("#launch-form")
+    target = form.locator("[name=extra]")
+    assert bar.evaluate(
+        "bar => bar.compareDocumentPosition(document.querySelector('#launch-form')) & 4"
+    )
+    assert bar.get_by_text("Cannot start.", exact=True).is_visible()
+    fix = bar.get_by_role("button", name="Fix", exact=True)
+    assert fix.is_visible()
+    if width == 390:
+        assert fix.get_attribute("data-name") == "r4-rig"
+        page.page.evaluate("scrollTo(0, 450)")
+    reason = bar.locator(".launch-blocker summary")
+    full_reason = bar.locator(".launch-blocker details p")
+    assert not full_reason.is_visible()
+    assert reason.evaluate("""summary => {
+        const line = summary.querySelector('span');
+        return getComputedStyle(line).textOverflow === 'ellipsis' &&
+            (innerWidth > 1010 || line.scrollWidth > line.clientWidth);
+    }""")
+    reason.click()
+    full_reason.wait_for()
+    assert full_reason.is_visible()
+    assert full_reason.inner_text() in reason.inner_text()
+    assert fix.is_visible()
+    reason.press("Space")
+    assert not full_reason.is_visible()
+    reason.press("Enter")
+    assert full_reason.is_visible()
+    reason.press("Enter")
+    assert not full_reason.is_visible()
+    page.page.wait_for_function("""() =>
+        parseFloat(getComputedStyle(document.documentElement).scrollPaddingBlockStart) ===
+            document.querySelector('.launchbar').offsetHeight
+    """)
+    target.evaluate("el => el.scrollIntoView({block:'start'})")
+    assert page.page.evaluate("scrollY") > 0
+    box = bar.bounding_box()
+    assert box and 0 <= box["y"] <= 8 and box["height"] <= (110 if width == 390 else 62), box
+    selectors = ".est, .simfirst, .go" + (", .launch-blocker button" if width > 390 else "")
+    rows = bar.locator(selectors).evaluate_all(
+        """controls => controls.map(el => {
+            const {top, height} = el.getBoundingClientRect();
+            return top + height / 2;
+        })"""
+    )
+    assert len(rows) == (3 if width == 390 else 4) and max(rows) - min(rows) <= 3, rows
+    assert bar.locator(selectors).evaluate_all("""controls => {
+        const bar = controls[0].closest('.launchbar').getBoundingClientRect();
+        return controls.every(el => {
+            const {left, right} = el.getBoundingClientRect();
+            return left >= bar.left && right <= bar.right;
+        });
+    }""")
+    assert target.bounding_box()["y"] >= box["y"] + box["height"] - 1
+    target.focus()
+    page.page.keyboard.press("Enter")
+    assert not page.page.locator("[data-act=r4-stop]").count()
+
+
+def test_simulated_monitor_cards_stay_put_and_fill_their_room(
+    page: Page, dashboard: Dashboard, experiment: Path
+) -> None:
+    pid = setup(page, dashboard, "simulate")
+    put(page, "usubject", "widelayout")
+    put(page, "uinitials", "AB")
+    switch(page, "headless", True)
+    context = page.page.context
+    promoted = "Performance"
+
+    def delay_first_chart(route: Any) -> None:
+        response = route.fetch()
+        if response.status != 200:
+            route.fulfill(response=response)
+            return
+        snapshot = response.json()
+        if snapshot["n_trials"] <= 1:
+            for panel in snapshot["panels"]:
+                if panel["title"] == promoted:
+                    panel["data"] = {"form": "empty", "message": "No data yet"}
+        route.fulfill(response=response, json=snapshot)
+
+    context.route("**/monitor/api/state?*", delay_first_chart)
+    captures: dict[int, list[dict[str, Any]]] = {}
+    layout: dict[int, dict[str, Any]] = {}
+
+    def record(n: int, boxes: list[dict[str, Any]], regions: dict[str, Any]) -> None:
+        captures.setdefault(n, boxes)
+        layout.setdefault(n, regions)
+
+    context.expose_function("recordWideCards", record)
+    context.add_init_script(rf"""addEventListener('DOMContentLoaded', () => {{
+        const grid = document.getElementById('grid'), counts = document.getElementById('counts');
+        if (!grid || !counts) return;
+        const boxes = {BOXES};
+        new MutationObserver(() => {{
+            const n = Number(counts.textContent.match(/^(\d+) trials/)?.[1]);
+            if (!n || !grid.children.length) return;
+            const regions = Object.fromEntries([...document.querySelectorAll(
+                '#guide-band, #trial-view, #trial-stage, .trial-under, .trial-controls'
+            )].map(el => [el.id || el.className, el.offsetHeight]));
+            regions.procedure = !document.getElementById('procedure').hidden;
+            window.recordWideCards(n, boxes(), {{...regions, innerHeight, scrollY}});
+        }}).observe(grid, {{childList:true}});
+    }});""")
+    tab = page.page
+    tab.set_viewport_size({"width": 1010, "height": 900})
+    run_id = launch(page, dashboard)["id"]
+    try:
+        tab.locator("[data-act=r4-stop]").wait_for()
+        tab.evaluate("route => { location.hash = route }", f"#/live?project={pid}")
+        tab.frame_locator(".monpane iframe").locator(".panel h2").first.wait_for()
+
+        def finished() -> dict[str, Any] | None:
+            tab.wait_for_timeout(100)
+            detail = dashboard.get(f"/api/runs/{run_id}")
+            return detail if detail["status"] not in ("running", "starting", "stopping") else None
+
+        done = wait_for(finished, "the simulated run to end", 90)
+        assert done["status"] == "completed", done["log"][-1500:]
+    finally:
+        if dashboard.get(f"/api/runs/{run_id}")["status"] in ("running", "starting"):
+            dashboard.post("/api/stop", {"id": run_id})
+            dashboard.wait_run(run_id)
+
+    folder = next((experiment / "data-rehearsal").rglob("sub-widelayout/ses-*/run-*"))
+    state = json.loads((folder / "figures/live_monitor_state.json").read_text(encoding="utf-8"))
+    assert not page.errors, page.errors
+    last = state["n_trials"]
+    assert last > 1 and 1 in captures and last in captures, (last, sorted(captures))
+
+    def places(cards: list[dict[str, Any]]) -> dict[str, tuple[float, float, float]]:
+        return {c["title"]: (c["x"], c["y"], c["width"]) for c in cards if not c["empty"]}
+
+    first = places(captures[1])
+    for n, cards in captures.items():
+        assert {title: places(cards).get(title) for title in first} == first, (n, layout)
+        assert_card_spacing(cards)
+    assert first and promoted not in first and promoted in places(captures[last])
+    assert list(places(captures[last])).index(promoted) >= len(first)
+    assert not layout[1]["procedure"] and not layout[last]["procedure"]
+    assert layout[1]["guide-band"] == layout[last]["guide-band"] <= 40
+
+    state.pop("calibration_routine", None)
+    histogram = next(p for p in state["panels"] if p["title"] == "Frame intervals")
+    histogram["section"] = "Behaviour"
+    histogram["data"]["note"] += "; 42 dropped frames — the flip is not waiting for vsync"
+    reward = next(p for p in state["panels"] if p["title"] == "Reward earned")
+    if reward["data"]["form"] == "empty":
+        reward["data"] = {
+            "form": "line",
+            "series": [{"name": "reward delivered", "points": [[i, i * 0.3] for i in range(22)]}],
+        }
+    old_page = f"<script>const STATIC_STATE = {json.dumps(state)};</script>"
+    rebuilt = saved_page(old_page)
+    assert rebuilt is not None and '"section": "Behavior"' in rebuilt
+    context.route(
+        "**/wide-saved*", lambda route: route.fulfill(content_type="text/html", body=rebuilt)
+    )
+    context.route(
+        "**/wide-frame",
+        lambda route: route.fulfill(
+            content_type="text/html",
+            body="<style>body{margin:0}iframe{display:block;width:100%;height:3000px;border:0}</style>"
+            '<iframe src="wide-saved?framed=1"></iframe>',
+        ),
+    )
+    saved = context.new_page()
+    try:
+        for width, columns in ((1010, 3), (2900, 5)):
+            saved.set_viewport_size({"width": width, "height": 900})
+            saved.goto(f"{dashboard.origin}/wide-frame")
+            frame = saved.frame_locator("iframe")
+            grid = frame.locator("#grid")
+            grid.locator(".panel").first.wait_for()
+            cards = grid.evaluate(BOXES)
+            assert len({c["x"] for c in cards if c["y"] == cards[0]["y"]}) >= columns
+            assert all(c["width"] <= 560 for c in cards), cards
+            assert_card_spacing(cards)
+            assert_reward_footer(grid)
+            note = frame.locator(".panel-note[data-status=critical]").filter(
+                has_text="42 dropped frames"
+            )
+            summary = note.locator("summary")
+            assert summary.is_visible() and summary.inner_text().startswith("Warning:")
+            summary.press("Enter")
+            assert note.locator(".note-full").is_visible()
+            summary.click()
+            assert note.locator(".note-full").is_hidden()
+        for width in (1010, 2900):
+            saved.set_viewport_size({"width": width, "height": 900})
+            saved.goto(f"{dashboard.origin}/wide-saved")
+            grid = saved.locator("#grid")
+            grid.locator(".panel").first.wait_for()
+            cards = grid.evaluate(BOXES)
+            assert all(c["width"] <= 560 for c in cards)
+            assert_card_spacing(cards)
+            assert_reward_footer(grid)
+    finally:
+        saved.close()

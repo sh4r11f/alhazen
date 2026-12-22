@@ -494,7 +494,11 @@ and the settings changed for it. Which of them show follows the mode, as
 before.
 
 When a run starts from Session setup, **Live session** comes up for it
-([Live monitor](#live-monitor)); its media are on **Results**. The top bar
+([Live monitor](#live-monitor)); its media are on **Results**. The run controls
+sit above **Configure a run** and stay at the top as you scroll. They show
+the launch estimate and anything that prevents starting, with **Fix** when
+there is a setting to change. During a run, **Stop run** is in the same
+position. The top bar
 holds a page's search where it has one (Experiments, Sessions); Ask AI and
 Shut down are in Settings at the foot of the rail.
 

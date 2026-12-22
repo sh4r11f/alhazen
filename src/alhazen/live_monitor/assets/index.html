@@ -66,10 +66,8 @@
          The subject's screen shows nothing but targets meanwhile, so this is
          where the operator reads what to do; first in the page, so a
          one-screen rig sees it without scrolling. -->
-    <!-- The guide and the routine choice share one band whose height does
-         not follow what they say (live_monitor.js reserveGuideBand): a
-         procedure starting, a target advancing or a failure moves nothing
-         under it. -->
+    <!-- The guide and routine choice share a band (live_monitor.js
+         reserveGuideBand) that does not grow as a target advances. -->
     <div id="guide-band" class="guide-band" data-reserved="false" data-idle="true">
     <p id="guide-idle" class="guide-idle"></p>
     <section id="procedure" class="procedure" aria-live="polite" hidden>

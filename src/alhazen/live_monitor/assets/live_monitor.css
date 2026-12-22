@@ -230,24 +230,50 @@ main { flex: 1 1 auto; min-width: 0; padding: 22px 28px 56px; }
 /* Panels                                                              */
 /* ------------------------------------------------------------------ */
 
-.grid {
+.grid, .empty-grid {
   display: grid;
-  /* Two per row. Three on a wide screen makes every axis fight for room, and
-   * a live monitor is read from across a rig. `minmax(0, 1fr)` rather than
-   * `1fr`: a track's default minimum is its content, so one oversized chart
-   * would widen its column instead of being contained. */
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
-  /* Stretched, not start-aligned: cards in a row share a height, so a page of
-   * panels reads as a grid rather than as a pile. Each card is a column with
-   * its footer pushed to the bottom, which is what keeps the tops of the
-   * plots on one line. */
-  align-items: stretch;
+  grid-template-columns: var(--chart-columns);
+  gap: 12px;
+  align-items: start;
 }
 
-@media (max-width: 1080px) {
-  .grid { grid-template-columns: minmax(0, 1fr); }
+main {
+  --chart-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  --chart-room: clamp(350px, calc(340px + 4vw), 420px);
 }
+
+.empty-grid { grid-column: 1 / -1; }
+.empty-grid > .panel { align-self: stretch; justify-content: space-between; }
+.panel.chart-card:not(.compact, :has(> .plot > .tm)) { height: var(--chart-room); }
+.chart-card > :not(.plot) { flex: none; }
+.chart-card > .plot { flex: 1; min-height: 0; }
+.chart-card:not(.compact) .plot > .empty { height: 100%; }
+.chart-card > .legend-slot { max-height: 68px; overflow: auto; }
+.compact .empty { min-height: 32px; padding: 4px 8px; text-align: center; }
+.panel-note {
+  position: relative;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.panel-note summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.panel-note[data-status="critical"] > summary { color: var(--critical); font-weight: 600; }
+.panel-note .note-full, .panel-footer .table-scroll {
+  position: absolute;
+  z-index: 2;
+  inset-inline: 12px;
+  bottom: 46px;
+  margin: 0;
+  padding: 10px;
+  max-height: 220px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  box-shadow: var(--sh-panel);
+}
+.panel-note .note-full { z-index: 3; bottom: calc(100% + 4px); inset-inline: 0; }
 
 .panel {
   position: relative;
@@ -487,9 +513,7 @@ svg.camera-eyes {
 .camera-search-box-off,
 .camera-search-box-unknown { stroke-dasharray: 4 3; opacity: 0.7; }
 
-/* Reserved whether or not this panel has a legend, so a panel that does not
- * sits at the same height as one that does. */
-.legend-slot { min-height: 26px; margin-top: 10px; }
+.legend-slot:not(:empty) { margin-top: 6px; }
 .legend { display: flex; flex-wrap: wrap; gap: 16px; }
 .legend span { display: inline-flex; align-items: center; gap: 7px; color: var(--ink-2); font-size: 12.5px; }
 .legend i { display: inline-block; flex: none; }
@@ -516,9 +540,6 @@ svg.camera-eyes {
 .legend i.above { width: 9px; height: 10px; clip-path: polygon(0 0, 100% 50%, 0 100%); }
 .legend .legend-title { color: var(--ink); font-weight: 600; }
 
-/* Always present, empty or not: a caveat on one panel must not push its
- * neighbour's footer out of line. */
-.note { margin: 4px 0 0; min-height: 19px; color: var(--muted); font-size: 12.5px; }
 .eye-results { margin: 8px 0 2px; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .eye-results th, .eye-results td { padding: 2px 18px 2px 0; text-align: left; font-weight: 400; }
 .eye-results thead th { font-weight: 600; }
@@ -545,12 +566,20 @@ svg.camera-eyes {
 }
 
 /* The table view: every value on every chart is also readable as text. */
-details.table { margin-top: auto; padding-top: 12px; }
+.panel-footer {
+  container: panel-footer / inline-size;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin-top: 8px;
+}
+.panel-footer:empty { display: none; }
 details.table summary {
   cursor: pointer;
   color: var(--muted);
   font-size: 12.5px;
   list-style: none;
+  white-space: nowrap;
 }
 details.table summary::marker { content: ""; }
 details.table summary::before { content: "▸ "; }
@@ -664,10 +693,8 @@ details.table th { color: var(--muted); font-weight: 600; }
 /* Small text actions under a chart panel. */
 .figure-export {
   display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 12px;
-  margin-top: 6px;
+  gap: 8px;
   color: var(--muted);
   font-size: 12px;
 }
@@ -680,8 +707,17 @@ details.table th { color: var(--muted); font-weight: 600; }
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 2px;
+  white-space: nowrap;
 }
 .figure-export button:hover { color: var(--ink); }
+.figure-export .export-short { display: none; }
+@container panel-footer (width < 345px) {
+  .panel-footer:has(.figure-export) .table-count { display: none; }
+}
+@container panel-footer (width < 280px) {
+  .figure-export .export-full { display: none; }
+  .figure-export .export-short { display: inline; }
+}
 
 /* Where a panel is redrawn for export: laid out, so it can be measured, but
  * never on screen. */
@@ -1374,8 +1410,7 @@ button.control:focus-visible,
  * page with ?framed=1 in an iframe. The workspace then draws the Panels list
  * as its own bar and sizes the frame to the page, so there is no header, no
  * Panels list and no scrolling here; the trial view keeps the camera beside
- * it at any width, and the plots sit three to a row, shorter, so the first
- * row is on the first screen. The page opened on its own is untouched. */
+ * it where there is room, and the charts share the remaining columns. */
 html[data-framed], html[data-framed] body { overflow: hidden; }
 html[data-framed] body { min-height: 0; }
 html[data-framed] body > header { display: none; }
@@ -1429,32 +1464,20 @@ html[data-framed] .trial-controls button.control {
   text-align: left;
 }
 html[data-framed] .trial-controls button.control kbd { min-width: 0; padding: 1px 4px; white-space: nowrap; }
-/* One grid for the whole page: the trial view takes two columns,
- * the first plot the column beside it, the rest follow three to a row. */
 html[data-framed] main {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  flex-direction: column;
   gap: 12px;
-  align-items: stretch;
 }
-html[data-framed] main > * { grid-column: 1 / -1; margin: 0; }
-html[data-framed] main > .trial-view { grid-column: span 2; }
-html[data-framed] main > .grid { display: contents; }
-html[data-framed] main > .grid > .panel { grid-column: auto; }
-html[data-framed] .panel { min-height: var(--card-hold, 0); padding: 12px 14px 10px; }
+html[data-framed] main > * { margin: 0; }
+html[data-framed] main > .trial-view { max-width: 1000px; width: 100%; }
+html[data-framed] .panel { padding: 12px 14px 10px; }
 html[data-framed] .stats { gap: 14px; margin: 6px 0 0; min-height: 36px; }
-/* Room for a note of four lines from the start: a note that grows during a
- * run (frame intervals, at the first dropped frame) would otherwise make
- * every card taller and move the plots below it. */
-html[data-framed] .note { min-height: 75px; }
-@media (max-width: 700px) {
-  html[data-framed] main { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  html[data-framed] main > .trial-view { grid-row: auto; }
+.chart-card > .stats { min-height: 0; max-height: 98px; overflow: auto; }
+@media (min-width: 978px) and (max-width: 1067px) {
+  html[data-framed] main { --chart-columns: repeat(3, minmax(0, 1fr)); }
 }
-@media (max-width: 460px) {
-  html[data-framed] main { grid-template-columns: minmax(0, 1fr); }
-  html[data-framed] main > .trial-view { grid-column: 1 / -1; }
-}
+html:not([data-framed]) .trial-view { max-width: 1050px; }
 
 
 /* ------------------------------------------------------------------ */
@@ -1812,15 +1835,7 @@ button.control { font-size: 15px; min-height: 38px; }
 }
 /* The card's own lines around the setup: one line each, kept. */
 .panel:has(.camera-setup) > .stats { height: 44px; min-height: 0; margin: 8px 0 6px; overflow: hidden; flex-wrap: nowrap; }
-.panel:has(.camera-setup) > .note {
-  height: 22px; min-height: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
 .panel:has(.camera-setup) > .legend { height: 24px; overflow: hidden; flex-wrap: nowrap; white-space: nowrap; }
-/* The other cards keep a height that an arriving result does not exceed:
- * a calibration's verdict, a validation's table of eyes or the first chart
- * fills room that was already there. An opened table view is the reader's
- * own choice, and makes its card as tall as it needs. */
-html:not([data-framed]):not([data-saved]) .grid > .panel:not(:has(.camera-setup)) { min-height: 680px; }
 /* Expanded (the operator's choice): the image over the controls. */
 .camera-setup[data-expanded="true"] { grid-template-columns: minmax(0, 1fr); }
 .camera-setup[data-expanded="true"] .camera-frame { max-width: 720px; }
@@ -1852,6 +1867,17 @@ html:not([data-framed]):not([data-saved]) .grid > .panel:not(:has(.camera-setup)
 /* The dashboard's frame is as tall as its page, so the window's height says
  * nothing there: the page gives the picture's height (drawTrialStage). */
 html[data-framed] { --under-h: 84px; --guide-h: 150px; }
+html[data-framed] .trial-view { --stage-h: 256px; }
+html[data-framed] .trial-controls .control-record { height: 24px; margin-top: 4px; }
+@media (min-width: 1001px) {
+  html[data-framed] .trial-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    column-gap: 8px;
+  }
+  html[data-framed] .trial-controls > .control-grid:not(.control-context) { grid-column: 1 / -1; }
+  html[data-framed] .trial-controls .control-record { height: 38px; margin-top: 6px; }
+}
 html[data-framed] .trial-camera-box { margin-top: 0; }
 @media print {
   .trial-under, .camera-slots, .camera-record, .control-record { height: auto; overflow: visible; }
@@ -2140,7 +2166,7 @@ html[data-framed] { scrollbar-gutter: auto; }
 
 /* EyeLink: the picture, the available actions and one current status. */
 html .grid > .panel.el-panel, html[data-framed] main > .grid > .panel.el-panel {grid-column:1/-1; min-height:0; container-type:inline-size}
-.panel.el-panel > :is(.stats,.note,.legend-slot) {display:none}
+.panel.el-panel > :is(.stats,.panel-note,.legend-slot) {display:none}
 .el-panel .el-console.camera-setup {display:grid; grid-template-columns:minmax(0,var(--camera-w)) minmax(0,1fr); align-items:start; gap:clamp(16px,3vw,44px); min-width:0}
 .el-panel .el-console.camera-setup .camera-setup-picture {display:flex;flex-direction:column;min-width:0;align-items:stretch}
 .el-console .camera-frame {order:-1;width:100%;margin:0 0 8px}
@@ -2193,6 +2219,47 @@ html[data-eye-console=true] button.control {min-height:36px;height:auto;white-sp
 .el-result-value {font-weight:400;color:var(--ink-2);font-variant-numeric:tabular-nums}
 .el-chevron {margin-left:auto}
 html[data-eye-console=true] .grid > .panel[hidden]{display:none!important}
+
+html[data-framed]:not([data-eye-console="true"]) .guide-band[data-reserved="true"] {
+  position: relative;
+  display: block;
+  margin: 0;
+}
+html[data-framed]:not([data-eye-console="true"]) .guide-band[data-reserved="true"] > .guide-idle {
+  display: block;
+  height: 34px;
+  padding: 5px 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-framed]:not([data-eye-console="true"]) .guide-band[data-reserved="true"] > :is(.procedure, .routine):not([hidden]) {
+  background: var(--surface);
+  box-shadow: var(--sh-panel);
+}
+html[data-framed]:not([data-eye-console="true"]) .guide-band[data-reserved="true"] > .routine[hidden] {
+  display: none;
+}
+@media (width < 1580px) {
+  html[data-framed]:not([data-eye-console="true"]) .guide-band[data-idle="false"] > .guide-idle {
+    display: none;
+  }
+  html[data-framed]:not([data-eye-console="true"]) .guide-band[data-reserved="true"] > .routine:not([hidden]) {
+    margin-top: 8px;
+  }
+}
+@media (width >= 1580px) {
+  html[data-framed]:not([data-eye-console="true"]) .guide-band[data-reserved="true"] > :is(.procedure, .routine):not([hidden]) {
+    position: absolute;
+    z-index: 4;
+    inset-inline-end: 0;
+    width: 540px;
+    top: calc(100% + 4px);
+  }
+  html[data-framed]:not([data-eye-console="true"]) .guide-band[data-reserved="true"] > .procedure:not([hidden]) ~ .routine {
+    top: calc(100% + var(--guide-h) + 8px);
+  }
+}
 
 /* Standalone tracker rig: reserve the lower commands, including Back, in
  * addition to the header, guide and readout. Use the same reservation
