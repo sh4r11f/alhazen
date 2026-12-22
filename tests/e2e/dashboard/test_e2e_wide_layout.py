@@ -326,10 +326,14 @@ def test_launch_blocker_survives_background_redraw(
     release_background_poll(page, polled)
     tab.wait_for_function("form => !form.isConnected", arg=before)
     assert details.evaluate("el => el.open") == (state == "open")
-    assert summary.evaluate("el => el === document.activeElement") == (state != "changed")
+    assert summary.evaluate("el => el === document.activeElement")
     assert (new_reason if state == "changed" else DISPLAY_PROBLEM) in summary.inner_text()
     if state != "changed":
         assert tab.evaluate("scrollY") == scroll_y
+    else:
+        tab.keyboard.press("Enter")
+        details.locator("p").wait_for()
+        assert details.locator("p").inner_text() == new_reason
 
 
 @pytest.mark.parametrize(

@@ -87,8 +87,8 @@
     return (next) => {
       const details = next?.querySelector('.launch-blocker details');
       const summary = details?.querySelector('summary');
-      if (!summary || summary.textContent !== reason) return;
-      details.open = open;
+      if (!summary) return;
+      details.open = open && summary.textContent === reason;
       if (focused && !document.querySelector('dialog[open]')) summary.focus({preventScroll: true});
     };
   }
