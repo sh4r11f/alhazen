@@ -268,7 +268,9 @@ def test_watch_live_shows_a_session_of_another_experiment_and_says_it_only_watch
         shown = {r["run_id"]: r for r in listed["runs"]}
         assert listed["active"] == OTHER and shown[OTHER]["experiment"] == "x"
         assert shown[OTHER]["monitor"] is True and shown[OTHER]["watch_only"] == WATCH_ONLY
-        assert shown["1" * 32]["watch_only"] is None
+        # A machine with no library lists no other run; one with it, the library's.
+        assert set(shown) == ({OTHER, "1" * 32} if connected else {OTHER})
+        assert not connected or shown["1" * 32]["watch_only"] is None
         assert window.call("snapshot", {"run_id": OTHER})["result"]["state"]["revision"] == 5
         assert window.call("assets", {"run_id": OTHER})["result"]["assets"]
         for topic in ("streams", "gaze", "trial", "camera"):
@@ -278,6 +280,13 @@ def test_watch_live_shows_a_session_of_another_experiment_and_says_it_only_watch
         if connected:
             rig.workspace.active = "1" * 32
             assert not any(r["watch_only"] for r in window.call("runs")["result"]["runs"])
+        # Ended, it is a run of an experiment the paired page is not told of.
+        rig.workspace.runs[OTHER].update(status="completed", task="only-at-the-rig")
+        rig.workspace.active = None
+        listed = window.call("runs")["result"]
+        assert listed["active"] is None
+        assert [r["run_id"] for r in listed["runs"]] == (["1" * 32] if connected else [])
+        assert OTHER not in json.dumps(listed) and "only-at-the-rig" not in json.dumps(listed)
     finally:
         link.stop()
         thread.join(5)
