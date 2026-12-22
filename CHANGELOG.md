@@ -84,6 +84,10 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Fixed
 
+- Collapsed live-monitor warnings put the problem before the explanation;
+  a note reporting zero dropped frames no longer warns on that count.
+- Session setup keeps the unregistered-subject section open when a
+  background response redraws the form.
 - Live monitor plots now fill responsive cards instead of leaving a band of
   unused space beneath the chart. Compact empty cards stay below populated
   charts, and warnings remain visible when chart notes are collapsed.

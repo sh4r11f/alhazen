@@ -231,29 +231,68 @@ def ranged_estimate_project(home: Path) -> Path:
     return project
 
 
+def test_subject_section_stays_open_on_first_background_redraw(
+    page: Page, dashboard: Dashboard
+) -> None:
+    tab = page.page
+    tab.set_viewport_size({"width": 390, "height": 660})
+    tab.goto("about:blank")
+    polled: list[Any] = []
+    requests = 0
+
+    def delay_poll(route: Any) -> None:
+        nonlocal requests
+        requests += 1
+        if requests == 2:
+            polled.append(route)
+        else:
+            route.continue_()
+
+    tab.route("**/api/state", delay_poll)
+    project = dashboard.project("audit_scaffold")["id"]
+    tab.goto(f"{dashboard.origin}/#/setup?project={project}&mode=test")
+    typed = tab.locator("#launch-form details.typed")
+    typed.locator("summary").click()
+    subject = typed.locator("[name=usubject]")
+    subject.wait_for()
+    typed.evaluate("el => { el.dataset.beforePoll = 'true'; }")
+
+    def poll_requested() -> Any:
+        if polled:
+            return polled.pop(0)
+        tab.wait_for_timeout(50)
+        return None
+
+    wait_for(poll_requested, "the dashboard's first background poll").continue_()
+    tab.wait_for_function("""() => {
+        const typed = document.querySelector('#launch-form details.typed');
+        return typed && !typed.dataset.beforePoll;
+    }""")
+    assert subject.is_visible()
+
+
 @pytest.mark.parametrize(
     ("width", "theme"), [(390, "light"), (390, "dark"), (1010, "light"), (2900, "light")]
 )
 def test_run_controls_stay_at_the_top(
     page: Page, dashboard: Dashboard, width: int, theme: str, request: pytest.FixtureRequest
 ) -> None:
+    def mismatched_display(route: Any) -> None:
+        response = route.fetch()
+        data = response.json()
+        for rig in data["configs"]:
+            rig["display"] = {
+                "surface": [1280, 720],
+                "problem": "The rig config does not match the fullscreen drawing surface.",
+            }
+        route.fulfill(response=response, json=data)
+
     page.page.set_viewport_size({"width": width, "height": 660})
+    page.page.route("**/api/machine-rigs", mismatched_display)
     if width == 390:
-
-        def mismatched_display(route: Any) -> None:
-            response = route.fetch()
-            data = response.json()
-            for rig in data["configs"]:
-                rig["display"] = {
-                    "surface": [1280, 720],
-                    "problem": "The rig config does not match the fullscreen drawing surface.",
-                }
-            route.fulfill(response=response, json=data)
-
         project = request.getfixturevalue("ranged_estimate_project")
         if not any(p["name"] == project.name for p in dashboard.get("/api/state")["projects"]):
             dashboard.post("/api/manage/register", {"path": str(project), "python": ""})
-        page.page.route("**/api/machine-rigs", mismatched_display)
         with page.page.expect_response(
             lambda response: (
                 response.url.endswith("/api/estimate")
@@ -282,9 +321,9 @@ def test_run_controls_stay_at_the_top(
     )
     assert bar.get_by_text("Cannot start.", exact=True).is_visible()
     fix = bar.get_by_role("button", name="Fix", exact=True)
-    assert fix.is_visible()
+    fix.wait_for()
+    assert fix.get_attribute("data-name") == "r4-rig"
     if width == 390:
-        assert fix.get_attribute("data-name") == "r4-rig"
         page.page.evaluate("scrollTo(0, 450)")
     reason = bar.locator(".launch-blocker summary")
     full_reason = bar.locator(".launch-blocker details p")
@@ -332,6 +371,33 @@ def test_run_controls_stay_at_the_top(
     target.focus()
     page.page.keyboard.press("Enter")
     assert not page.page.locator("[data-act=r4-stop]").count()
+
+
+def test_launch_bar_shows_estimate_refusal_without_fix(page: Page, dashboard: Dashboard) -> None:
+    message = "Run mode records real data, but this rig sets `real_data: false`."
+
+    def no_display_problem(route: Any) -> None:
+        response = route.fetch()
+        data = response.json()
+        for rig in data["configs"]:
+            rig["display"] = {}
+        route.fulfill(response=response, json=data)
+
+    page.page.route("**/api/machine-rigs", no_display_problem)
+    page.page.route(
+        "**/api/estimate",
+        lambda route: route.fulfill(json={"status": "refused", "reason": message}),
+    )
+    setup(page, dashboard, "run")
+    put(page, "usubject", "s01")
+    put(page, "uinitials", "AB")
+
+    bar = page.page.locator(".launchbar")
+    summary = bar.locator(".launch-blocker summary").filter(has_text=message)
+    summary.wait_for()
+    assert summary.inner_text() == f"Cannot start. {message}"
+    assert bar.get_by_role("button", name="Fix", exact=True).count() == 0
+    assert bar.locator("[data-act=r4-start]").is_disabled()
 
 
 def test_simulated_monitor_cards_stay_put_and_fill_their_room(
@@ -458,7 +524,7 @@ def test_simulated_monitor_cards_stay_put_and_fill_their_room(
                 has_text="42 dropped frames"
             )
             summary = note.locator("summary")
-            assert summary.is_visible() and summary.inner_text().startswith("Warning:")
+            assert summary.is_visible() and summary.inner_text() == "Warning: 42 dropped frames"
             summary.press("Enter")
             assert note.locator(".note-full").is_visible()
             summary.click()
