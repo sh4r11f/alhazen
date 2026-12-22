@@ -164,9 +164,33 @@ _HOMES = {
 }
 
 
+_SUBPACKAGES = frozenset(
+    {
+        "_atomic",
+        "config",
+        "core",
+        "data",
+        "devices",
+        "display",
+        "errors",
+        "live_monitor",
+        "neural",
+        "paradigms",
+        "session",
+        "stimuli",
+        "task",
+        "training",
+    }
+)
+
+
 def __getattr__(name: str) -> Any:
     home = _HOMES.get(name)
     if home is None:
+        if name in _SUBPACKAGES:
+            # ``import alhazen; alhazen.task`` worked while the names above
+            # were imported eagerly, and still does.
+            return import_module(f"{__name__}.{name}")
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     value = getattr(import_module(home), name)
     globals()[name] = value
@@ -174,7 +198,7 @@ def __getattr__(name: str) -> Any:
 
 
 def __dir__() -> list[str]:
-    return sorted({*globals(), *_HOMES})
+    return sorted({*globals(), *_HOMES, *_SUBPACKAGES})
 
 
 __all__ = [

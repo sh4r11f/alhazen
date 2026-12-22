@@ -52,3 +52,17 @@ def test_the_public_names_are_the_declared_ones():
 def test_a_name_that_is_not_public_is_an_attribute_error():
     with pytest.raises(AttributeError, match="no attribute 'nothing_here'"):
         alhazen.nothing_here  # noqa: B018
+
+
+@pytest.mark.parametrize("name", sorted(alhazen._SUBPACKAGES))
+def test_a_subpackage_is_still_reachable_after_a_bare_import(name):
+    """``import alhazen; alhazen.task.phases`` worked when the package
+    imported everything it exports; a fresh interpreter still finds it."""
+    done = subprocess.run(
+        [sys.executable, "-c", f"import alhazen; alhazen.{name}"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    assert done.returncode == 0, done.stderr
