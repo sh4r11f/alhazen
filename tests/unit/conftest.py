@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import pytest
@@ -57,3 +58,21 @@ def bench_rig(monkeypatch: pytest.MonkeyPatch) -> None:
         stand_ins, "STAND_IN_BACKENDS", {device: frozenset() for device in stand_ins.RIG_DEVICES}
     )
     monkeypatch.setattr(stand_ins, "_declares_stand_in", lambda device, obj: False)
+
+
+# Set in the CI job that installs bubblewrap: there a test that needs the sandbox fails,
+# with the reason, when the sandbox is missing or does not work. Elsewhere it is skipped.
+REQUIRE_SANDBOX = "ALHAZEN_REQUIRE_SANDBOX"
+
+
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    if item.get_closest_marker("sandbox") is None:
+        return
+    from alhazen.agent.isolated import Checker
+
+    checker, reason = Checker.detect()
+    if checker is not None:
+        return
+    if os.environ.get(REQUIRE_SANDBOX, "").strip() not in ("", "0"):
+        pytest.fail(f"{REQUIRE_SANDBOX} is set, and the sandbox cannot be used: {reason}")
+    pytest.skip(f"no process sandbox on this host: {reason}")

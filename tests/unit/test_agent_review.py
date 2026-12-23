@@ -533,12 +533,7 @@ def test_there_is_no_fallback_sandbox(monkeypatch):
     assert not hasattr(isolated, "_unshare")
 
 
-def _sandbox_available() -> bool:
-    checker, _ = Checker.detect()
-    return checker is not None
-
-
-@pytest.mark.skipif(not _sandbox_available(), reason="no process sandbox on this host")
+@pytest.mark.sandbox
 def test_in_the_real_sandbox_the_store_is_hidden_and_the_network_is_gone(tmp_path):
     store = tmp_path / "secret-store"
     store.mkdir()
@@ -577,7 +572,7 @@ def test_the_self_test_takes_nothing_it_expects_from_the_bind_list(monkeypatch):
     compile(seen["probe"], "probe", "exec")
 
 
-@pytest.mark.skipif(not _sandbox_available(), reason="no process sandbox on this host")
+@pytest.mark.sandbox
 def test_in_the_real_sandbox_only_the_check_folder_can_be_written_or_read():
     import tempfile
     from pathlib import Path
