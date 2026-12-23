@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -47,14 +49,21 @@ def assert_card_spacing(cards: list[dict[str, Any]]) -> None:
             assert 0 <= below["y"] - c["y"] - c["height"] <= 24, (c, below)
 
 
-def assert_reward_footer(grid: Any) -> None:
-    reward = grid.locator(".panel").filter(has_text="Reward earned")
-    controls = reward.locator("footer summary, footer button")
-    boxes = controls.evaluate_all("""controls => controls.map(el => {
-        const {x, y, right, height} = el.getBoundingClientRect();
-        return {x, y: y + height / 2, right};
-    })""")
-    footer = reward.locator("footer").bounding_box()
+def assert_reward_footer(document: Any) -> None:
+    layout = document.evaluate("""() => {
+        const card = [...document.querySelectorAll('#grid .panel')].find(
+            card => card.querySelector('h2').textContent === 'Reward earned'
+        );
+        const footer = card.querySelector('footer');
+        return {
+            footer: footer.getBoundingClientRect().toJSON(),
+            boxes: [...footer.querySelectorAll('summary, button')].map(el => {
+                const {x, y, right, height} = el.getBoundingClientRect();
+                return {x, y: y + height / 2, right};
+            }),
+        };
+    }""")
+    footer, boxes = layout["footer"], layout["boxes"]
     assert len(boxes) == 4 and max(b["y"] for b in boxes) - min(b["y"] for b in boxes) < 3, boxes
     assert all(footer["x"] <= b["x"] < b["right"] <= footer["x"] + footer["width"] for b in boxes)
 
@@ -112,8 +121,8 @@ def test_framed_target_map_fits_its_card(page: Page, dashboard: Dashboard) -> No
     target = frame.locator(".tm-target[data-n='2']")
     target.press("Enter")
     assert "Target 2" in frame.locator(".tm-loupe-head").inner_text()
-    card = frame.locator(".panel").filter(has=frame.locator(".tm[data-loupe=below]"))
-    bounds = card.evaluate("""card => {
+    bounds = page.page.main_frame.child_frames[0].evaluate("""() => {
+        const card = document.querySelector('.panel:has(.tm[data-loupe=below])');
         const bottom = selector => card.querySelector(selector).getBoundingClientRect().bottom;
         const top = selector => card.querySelector(selector).getBoundingClientRect().top;
         return {
@@ -170,13 +179,14 @@ def test_framed_procedure_does_not_cover_trial(
     context.route("**/api/**", monitor_api)
     tab.goto(f"{dashboard.origin}/guide-frame")
     frame = tab.frame_locator("iframe")
-    band = frame.locator("#guide-band")
     active_target = frame.locator("#trial-stage .tm-walk[data-state=active]")
     active_target.wait_for()
-    idle_height = band.bounding_box()["height"]
-    assert idle_height <= 40
-    trial_view = frame.locator("#trial-view")
-    idle_y = trial_view.bounding_box()["y"]
+    document = tab.main_frame.child_frames[0]
+    idle = document.evaluate("""() => ({
+        bandHeight: document.querySelector('#guide-band').getBoundingClientRect().height,
+        trialY: document.querySelector('#trial-view').getBoundingClientRect().y,
+    })""")
+    assert idle["bandHeight"] <= 40
     state.update(
         revision=2,
         status="calibrating",
@@ -190,18 +200,22 @@ def test_framed_procedure_does_not_cover_trial(
     )
     frame.locator("#procedure").wait_for()
     frame.locator("#routine").wait_for()
-    separation = """trial => {
-        const a = trial.getBoundingClientRect();
-        return ['procedure', 'routine'].map(id => {
+    layout = document.evaluate("""() => {
+        const trial = document.querySelector('#trial-view').getBoundingClientRect();
+        const gaps = ['procedure', 'routine'].map(id => {
             const b = document.getElementById(id).getBoundingClientRect();
-            return Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom,
-                a.top - b.bottom);
+            return Math.max(b.left - trial.right, trial.left - b.right, b.top - trial.bottom,
+                trial.top - b.bottom);
         });
-    }"""
-    assert min(trial_view.evaluate(separation)) >= 0
+        return {
+            gap: Math.min(...gaps),
+            bandHeight: document.querySelector('#guide-band').getBoundingClientRect().height,
+            trialY: trial.y,
+        };
+    }""")
+    assert layout.pop("gap") >= 0
     if width == 1650:
-        assert band.bounding_box()["height"] == idle_height
-        assert trial_view.bounding_box()["y"] == idle_y
+        assert layout == idle
     frame.locator("#trial-trail").click(trial=True)
     assert active_target.is_visible()
     assert not page.errors, page.errors
@@ -271,17 +285,46 @@ def test_subject_section_stays_open_on_first_background_redraw(
     typed.locator("summary").click()
     subject = typed.locator("[name=usubject]")
     subject.wait_for()
-    typed.evaluate("el => { el.dataset.beforePoll = 'true'; }")
+    tab.evaluate("""() => {
+        document.querySelector('#launch-form details.typed').dataset.beforePoll = 'true';
+    }""")
 
     release_background_poll(page, polled)
-    tab.wait_for_function("""() => {
-        const typed = document.querySelector('#launch-form details.typed');
-        return typed && !typed.dataset.beforePoll;
-    }""")
+    wait_for(
+        lambda: tab.evaluate("""() => {
+            const typed = document.querySelector('#launch-form details.typed');
+            return typed && !typed.dataset.beforePoll;
+        }"""),
+        "the subject section to be redrawn",
+    )
     assert subject.is_visible()
 
 
 DISPLAY_PROBLEM = "The rig config does not match the fullscreen drawing surface."
+
+
+@contextmanager
+def frequent_launch_redraws(tab: Any) -> Iterator[None]:
+    timer = tab.evaluate("""() => new Promise(resolve => {
+        const redraw = K.onRefresh.find(refresh => refresh.name === 'launchRow');
+        const timer = setInterval(() => {
+            redraw();
+            resolve(timer);
+        }, 4);
+    })""")
+    try:
+        yield
+    finally:
+        tab.evaluate("timer => clearInterval(timer)", timer)
+
+
+def blocker_state(tab: Any) -> dict[str, Any]:
+    return tab.evaluate("""() => {
+        const details = document.querySelector('.launchbar .launch-blocker details');
+        const summary = details.querySelector('summary');
+        return {open: details.open, focused: summary === document.activeElement,
+                reason: summary.textContent, scrollY};
+    }""")
 
 
 def mismatched_display(route: Any, problem: str = DISPLAY_PROBLEM) -> None:
@@ -312,10 +355,14 @@ def test_launch_blocker_survives_background_redraw(
     if state == "closed":
         tab.keyboard.press("Enter")
         details.locator("p").wait_for(state="hidden")
-    assert summary.evaluate("el => el === document.activeElement")
+    with frequent_launch_redraws(tab):
+        assert blocker_state(tab)["focused"]
 
-    before = tab.locator("#launch-form").element_handle()
-    scroll_y = tab.evaluate("() => { scrollTo(0, 350); return scrollY; }")
+    scroll_y = tab.evaluate("""() => {
+        document.querySelector('#launch-form').dataset.beforePoll = 'true';
+        scrollTo(0, 350);
+        return scrollY;
+    }""")
     assert scroll_y == 350
     new_reason = "The fullscreen display changed."
     if state == "changed":
@@ -324,12 +371,19 @@ def test_launch_blocker_survives_background_redraw(
             new_reason,
         )
     release_background_poll(page, polled)
-    tab.wait_for_function("form => !form.isConnected", arg=before)
-    assert details.evaluate("el => el.open") == (state == "open")
-    assert summary.evaluate("el => el === document.activeElement")
-    assert (new_reason if state == "changed" else DISPLAY_PROBLEM) in summary.inner_text()
+    wait_for(
+        lambda: tab.evaluate(
+            "() => document.querySelector('#launch-form:not([data-before-poll])') !== null"
+        ),
+        "the launch form to be redrawn",
+    )
+    with frequent_launch_redraws(tab):
+        blocker = blocker_state(tab)
+        assert blocker["open"] == (state == "open")
+        assert blocker["focused"]
+        assert (new_reason if state == "changed" else DISPLAY_PROBLEM) in blocker["reason"]
     if state != "changed":
-        assert tab.evaluate("scrollY") == scroll_y
+        assert blocker["scrollY"] == scroll_y
     else:
         tab.keyboard.press("Enter")
         details.locator("p").wait_for()
@@ -369,13 +423,19 @@ def test_run_controls_stay_at_the_top(
         setup(page, dashboard, "run")
     if theme == "dark":
         page.page.evaluate("K.acts['r4-theme']({dataset:{arg:'dark'}})")
-        page.page.wait_for_function("document.documentElement.dataset.theme === 'dark'")
+        wait_for(
+            lambda: tab.evaluate("() => document.documentElement.dataset.theme === 'dark'"),
+            "dark theme",
+        )
     bar = page.page.locator(".launchbar")
     form = page.page.locator("#launch-form")
     target = form.locator("[name=extra]")
-    assert bar.evaluate(
-        "bar => bar.compareDocumentPosition(document.querySelector('#launch-form')) & 4"
-    )
+    with frequent_launch_redraws(tab):
+        assert tab.evaluate("""() => {
+            const bar = document.querySelector('.launchbar');
+            const form = document.querySelector('#launch-form');
+            return Boolean(bar.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING);
+        }""")
     assert bar.get_by_text("Cannot start.", exact=True).is_visible()
     fix = bar.get_by_role("button", name="Fix", exact=True)
     fix.wait_for()
@@ -385,11 +445,16 @@ def test_run_controls_stay_at_the_top(
     reason = bar.locator(".launch-blocker summary")
     full_reason = bar.locator(".launch-blocker details p")
     assert not full_reason.is_visible()
-    line = reason.locator("span")
-    tab.evaluate("document.fonts.ready.then(() => true)")
-    assert line.evaluate("el => getComputedStyle(el).textOverflow") == "ellipsis"
-    if width <= 1010:
-        assert line.evaluate("el => el.scrollWidth > el.clientWidth")
+    tab.evaluate("() => document.fonts.ready.then(() => true)")
+    with frequent_launch_redraws(tab):
+        line = tab.evaluate("""() => {
+            const line = document.querySelector('.launchbar .launch-blocker summary span');
+            return {overflow: getComputedStyle(line).textOverflow,
+                    clipped: line.scrollWidth > line.clientWidth};
+        }""")
+        assert line["overflow"] == "ellipsis"
+        if width <= 1010:
+            assert line["clipped"]
     reason.click()
     full_reason.wait_for()
     assert full_reason.is_visible()
@@ -401,36 +466,42 @@ def test_run_controls_stay_at_the_top(
     full_reason.wait_for()
     tab.keyboard.press("Enter")
     full_reason.wait_for(state="hidden")
-    tab.wait_for_function("""() => {
-        const bar = document.querySelector('.launchbar');
-        return bar && !bar.querySelector('.launch-blocker details[open]') &&
-            parseFloat(getComputedStyle(document.documentElement).scrollPaddingBlockStart) ===
-            bar.offsetHeight;
-    }
-    """)
-    target.evaluate("el => el.scrollIntoView({block:'start', behavior:'instant'})")
-    tab.wait_for_function("scrollY > 0")
-    geometry = bar.evaluate("""bar => {
-        const {y, height, bottom} = bar.getBoundingClientRect();
-        const {top} = document.querySelector('#launch-form [name=extra]').getBoundingClientRect();
-        return {y, height, bottom, targetTop: top, scrollY};
-    }""")
+    with frequent_launch_redraws(tab):
+        wait_for(
+            lambda: tab.evaluate("""() => {
+                const bar = document.querySelector('.launchbar');
+                const padding = getComputedStyle(document.documentElement).scrollPaddingBlockStart;
+                return bar && !bar.querySelector('.launch-blocker details[open]') &&
+                    parseFloat(padding) === bar.offsetHeight;
+            }"""),
+            "the collapsed launch bar's scroll clearance",
+        )
+        tab.evaluate("""() => {
+            document.querySelector('#launch-form [name=extra]')
+                .scrollIntoView({block: 'start', behavior: 'instant'});
+        }""")
+        wait_for(lambda: tab.evaluate("() => scrollY > 0"), "the form to scroll")
+        selectors = ".est, .simfirst, .go" + (", .launch-blocker button" if width > 390 else "")
+        geometry = tab.evaluate(
+            """selectors => {
+            const bar = document.querySelector('.launchbar');
+            const {y, height, bottom, left, right} = bar.getBoundingClientRect();
+            const target = document.querySelector('#launch-form [name=extra]');
+            const targetTop = target.getBoundingClientRect().top;
+            const controls = [...bar.querySelectorAll(selectors)]
+                .map(el => el.getBoundingClientRect());
+            return {
+                y, height, bottom, targetTop, scrollY,
+                rows: controls.map(rect => rect.top + rect.height / 2),
+                fits: controls.every(rect => rect.left >= left && rect.right <= right),
+            };
+        }""",
+            selectors,
+        )
     assert 0 <= geometry["y"] <= 8 and geometry["height"] <= (110 if width == 390 else 62), geometry
-    selectors = ".est, .simfirst, .go" + (", .launch-blocker button" if width > 390 else "")
-    rows = bar.locator(selectors).evaluate_all(
-        """controls => controls.map(el => {
-            const {top, height} = el.getBoundingClientRect();
-            return top + height / 2;
-        })"""
-    )
+    rows = geometry["rows"]
     assert len(rows) == (3 if width == 390 else 4) and max(rows) - min(rows) <= 3, rows
-    assert bar.locator(selectors).evaluate_all("""controls => {
-        const bar = controls[0].closest('.launchbar').getBoundingClientRect();
-        return controls.every(el => {
-            const {left, right} = el.getBoundingClientRect();
-            return left >= bar.left && right <= bar.right;
-        });
-    }""")
+    assert geometry["fits"], geometry
     assert geometry["targetTop"] >= geometry["bottom"] - 1, geometry
     target.focus()
     page.page.keyboard.press("Enter")
@@ -579,11 +650,12 @@ def test_simulated_monitor_cards_stay_put_and_fill_their_room(
             frame = saved.frame_locator("iframe")
             grid = frame.locator("#grid")
             grid.locator(".panel").first.wait_for()
-            cards = grid.evaluate(BOXES)
+            document = saved.main_frame.child_frames[0]
+            cards = document.evaluate(BOXES)
             assert len({c["x"] for c in cards if c["y"] == cards[0]["y"]}) >= columns
             assert all(c["width"] <= 560 for c in cards), cards
             assert_card_spacing(cards)
-            assert_reward_footer(grid)
+            assert_reward_footer(document)
             note = frame.locator(".panel-note[data-status=critical]").filter(
                 has_text="42 dropped frames"
             )
@@ -598,9 +670,9 @@ def test_simulated_monitor_cards_stay_put_and_fill_their_room(
             saved.goto(f"{dashboard.origin}/wide-saved")
             grid = saved.locator("#grid")
             grid.locator(".panel").first.wait_for()
-            cards = grid.evaluate(BOXES)
+            cards = saved.evaluate(BOXES)
             assert all(c["width"] <= 560 for c in cards)
             assert_card_spacing(cards)
-            assert_reward_footer(grid)
+            assert_reward_footer(saved)
     finally:
         saved.close()
