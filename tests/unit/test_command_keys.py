@@ -96,6 +96,21 @@ def test_only_plain_unmatched_keys_pass_through_and_late_chords_still_run():
     assert source.take_unmatched_keys() == []
 
 
+def test_shared_queue_keeps_the_earliest_answer_first_even_if_it_is_not_a_command_base():
+    queue = [("a", {}), ("p", {}), ("p", {"ctrl": True})]
+
+    def get_keys(names):
+        matches = [event for event in queue if names is None or event[0] in names]
+        queue[:] = [event for event in queue if event not in matches]
+        return matches
+
+    source = MergedCommands(KeyboardCommands({"ctrl+p": Command.PAUSE}, get_keys), lambda: None)
+    source.share_response_keys(("a", "p", "z"))
+    assert source.poll() == [Command.PAUSE]
+    queue.append(("z", {}))
+    assert source.read_response_keys(["a", "p", "z"]) == ["a", "p", "z"]
+
+
 def test_custom_screen_and_help_bindings():
     keymap = {
         "ctrl+q": Command.QUIT,

@@ -87,6 +87,11 @@ class KeyboardCommands:
         self._unmatched: list[str] = []
         self._deferred: list[Command] = []
         self._bases = self._base_keys()
+        self._poll_keys: list[str] | None = self._bases
+
+    def share_response_keys(self, names: tuple[str, ...] | None) -> None:
+        """Read commands and event-backed responses together, in arrival order."""
+        self._poll_keys = None if names is None else sorted({*self._bases, *names})
 
     @property
     def keymap(self) -> dict[str, Command]:
@@ -111,13 +116,8 @@ class KeyboardCommands:
     def _get_keys(self, names: list[str] | None) -> list[tuple[str, dict[str, bool]]]:
         """Read the queue, restricted to ``names`` (None means every key).
 
-        The restriction is not cosmetic: reading a key DRAINS it. During a
-        trial, poll() must ask only for the keys this map binds, or the
-        subject's response keys — polled from the same queue moments later in
-        the same frame (devices/response.py) — would simply never arrive.
-        poll_raw_keys() is the opposite case and passes None: it runs only
-        while the session is paused, nothing else is polling, and the keys it
-        waits for (space, q) are deliberately outside the command map.
+        Reading a key drains it. If the subject shares this queue, poll()
+        reads both sets of keys in a single call and buffers responses.
         """
         if self._key_getter is not None:
             return self._key_getter(names)
@@ -129,12 +129,12 @@ class KeyboardCommands:
 
     def poll(self) -> list[Command]:
         commands, self._deferred = self._deferred, []
-        for key, modifiers in self._get_keys(self._bases):
+        for key, modifiers in self._get_keys(self._poll_keys):
             name = key_binding(key, modifiers)
             cmd = self._command_for(name)
             if cmd is not None:
                 commands.append(cmd)
-            elif name == key.lower():
+            elif name == key.lower() or key.lower() not in self._bases:
                 self._unmatched.append(key)
         return commands
 
@@ -224,6 +224,11 @@ class MergedCommands:
     def take_unmatched_keys(self) -> list[str]:
         take = getattr(self._local, "take_unmatched_keys", None)
         return list(take()) if take is not None else []
+
+    def share_response_keys(self, names: tuple[str, ...] | None) -> None:
+        share = getattr(self._local, "share_response_keys", None)
+        if share is not None:
+            share(names)
 
     def read_response_keys(self, names: list[str] | None) -> list[str]:
         reader = getattr(self._local, "read_response_keys", None)

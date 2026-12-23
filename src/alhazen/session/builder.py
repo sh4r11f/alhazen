@@ -1692,12 +1692,16 @@ def build_session(
         if isinstance(response, SubjectKeyboard):
             read_response_keys = getattr(commands, "read_response_keys", None)
             take_unmatched_keys = getattr(commands, "take_unmatched_keys", None)
+            share_response_keys = getattr(commands, "share_response_keys", None)
             if (
                 read_response_keys is not None
                 and take_unmatched_keys is not None
+                and share_response_keys is not None
                 and getattr(commands, "keymap", None)
             ):
-                response.share_command_queue(read_response_keys, take_unmatched_keys)
+                response.share_command_queue(
+                    read_response_keys, take_unmatched_keys, share_response_keys
+                )
         # The second check, on the devices as constructed: a device the rig
         # file named with a real backend that came out as a stand-in is one,
         # and is refused like one the rig file named (the failure path above

@@ -149,9 +149,12 @@ class SubjectKeyboard:
         self,
         read: Callable[[list[str] | None], list[str]],
         take_unmatched: Callable[[], list[str]],
+        share_keys: Callable[[tuple[str, ...] | None], None],
     ) -> None:
         self._command_keys = read
         self._take_unmatched = take_unmatched
+        if self._key_getter is None:
+            share_keys(self._keys)
 
     def _get_keys(self) -> list[str]:
         if self._key_getter is not None:
