@@ -403,4 +403,5 @@ def test_a_built_wheel_carries_the_knowledge_file(tmp_path):
     wheel = next((tmp_path / "dist").glob("alhazen_vision-*.whl"))
     with zipfile.ZipFile(wheel) as archive:
         packed = archive.read("alhazen/agent/knowledge/experiment-anatomy.md")
-    assert packed.decode("utf-8") == prompts.knowledge()
+    # A Windows checkout may hold the file with CRLF line ends; reading it as text does not.
+    assert packed.decode("utf-8").replace("\r\n", "\n") == prompts.knowledge()
