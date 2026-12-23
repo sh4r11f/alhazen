@@ -933,11 +933,17 @@ def _check(
     budget: Budget,
     files: dict[str, bytes],
     expected: sessions.Expectation | None = None,
+    *,
+    despite_static: bool = False,
 ) -> tuple[list[contracts.Problem], Any]:
-    """Static problems and the execution report (None when nothing was executed)."""
+    """Static problems and the execution report (None when nothing was executed).
+    Attached originals are kept as they came and are not the draft's to repair, so
+    problems located in them are not reported (the draft's own files may import them).
+    ``despite_static`` runs the execution checks even when static problems were found: for
+    an existing experiment whose only static problems are ones it already had."""
     package = job.starter.package if job.starter else contracts.package_of(files)
-    problems = contracts.check(files, package)
-    if problems or job.checker is None:
+    problems = [p for p in contracts.check(files, package) if p.path not in job.sources]
+    if (problems and not despite_static) or job.checker is None:
         return problems, None
     left = budget.remaining_seconds() - MIN_REQUEST_SECONDS
     if left < MIN_CHECK_SECONDS:
@@ -959,7 +965,7 @@ def _baseline(job: Job, budget: Budget) -> tuple[set[str], dict[str, set[str]]]:
     """For a fork: the static problems and failing check steps the listing already has
     (each step with the test ids that failed in it, empty when unknown)."""
     base = {**job.base, **job.sources}
-    problems, report = _check(job, budget, base)
+    problems, report = _check(job, budget, base, despite_static=True)
     statics = {f"{p.path}: {p.message}" for p in problems}
     steps = (
         {s.name: set(s.failed_tests) for s in report.steps if not s.ok}
@@ -1000,6 +1006,8 @@ def _review(
     known: tuple[set[str], dict[str, set[str]]] | None = None
     new_failures: dict[str, list[str]]
     history: list[dict[str, Any]] = []
+    # Execution steps that failed in the last check that ran, until a later run passes them.
+    unverified: list[Any] = []
     while True:
         new_failures = {}
         files = assemble(job, written, deleted)
@@ -1014,6 +1022,15 @@ def _review(
             statics, steps = known
             kept = [p for p in problems if f"{p.path}: {p.message}" not in statics]
             inherited += [str(p) for p in problems if p not in kept]
+            if problems and not kept and report is None:
+                # Only static problems the experiment already had: they do not excuse the
+                # change from its tests, which are compared with the base's below.
+                _, report = _check(job, budget, files, expected, despite_static=True)
+                failing_steps = (
+                    [s for s in report.steps if not s.ok]
+                    if report is not None and report.ran
+                    else []
+                )
             problems = kept
             inherited += [s.name for s in failing_steps if _inherited_step(s, steps)]
             new_failures = {
@@ -1036,6 +1053,17 @@ def _review(
             len(problems),
             [f"{s.name}: {_last_line(s.tail)}" for s in failing_steps],
         )
+        executed = report is not None and report.ran
+        if unverified and not problems and not executed and job.checker is not None:
+            # A failed execution check is settled only by running it again.
+            raise DraftStopped(
+                "The repair could not be rechecked: there was not enough time left to run "
+                "the checks again. The last check failed: "
+                + "; ".join(f"{s.name} failed: " + _step_line(s) for s in unverified)[:1_200],
+                next((s.session for s in unverified if s.session is not None), None),
+            )
+        if executed:
+            unverified = failing_steps
         if not problems and not failing_steps:
             return _checks_report(job, report, rounds, history, inherited, expected, budget), last
         if rounds >= MAX_REPAIR_ROUNDS:
