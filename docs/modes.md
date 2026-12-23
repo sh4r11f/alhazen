@@ -278,8 +278,8 @@ own `participants.tsv` and database ([data on disk](data.md)).
 
 A gaze-contingent task on a rig with no gaze source ends every trial
 `NO_FIXATION`. That is a non-completed outcome, so its condition is re-served,
-so the session never ends. Correct for the experiment, useless as a smoke
-test. `simulate` substitutes a subject:
+and no trial of the session is ever completed. Correct for the experiment,
+useless as a smoke test. `simulate` substitutes a subject:
 
 ```python
 from alhazen.modes.simulation import Simulation
@@ -293,6 +293,35 @@ class MyTask(Task):
             describe={"seed": seed},
         )
 ```
+
+**A simulated subject that never completes a trial stops the session.** An
+autopilot does the same thing on every trial, so one whose gaze never lands
+in the fixation window ends every trial `NO_FIXATION`, and nobody is there to
+answer a pause. Wherever the task's autopilot supplies gaze — `simulate`, and
+`--gaze autopilot` in the other modes, with a window or `--headless` — 50
+trials in a row that were not completed end the session:
+
+```text
+Stopped: 50 trials in a row were not completed (50 NO_FIXATION). The simulated
+participant never did what the task waits for. Check the gaze that
+MyTask.simulation() returns against the fixation window.
+```
+
+The message counts each outcome of the streak, and names the fixation window
+only when every one of them is about fixation. The session is torn down as
+any other: its files are closed, the trials so far stay under the rehearsal
+root, `session.json` says `"status": "stopped"` with this sentence as
+`status_reason`, `session.log` has it, and the command exits 1, so the
+dashboard files the run as failed with the sentence and not as completed.
+
+What counts is what the task's own `max_consecutive_failures` counts: a
+completed trial and a `DROPPED_FRAMES` trial end the streak, a `PAUSED` trial
+and one a device cut short neither count nor end it. The count is separate
+from the task's, whose pause resumes by itself with nobody in the chair. The
+50 is a constant (`AUTOPILOT_MAX_CONSECUTIVE_FAILURES` in
+`alhazen/session/streaks.py`), not a setting, and a session with a person in
+the chair — `run`, `training` and `test` without the autopilot — has no such
+limit.
 
 `task` is there because one of alhazen's experiments needs it: its autopilot's
 gaze has to know where *this trial's* target is, and target position is drawn
