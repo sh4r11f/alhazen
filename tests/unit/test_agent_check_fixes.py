@@ -25,6 +25,7 @@ from tests.unit.test_agent_review import (
 from alhazen.agent import drafts, providers, sessions
 from alhazen.agent.attachments import Attachment
 from alhazen.agent.isolated import Report, Step
+from alhazen.platform_client.errors import InvalidRequest
 
 
 def expectation(**condition: Any) -> sessions.Expectation:
@@ -142,3 +143,27 @@ def test_a_google_model_is_the_same_by_name_or_by_resource_name(model):
     assert providers.max_output_tokens("google", model) == providers.max_output_tokens(
         "google", "gemini-2.5-pro"
     )
+
+
+# ---------------------------------------------------------------- a methods section
+def test_a_forty_thousand_character_description_fits_the_whole_draft_limits(bench):
+    make, shelf, use, _ = bench
+    methods = ("Observers reported the tilt of a grating. " * 1_000)[:40_000].rstrip()
+    methods = methods + "." * (40_000 - len(methods))
+    assert len(methods) == 40_000
+    fake = use(plan(*REQUIRED), write({}), repair({TASK: GOOD_TASK}))
+    made = make().new_experiment(ME, TITLE, methods)
+    # The plan, one batch and one repair: each carried the description whole, never cut.
+    assert len(fake.calls) == 3 and all(methods in call["text"] for call in fake.calls)
+    assert made["checks"]["repairs"] == 1
+    generation = made["generation"]
+    limits = generation["limits"]
+    assert limits["requests"] == 32 and limits["inputTokens"] == 2_000_000
+    assert generation["requests"] == 3 <= limits["requests"]
+    # What the draft reserved before each request (an upper bound: a token per byte of the
+    # prompts, the guide and the request) stays far inside the whole-draft input limit.
+    reserved = sum(drafts.input_bound(call["system"], call["text"], 0) for call in fake.calls)
+    assert 3 * 40_000 < reserved < limits["inputTokens"] // 4, reserved
+    with pytest.raises(InvalidRequest, match="40,001 characters long; at most 40,000"):
+        make().new_experiment(ME, TITLE, methods + "x")
+    assert len(fake.calls) == 3

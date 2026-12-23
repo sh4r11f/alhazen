@@ -148,7 +148,7 @@ def test_the_request_is_checked_before_anything_is_asked(use):
         ({"title": "  "}, "Name the experiment"),
         ({"brief": ""}, "Describe the experiment"),
         ({"brief": "", "base": experiment()}, "what should change"),
-        ({"brief": "x" * (builder.MAX_BRIEF_CHARS + 1)}, "longer than 6000 characters"),
+        ({"brief": "x" * 40_001}, "40,001 characters long; at most 40,000 are accepted"),
         ({"provider": "nobody"}, "Unknown AI provider"),
         ({"key": ""}, "API key"),
         ({"knowledge": "  "}, "knowledge text is empty"),

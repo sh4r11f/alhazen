@@ -26,7 +26,8 @@ from alhazen.agent import prompts as _prompts
 from alhazen.agent.checks import apply_change, check_draft_files
 from alhazen.platform_client.errors import InvalidRequest
 
-MAX_BRIEF_CHARS = 6_000
+# A methods section runs to tens of thousands of characters; longer text is refused, never cut.
+MAX_BRIEF_CHARS = 40_000
 NO_CHECKER = "no process sandbox was configured for this host"
 PACKAGED_KNOWLEDGE = "packaged"
 
@@ -57,8 +58,9 @@ def clean_title(title: Any) -> str:
     return out
 
 
-def clean_brief(brief: Any, *, change: bool = False) -> str:
-    """The description, stripped and bounded (``MAX_BRIEF_CHARS``)."""
+def clean_brief(brief: Any, *, change: bool = False, limit: int = MAX_BRIEF_CHARS) -> str:
+    """The description, stripped and bounded: at most ``limit`` characters (a caller with a
+    tighter bound of its own passes it). A longer one is refused whole, never shortened."""
     out = str(brief or "").strip()
     if not out:
         raise InvalidRequest(
@@ -66,8 +68,11 @@ def clean_brief(brief: Any, *, change: bool = False) -> str:
             if change
             else "Describe the experiment in a few sentences"
         )
-    if len(out) > MAX_BRIEF_CHARS:
-        raise InvalidRequest(f"The description is longer than {MAX_BRIEF_CHARS} characters")
+    if len(out) > limit:
+        raise InvalidRequest(
+            f"The description is {len(out):,} characters long; at most {limit:,} are accepted. "
+            "Shorten it, or attach the full text as a file"
+        )
     return out
 
 
