@@ -56,6 +56,7 @@ import numpy as np
 from alhazen.config.calibration_images import catalog, image_names, verified_bytes
 from alhazen.config.models import (
     RING_MOTIONS,
+    STANDARD_TARGET_COLOR,
     STANDARD_TARGET_DIAMETER_PX,
     CalibrationPulseConfig,
     CalibrationRingKnockConfig,
@@ -590,10 +591,18 @@ class TargetPresenter:
         self._inner: Any = None
         self._stims: dict[str, Any] = {}
         self._sizes: dict[str, tuple[float, float]] = {}
+        hex_color = self._config.dot_color
+        rgb = tuple(int(hex_color[i : i + 2], 16) / 127.5 - 1.0 for i in (1, 3, 5))
+        if hex_color.lower() == STANDARD_TARGET_COLOR and (
+            sum(
+                channel * weight
+                for channel, weight in zip(window.color, (0.2126, 0.7152, 0.0722), strict=True)
+            )
+            < -0.5
+        ):
+            rgb = (1.0, 1.0, 1.0)
         if self._config.appearance == "standard":
             radius = self._config.dot_size_px / 2.0
-            hex_color = self._config.dot_color
-            rgb = tuple(int(hex_color[i : i + 2], 16) / 127.5 - 1.0 for i in (1, 3, 5))
             self._outer = visual.Circle(
                 window,
                 radius=radius,
@@ -632,15 +641,13 @@ class TargetPresenter:
                 self._ring_base_px = self._config.dot_size_px
             else:
                 self._ring_base_px = float(screen.size2px(self._config.image_size_dva))
-            hex_color = self._config.dot_color
-            ring_rgb = tuple(int(hex_color[i : i + 2], 16) / 127.5 - 1.0 for i in (1, 3, 5))
             self._ring = visual.Circle(
                 window,
                 radius=self._ring_base_px / 2.0,
                 edges=128,
                 units="pix",
                 fillColor=None,
-                lineColor=ring_rgb,
+                lineColor=rgb,
                 lineWidth=ring_line_px(block.line_width_dva, screen),
             )
 
