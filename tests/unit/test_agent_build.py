@@ -130,6 +130,10 @@ def test_an_existing_experiment_is_changed_from_its_files(use):
     assert base == experiment()  # the caller's files are not touched
     use(plan("configs/task.yaml"))
     assert "(version unversioned)" in fake_text(use, base)
+    # The existing experiment's title is used as it is, even a blank one.
+    fake = use(plan("configs/task.yaml"))
+    ask(title=" ", brief="x", base=base)
+    assert "Experiment:   (version unversioned)" in fake.calls[0]["text"]
 
 
 def fake_text(use, base) -> str:

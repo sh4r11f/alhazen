@@ -127,7 +127,8 @@ def build(
     (an ``InvalidRequest``) with the reason and what was spent; a provider failure inside a
     draft is reported the same way. Nothing is returned in part."""
     changing = base is not None
-    title = clean_title(title)
+    # An existing experiment is named as it names itself; only a new one needs a title.
+    title = str(title or "") if changing else clean_title(title)
     brief = clean_brief(brief, change=changing)
     providers.provider(provider)
     if not str(key or ""):
