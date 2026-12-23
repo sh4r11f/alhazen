@@ -53,7 +53,7 @@ from alhazen.live_monitor.controls import (
     status_refusal,
 )
 from alhazen.live_monitor.runtime import LiveMonitorCommand
-from alhazen.session.pause import QUIT_ROW_KEY, RESUME_ROW_KEY, build_pause_menu, key_label
+from alhazen.session.pause import QUIT_ROW_KEY, build_pause_menu, command_labels, key_label
 
 log = logging.getLogger(__name__)
 
@@ -216,27 +216,30 @@ def capability_refusal(name: str, caps: Capabilities) -> str | None:
     return None
 
 
-def _running_keys() -> dict[str, str]:
+def _running_keys(keymap: Mapping[str, Command]) -> dict[str, str]:
     """The key each in-trial command is bound to, as the rig's screen spells
     it, read off the keymap so a rebound key shows its own binding."""
-    by_command: dict[Command, list[str]] = {}
-    for key, command in DEFAULT_KEYMAP.items():
-        label = key_label(key)
-        if label not in by_command.setdefault(command, []):
-            by_command[command].append(label)
+    by_command = command_labels(keymap)
     return {
-        name: " or ".join(by_command[command])
+        name: by_command[command]
         for name, command in TRIAL_COMMANDS.items()
         if command in by_command
     }
 
 
-def _paused_keys() -> dict[str, str]:
+def _paused_keys(keymap: Mapping[str, Command], caps: Capabilities) -> dict[str, str]:
     """The key each pause-menu row answers to, read off the menu itself."""
-    menu = build_pause_menu(has_tracker=True, has_reward=True, has_training=True)
+    if keymap == DEFAULT_KEYMAP:
+        caps = Capabilities(tracker=True, reward=True, training=True)
+    menu = build_pause_menu(
+        has_tracker=caps.tracker,
+        has_reward=caps.reward,
+        has_training=caps.training,
+        keymap=keymap,
+    )
     keys = {item.action: item.key for item in menu.now if item.action}
-    keys["resume"] = RESUME_ROW_KEY
-    keys["quit"] = QUIT_ROW_KEY.split(" or ")[0]
+    if keymap == DEFAULT_KEYMAP:
+        keys["quit"] = QUIT_ROW_KEY.split(" or ")[0]
     return keys
 
 
@@ -244,16 +247,27 @@ class OperatorCommands:
     """The session's end of the live monitor's command queue. See the module
     docstring for what it decides and what callers may rely on."""
 
-    def __init__(self, live_monitor: _CommandQueue, clock: Clock | None = None) -> None:
+    def __init__(
+        self,
+        live_monitor: _CommandQueue,
+        clock: Clock | None = None,
+        *,
+        keymap: Mapping[str, Command] | None = None,
+    ) -> None:
         self._live_monitor = live_monitor
         self._clock = clock
         self._pending: deque[LiveMonitorCommand] = deque()
         self._recent: deque[dict[str, Any]] = deque(maxlen=RECENT)
         self._emit: Callable[[str, dict[str, Any]], None] | None = None
         self._caps = Capabilities()
-        self._keys = {"running": _running_keys(), "paused": _paused_keys()}
+        self._keymap = DEFAULT_KEYMAP if keymap is None else keymap
+        self._keys = {"running": _running_keys(self._keymap)}
         # The blocking screen's offer while one is up (``offer``), else None.
         self._offer: Offer | None = None
+
+    @property
+    def pause_key_label(self) -> str | None:
+        return self._keys["running"].get("pause")
 
     def bind(
         self,
@@ -317,16 +331,17 @@ class OperatorCommands:
             name: reason for name in shown if (reason := self.refusal(name, status)) is not None
         }
         keys = {}
+        by_status = {**self._keys, "paused": _paused_keys(self._keymap, self._caps)}
         for name in shown:
             if name in offered and self._offer is not None and name in self._offer.keys:
                 keys[name] = key_label(self._offer.keys[name])
                 continue
             where = (
                 status
-                if name in STATUS_COMMANDS.get(status, ()) and status in self._keys
+                if name in STATUS_COMMANDS.get(status, ()) and status in by_status
                 else ("paused" if name in STATUS_COMMANDS["paused"] else "running")
             )
-            key = self._keys[where].get(name)
+            key = by_status[where].get(name)
             if key is not None:
                 keys[name] = key
         return {

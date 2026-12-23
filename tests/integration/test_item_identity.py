@@ -388,7 +388,7 @@ def bench(monkeypatch):
     monkeypatch.setattr(
         builder_module,
         "PsychoPyDisplay",
-        lambda monitor, windowed=False: BenchDisplay(monitor.refresh_rate_hz, frame_period_s=0.0),
+        lambda monitor, **kwargs: BenchDisplay(monitor.refresh_rate_hz, frame_period_s=0.0),
     )
     monkeypatch.setattr(builder_module, "KeyboardCommands", NullCommands)
 

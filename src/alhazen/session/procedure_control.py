@@ -258,7 +258,10 @@ class ProcedureControl:
                 notes[NEW_PICTURE_COMMAND] = _NEW_PICTURE_NOTE
                 keys[NEW_PICTURE_COMMAND] = NEW_PICTURE_KEY
             if kind == "calibration":
-                keys["pause"] = "p"
+                if (pause := self._operator.pause_key_label) is not None:
+                    keys["pause"] = pause
+                else:
+                    keys.pop("pause", None)
                 if self._shown is not None:
                     # A calibration the tracker fits (the EyeLink's).
                     notes["pause"] = "the calibration is abandoned: no fit is made"

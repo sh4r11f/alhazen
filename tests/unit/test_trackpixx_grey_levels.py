@@ -386,7 +386,7 @@ class TestTheCalibrationBackgroundIsTheTasks:
         ]
         assert [name for name, _ in opened] == ["psychopy_backend.py"]
         (colour,) = [k.value for k in opened[0][1].keywords if k.arg == "color"]
-        assert isinstance(colour, ast.Name) and colour.id == "WINDOW_BACKGROUND"
+        assert ast.unparse(colour) == "self._background_color"
 
     def test_nothing_changes_the_windows_colour_afterwards(self):
         def is_window(node: ast.AST) -> bool:

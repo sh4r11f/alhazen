@@ -492,6 +492,11 @@ frames is the mode's: the encoder, `--scale`, `--clip <name>` selection, and
 `--sheet`, which tiles every clip into one movie with a caption over each
 panel, all running on one clock.
 
+Use `setup.background_color` when filling the undrawn parts of a frame.
+It is the task's window colour in PsychoPy RGB (−1 to 1). To get RGB
+levels from 0 to 1, use `(channel + 1) / 2` for each channel. Movie mode
+doesn't change the pixels your task provides.
+
 **What a movie is, exactly.** Every frame is built by the experiment's own
 geometry on the screen of the rig `--rig` names, at that rig's resolution,
 pixels-per-degree and refresh rate — the stream's length in frames divided by

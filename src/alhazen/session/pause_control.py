@@ -274,6 +274,7 @@ class PauseController:
             warning=warning,
             resume_validates=_owes_validation(due),
             reward_fault=self._menu_offers_reset,
+            keymap=getattr(self._commands, "keymap", None) or None,
         )
 
     def _show_pause_menu(self, menu: PauseMenu) -> None:

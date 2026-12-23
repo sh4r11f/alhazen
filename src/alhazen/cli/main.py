@@ -2074,6 +2074,7 @@ def _demo_task(args: argparse.Namespace, rig: Any, task: Any, params: Any) -> in
             seed=args.seed if args.seed is not None else 0,
             windowed=args.windowed,
             screenshot_dir=args.screenshots,
+            background_color=task.background_color(),
         )
     except NotImplementedError as e:
         # The task declares no views. Its own message names the method to
@@ -2085,6 +2086,9 @@ def _demo_task(args: argparse.Namespace, rig: Any, task: Any, params: Any) -> in
         # a framebuffer that is not the size the rig says, a monitor
         # registration that disagrees with it. Each message names the cause
         # and the fix; a traceback in front of it only buried it.
+        print(f"CANNOT DEMO: {e}", file=sys.stderr)
+        return 1
+    except ConfigError as e:
         print(f"CANNOT DEMO: {e}", file=sys.stderr)
         return 1
 
@@ -2125,6 +2129,7 @@ def _movie_task(args: argparse.Namespace, rig: Any, task: Any, params: Any) -> i
             columns=args.columns,
             scale=args.scale,
             seed=args.seed if args.seed is not None else 0,
+            background_color=task.background_color(),
         )
     except ConfigError as e:
         print(f"CANNOT RECORD: {e}", file=sys.stderr)

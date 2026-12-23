@@ -240,7 +240,13 @@ class ImageSequenceTask(Task):
                 ),
                 "fixation": PaintedDisc(setup.screen, params.fix_size_dva),
             }
-            return timeline_frames(self.timeline(order), stimuli, setup.screen)
+            r, g, b = setup.background_color
+            return timeline_frames(
+                self.timeline(order),
+                stimuli,
+                setup.screen,
+                background=((r + 1) / 2, (g + 1) / 2, (b + 1) / 2),
+            )
 
         return [MovieClip(name="sequence", frames=frames, label=" , ".join(order))]
 

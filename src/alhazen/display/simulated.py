@@ -21,6 +21,7 @@ import time
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from alhazen.display.background import WINDOW_BACKGROUND, validate_background_color
 from alhazen.display.bit_depth import OutputPrecision
 from alhazen.display.text import reflow as reflow_text
 
@@ -54,8 +55,10 @@ class SimulatedDisplay:
         now: Callable[[], float] = time.perf_counter,
         sleep: Callable[[float], None] = time.sleep,
         advance: Callable[[float], None] | None = None,
+        background_color: tuple[float, float, float] = WINDOW_BACKGROUND,
     ) -> None:
         self._nominal_hz = nominal_refresh_hz
+        self.background_color = validate_background_color(background_color)
         self._period = 1.0 / nominal_refresh_hz if frame_period_s is None else frame_period_s
         # Injectable so pacing can be tested against a fake clock rather than
         # by timing real sleeps, which the test suite forbids.
@@ -122,6 +125,7 @@ class SimulatedDisplay:
         framebuffer, renderer or depth to report (display/record.py)."""
         return {
             "backend": "simulated",
+            "background_color": list(self.background_color),
             "window": False,
             "fullscreen": None,
             "framebuffer": None,

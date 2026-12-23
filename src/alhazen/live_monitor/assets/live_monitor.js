@@ -5999,9 +5999,8 @@ const TERMINAL_STATUSES = ['complete', 'stopped', 'failed', 'cancelled', 'stoppi
 /** A rig key as printed on the key: a letter or symbol as it is, a named key
  *  in sentence case ("Space", "Esc", "Ctrl-C"), not shouted in capitals. */
 function keyLabel(key) {
-  return String(key).split('-')
-    .map((part) => (/^[A-Za-z]{2,}$/.test(part) ? part[0].toUpperCase() + part.slice(1).toLowerCase() : part))
-    .join('-');
+  return String(key).replace(/\b(?!or\b)[A-Za-z]{2,}\b/g,
+    (part) => part[0].toUpperCase() + part.slice(1).toLowerCase());
 }
 
 function commandLabel(name) {

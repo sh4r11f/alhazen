@@ -30,6 +30,7 @@ from typing import Any, cast
 import numpy as np
 from pydantic import BaseModel
 
+from alhazen.config.command_keys import compile_keymap
 from alhazen.config.experiment import Experiment, session_experiment
 from alhazen.config.gamma import apply_stored_gamma
 from alhazen.config.loader import build_session_config, load_rig
@@ -52,7 +53,13 @@ from alhazen.config.reward_calibration import (
 )
 from alhazen.config.site import Site
 from alhazen.core.clock import Clock, MonotonicClock
-from alhazen.core.commands import CommandSource, KeyboardCommands, MergedCommands, NullCommands
+from alhazen.core.commands import (
+    Command,
+    CommandSource,
+    KeyboardCommands,
+    MergedCommands,
+    NullCommands,
+)
 from alhazen.core.engine import FlipMarker, TrialEngine
 from alhazen.core.events import RESERVED_EVENTS, EventBus, EventSchema
 from alhazen.core.rng import named_stream, resolve_seed, spawn_streams
@@ -83,7 +90,12 @@ from alhazen.devices.eyetracker.procedures import GazeCorrection
 from alhazen.devices.eyetracker.protocol import CalibrationResult
 from alhazen.devices.eyetracker.settings import species_disagreement
 from alhazen.devices.recording import make_recording
-from alhazen.devices.response import ResponseDevice, make_response
+from alhazen.devices.response import (
+    ResponseDevice,
+    SubjectKeyboard,
+    TimestampedKeyboard,
+    make_response,
+)
 from alhazen.devices.reward import (
     QueuedReward,
     RewardDispenser,
@@ -108,6 +120,7 @@ from alhazen.devices.sync import (
 from alhazen.devices.visual_trigger import VisualTrigger, WordOutput
 from alhazen.devices.vpixx import panel_video_unknown, vpixx_records
 from alhazen.display.backend import DisplayBackend
+from alhazen.display.background import WINDOW_BACKGROUND, validate_background_color
 from alhazen.display.bit_depth import (
     OutputPrecision,
     declared_contrast_records,
@@ -147,6 +160,9 @@ from alhazen.session.pause import (
     QUIT_CONFIRM_COLOR,
     PauseMenu,
     QuitConfirmation,
+    command_key_help,
+    command_labels,
+    instructions_start_key,
     run_pause_menu,
 )
 from alhazen.session.recorder import DataRecorder, GazeInputLog
@@ -959,6 +975,12 @@ def build_session(
         task_params = task.params
         reward_policy = task.reward
 
+    background_color = (
+        validate_background_color(task.background_color())
+        if task is not None
+        else WINDOW_BACKGROUND
+    )
+
     # The snapshot is built from `cfg`, and `cfg` is built HERE — after the
     # curriculum block — because a curriculum rewrites the task's parameters
     # before trial 1. Built earlier, the snapshot would record the task
@@ -1245,6 +1267,12 @@ def build_session(
 
         display: DisplayBackend
         commands: CommandSource
+        custom_keymap = (
+            compile_keymap(rig_cfg.command_keys) if rig_cfg.command_keys is not None else None
+        )
+        quit_keys = tuple(
+            key for key, command in (custom_keymap or {}).items() if command is Command.QUIT
+        )
         on_pause: Callable[[PauseMenu], str] | None
         # A quit key's second-ESC question (session/pause.py), for a rig with
         # somebody at the keyboard; None for an unattended run, which has no
@@ -1258,6 +1286,7 @@ def build_session(
             display = SimulatedDisplay(
                 rig_cfg.monitor.refresh_rate_hz,
                 frame_period_s=simulated_frame_period_s,
+                background_color=background_color,
                 # On simulated time each flip moves the session clock on by
                 # one frame instead of waiting on the host's clock
                 # (display/simulated.py); None paces as before.
@@ -1269,15 +1298,23 @@ def build_session(
             # A high-bit-depth mode's shader rewrites the finished frame, so
             # its window draws into an offscreen framebuffer; without the
             # option the window is constructed exactly as before.
-            display = (
-                PsychoPyDisplay(rig_cfg.monitor, windowed=windowed, high_bit_depth=True)
-                if high_bit_depth is not None
-                else PsychoPyDisplay(rig_cfg.monitor, windowed=windowed)
+            display = PsychoPyDisplay(
+                rig_cfg.monitor,
+                windowed=windowed,
+                high_bit_depth=high_bit_depth is not None,
+                background_color=background_color,
             )
-            commands = KeyboardCommands()
+            commands = (
+                KeyboardCommands()
+                if custom_keymap is None
+                else KeyboardCommands(keymap=custom_keymap)
+            )
+            if custom_keymap is not None:
+                print(f"Experimenter command keys:\n{command_key_help(custom_keymap)}")
             quit_confirmation = QuitConfirmation(
                 show=lambda title, body: display.show_menu(title, body, color=QUIT_CONFIRM_COLOR),
                 raw_keys=commands.poll_raw_keys,
+                quit_keys=quit_keys or ("escape",),
             )
             asks = quit_confirmation
 
@@ -1300,7 +1337,7 @@ def build_session(
         # the runner, which reads the page while paused and acknowledges
         # every command in one record (session/operator_commands.py).
         operator_commands = (
-            OperatorCommands(live_monitor_controller)
+            OperatorCommands(live_monitor_controller, keymap=custom_keymap)
             if live_monitor_controller is not None
             else None
         )
@@ -1527,6 +1564,13 @@ def build_session(
         # trial order (core/rng.py). An optional capability (protocol.py): a
         # tracker that draws no target — or one handed in — may not take it.
         set_calibration_rng = getattr(tracker, "set_calibration_rng", None)
+        set_keyboard_pause_keys = getattr(tracker, "set_keyboard_pause_keys", None)
+        if custom_keymap is not None and set_keyboard_pause_keys is not None:
+            set_keyboard_pause_keys(
+                tuple(key for key, command in custom_keymap.items() if command is Command.PAUSE),
+                commands.poll_raw_keys,
+                tuple(custom_keymap),
+            )
         if set_calibration_rng is not None:
             set_calibration_rng(named_stream(resolved_seed, "calibration_target"))
         # Where this run's native recording is to go, said before connect():
@@ -1647,6 +1691,19 @@ def build_session(
         # scripted test supplies its inputs directly.
         if response is None and display.kind != "simulated":
             response = make_response(devices.response, clock=clock, window=display.window)
+        if isinstance(response, SubjectKeyboard):
+            read_response_keys = getattr(commands, "read_response_keys", None)
+            take_unmatched_keys = getattr(commands, "take_unmatched_keys", None)
+            share_response_keys = getattr(commands, "share_response_keys", None)
+            if (
+                read_response_keys is not None
+                and take_unmatched_keys is not None
+                and share_response_keys is not None
+                and getattr(commands, "keymap", None)
+            ):
+                response.share_command_queue(
+                    read_response_keys, take_unmatched_keys, share_response_keys
+                )
         # The second check, on the devices as constructed: a device the rig
         # file named with a real backend that came out as a stand-in is one,
         # and is refused like one the rig file named (the failure path above
@@ -1709,6 +1766,11 @@ def build_session(
                 ),
                 poll_keys=commands.poll_raw_keys,
                 subject_kind=subject_kind_name,
+                calibrate_key_label=(
+                    command_labels(custom_keymap).get(Command.CALIBRATE)
+                    if custom_keymap is not None
+                    else "C"
+                ),
             )
             if task is not None:
                 # Refused here, before the session starts, if the task's
@@ -1756,6 +1818,7 @@ def build_session(
                 session=session,
                 show=lambda title, body: display.show_menu(title, body, color=STARTUP_TITLE_COLOR),
                 poll_keys=commands.poll_raw_keys,
+                quit_keys=quit_keys or ("escape", "q"),
                 confirm_quit=(
                     (lambda: confirmation.ask("the calibration request"))
                     if (confirmation := quit_confirmation) is not None
@@ -2006,6 +2069,7 @@ def build_session(
             on_manual_reward=on_manual_reward,
             queue_manual_reward=queue_manual_reward,
             reward_worker=reward_worker,
+            timestamped_keyboard=isinstance(response, TimestampedKeyboard),
             manual_reward_payload={"pulses": manual_pulses.model_dump(mode="json")},
             flip_markers=flip_markers,
             # Commands the engine has no opinion about reach the runner, which
@@ -2152,6 +2216,8 @@ def build_session(
             ),
             await_start=_bind_start_gate(
                 _start_gate(instructions, display.kind, auto_start),
+                read_keys=commands.poll_raw_keys if quit_keys else None,
+                quit_keys=quit_keys,
                 answers=operator_commands.take_offered if operator_commands is not None else None,
                 confirm_quit=(
                     (
@@ -2279,6 +2345,8 @@ def _bind_start_gate(
     *,
     answers: Callable[[], list[str]] | None,
     confirm_quit: Callable[[], bool] | None,
+    read_keys: Callable[[], list[str]] | None = None,
+    quit_keys: tuple[str, ...] = (),
 ) -> Callable[[], bool] | None:
     """The instruction screen's wait, with what it reads besides the keys:
     the live monitor's answers while the runner has offered them, and the
@@ -2286,12 +2354,20 @@ def _bind_start_gate(
     and no gate at all are returned as they are."""
     if gate is not _psychopy_await_start:
         return gate
-    return functools.partial(_psychopy_await_start, answers=answers, confirm_quit=confirm_quit)
+    return functools.partial(
+        _psychopy_await_start,
+        answers=answers,
+        confirm_quit=confirm_quit,
+        read_keys=read_keys,
+        quit_keys=quit_keys,
+    )
 
 
 def _psychopy_await_start(
     answers: Callable[[], list[str]] | None = None,
     confirm_quit: Callable[[], bool] | None = None,
+    read_keys: Callable[[], list[str]] | None = None,
+    quit_keys: tuple[str, ...] = (),
 ) -> bool:
     """Wait at a subject instruction screen; False means cancel cleanly.
 
@@ -2306,15 +2382,20 @@ def _psychopy_await_start(
 
     # A press from before the screen appeared is not an answer to it.
     event.clearEvents("keyboard")
+    start_key = instructions_start_key(quit_keys)
+    cancel_keys = quit_keys or ("escape",)
     while True:
         for name in answers() if answers is not None else []:
             if name == "resume":
                 return True
             if name == "quit":
                 return False
-        for key in event.getKeys(keyList=["space", "escape"]):
-            if key == "space":
-                return True
+        keys = read_keys() if read_keys is not None else event.getKeys(keyList=["space", "escape"])
+        for key in keys:
+            if key not in cancel_keys:
+                if key == start_key:
+                    return True
+                continue
             if confirm_quit is None or confirm_quit():
                 return False
             break

@@ -28,6 +28,7 @@ from test_devices_eyelink import (  # noqa: F401 - the two fixtures are used by 
 )
 
 from alhazen.config.models import EyeTrackerConfig
+from alhazen.core.commands import chord_name
 from alhazen.devices.eyetracker.camera_setup import CameraRequest
 from alhazen.devices.eyetracker.eyelink import EyeLinkTracker
 from alhazen.devices.eyetracker.eyelink_result import NO_REPLY
@@ -223,6 +224,24 @@ class TestOneClick:
 
 
 class TestNothingFollowsWhatIsNotAFit:
+    def test_rebinding_pause_to_space_does_not_take_manual_advance(
+        self, fake_pylink, fake_psychopy
+    ) -> None:
+        rig = Rig(fake_pylink, [])
+        rig.tracker.set_keyboard_pause_keys(("space",), lambda: [])
+        assert rig.tracker._keyboard_commands["space"] == "resume"
+        assert rig.tracker._keyboard_commands["escape"] == "pause"
+
+    def test_a_chord_bound_elsewhere_is_not_a_calibration_key(
+        self, fake_pylink, fake_psychopy
+    ) -> None:
+        rig = Rig(fake_pylink, [])
+        rig.tracker.set_keyboard_pause_keys(("p",), lambda: [], ("p", "ctrl+space"))
+        rig.tracker._in_setup = True
+        bindings = rig.tracker._calibration_key_bindings()
+        assert chord_name("space", {"ctrl": True}, bindings) == "ctrl+space"
+        assert chord_name("space", {"shift": True}, bindings) == "space"
+
     def test_pause_mid_walk_abandons_it_and_nothing_is_validated(
         self, fake_pylink, fake_psychopy
     ) -> None:

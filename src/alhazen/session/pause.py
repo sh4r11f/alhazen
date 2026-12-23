@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -117,15 +117,9 @@ class PauseMenu:
         the promote row, which says "]", never matched it. Only rows with an
         action count (``actions``), so a reference row can never be selected.
         """
-        actions = self.actions()
-        name = key.lower()
-        if name in ("q", "escape"):
-            return actions.get(QUIT_ROW_KEY)
-        if name == "space":
-            return actions.get(RESUME_ROW_KEY)
-        spellings = {name, key_label(name).lower()}
-        for row_key, action in actions.items():
-            if row_key.lower() in spellings:
+        spellings = {key.lower(), key_label(key.lower()).lower()}
+        for row_key, action in self.actions().items():
+            if spellings.intersection(row_key.lower().split(" or ")):
                 return action
         return None
 
@@ -159,7 +153,24 @@ KEY_LABELS = {
 
 def key_label(key: str) -> str:
     """A key name as it should appear on screen."""
-    return KEY_LABELS.get(key, key.upper())
+    if key in KEY_LABELS:
+        return KEY_LABELS[key]
+    return "+".join(KEY_LABELS.get(part, part.upper()) for part in key.split("+"))
+
+
+def command_labels(keymap: Mapping[str, Command]) -> dict[Command, str]:
+    labels: dict[Command, list[str]] = {}
+    for key, command in keymap.items():
+        label = key_label(key)
+        if label not in labels.setdefault(command, []):
+            labels[command].append(label)
+    return {command: " or ".join(items) for command, items in labels.items()}
+
+
+def command_key_help(keymap: Mapping[str, Command]) -> str:
+    return "\n".join(
+        f"  {label}: {COMMAND_LABELS[command]}" for command, label in command_labels(keymap).items()
+    )
 
 
 # What each live command does, in the experimenter's words rather than the
@@ -218,6 +229,21 @@ REWARD_FAULT_RESET_ROW = (
 )
 
 
+def free_menu_key(preferred: str, used: set[str]) -> str:
+    return next(
+        (
+            key
+            for key in (preferred, "TAB", "RETURN", *(f"F{n}" for n in range(1, 25)), *"0123456789")
+            if key not in used
+        ),
+        preferred,
+    )
+
+
+def instructions_start_key(quit_keys: tuple[str, ...]) -> str:
+    return free_menu_key("SPACE", {key_label(key) for key in quit_keys}).lower()
+
+
 def build_pause_menu(
     *,
     has_tracker: bool = False,
@@ -227,7 +253,7 @@ def build_pause_menu(
     fault: str | None = None,
     rest: str | None = None,
     warning: str | None = None,
-    keymap: dict[str, Command] | None = None,
+    keymap: Mapping[str, Command] | None = None,
     resumes_in_s: float | None = None,
     resume_validates: bool = False,
     reward_fault: bool = False,
@@ -257,43 +283,64 @@ def build_pause_menu(
     if resume_validates and not has_tracker:
         raise ValueError("a pause can validate before resuming only with an eye tracker wired")
     keymap = DEFAULT_KEYMAP if keymap is None else keymap
+    custom = keymap != DEFAULT_KEYMAP
+    bindings = command_labels(keymap)
     present = {"reward": has_reward, "training": has_training}
+    # Fixed menu choices use another key if an enabled command already uses it here.
+    used = {
+        part
+        for command, label in bindings.items()
+        if command is Command.QUIT
+        or (has_tracker and command is Command.CALIBRATE)
+        or (command in COMMAND_ACTIONS and present.get(COMMAND_NEEDS.get(command) or "", False))
+        for part in label.split(" or ")
+    }
+
+    def choice(preferred: str) -> str:
+        key = free_menu_key(preferred, used)
+        used.add(key)
+        return key
+
+    def offer(command: Command, label: str, action: str) -> list[MenuItem]:
+        return [MenuItem(bindings[command], label, action)] if command in bindings else []
 
     # Same key and same action either way: only what the row promises
     # changes, because the pause controller runs the validation when the
     # resume action arrives (session/pause_control.py).
     resume_label = RESUME_AFTER_VALIDATION if resume_validates else "resume"
-    now = [MenuItem(RESUME_ROW_KEY, resume_label, "resume")]
+    resume = MenuItem(choice(RESUME_ROW_KEY), resume_label, "resume")
+    now: list[MenuItem] = []
     if has_tracker:
         # The three eye-tracker procedures (session/eyetracker.py). Listed
         # together because they are chosen together: a validation that fails
         # is answered with a recalibration, a small offset with a drift
         # correction, and the experimenter picks between them here.
+        now += offer(Command.CALIBRATE, "recalibrate the eye tracker", "calibrate")
         now += [
-            MenuItem("C", "recalibrate the eye tracker", "calibrate"),
-            MenuItem("V", "validate the calibration", "validate"),
-            MenuItem("D", "drift-correct the eye tracker", "drift_correct"),
+            MenuItem(choice("V"), "validate the calibration", "validate"),
+            MenuItem(choice("D"), "drift-correct the eye tracker", "drift_correct"),
         ]
     if has_reward:
         # While the reward queue is latched by an uncertain fault, this row
         # is the operator's reset and delivers nothing; once reset it is the
         # manual reward again (session/pause_control.py).
         reward_label = REWARD_FAULT_RESET_ROW if reward_fault else "deliver one reward"
-        now.append(MenuItem("R", reward_label, "manual_reward"))
+        if custom and reward_fault:
+            reward_label = REWARD_FAULT_RESET_ROW.replace("R again", "the same key again")
+        now += offer(Command.MANUAL_REWARD, reward_label, "manual_reward")
     if has_training:
-        now += [
-            MenuItem("]", "move up a training stage", "promote_stage"),
-            MenuItem("[", "move down a training stage", "demote_stage"),
-            MenuItem("H", "hold the training stage", "hold_stage"),
-        ]
-    now.append(MenuItem(QUIT_ROW_KEY, "end the session (data so far is saved)", "quit"))
+        now += offer(Command.PROMOTE_STAGE, "move up a training stage", "promote_stage")
+        now += offer(Command.DEMOTE_STAGE, "move down a training stage", "demote_stage")
+        now += offer(Command.HOLD_STAGE, "hold the training stage", "hold_stage")
+    if custom:
+        now += offer(Command.QUIT, "end the session (data so far is saved)", "quit")
+    else:
+        now.append(MenuItem(QUIT_ROW_KEY, "end the session (data so far is saved)", "quit"))
+    now.insert(0, resume)
 
     # The live keys, read out of the map so a rebind shows up here, minus the
     # ones this session cannot act on and the ones already offered above.
     offered = {item.action for item in now}
-    bindings: dict[Command, list[str]] = {}
-    for key, command in keymap.items():
-        bindings.setdefault(command, []).append(key_label(key))
     in_trial = []
     for command in IN_TRIAL_COMMANDS:
         needs = COMMAND_NEEDS[command]
@@ -303,8 +350,12 @@ def build_pause_menu(
             continue  # the component it acts on is not in this session
         if COMMAND_ACTIONS.get(command) in offered:
             continue  # already a row in the "now" group
-        in_trial.append(
-            MenuItem(" or ".join(sorted(set(bindings[command]))), COMMAND_LABELS[command])
+        in_trial.append(MenuItem(bindings[command], COMMAND_LABELS[command]))
+    if custom:
+        in_trial.extend(
+            MenuItem(bindings[command], COMMAND_LABELS[command])
+            for command in (Command.PAUSE, Command.QUIT)
+            if command in bindings
         )
 
     if fault is not None and rest is not None:
@@ -313,7 +364,9 @@ def build_pause_menu(
         raise ValueError("a warning heads its own pause, without a fault or a rest")
     subtitle = "the session is paused — nothing is being recorded"
     if rest is not None:
-        subtitle = "between blocks — nothing is being recorded; SPACE when the subject is ready"
+        subtitle = (
+            f"between blocks — nothing is being recorded; {now[0].key} when the subject is ready"
+        )
         if resumes_in_s is not None:
             # A simulation's rest times out (session/pause_control.py), and whoever
             # is watching the screen should know it will not wait for them.
@@ -412,6 +465,11 @@ class QuitConfirmation:
     now: Callable[[], float] = time.monotonic
     emit: Callable[[str, dict[str, Any]], None] | None = None
     on_ask: Callable[[str], None] | None = None
+    quit_keys: tuple[str, ...] = (QUIT_CONFIRM_KEY,)
+
+    @property
+    def keys_label(self) -> str:
+        return " or ".join(key_label(key) for key in self.quit_keys)
 
     def ask(self, where: str, redraw: Callable[[], None] | None = None) -> bool:
         """Show the question and wait for the next key: True to quit (ESC),
@@ -419,7 +477,7 @@ class QuitConfirmation:
         on (for the record); ``redraw`` puts it back after a False — the
         pause menu redraws itself."""
         self.raw_keys()  # whatever is buffered was pressed before the question
-        self.show(QUIT_CONFIRM_TITLE, QUIT_CONFIRM_BODY)
+        self.show(QUIT_CONFIRM_TITLE, QUIT_CONFIRM_BODY.replace("ESC", self.keys_label))
         if self.on_ask is not None:
             self.on_ask(where)
         armed_at = self.now() + QUIT_CONFIRM_ARMING_S
@@ -429,7 +487,7 @@ class QuitConfirmation:
                 key = keys[0].lower()
                 break
             self.wait(0.01)
-        confirmed = key == QUIT_CONFIRM_KEY
+        confirmed = key in self.quit_keys
         log.info(
             "quit at %s %s (key %s)",
             where,

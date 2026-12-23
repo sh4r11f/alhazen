@@ -1250,6 +1250,16 @@ class TestCalibrationKeys:
         assert result.aborted
         assert fake_pypixxlib.calibration_points == []
 
+    def test_rebinding_pause_to_space_does_not_take_the_calibration_start_key(
+        self, fake_pypixxlib, fake_psychopy
+    ):
+        tracker = calibrating(fake_pypixxlib, fake_psychopy, calibration_type="HV5")
+        keys = iter([["space"], ["space"], ["escape"]])
+        tracker.set_keyboard_pause_keys(("space",), lambda: next(keys, []))
+        result = tracker.calibrate()
+        assert result.aborted
+        assert len(fake_pypixxlib.calibration_points) == 1
+
     def test_the_guide_names_the_pause_key(self, fake_pypixxlib, fake_psychopy, caplog):
         tracker = calibrating(fake_pypixxlib, fake_psychopy, calibration_type="HV5")
         fake_psychopy.keys.extend(["escape"])
