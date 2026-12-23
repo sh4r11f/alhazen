@@ -942,7 +942,7 @@ def _check(
     ``despite_static`` runs the execution checks even when static problems were found: for
     an existing experiment whose only static problems are ones it already had."""
     package = job.starter.package if job.starter else contracts.package_of(files)
-    problems = [p for p in contracts.check(files, package) if p.path not in job.sources]
+    problems = contracts.check(files, package, skip=job.sources)
     if (problems and not despite_static) or job.checker is None:
         return problems, None
     left = budget.remaining_seconds() - MIN_REQUEST_SECONDS

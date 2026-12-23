@@ -167,3 +167,16 @@ def test_a_forty_thousand_character_description_fits_the_whole_draft_limits(benc
     with pytest.raises(InvalidRequest, match="40,001 characters long; at most 40,000"):
         make().new_experiment(ME, TITLE, methods + "x")
     assert len(fake.calls) == 3
+
+
+def test_problems_in_attached_originals_do_not_crowd_out_the_draft_s_own():
+    from alhazen.agent import contracts
+
+    files: dict[str, bytes] = {
+        f"attached/original_{n:02d}.py": b"def broken(:\n" for n in range(45)
+    }
+    files["src/dots/task.py"] = b"def also_broken(:\n"
+    skipped = [p for p in files if p.startswith("attached/")]
+    assert len(contracts.check(files)) == contracts.MAX_PROBLEMS
+    found = contracts.check(files, skip=skipped)
+    assert [p.path for p in found] == ["src/dots/task.py"]

@@ -23,7 +23,7 @@ from __future__ import annotations
 import ast
 import importlib
 import inspect
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -543,9 +543,17 @@ def _overrides(modules: dict[str, _Module]) -> list[Problem]:
     return problems
 
 
-def check(files: Mapping[str, bytes | str], package: str | None = None) -> list[Problem]:
+def check(
+    files: Mapping[str, bytes | str],
+    package: str | None = None,
+    *,
+    skip: Collection[str] = (),
+) -> list[Problem]:
     """Every static problem of an assembled draft (at most MAX_PROBLEMS), in file order.
-    ``package`` is the experiment's own package (``src/<package>/``), if it has one."""
+    ``package`` is the experiment's own package (``src/<package>/``), if it has one.
+    Problems located in the files named by ``skip`` are left out before the limit is
+    applied, so they cannot crowd out the others; those files are still read, since the
+    others may import them."""
     modules, problems = _read(files)
     if package is None:
         tops = {m.name.split(".")[0] for m in modules.values() if m.name}
@@ -557,7 +565,7 @@ def check(files: Mapping[str, bytes | str], package: str | None = None) -> list[
     out: list[Problem] = []
     for p in sorted(problems, key=lambda p: (p.path, p.line, p.message)):
         key = (p.path, p.line, p.message)
-        if key not in seen:
+        if key not in seen and p.path not in skip:
             seen.add(key)
             out.append(p)
     return out[:MAX_PROBLEMS]
