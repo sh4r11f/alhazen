@@ -282,6 +282,53 @@ class TestNothingButTargetsOnTheSubjectsScreen:
         ]
         assert captions == ["EyeLink camera image: Left eye  thresholds 70 210"] * 2
 
+    def test_the_eyelink_screen_names_a_press_by_the_rigs_bindings(self, monkeypatch):
+        """With a rig's own keys, the calibration reads a press by the rule
+        the session does (core.commands.chord_name): an unused Shift or Alt
+        is ignored, a bound chord is itself. Without, the bare key as before."""
+
+        class CustomDisplay:
+            pass
+
+        pylink = types.ModuleType("pylink")
+        pylink.EyeLinkCustomDisplay = CustomDisplay
+        pressed = [
+            ("space", {"shift": True}),
+            ("p", {"ctrl": True, "shift": True}),
+            ("p", {"alt": True}),
+            ("backspace", {"numlock": True}),
+        ]
+        event = types.ModuleType("psychopy.event")
+        event.getKeys = lambda modifiers=False: list(pressed)
+        event.Mouse = lambda win=None, visible=False: types.SimpleNamespace()
+        visual = fake_visual(Recorder())
+        psychopy = types.ModuleType("psychopy")
+        psychopy.event, psychopy.visual = event, visual
+        for name, module in (
+            ("pylink", pylink),
+            ("psychopy", psychopy),
+            ("psychopy.event", event),
+            ("psychopy.visual", visual),
+        ):
+            monkeypatch.setitem(sys.modules, name, module)
+        clock = FakeClock()
+        targets = CalibrationTargets(CalibrationTargetConfig())
+        targets.prepare(SCREEN, 0.6)
+        seen: list[list[str]] = []
+        bindings: list[Any] = [["ctrl+p", "space", "backspace", "escape"], None]
+        graphics = make_calibration_graphics(
+            None,
+            FakeWindow(clock),
+            SCREEN,
+            targets=targets,
+            now=clock.now,
+            drive_keys=lambda names: seen.append(names) or [],
+            key_bindings=lambda: bindings[len(seen)],
+        )
+        graphics.get_input_key()
+        graphics.get_input_key()
+        assert seen == [["space", "ctrl+p", "p", "backspace"], ["space", "p", "p", "backspace"]]
+
     @pytest.mark.parametrize("target", CONFIGS)
     def test_validation_draws_only_its_targets(self, render_psychopy, named_pictures, target):  # noqa: F811
         result, display, _ = run_validation(

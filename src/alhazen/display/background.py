@@ -1,3 +1,7 @@
+"""The window's background colour: the default, and the check a task's own
+colour (``Task.background_color``) must pass before a window opens with it.
+"""
+
 from __future__ import annotations
 
 from collections.abc import Sequence

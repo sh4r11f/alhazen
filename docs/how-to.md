@@ -410,7 +410,10 @@ class MyTask(Task):
 
 Return red, green and blue levels from −1 to 1. White is `(1.0, 1.0, 1.0)`;
 if you don't override the method, the window still uses mid-grey
-(`(0.0, 0.0, 0.0)`). You can also read the colour from `self.params`.
+(`(0.0, 0.0, 0.0)`). You can also read the colour from `self.params`. It is read once, when the
+session starts: in a training session that is with the opening stage's
+values, and the colour does not change when the stage changes during the
+session.
 This is a task setting, not a rig setting: it stays with the experiment
 when you run on another rig.
 

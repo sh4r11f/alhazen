@@ -825,8 +825,10 @@ class EyeLinkTracker:
             on_target=self._drive_target,
             on_clear=self._drive_cleared,
             drive_keys=self._drive_keys,
-            use_key_modifiers=lambda: (
-                self._in_setup and self._keyboard_commands is not _KEY_COMMANDS
+            key_bindings=lambda: (
+                self._keyboard_commands
+                if self._in_setup and self._keyboard_commands is not _KEY_COMMANDS
+                else None
             ),
             camera_input=self._camera_setup,
         )

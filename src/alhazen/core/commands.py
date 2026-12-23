@@ -9,7 +9,7 @@ one both source repos trained their experimenters on.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Protocol
 
 from alhazen.config.command_keys import DEFAULT_KEYMAP as DEFAULT_KEYMAP
@@ -23,12 +23,46 @@ KeyGetter = Callable[[list[str] | None], list[tuple[str, dict[str, bool]]]]
 
 
 def key_binding(key: str, modifiers: dict[str, bool]) -> str:
+    """A press as a binding is written: "ctrl+alt+shift+key", with every held
+    ctrl, alt and shift. Caps lock and num lock are states, not chords, and
+    are never part of a name."""
     key = key.lower()
     held = [mod for mod in MODIFIERS if modifiers.get(mod)]
     if modifiers.get("option") and "alt" not in held:
         held.insert(int("ctrl" in held), "alt")
     held += [mod for mod in ("windows", "command") if modifiers.get(mod)]
     return "+".join([*held, key])
+
+
+def _normal(binding: str) -> str:
+    modifiers, separator, key = binding.rpartition("+")
+    return modifiers + separator + KEY_ALIASES.get(key, key)
+
+
+def chord_name(key: str, modifiers: dict[str, bool], bindings: Iterable[str]) -> str:
+    """The binding a press is read as, among ``bindings``.
+
+    An exact binding wins. Otherwise the held modifiers that no binding of
+    that key uses are ignored, and the rest is the name: with "p" and
+    "ctrl+c" bound, shift+p is "p" and ctrl+shift+c is "ctrl+c". A chord
+    left with a modifier that some binding of the key does use, and that
+    matches none, keeps its modifiers, so it is no binding and no plain key
+    (ctrl+alt+p when only ctrl+alt+shift+p is bound). A key with no binding
+    at all is its plain name.
+    """
+    base = KEY_ALIASES.get(key.lower(), key.lower())
+    exact = key_binding(base, modifiers)
+    names = {_normal(name) for name in bindings}
+    if exact in names:
+        return exact
+    used = {
+        modifier
+        for name in names
+        if name.split("+")[-1] == base
+        for modifier in name.split("+")[:-1]
+    }
+    kept = [modifier for modifier in exact.split("+")[:-1] if modifier in used]
+    return "+".join([*kept, base])
 
 
 def paused_only_refusal(label: str) -> str:
@@ -83,6 +117,7 @@ class KeyboardCommands:
         key_getter: KeyGetter | None = None,
     ) -> None:
         self._keymap = dict(DEFAULT_KEYMAP if keymap is None else keymap)
+        self._normal_keymap = {_normal(name): cmd for name, cmd in self._keymap.items()}
         self._key_getter = key_getter
         self._unmatched: list[str] = []
         self._deferred: list[Command] = []
@@ -130,19 +165,30 @@ class KeyboardCommands:
     def poll(self) -> list[Command]:
         commands, self._deferred = self._deferred, []
         for key, modifiers in self._get_keys(self._poll_keys):
-            name = key_binding(key, modifiers)
-            cmd = self._command_for(name)
+            cmd, is_plain = self._read(key, modifiers)
             if cmd is not None:
                 commands.append(cmd)
-            elif name == key.lower() or key.lower() not in self._bases:
+            elif is_plain:
                 self._unmatched.append(key)
         return commands
 
-    def _command_for(self, binding: str) -> Command | None:
-        modifiers, separator, key = binding.rpartition("+")
-        return self._keymap.get(binding) or self._keymap.get(
-            modifiers + separator + KEY_ALIASES.get(key, key)
-        )
+    def _read(self, key: str, modifiers: dict[str, bool]) -> tuple[Command | None, bool]:
+        """One press during a trial: the command it runs, or whether it is a
+        plain key the subject may have answered with (``chord_name``). A
+        chord that is neither is dropped: it was aimed at a command and
+        missed, and must not be scored as an answer.
+
+        One case is decided here and not by that rule: a command is never
+        reached by ignoring Ctrl. The rule alone would read ctrl+p as "p"
+        when only "p" is bound and pause; it has always run nothing in a
+        trial, and Ctrl held by mistake should not fire a command. The modal
+        screens (``poll_raw_keys``) do read it as "p", as they always have.
+        """
+        name = chord_name(key, modifiers, self._normal_keymap)
+        cmd = self._normal_keymap.get(name)
+        if cmd is not None and modifiers.get("ctrl") and "ctrl" not in name.split("+"):
+            return None, False
+        return cmd, cmd is None and "+" not in name
 
     def take_unmatched_keys(self) -> list[str]:
         keys, self._unmatched = self._unmatched, []
@@ -152,11 +198,10 @@ class KeyboardCommands:
         """Read remaining window keys, catching commands received after poll()."""
         keys = self.take_unmatched_keys()
         for key, modifiers in self._get_keys(names):
-            name = key_binding(key, modifiers)
-            cmd = self._command_for(name)
+            cmd, is_plain = self._read(key, modifiers)
             if cmd is not None:
                 self._deferred.append(cmd)
-            elif name == key.lower() or key.lower() not in self._bases:
+            elif is_plain:
                 keys.append(key)
         return keys if names is None else [key for key in keys if key in names]
 
@@ -164,7 +209,7 @@ class KeyboardCommands:
         self._unmatched.clear()
         self._deferred.clear()
         return [
-            key_binding(KEY_ALIASES.get(key.lower(), key), modifiers)
+            chord_name(key, modifiers, self._normal_keymap)
             for key, modifiers in self._get_keys(None)
         ]
 

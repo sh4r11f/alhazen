@@ -36,6 +36,19 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 - Rigs can move experimenter commands to different keys, including shortcuts
   such as Ctrl+P. With commands on shortcuts, tasks can use plain letters as
   responses without treating the shortcuts as answers.
+  A key pressed with Shift, Alt or Ctrl held is matched to an exact shortcut
+  first. If there is none, the held modifiers that no shortcut of that key
+  uses are ignored: with the default keys Shift+P still pauses and
+  Ctrl+Shift+C still quits, and with pause moved to Ctrl+P a subject's
+  Shift+P counts as the answer P. A chord that uses a modifier some shortcut
+  of that key uses, but matches none, does nothing and is not an answer.
+  During a trial Ctrl is never ignored to reach a command, so Ctrl+P with
+  the default keys still does nothing.
+
+### Changed
+
+- On the pause menu, Ctrl+C now does nothing. It used to be read as C and
+  start a calibration. During a trial it ends the session, as before.
 
 ### Fixed
 

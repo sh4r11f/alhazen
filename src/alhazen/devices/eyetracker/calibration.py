@@ -28,14 +28,13 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 import numpy as np
 
-from alhazen.config.command_keys import KEY_ALIASES
 from alhazen.config.models import CalibrationTargetConfig
-from alhazen.core.commands import key_binding
+from alhazen.core.commands import chord_name
 from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets
 from alhazen.devices.eyetracker.protocol import STOPPED_ENDED
 from alhazen.display.screen import Screen
@@ -297,7 +296,7 @@ def make_calibration_graphics(
     on_poll: Callable[[], None] | None = None,
     on_target: Callable[[tuple[float, float] | None], None] | None = None,
     drive_keys: Callable[[list[str]], list[str]] | None = None,
-    use_key_modifiers: Callable[[], bool] | None = None,
+    key_bindings: Callable[[], Iterable[str] | None] | None = None,
     on_clear: Callable[[], None] | None = None,
     camera_input: Any | None = None,
 ) -> Any:
@@ -529,13 +528,14 @@ def make_calibration_graphics(
             keys = []
             pressed = event.getKeys(modifiers=True)
             if drive_keys is not None:
+                # With a rig's own bindings in force a press is named by
+                # the session's rule (core.commands.chord_name); without,
+                # by its key alone, as before.
+                bindings = key_bindings() if key_bindings is not None else None
                 names = (
-                    [
-                        key_binding(KEY_ALIASES.get(name, name), modifiers)
-                        for name, modifiers in pressed
-                    ]
-                    if use_key_modifiers is not None and use_key_modifiers()
-                    else [name for name, _ in pressed]
+                    [name for name, _ in pressed]
+                    if bindings is None
+                    else [chord_name(name, modifiers, bindings) for name, modifiers in pressed]
                 )
                 pressed = [(name, {}) for name in drive_keys(names)]
             for key_name, modifiers in pressed:
