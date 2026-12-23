@@ -2330,6 +2330,13 @@ def _trial_session(args: argparse.Namespace, rig: Any, task: Any, params: Any, m
     if built.runner.live_monitor_url is not None:
         print(f"live monitor: {built.runner.live_monitor_url}")
     built.runner.run()
+    gave_up = built.runner.ended_without_progress
+    if gave_up is not None:
+        # Not a success: the launcher (and the dashboard) file the run by
+        # this exit status. The trials so far are saved, as after a quit.
+        print(f"SESSION STOPPED: {gave_up}", file=sys.stderr)
+        print(f"data so far under {built.data_root.resolve()}", file=sys.stderr)
+        return 1
     print(f"session complete — data under {built.data_root.resolve()}")
     return 0
 

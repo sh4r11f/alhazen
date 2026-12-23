@@ -716,6 +716,9 @@ def build_mode_session(
     # is asked for only when the autopilot was chosen. Its simulated neurons
     # are asked for whenever the spikes are simulated, whoever the subject is.
     sim_tracker = sim_response = sim_spikes = None
+    # The class whose simulation() is asked, as a message about it names it:
+    # the task below may be replaced by the simulation's own.
+    autopilot = type(task).__name__ if choice.autopilot else None
     if choice.autopilot:
         simulation = task.simulation(seed)
         if simulation is None or simulation.is_empty():
@@ -724,7 +727,7 @@ def build_mode_session(
                 f"stand-ins for a subject (see alhazen.modes.simulation.Simulation); it "
                 f"returned nothing, so there is no autopilot to supply gaze (--gaze "
                 f"autopilot). A gaze-contingent task with no simulated gaze ends "
-                f"every trial NO_FIXATION, which is re-served, so the session never ends."
+                f"every trial NO_FIXATION and completes none."
             )
         if simulation.task is not None:
             task = simulation.task
@@ -803,6 +806,9 @@ def build_mode_session(
         # at the instructions, or at a break.
         auto_start=choice.autopilot,
         rest_resume_after_s=SIMULATION_REST_RESUME_S if choice.autopilot else None,
+        # And nobody to answer a pause: a run of trials the autopilot never
+        # completes ends the session (session/streaks.py).
+        autopilot=autopilot,
         # The experiment found above, handed down as it is, so the folder the
         # run was numbered in is the folder it is made in; and the mode, for
         # the run's session.json.

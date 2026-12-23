@@ -351,6 +351,7 @@ class SessionRunner:
         live: LiveAnalysis | None = None,
         setup_notes: Sequence[str] = (),
         max_consecutive_failures: int | None = None,
+        autopilot: str | None = None,
         rest_resume_after_s: float | None = None,
         max_consecutive_dropouts: int | None = DEFAULT_MAX_CONSECUTIVE_DROPOUTS,
         experiment_dir: Path | None = None,
@@ -431,7 +432,18 @@ class SessionRunner:
         # eyetracker.max_consecutive_dropouts (session/builder.py), and on by
         # default here too, for a runner built by hand;
         # max_consecutive_failures is the task's, read off its params.
-        self._streaks = StreakMonitor(max_consecutive_failures, max_consecutive_dropouts)
+        # ``autopilot`` is the class whose simulation() plays the subject
+        # (modes/session.py), or None with a person in the chair. With it, 50
+        # trials in a row not completed end the session (_autopilot_gave_up):
+        # nobody is there to answer a pause, and a simulated participant that
+        # cannot do what the task waits for never will.
+        self._autopilot = autopilot
+        self._streaks = StreakMonitor(
+            max_consecutive_failures, max_consecutive_dropouts, autopilot=autopilot is not None
+        )
+        # Why the session ended itself short of its plan, or None: what
+        # `alhazen run` exits non-zero on.
+        self._ended_without_progress: str | None = None
         # How long a rest between blocks waits for somebody before it resumes
         # by itself, or None to wait for a person however long that takes. A
         # real session leaves it None: the break is the subject's, and it ends
@@ -1175,6 +1187,10 @@ class SessionRunner:
                 # Counted here too, for the same reason: before any branch
                 # below can `continue` past it.
                 dropout_streak = self._dropout_streak(outcome, result.record)
+                # Before any pause: with the autopilot as the subject a pause
+                # resumes by itself, and the session would never end.
+                if self._autopilot_gave_up(outcome, fault=fault):
+                    break
 
                 if outcome.name == PAUSED.name or reward_failed:
                     # A reward failure goes through the same pause flow as a
@@ -2136,6 +2152,30 @@ class SessionRunner:
                 self._trial_index,
             )
         return streak
+
+    def _autopilot_gave_up(self, outcome: Outcome, fault: str | None) -> bool:
+        """Count this trial toward the autopilot's run of trials not completed
+        (the rules are StreakMonitor.count_autopilot_failure's). True on the
+        trial that reaches the limit: the session ends there by the ordinary
+        teardown, "stopped", with the reason in session.json and the log.
+        Always False with a person in the chair."""
+        streak = self._streaks.count_autopilot_failure(outcome, fault=fault)
+        if streak is None:
+            return False
+        reason = streak.message(self._autopilot or "the task")
+        log.error(
+            "%s Trial %d was the last; the trials so far are saved.", reason, self._trial_index
+        )
+        self._stop_reason = reason
+        self._ended_without_progress = reason
+        return True
+
+    @property
+    def ended_without_progress(self) -> str | None:
+        """Why the session ended itself short of its plan — the task's
+        autopilot left too many trials in a row not completed — or None. A
+        launcher exits non-zero on it, so the run is not filed as a success."""
+        return self._ended_without_progress
 
     def _display_was_failing(self) -> bool:
         """Did the trial that just ended drop more of its frames than frame QA's

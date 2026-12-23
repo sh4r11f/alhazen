@@ -19,7 +19,9 @@ returned streak into the WARNING and the pause.
 Interface: ``count_failure`` and ``count_dropout``, called once per trial
 that was not paused before it ran, each returning the streak that has
 reached its limit (``FailureStreak`` / ``DropoutStreak``, which word the
-pause heading) or None; ``dropout_pause_raised`` once the caller has raised
+pause heading) or None; ``count_autopilot_failure``, called the same way,
+returning the streak (``AutopilotStreak``) that ends a session whose subject
+is the task's autopilot; ``dropout_pause_raised`` once the caller has raised
 the dropout pause.
 
 Callers must not rely on the counters themselves (they are private and are
@@ -31,6 +33,7 @@ says its pause was raised.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
@@ -43,6 +46,14 @@ from alhazen.core.trial import (
     PAUSED,
     Outcome,
 )
+
+# How many trials in a row the task's autopilot may leave not completed before
+# the session ends. A simulated participant does the same thing on every trial,
+# so one that cannot do what the task waits for never will: each such trial is
+# served again, an unattended pause resumes by itself, and the session would
+# run until somebody killed it. Fifty is far past any streak a working
+# autopilot's lapses produce, and a few minutes of simulated trials at most.
+AUTOPILOT_MAX_CONSECUTIVE_FAILURES = 50
 
 
 def cut_short_by_device(fault: str | None) -> bool:
@@ -117,6 +128,32 @@ class FailureStreak:
 
 
 @dataclass(frozen=True)
+class AutopilotStreak:
+    """The run of trials a task's autopilot left not completed, at its limit:
+    how many in a row, and how many of each outcome, most frequent first."""
+
+    count: int
+    outcomes: tuple[tuple[str, int], ...]
+
+    def message(self, task_class: str) -> str:
+        """Why the session ended, for session.json, the log and the console:
+        what happened, then what to look at. Fixation is named only when
+        every one of the outcomes is about it (NO_FIXATION, FIX_BREAK, ...);
+        no cause is guessed for others."""
+        tally = ", ".join(f"{n} {name}" for name, n in self.outcomes)
+        said = (
+            f"Stopped: {self.count} trials in a row were not completed ({tally}). The "
+            f"simulated participant never did what the task waits for."
+        )
+        if all("FIX" in name for name, _ in self.outcomes):
+            return (
+                f"{said} Check the gaze that {task_class}.simulation() returns against "
+                f"the fixation window."
+            )
+        return f"{said} Check what {task_class}.simulation() returns against these outcomes."
+
+
+@dataclass(frozen=True)
 class DropoutStreak:
     """The device's dropout streak, at or past its limit: how many trials in
     a row, and the last dropout's health-check reason and detail."""
@@ -144,8 +181,17 @@ class StreakMonitor:
     module docstring for what it hides and what callers may rely on."""
 
     def __init__(
-        self, max_consecutive_failures: int | None, max_consecutive_dropouts: int | None
+        self,
+        max_consecutive_failures: int | None,
+        max_consecutive_dropouts: int | None,
+        *,
+        autopilot: bool = False,
     ) -> None:
+        # Whether the task's autopilot is the subject. Only then is its own
+        # streak counted (count_autopilot_failure): a person gets no limit
+        # from it.
+        self._autopilot = autopilot
+        self._autopilot_outcomes: Counter[str] = Counter()
         # How many trials in a row a device may fail its health check on (the
         # eye tracker dropping out) before the session stops at the pause
         # screen, headed with what the device said; None never pauses. Each of
@@ -250,6 +296,33 @@ class StreakMonitor:
         self._failures_in_a_row = 0
         self._failure_streak_display_trials = 0
         return streak
+
+    def count_autopilot_failure(
+        self, outcome: Outcome, *, fault: str | None
+    ) -> AutopilotStreak | None:
+        """Count the trials the task's autopilot left not completed, back to
+        back; the streak on the trial that reaches
+        ``AUTOPILOT_MAX_CONSECUTIVE_FAILURES``, which the caller ends the
+        session on, and None on every other — always None with a person in
+        the chair.
+
+        What counts is what ``count_failure`` counts: a completed trial and
+        ``DROPPED_FRAMES`` end the streak, ``PAUSED`` and a trial a device
+        cut short do neither, every other outcome counts. The count is its
+        own. The task's limit resets its counter at each pause it raises, and
+        an unattended pause resumes at once, so a task that pauses after 6
+        would never let a shared counter reach 50.
+        """
+        if not self._autopilot or outcome.name == PAUSED.name or cut_short_by_device(fault):
+            return None
+        if outcome.completed or outcome.name == DROPPED_FRAMES.name:
+            self._autopilot_outcomes.clear()
+            return None
+        self._autopilot_outcomes[outcome.name] += 1
+        count = sum(self._autopilot_outcomes.values())
+        if count < AUTOPILOT_MAX_CONSECUTIVE_FAILURES:
+            return None
+        return AutopilotStreak(count=count, outcomes=tuple(self._autopilot_outcomes.most_common()))
 
     def count_dropout(self, outcome: Outcome, record: dict[str, Any]) -> DropoutStreak | None:
         """Count the trials a device failed its health check on, back to back;
