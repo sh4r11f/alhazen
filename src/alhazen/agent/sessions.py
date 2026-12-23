@@ -12,6 +12,7 @@ It checks execution and recording only: not what was drawn, and not what a perso
 from __future__ import annotations
 
 import csv
+import io
 import json
 import re
 import statistics
@@ -20,6 +21,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from alhazen.agent import readback
 
 MAX_CONDITIONS = 12
 MAX_TRIALS_PER_CONDITION = 50
@@ -272,29 +275,27 @@ def _is_completed(row: Mapping[str, Any]) -> bool:
 
 
 def read(work: Path) -> tuple[list[dict[str, Any]], str]:
-    """The trial rows of the session under ``work`` and where they came from: the trials
-    file of a session that ended, else the journal a running session appends to (all a
-    session stopped at its time limit leaves). Written by sandboxed code: size-capped,
-    parsed as data only."""
+    """The trial rows of the session whose data folder is ``work`` and where they came
+    from: the trials file of a session that ended, else the journal a running session
+    appends to (all a session stopped at its time limit leaves). Written by sandboxed code:
+    regular files inside ``work`` only (``readback``), size-capped, parsed as data only."""
     rows: list[dict[str, Any]] = []
-    for path in sorted(work.rglob("*_trials.csv")):
-        try:
-            if path.stat().st_size > MAX_RECORD_BYTES:
-                continue
-            with path.open(newline="", encoding="utf-8", errors="replace") as handle:
-                rows += [dict(r) for r in csv.DictReader(handle)][: MAX_ROWS - len(rows)]
-        except (OSError, csv.Error):
+    for path in readback.find(work, "*_trials.csv"):
+        raw = readback.read(work, path, MAX_RECORD_BYTES, whole=True)
+        if raw is None:
             continue
+        try:
+            found = list(csv.DictReader(io.StringIO(raw.decode("utf-8", "replace"), newline="")))
+        except csv.Error:
+            continue
+        rows += [dict(r) for r in found][: MAX_ROWS - len(rows)]
     if rows:
         return rows, "trials file"
-    for path in sorted(work.rglob("*_journal.jsonl")):
-        try:
-            if path.stat().st_size > MAX_RECORD_BYTES:
-                continue
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
+    for path in readback.find(work, "*_journal.jsonl"):
+        raw = readback.read(work, path, MAX_RECORD_BYTES, whole=True)
+        if raw is None:
             continue
-        for line in lines:
+        for line in raw.decode("utf-8", "replace").splitlines():
             try:
                 item = json.loads(line)
             except ValueError:
@@ -326,12 +327,9 @@ def trial_ages(work: Path, stopped: float, elapsed: float) -> list[float] | None
     stop or before the session began (it ran for ``elapsed`` seconds) was not written on
     that clock and cannot be trusted: no time was read."""
     ages: list[float] = []
-    for path in sorted(work.rglob("session.log")):
-        try:
-            if path.stat().st_size > MAX_RECORD_BYTES:
-                return None
-            text = path.read_bytes()
-        except OSError:
+    for path in readback.find(work, "session.log"):
+        text = readback.read(work, path, MAX_RECORD_BYTES, whole=True)
+        if text is None:
             return None
         for stamp, millis in _TRIAL_ENDED.findall(text):
             try:
@@ -475,13 +473,11 @@ def evidence(
     lines = [",".join(columns)] + [",".join(str(r.get(c, "")) for c in columns) for r in rows[:150]]
     out = {"trials": "\n".join(lines)[:EVIDENCE_CHARS], "log": "", "events": ""}
     for name, pattern, tail in (("log", "session.log", True), ("events", "*_events.csv", False)):
-        for path in sorted(work.rglob(pattern)):
-            try:
-                with path.open("rb") as handle:
-                    text = handle.read(MAX_RECORD_BYTES).decode("utf-8", "replace")
-            except OSError:
+        for path in readback.find(work, pattern):
+            raw = readback.read(work, path, MAX_RECORD_BYTES)
+            if raw is None:
                 continue
-            text = text.replace(str(work), "<check>")
+            text = raw.decode("utf-8", "replace").replace(str(work), "<check>")
             out[name] = text[-EVIDENCE_CHARS:] if tail else text[:EVIDENCE_CHARS]
             break
     return out

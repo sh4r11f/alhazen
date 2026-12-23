@@ -44,7 +44,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from alhazen.agent import sessions
+from alhazen.agent import readback, sessions
 
 STEP_SECONDS = 150  # the tests
 SIMULATE_SECONDS = 90  # one simulated session (see ``_settle_simulation``)
@@ -550,7 +550,7 @@ class Checker:
         with tempfile.TemporaryDirectory(prefix="alhazen-draft-check-") as tmp:
             work = Path(tmp).resolve()
             project = work / "project"
-            for sub in ("home", "tmp", "data"):
+            for sub in ("home", "tmp", "sessions"):
                 (work / sub).mkdir()
             for path, body in files.items():
                 target = project / path
@@ -558,7 +558,6 @@ class Checker:
                     continue  # paths were checked before; never write outside the project
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(body)
-            (work / "rig-sim.yaml").write_text(SIM_RIG.format(data=work / "data"), encoding="utf-8")
             if (project / "tests").is_dir():
                 if self.has_pytest():
                     junit = work / "tmp" / "junit.xml"
@@ -593,7 +592,16 @@ class Checker:
                     session is not None and p in (None, "configs/task.yaml") for p in params
                 ]
                 # Crash checks first: the completed session then has all the time that is left.
-                for whole, pfile in sorted(zip(is_whole, params, strict=True), key=lambda x: x[0]):
+                ordered = sorted(zip(is_whole, params, strict=True), key=lambda x: x[0])
+                for number, (whole, pfile) in enumerate(ordered, start=1):
+                    # Each session records into a folder of its own, made just before it
+                    # runs: what the tests, an earlier session or a crash check left is
+                    # somewhere else and is never counted as this session's.
+                    records = work / "sessions" / str(number)
+                    shutil.rmtree(records, ignore_errors=True)
+                    records.mkdir(parents=True)
+                    rig = work / f"rig-sim-{number}.yaml"
+                    rig.write_text(SIM_RIG.format(data=records / "data"), encoding="utf-8")
                     argv = [
                         self.python,
                         "run.py",
@@ -609,7 +617,7 @@ class Checker:
                         ),
                         "--headless",
                         "--rig",
-                        str(work / "rig-sim.yaml"),
+                        str(rig),
                         "--sub",
                         "sim",
                         "--ses",
@@ -619,8 +627,6 @@ class Checker:
                     ]
                     if pfile:
                         argv += ["--params", pfile]
-                    for old in (work / "data-rehearsal", work / "project" / "data-rehearsal"):
-                        shutil.rmtree(old, ignore_errors=True)  # each session counts its own
                     kind = "completed session" if whole else "simulated session"
                     limit = deadline - self.clock() if whole else self.simulate_seconds
                     step = self._step(
@@ -632,10 +638,10 @@ class Checker:
                     )
                     if whole and session is not None:
                         report.steps.append(
-                            _settle_session(step, work, session, limit, time.time())
+                            _settle_session(step, records, session, limit, time.time())
                         )
                     else:
-                        report.steps.append(_settle_simulation(step, _progress(work)))
+                        report.steps.append(_settle_simulation(step, _progress(records)))
         if not report.steps:
             report.ran = False
             report.reason = report.reason or "the draft has no tests and no task to simulate"
@@ -670,15 +676,14 @@ class Progress:
 
 def _progress(work: Path) -> Progress:
     """Read the runner's ``trial N attempt M: <outcome>`` lines in every session.log under
-    the check's directory (data written by the sandboxed run: size-capped, only counted)."""
+    ``work``, the session's own folder (data written by the sandboxed run: regular files
+    inside it only, size-capped, only counted)."""
     completed = 0
     missed = 0
     reasons: dict[str, int] = {}
-    for path in work.rglob("session.log"):
-        try:
-            with path.open("rb") as handle:
-                text = handle.read(MAX_JUNIT_BYTES)
-        except OSError:
+    for path in readback.find(work, "session.log"):
+        text = readback.read(work, path, MAX_JUNIT_BYTES)
+        if text is None:
             continue
         for rest in _TRIAL_LINE.findall(text):
             if b"not completed" in rest:
@@ -698,17 +703,18 @@ def _progress(work: Path) -> Progress:
 
 def _completed_rows(work: Path) -> int:
     import csv
+    import io
 
     rows = 0
-    for path in work.rglob("*_trials.csv"):
+    for path in readback.find(work, "*_trials.csv"):
+        raw = readback.read(work, path, MAX_JUNIT_BYTES, whole=True)
+        if raw is None:
+            continue
         try:
-            if path.stat().st_size > MAX_JUNIT_BYTES:
-                continue
-            with path.open(newline="", encoding="utf-8", errors="replace") as handle:
-                for row in csv.DictReader(handle):
-                    flag = str(row.get("completed", "true")).strip().lower()
-                    rows += flag not in ("false", "0", "no", "")
-        except OSError:
+            for row in csv.DictReader(io.StringIO(raw.decode("utf-8", "replace"), newline="")):
+                flag = str(row.get("completed", "true")).strip().lower()
+                rows += flag not in ("false", "0", "no", "")
+        except csv.Error:
             continue
     return rows
 
@@ -783,11 +789,12 @@ def _failed_tests(path: Path) -> tuple[str, ...]:
     so read with a size cap and treated as data)."""
     import xml.etree.ElementTree as ET
 
+    raw = readback.read(path.parent, path, MAX_JUNIT_BYTES, whole=True)
+    if raw is None:
+        return ()
     try:
-        if not path.is_file() or path.stat().st_size > MAX_JUNIT_BYTES:
-            return ()
-        root = ET.fromstring(path.read_bytes())
-    except (OSError, ET.ParseError):
+        root = ET.fromstring(raw)
+    except ET.ParseError:
         return ()
     out: list[str] = []
     for case in root.iter("testcase"):
