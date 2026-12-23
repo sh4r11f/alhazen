@@ -412,7 +412,10 @@ def compare(
     if done and all(e.condition_column not in r for r in done):
         mismatches.append(f"the trial records have no {e.condition_column} column")
         fault = True
-    if done and all(e.response_column not in r for r in done):
+    # A task nobody answers in (fixation only, passive viewing) records no response: the
+    # column is required only when the plan states what at least one condition answers.
+    answered = any(c.response is not None for c in e.conditions)
+    if answered and done and all(e.response_column not in r for r in done):
         mismatches.append(f"the trial records have no {e.response_column} column")
         fault = True
     table: list[Row] = []
