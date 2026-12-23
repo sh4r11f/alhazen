@@ -136,6 +136,10 @@ def run(args: argparse.Namespace) -> int:
         )
     except PlatformError as error:
         return _fail(args, str(error).replace(key, "[key]"))
+    # The draft took minutes: the folder is checked again, so a build that finished
+    # meanwhile is not written over.
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        return _fail(args, f"{out} is no longer empty; nothing was written")
     _write(out, built.files)
     report = built.report
     if args.json:

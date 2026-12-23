@@ -303,6 +303,20 @@ def test_an_out_folder_that_is_not_empty_is_refused_before_anything_is_asked(cli
     assert run()[0] == 0 and (out / "run.py").is_file()  # an empty folder is fine
 
 
+def test_a_folder_filled_while_the_draft_was_made_is_not_written_over(cli, use):
+    run, out = cli
+
+    def fill(call):
+        out.mkdir(exist_ok=True)
+        (out / "theirs.txt").write_text("another build", encoding="utf-8")
+        return plan(*REQUIRED)(call)
+
+    use(fill)
+    code, _, stderr = run()
+    assert code == 1 and "is no longer empty; nothing was written" in stderr
+    assert [p.name for p in out.iterdir()] == ["theirs.txt"]
+
+
 def test_a_knowledge_file_is_used_and_its_hash_reported(cli, use, tmp_path):
     run, _ = cli
     guide = tmp_path / "guide-v2.md"
