@@ -499,12 +499,6 @@ class StartupCalibration:
     operator: OperatorCommands | None = None
     publish: Callable[[str, str | None], object] | None = None
 
-    @property
-    def _quit_label(self) -> str:
-        if set(self.quit_keys) == CANCEL_KEYS:
-            return "ESC"
-        return " or ".join(key_label(key) for key in self.quit_keys)
-
     def _key(self) -> str:
         """The next key pressed after the request is armed — or the live
         monitor's command, as the key it stands for (``PAGE_KEYS``)."""
@@ -525,6 +519,8 @@ class StartupCalibration:
         accept: str | None,
         message: str,
         validate: str | None = None,
+        *,
+        quit_label: str,
     ) -> None:
         """Tell the live monitor what the request answers to now, and publish
         it under ``waiting``. Re-offered every time the request is drawn:
@@ -532,7 +528,7 @@ class StartupCalibration:
         if self.operator is None:
             return
         commands = {"calibrate": "calibrating now"}
-        keys = {"calibrate": "return", "quit": self._quit_label}
+        keys = {"calibrate": "return", "quit": quit_label}
         if previous.reusable:
             commands["reuse_calibration"] = "the previous calibration is reused; trials start"
             keys["reuse_calibration"] = REUSE_KEY
@@ -575,6 +571,8 @@ class StartupCalibration:
         message: str,
         accept: str | None,
         validate: str | None = None,
+        *,
+        quit_label: str,
     ) -> str:
         lines = ["Calibrate the eye tracker before the trials start.", ""]
         if message:
@@ -599,7 +597,7 @@ class StartupCalibration:
             lines.append(f"V           {validate}")
         if previous.reusable:
             lines.append("R           reuse the previous calibration")
-        lines.append(f"{self._quit_label:<11} cancel the session (nothing more is recorded)")
+        lines.append(f"{quit_label:<11} cancel the session (nothing more is recorded)")
         return "\n".join(lines)
 
     def request(self) -> bool:
@@ -673,10 +671,23 @@ class StartupCalibration:
         while True:
             waiting = start_on_pass and not validation_attempted
             accept = pending[0] if pending is not None and not waiting else None
+            action_keys = set(CALIBRATE_KEYS)
+            if validate is not None:
+                action_keys.add(VALIDATE_KEY)
+            if accept is not None:
+                action_keys.add(ACCEPT_UNKNOWN_KEY)
+            if previous.reusable and not waiting:
+                action_keys.add(REUSE_KEY)
+            quit_keys = tuple(key for key in self.quit_keys if key not in action_keys) or (
+                "escape",
+            )
+            quit_label = (
+                "ESC" if set(quit_keys) == CANCEL_KEYS else " or ".join(map(key_label, quit_keys))
+            )
             if waiting:
                 self.show(
                     TITLE,
-                    message + f"\n\nV   Validate\nC   Recalibrate\n{self._quit_label}   Cancel",
+                    message + f"\n\nV   Validate\nC   Recalibrate\n{quit_label}   Cancel",
                 )
                 if self.operator is not None:
                     self.operator.offer(
@@ -687,17 +698,19 @@ class StartupCalibration:
                                 "calibrate": "recalibrate",
                                 "quit": "cancel",
                             },
-                            {"validate": "v", "calibrate": "return", "quit": self._quit_label},
+                            {"validate": "v", "calibrate": "return", "quit": quit_label},
                             "the calibration request",
                         )
                     )
                     if self.publish is not None:
                         self.publish("waiting", message)
             else:
-                self.show(TITLE, self._body(previous, message, accept, validate))
-                self._offer(previous, accept, message, validate)
+                self.show(
+                    TITLE, self._body(previous, message, accept, validate, quit_label=quit_label)
+                )
+                self._offer(previous, accept, message, validate, quit_label=quit_label)
             key = self._key()
-            if key in self.quit_keys or key == PAGE_CANCEL:
+            if key in quit_keys or key == PAGE_CANCEL:
                 if key != PAGE_CANCEL and self.confirm_quit is not None and not self.confirm_quit():
                     continue
                 self._chosen("cancelled", previous, None)
