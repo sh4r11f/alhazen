@@ -1232,9 +1232,9 @@ class EyeLinkTracker:
         self, keys: tuple[str, ...], _read_keys: Callable[[], list[str]]
     ) -> None:
         self._keyboard_commands = {
+            **dict.fromkeys(keys, PAUSE),
             **{key: command for key, command in _KEY_COMMANDS.items() if command != PAUSE},
             "escape": PAUSE,
-            **dict.fromkeys(keys, PAUSE),
         }
 
     def _drive_keys(self, pressed: list[str]) -> list[str]:

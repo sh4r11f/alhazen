@@ -223,6 +223,14 @@ class TestOneClick:
 
 
 class TestNothingFollowsWhatIsNotAFit:
+    def test_rebinding_pause_to_space_does_not_take_manual_advance(
+        self, fake_pylink, fake_psychopy
+    ) -> None:
+        rig = Rig(fake_pylink, [])
+        rig.tracker.set_keyboard_pause_keys(("space",), lambda: [])
+        assert rig.tracker._keyboard_commands["space"] == "resume"
+        assert rig.tracker._keyboard_commands["escape"] == "pause"
+
     def test_pause_mid_walk_abandons_it_and_nothing_is_validated(
         self, fake_pylink, fake_psychopy
     ) -> None:

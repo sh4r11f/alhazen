@@ -3037,7 +3037,9 @@ class ViewPixxTracker:
     def set_keyboard_pause_keys(
         self, keys: tuple[str, ...], read_keys: Callable[[], list[str]]
     ) -> None:
-        self._keyboard_pause_keys = keys
+        self._keyboard_pause_keys = tuple(
+            key for key in keys if key not in WALK_KEYS or key in PAUSE_KEYS
+        )
         self._read_session_keys = read_keys
 
     def _read_walk_keys(
