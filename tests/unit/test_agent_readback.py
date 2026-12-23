@@ -178,3 +178,48 @@ def test_a_step_s_output_is_drained_but_only_its_tail_is_held(tmp_path, monkeypa
     # Four megabytes were written and read to the end; a few kilobytes were ever kept.
     assert step.ok and step.tail.rstrip().endswith("the end")
     assert held and held[0] <= 2 * 4_096 + 65_536
+
+
+# ---------------------------------------------------------------- links left in the check folder
+# Tests that leave links where the check writes and reads next: the rig file of the
+# session, and the folder its records go to.
+LINKING_TEST = """import os, pathlib
+
+OUTSIDE = pathlib.Path({outside!r})
+
+
+def test_leaves_links_behind():
+    os.symlink(OUTSIDE / "victim.txt", "../rig-sim-1.yaml")
+    os.rmdir("../sessions")
+    os.symlink(OUTSIDE, "../sessions")
+"""
+
+
+@needs_links
+def test_the_check_never_writes_through_a_link_left_in_its_folder(tmp_path):
+    from tests.unit.test_agent_review import plain, tiny_project
+
+    (tmp_path / "victim.txt").write_text("untouched", encoding="utf-8")
+    files = tiny_project(LINKING_TEST.format(outside=str(tmp_path)), RECORDING_RUN)
+    report = isolated.Checker(plain, "none (test)").run(
+        files, task="x", parameter_files=[], session=EXPECTED
+    )
+    assert report.steps[0].ok, report.steps[0].tail
+    assert (tmp_path / "victim.txt").read_text(encoding="utf-8") == "untouched"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["victim.txt"]
+    assert report.steps[1].ok, report.steps[1].tail
+
+
+@needs_links
+def test_records_reached_through_a_linked_folder_are_not_the_session_s(tmp_path):
+    work = (tmp_path / "check").resolve()
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "1").mkdir(parents=True)
+    (elsewhere / "1" / "x_trials.csv").write_text(SECRET, encoding="utf-8")
+    work.mkdir()
+    (work / "sessions").symlink_to(elsewhere, target_is_directory=True)
+    records = work / "sessions" / "1"
+    assert sessions.read(isolated._unlinked(records))[0] == []
+    assert isolated._progress(isolated._unlinked(records)) == isolated.Progress()
+    (work / "real").mkdir()
+    assert isolated._unlinked(work / "real") == work / "real"

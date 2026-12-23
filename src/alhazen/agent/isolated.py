@@ -585,7 +585,10 @@ class Checker:
                         deadline,
                     )
                     if not step.ok:
-                        step = replace(step, failed_tests=_failed_tests(junit))
+                        step = replace(
+                            step,
+                            failed_tests=_failed_tests(_unlinked(junit.parent) / junit.name),
+                        )
                     report.steps.append(step)
                 else:
                     report.reason = (
@@ -603,11 +606,12 @@ class Checker:
                     # Each session records into a folder of its own, made just before it
                     # runs: what the tests, an earlier session or a crash check left is
                     # somewhere else and is never counted as this session's.
-                    records = work / "sessions" / str(number)
-                    shutil.rmtree(records, ignore_errors=True)
-                    records.mkdir(parents=True)
+                    # The steps before this one could write anywhere in the check folder,
+                    # so nothing is written through a link they may have left.
+                    records = _own_folder(work / "sessions") / str(number)
+                    _own_folder(records)
                     rig = work / f"rig-sim-{number}.yaml"
-                    rig.write_text(SIM_RIG.format(data=records / "data"), encoding="utf-8")
+                    _write_new(rig, SIM_RIG.format(data=records / "data"))
                     argv = [
                         self.python,
                         "run.py",
@@ -644,10 +648,10 @@ class Checker:
                     )
                     if whole and session is not None:
                         report.steps.append(
-                            _settle_session(step, records, session, limit, time.time())
+                            _settle_session(step, _unlinked(records), session, limit, time.time())
                         )
                     else:
-                        report.steps.append(_settle_simulation(step, _progress(records)))
+                        report.steps.append(_settle_simulation(step, _progress(_unlinked(records))))
         if not report.steps:
             report.ran = False
             report.reason = report.reason or "the draft has no tests and no task to simulate"
@@ -655,6 +659,44 @@ class Checker:
 
 
 MAX_JUNIT_BYTES = 4 * 1024 * 1024
+
+
+def _remove(path: Path) -> None:
+    """Remove whatever is at ``path`` without following a link."""
+    if path.is_symlink() or (os.path.lexists(path) and not path.is_dir()):
+        with contextlib.suppress(OSError):
+            path.unlink()
+    else:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _own_folder(path: Path) -> Path:
+    """``path`` as a new, empty, real folder, replacing whatever sandboxed code left
+    under that name (a link is removed, never followed)."""
+    _remove(path)
+    path.mkdir()
+    return path
+
+
+def _write_new(path: Path, text: str) -> None:
+    """Write ``text`` to a file created here: whatever had the name is removed first and
+    a link put there meanwhile is refused, so the write cannot land anywhere else."""
+    _remove(path)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags, 0o644), "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def _unlinked(folder: Path) -> Path:
+    """``folder`` when the way to it holds no link, else a folder that does not exist: the
+    session that just ran could have replaced a folder above its records with a link to
+    someone else's, and nothing is read through one. (The check's own folder is resolved
+    when it is made, so a real path that differs means a link below it.)"""
+    try:
+        same = folder.resolve() == folder
+    except OSError:
+        same = False
+    return folder if same else folder / "replaced-by-a-link"
 
 
 # The runner's outcome line, one per attempt: "INFO alhazen.session.runner: trial 3 attempt 1:
