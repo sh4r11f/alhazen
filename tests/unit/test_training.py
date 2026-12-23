@@ -556,6 +556,38 @@ class TestRewardFollowsTheStage:
 
 
 class TestSnapshotRecordsTheStageParams:
+    def test_the_window_uses_the_opening_stages_background_override(self, tmp_path):
+        from alhazen.session.builder import build_session
+        from alhazen.task.task import Task
+
+        class ExampleParams(Model):
+            background: tuple[float, float, float] = (0.0, 0.0, 0.0)
+
+        class Example(Task):
+            name = "example"
+            events = EventSchema(("FIX_ON",))
+            outcomes = outcomes_of(COMPLETED=dict(completed=True, success=True))
+            params_model = ExampleParams
+
+            def background_color(self):
+                return self.params.background
+
+            def build_trial(self, setup):
+                return TrialPlan(phases=[RunForFrames(0, COMPLETED)])
+
+        runner = build_session(
+            rig=make_session_config(tmp_path).rig,
+            subject="t01",
+            session=1,
+            run=1,
+            task=Example(ExampleParams()),
+            curriculum=Curriculum(
+                stages=[Stage(name="easy", overrides={"background": [-1, -1, -1]})]
+            ),
+        )
+        assert runner._display.describe()["background_color"] == [-1.0, -1.0, -1.0]
+        runner.run()
+
     def test_the_snapshot_carries_the_stage_effective_params(self, tmp_path):
         """The snapshot is the record of what the session ran. It was built
         before the curriculum block reassigned the task's params, so it

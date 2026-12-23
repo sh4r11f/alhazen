@@ -669,6 +669,17 @@ def presenter(config: CalibrationTargetConfig, clock: FakeClock, recorder: Recor
 
 
 class TestThePresenter:
+    def test_the_default_ring_is_white_on_a_black_window(self):
+        clock, recorder = FakeClock(), Recorder()
+        window = FakeWindow(clock)
+        window.color = (-1.0, -1.0, -1.0)
+        targets = CalibrationTargets(CalibrationTargetConfig())
+        targets.prepare(SCREEN, 0.6)
+        targets.presenter(fake_visual(recorder), window, SCREEN, clock.now)
+        outer, inner = recorder.made
+        assert outer.kwargs["fillColor"] == (1.0, 1.0, 1.0)
+        assert inner.kwargs["fillColor"] == window.color
+
     def test_the_standard_still_target_is_drawn_as_it_always_was(self):
         clock, recorder = FakeClock(), Recorder()
         _, target, _ = presenter(CalibrationTargetConfig(), clock, recorder)

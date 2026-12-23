@@ -142,10 +142,30 @@ class SubjectKeyboard:
         self._wheel_getter = wheel_getter
         self._window = window
         self._mouse: Any = None
+        self._command_keys: Callable[[list[str] | None], list[str]] | None = None
+        self._take_unmatched: Callable[[], list[str]] | None = None
+
+    def share_command_queue(
+        self,
+        read: Callable[[list[str] | None], list[str]],
+        take_unmatched: Callable[[], list[str]],
+        share_keys: Callable[[tuple[str, ...] | None], None],
+    ) -> None:
+        self._command_keys = read
+        self._take_unmatched = take_unmatched
+        if self._key_getter is None:
+            share_keys(self._keys)
 
     def _get_keys(self) -> list[str]:
         if self._key_getter is not None:
-            return self._key_getter()
+            unmatched = self._take_unmatched() if self._take_unmatched is not None else []
+            return [
+                *[key for key in unmatched if self._keys is None or key in self._keys],
+                *self._key_getter(),
+            ]
+        if self._command_keys is not None:
+            names = list(self._keys) if self._keys is not None else None
+            return self._command_keys(names)
         # Lazy: psychopy must not be imported to construct this class, only
         # to read from it.
         from psychopy import event

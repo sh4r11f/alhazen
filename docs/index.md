@@ -50,6 +50,8 @@ neural recording all come from the framework.
   shaped that way.
 - **[How-to](how-to.md)** — adding a stimulus, a phase, a paradigm, a device
   backend or a training stage.
+- **[Build from a description](agent.md)** — `alhazen build`: a methods
+  section in, a checked, runnable experiment out, with your own AI provider key.
 - **[Scenes](scenes.md)** — stimuli designed in illusion-studio, run
   unchanged.
 - **[Experiment database](database.md)** — query subjects, sessions, frames,

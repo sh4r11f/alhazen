@@ -63,6 +63,7 @@ from alhazen.devices.eyetracker.eye_naming import camera_eye_of
 from alhazen.devices.eyetracker.protocol import CalibrationResult
 from alhazen.session.eyetracker import failed_validation_record
 from alhazen.session.operator_commands import Offer, OperatorCommands
+from alhazen.session.pause import key_label
 
 log = logging.getLogger(__name__)
 
@@ -492,6 +493,7 @@ class StartupCalibration:
     # Asked before ESC or Q cancels the session (session/pause.py
     # QuitConfirmation.ask); None cancels at once.
     confirm_quit: Callable[[], bool] | None = None
+    quit_keys: tuple[str, ...] = ("escape", "q")
     # The live monitor's commands and the runner's publisher, wired by the
     # runner when a live monitor is open; None without one.
     operator: OperatorCommands | None = None
@@ -517,6 +519,8 @@ class StartupCalibration:
         accept: str | None,
         message: str,
         validate: str | None = None,
+        *,
+        quit_label: str,
     ) -> None:
         """Tell the live monitor what the request answers to now, and publish
         it under ``waiting``. Re-offered every time the request is drawn:
@@ -524,7 +528,7 @@ class StartupCalibration:
         if self.operator is None:
             return
         commands = {"calibrate": "calibrating now"}
-        keys = {"calibrate": "return", "quit": "escape"}
+        keys = {"calibrate": "return", "quit": quit_label}
         if previous.reusable:
             commands["reuse_calibration"] = "the previous calibration is reused; trials start"
             keys["reuse_calibration"] = REUSE_KEY
@@ -567,6 +571,8 @@ class StartupCalibration:
         message: str,
         accept: str | None,
         validate: str | None = None,
+        *,
+        quit_label: str,
     ) -> str:
         lines = ["Calibrate the eye tracker before the trials start.", ""]
         if message:
@@ -591,7 +597,7 @@ class StartupCalibration:
             lines.append(f"V           {validate}")
         if previous.reusable:
             lines.append("R           reuse the previous calibration")
-        lines.append("ESC         cancel the session (nothing more is recorded)")
+        lines.append(f"{quit_label:<11} cancel the session (nothing more is recorded)")
         return "\n".join(lines)
 
     def request(self) -> bool:
@@ -665,8 +671,24 @@ class StartupCalibration:
         while True:
             waiting = start_on_pass and not validation_attempted
             accept = pending[0] if pending is not None and not waiting else None
+            action_keys = set(CALIBRATE_KEYS)
+            if validate is not None:
+                action_keys.add(VALIDATE_KEY)
+            if accept is not None:
+                action_keys.add(ACCEPT_UNKNOWN_KEY)
+            if previous.reusable and not waiting:
+                action_keys.add(REUSE_KEY)
+            quit_keys = tuple(key for key in self.quit_keys if key not in action_keys) or (
+                "escape",
+            )
+            quit_label = (
+                "ESC" if set(quit_keys) == CANCEL_KEYS else " or ".join(map(key_label, quit_keys))
+            )
             if waiting:
-                self.show(TITLE, message + "\n\nV   Validate\nC   Recalibrate\nESC   Cancel")
+                self.show(
+                    TITLE,
+                    message + f"\n\nV   Validate\nC   Recalibrate\n{quit_label}   Cancel",
+                )
                 if self.operator is not None:
                     self.operator.offer(
                         Offer(
@@ -676,16 +698,23 @@ class StartupCalibration:
                                 "calibrate": "recalibrate",
                                 "quit": "cancel",
                             },
-                            {"validate": "v", "calibrate": "return", "quit": "escape"},
+                            {"validate": "v", "calibrate": "return", "quit": quit_label},
                             "the calibration request",
                         )
                     )
                     if self.publish is not None:
                         self.publish("waiting", message)
             else:
-                self.show(TITLE, self._body(previous, message, accept, validate))
-                self._offer(previous, accept, message, validate)
+                self.show(
+                    TITLE, self._body(previous, message, accept, validate, quit_label=quit_label)
+                )
+                self._offer(previous, accept, message, validate, quit_label=quit_label)
             key = self._key()
+            if key in quit_keys or key == PAGE_CANCEL:
+                if key != PAGE_CANCEL and self.confirm_quit is not None and not self.confirm_quit():
+                    continue
+                self._chosen("cancelled", previous, None)
+                return False
             if key in CALIBRATE_KEYS:
                 result = self.monitor.calibrate()
                 self.poll_keys()
@@ -757,11 +786,6 @@ class StartupCalibration:
                 )
                 pending = (REUSED_UNVALIDATED, None)
                 validate = "validate the reused calibration again (trials wait for A)"
-            elif key in CANCEL_KEYS and self.confirm_quit is not None and not self.confirm_quit():
-                continue  # not confirmed: the request is drawn again
-            elif key in CANCEL_KEYS or key == PAGE_CANCEL:
-                self._chosen("cancelled", previous, None)
-                return False
 
     def _validate_again(
         self, pending: tuple[str, CalibrationResult | None] | None

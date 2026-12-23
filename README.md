@@ -12,6 +12,10 @@ project folders, select a rig, edit parameters, and launch previews, movies
 or any of the six experiment modes. Images, playable movies, logs and run
 history live in the browser. See [the workspace guide](docs/workspace.md).
 
+`alhazen build` drafts a runnable experiment from a description or a methods
+section, with your own AI provider key, and checks it before writing it. See
+[Building an experiment from a description](docs/agent.md).
+
 ```bash
 pip install "alhazen-vision @ git+https://github.com/sh4r11f/alhazen@v4.1.0"
 alhazen new my_experiment && cd my_experiment

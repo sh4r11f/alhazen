@@ -342,7 +342,8 @@ class _FakeText:
 class _FakeDisplay:
     flips = 0
 
-    def __init__(self, monitor, windowed=False):
+    def __init__(self, monitor, windowed=False, *, background_color=(0.0, 0.0, 0.0)):
+        self.background_color = background_color
         self.window = object()
 
     def open(self):
@@ -412,6 +413,32 @@ def _run(monkeypatch, keys, extent):
 
 def _texts(frame):
     return [stim.text for stim in frame]
+
+
+def test_demo_opens_on_the_tasks_background_with_contrasting_text(monkeypatch):
+    from types import SimpleNamespace
+
+    from alhazen.cli.main import _demo_task
+
+    state = a_long_table(toggle=None)
+    background = (1.0, 1.0, 1.0)
+
+    def views(setup):
+        assert setup.display.background_color == background
+        return list(state.views)
+
+    task = SimpleNamespace(
+        background_color=lambda: background,
+        demo_views=views,
+        demo_controls=lambda setup: [],
+        demo_stimulus_extent=lambda setup: None,
+    )
+    args = SimpleNamespace(seed=None, windowed=True, screenshots=None)
+    per_frame = _fake_psychopy(monkeypatch, [], [])
+    assert _demo_task(args, _laptop_rig(), task, None) == 0
+    (frame,) = per_frame
+    assert len(frame) == 2
+    assert all(stim.kwargs["color"] == (-1, -1, -1) for stim in frame)
 
 
 def test_run_demo_without_an_extent_draws_the_table_every_frame_where_it_always_was(monkeypatch):

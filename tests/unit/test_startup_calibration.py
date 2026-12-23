@@ -766,6 +766,23 @@ class TestTheValidationWaitsForTheCommand:
         assert monitor.calls == 1 and monitor.validated == 1
         assert [e[1]["choice"] for e in events] == ["calibrated"]
 
+    @pytest.mark.parametrize("from_page", [False, True])
+    def test_validation_owns_v_when_the_quit_binding_collides(self, tmp_path, from_page):
+        request, monitor, shown, _, _ = make(
+            tmp_path,
+            [] if from_page else ["return", "v"],
+            results=[result()],
+            cfg=self.ON,
+            validations=[validation(0.3)],
+        )
+        request.quit_keys = ("v",)
+        request.confirm_quit = lambda: pytest.fail("validate opened quit confirmation")
+        if from_page:
+            with_page(request, [["calibrate"], ["validate"]])
+        assert request.request() is True
+        assert monitor.validated == 1
+        assert "ESC   Cancel" in shown[-1][1]
+
     def test_a_failed_validation_keeps_the_request_and_v_again_can_pass(self, tmp_path):
         request, monitor, shown, events, _ = make(
             tmp_path,

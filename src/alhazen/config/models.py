@@ -29,6 +29,7 @@ from pydantic import (
     model_validator,
 )
 
+from alhazen.config.command_keys import CommandBindings, compile_keymap
 from alhazen.config.sections import section
 from alhazen.errors import ConfigError
 
@@ -3083,6 +3084,7 @@ class RigConfig(Model):
     database: DatabaseConfig = DatabaseConfig()
     devices: DevicesConfig = DevicesConfig()
     data_root: Path
+    command_keys: CommandBindings | None = None
     # Whether real data may be collected on this machine. False makes it a
     # development rig — a machine for writing, trying and rehearsing an
     # experiment — which run mode, the one mode that records real data,
@@ -3092,6 +3094,13 @@ class RigConfig(Model):
     # lab-rehearsal say False, and a rig that `extends` one of them inherits
     # that like any other setting it does not mention.
     real_data: bool = True
+
+    @field_validator("command_keys")
+    @classmethod
+    def _valid_command_keys(cls, value: CommandBindings | None) -> CommandBindings | None:
+        if value is not None:
+            compile_keymap(value)
+        return value
 
     @model_validator(mode="before")
     @classmethod

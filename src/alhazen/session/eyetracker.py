@@ -618,6 +618,7 @@ class EyeTrackerMonitor:
         *,
         poll_keys: Callable[[], list[str]],
         subject_kind: str | None = None,
+        calibrate_key_label: str | None = "C",
     ) -> None:
         self._tracker = tracker
         # The session's subject as its task declares, None when undeclared:
@@ -628,6 +629,11 @@ class EyeTrackerMonitor:
         self._clock = clock
         self._cfg = cfg
         self._poll_keys = poll_keys
+        self._calibrate_hint = (
+            CALIBRATE_HINT.replace("press C", f"press {calibrate_key_label}")
+            if calibrate_key_label is not None
+            else "use the live monitor's Calibrate button while paused"
+        )
         # The calibration's target, which validation and drift correction
         # draw too (procedures.py): the tracker's own when it draws one (the
         # EyeLink, the TRACKPixx3), so the picture deck carries on from the
@@ -1904,7 +1910,10 @@ class EyeTrackerMonitor:
     def _calibration(self) -> dict[str, Any]:
         result = self.calibration
         if result is None:
-            return {"form": "empty", "message": f"no calibration this session — {CALIBRATE_HINT}"}
+            return {
+                "form": "empty",
+                "message": f"no calibration this session — {self._calibrate_hint}",
+            }
         if result.targets:
             return self._calibration_plot(result)
         data: dict[str, Any] = {

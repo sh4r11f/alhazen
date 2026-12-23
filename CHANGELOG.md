@@ -25,7 +25,78 @@ newest one always matches `version` in `pyproject.toml`. `Unreleased` collects
 changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
-## Unreleased
+## 4.4.0 - 2026-12-23
+
+### Added
+
+- **`alhazen.agent`: build an experiment from a description**
+  ([docs/agent.md](docs/agent.md)). `alhazen.agent.build(...)` takes a title, a
+  brief or methods text, optional attached files and a provider, model and
+  your own API key, and returns the files of a runnable experiment on the
+  `alhazen new` starter with a report (the plan's summary, the checks, the
+  completed-session comparison, token usage). With `base=` it changes an
+  existing experiment from its files instead. It writes nothing and needs no
+  account, service or web server. The draft is planned and written in bounded
+  requests, checked statically on every host and, where the host has a process
+  sandbox, by running its own tests and a simulated session; failures go back
+  for at most two repairs, and a draft that still fails is not returned.
+- **`alhazen build`**: the same from a shell:
+  `alhazen build --title ... (--brief TEXT | --methods FILE) [--attach FILE ...]
+  --provider ... --model ... --out DIR [--knowledge FILE] [--json]`. The key is
+  read from the provider's environment variable (`ANTHROPIC_API_KEY`,
+  `OPENAI_API_KEY`, `GEMINI_API_KEY` or `GOOGLE_API_KEY`), never from an
+  argument, and is never printed, logged or written. An `--out` folder that is
+  not empty is refused; a failed draft writes nothing and exits 1 with the
+  reason; a host without a sandbox runs the static checks only and says so.
+  The description may be 40,000 characters; longer text is refused, never cut.
+- The sandbox is bubblewrap on Linux and nothing weaker: no network, writes
+  only in the check folder and a private `/tmp`, reads only of the system
+  folders, the interpreter with its packages and the check folder (the home
+  directory and other disks are not bound). The interpreter's packages are
+  found from where they are installed, never from the import path, so the
+  folder a program is started from, a script's folder and `PYTHONPATH`
+  folders are not bound; an alhazen that is importable only from such a
+  folder gets no sandbox, with the reason. A self-test tries each of these,
+  including a write and a read outside and a look at the caller's home,
+  starting folder and import path, before the sandbox is used; macOS,
+  Windows and a Linux without bubblewrap run the static checks only. What a
+  check reads back must be a regular file inside the session's own folder
+  (no links, linked folders, FIFOs or devices), and a step's output is read
+  with a fixed memory bound.
+- Checks that gave a wrong answer: a completed session counts only its own
+  run's records; a session nobody answers in needs no response column
+  (the result and the report note that the named column was not recorded); a
+  changed experiment with static problems its base already had still runs its
+  tests; a repair of a failed execution check is accepted only after the
+  checks ran again; problems inside attached original files are not reported;
+  a Google model is accepted as `<name>` or `models/<name>`.
+- `knowledge=` / `--knowledge FILE` replaces the packaged guide the prompts
+  carry (`alhazen/agent/knowledge/experiment-anatomy.md`) for one build, and
+  the report records the sha256 of the text used.
+- `alhazen.agent` is a new layer directly below `alhazen.cli` and above
+  `alhazen.platform_client`. `import alhazen` and every other command leave it
+  unloaded. No new dependencies.
+
+- Tasks can set the window's background colour, including between trials
+  and behind instructions and pause screens. Existing tasks keep mid-grey.
+  The colour used is saved in `session.json`.
+
+- Rigs can move experimenter commands to different keys, including shortcuts
+  such as Ctrl+P. With commands on shortcuts, tasks can use plain letters as
+  responses without treating the shortcuts as answers.
+  A key pressed with Shift, Alt or Ctrl held is matched to an exact shortcut
+  first. If there is none, the held modifiers that no shortcut of that key
+  uses are ignored: with the default keys Shift+P still pauses and
+  Ctrl+Shift+C still quits, and with pause moved to Ctrl+P a subject's
+  Shift+P counts as the answer P. A chord that uses a modifier some shortcut
+  of that key uses, but matches none, does nothing and is not an answer.
+  During a trial Ctrl is never ignored to reach a command, so Ctrl+P with
+  the default keys still does nothing.
+
+### Changed
+
+- On the pause menu, Ctrl+C now does nothing. It used to be read as C and
+  start a calibration. During a trial it ends the session, as before.
 
 ### Changed
 

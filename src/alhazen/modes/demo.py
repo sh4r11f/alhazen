@@ -37,6 +37,7 @@ import numpy as np
 
 from alhazen.config.gamma import apply_stored_gamma
 from alhazen.display.backend import DisplayBackend, opened_display
+from alhazen.display.background import WINDOW_BACKGROUND, validate_background_color
 from alhazen.display.psychopy_backend import HEADING_FONT, MONO_FONT
 from alhazen.display.screen import Screen
 
@@ -618,6 +619,7 @@ def run_demo(
     screenshot_dir: Any = None,
     echo: Callable[[str], None] = print,
     gamma_beside: Sequence[Any] = (),
+    background_color: tuple[float, float, float] = WINDOW_BACKGROUND,
 ) -> int:
     """Open a window, draw the views, and read the keyboard until Q.
 
@@ -640,7 +642,8 @@ def run_demo(
     from alhazen.display.psychopy_backend import PsychoPyDisplay
 
     screen = Screen.from_monitor(rig.monitor)
-    display = PsychoPyDisplay(rig.monitor, windowed=windowed)
+    background_color = validate_background_color(background_color)
+    display = PsychoPyDisplay(rig.monitor, windowed=windowed, background_color=background_color)
     # Opened BEFORE anything is imported from psychopy here: open() is where
     # a missing PsychoPy becomes the DisplayError that says which interpreter
     # lacks it and what to install. Importing psychopy.core first, as this
@@ -688,12 +691,18 @@ def run_demo(
                 font=font,
             )
 
-        caption = block(layout.caption, color=CAPTION_COLOR, align="center", font=CAPTION_FONT)
-        keys = block(layout.keys, color=KEYS_COLOR, align="left", font=KEYS_FONT)
+        caption_color, keys_color = CAPTION_COLOR, KEYS_COLOR
+        if background_color != WINDOW_BACKGROUND:
+            brightness = sum(
+                c * w for c, w in zip(background_color, (0.2126, 0.7152, 0.0722), strict=True)
+            )
+            caption_color = keys_color = (-1.0, -1.0, -1.0) if brightness >= 0 else (1.0, 1.0, 1.0)
+        caption = block(layout.caption, color=caption_color, align="center", font=CAPTION_FONT)
+        keys = block(layout.keys, color=keys_color, align="left", font=KEYS_FONT)
         keys.text = state.key_table()
         hint = None
         if layout.hint is not None:
-            hint = block(layout.hint, color=KEYS_COLOR, align="left", font=KEYS_FONT)
+            hint = block(layout.hint, color=keys_color, align="left", font=KEYS_FONT)
             hint.text = state.keys_hint()
         echo(state.key_table())
 

@@ -655,13 +655,17 @@ class PaintedDisc:
         canvas[self._mask] = self._value
 
 
-def blank_frame(screen: Screen, background: float = 0.5) -> np.ndarray:
-    """A screen-sized uint8 RGB frame of one grey ``background`` (0..1).
+def blank_frame(screen: Screen, background: float | tuple[float, float, float] = 0.5) -> np.ndarray:
+    """A screen-sized uint8 RGB frame of one grey or RGB ``background`` (0..1).
     The default is the window's own mid-grey."""
-    if not 0.0 <= background <= 1.0:
-        raise ConfigError(f"a frame's background is a grey level in 0..1, got {background!r}")
-    value = round(255 * background)
-    return np.full((screen.height_px, screen.width_px, 3), value, dtype=np.uint8)
+    channels = background if isinstance(background, tuple) else (background,) * 3
+    if len(channels) != 3 or not all(0.0 <= channel <= 1.0 for channel in channels):
+        raise ConfigError(
+            f"a frame's background is a grey level or RGB in 0..1, got {background!r}"
+        )
+    canvas = np.empty((screen.height_px, screen.width_px, 3), dtype=np.uint8)
+    canvas[:] = [round(255 * channel) for channel in channels]
+    return canvas
 
 
 def timeline_frames(
@@ -669,7 +673,7 @@ def timeline_frames(
     stimuli: Mapping[str, Any],
     screen: Screen,
     *,
-    background: float = 0.5,
+    background: float | tuple[float, float, float] = 0.5,
 ) -> Iterator[np.ndarray]:
     """The frames a ``FrameSequence`` playing ``timeline`` puts on the
     screen, composited without a window: one uint8 ``(height, width, 3)``

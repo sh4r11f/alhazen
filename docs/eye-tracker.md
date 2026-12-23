@@ -1214,18 +1214,18 @@ VPixx: calibrate on the background the experiment uses, because pupil size
 follows luminance and the gaze estimate follows pupil size.
 
 In alhazen they are the same colour by construction. The session has one
-window, opened by `PsychoPyDisplay.open()` with
-`color=WINDOW_BACKGROUND` (`display/psychopy_backend.py`): mid-grey, (0, 0,
-0) in PsychoPy's −1 to 1 `rgb`. Every flip clears to it and nothing changes
+window, opened with the colour from `Task.background_color()`:
+mid-grey by default, (0, 0, 0) in PsychoPy's −1 to 1 RGB.
+Every flip clears to it and nothing changes
 it afterwards. The calibration walk, the validation and the drift check
 draw only their target on that window (the standard target's hole is filled
 with `window.color`), and a task's phases draw their stimuli on the same
-cleared window. There is no rig or task field for a background colour.
+cleared window. Set the colour on the task, not on the rig.
 `tests/unit/test_trackpixx_grey_levels.py` pins it.
 
 A task that covers the screen with a stimulus of another luminance (a full
 field, a movie) is not on that background while it is up; the calibration
-is then on mid-grey and the trials are not.
+is then on the task's window colour and the stimulus covers it.
 
 ### Grey levels of the camera image
 

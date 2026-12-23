@@ -42,6 +42,7 @@ from typing import Any
 
 import numpy as np
 
+from alhazen.display.background import WINDOW_BACKGROUND, validate_background_color
 from alhazen.display.screen import Screen
 from alhazen.errors import ConfigError
 
@@ -65,13 +66,15 @@ class MovieSetup:
 
     The same quantities a trial would get — the screen geometry and refresh
     rate come from the rig config the command named — minus the display,
-    because a movie never opens one.
+    because a movie never opens one. ``background_color`` is the task's clear
+    colour in PsychoPy RGB (-1 to 1).
     """
 
     screen: Screen
     hz: float
     params: Any
     rng: np.random.Generator
+    background_color: tuple[float, float, float] = WINDOW_BACKGROUND
 
 
 @dataclass(frozen=True)
@@ -465,6 +468,7 @@ def run_movie(
     scale: float = 1.0,
     seed: int = 0,
     echo: Callable[[str], None] = print,
+    background_color: tuple[float, float, float] = WINDOW_BACKGROUND,
 ) -> int:
     """Build the task's clips against this rig and write them out.
 
@@ -476,7 +480,13 @@ def run_movie(
     """
     screen = Screen.from_monitor(rig.monitor)
     hz = float(rig.monitor.refresh_rate_hz)
-    setup = MovieSetup(screen=screen, hz=hz, params=params, rng=np.random.default_rng(seed))
+    setup = MovieSetup(
+        screen=screen,
+        hz=hz,
+        params=params,
+        rng=np.random.default_rng(seed),
+        background_color=validate_background_color(background_color),
+    )
 
     clips = setup_clips(setup)
     if not clips:

@@ -65,6 +65,7 @@ nav:
   - Live monitor: live_monitor.md
   - Figures: plotting.md
   - Experiment workspace: workspace.md
+  - Build from a description: agent.md
   - Versioning and releases: versioning.md
   - Design proposals:
       - Precomputed sessions: design/precomputed-sessions.md
