@@ -1569,6 +1569,7 @@ def build_session(
             set_keyboard_pause_keys(
                 tuple(key for key, command in custom_keymap.items() if command is Command.PAUSE),
                 commands.poll_raw_keys,
+                tuple(custom_keymap),
             )
         if set_calibration_rng is not None:
             set_calibration_rng(named_stream(resolved_seed, "calibration_target"))

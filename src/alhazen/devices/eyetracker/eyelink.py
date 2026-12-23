@@ -363,6 +363,7 @@ class EyeLinkTracker:
         # The live monitor's commands for a calibration (set_command_source).
         self._command_source: CommandSource | None = None
         self._keyboard_commands = _KEY_COMMANDS
+        self._session_bindings: tuple[str, ...] = ()
         self._untaken_warned = False
         # Where review 2.3 kept its marker for this rig's file name
         # (<data_root>/eyelink/<edf_host_filename>.on-host.json). Its
@@ -825,11 +826,7 @@ class EyeLinkTracker:
             on_target=self._drive_target,
             on_clear=self._drive_cleared,
             drive_keys=self._drive_keys,
-            key_bindings=lambda: (
-                self._keyboard_commands
-                if self._in_setup and self._keyboard_commands is not _KEY_COMMANDS
-                else None
-            ),
+            key_bindings=self._calibration_key_bindings,
             camera_input=self._camera_setup,
         )
         self._graphics = graphics
@@ -1230,9 +1227,22 @@ class EyeLinkTracker:
             if hook is not None:
                 hook(index, MANUAL if index in self._sent_targets else AUTO)
 
+    def _calibration_key_bindings(self) -> tuple[str, ...] | None:
+        """The bindings a calibration key press is named among (calibration.py
+        ``key_bindings``): None without a rig's own keys, or outside setup."""
+        if not self._in_setup or self._keyboard_commands is _KEY_COMMANDS:
+            return None
+        return (*self._keyboard_commands, *self._session_bindings)
+
     def set_keyboard_pause_keys(
-        self, keys: tuple[str, ...], _read_keys: Callable[[], list[str]]
+        self,
+        keys: tuple[str, ...],
+        _read_keys: Callable[[], list[str]],
+        bindings: tuple[str, ...] = (),
     ) -> None:
+        # Every binding of the rig, so a press is named among all of them:
+        # ctrl+space bound to quit is not this screen's SPACE.
+        self._session_bindings = bindings
         self._keyboard_commands = {
             **dict.fromkeys(keys, PAUSE),
             **{key: command for key, command in _KEY_COMMANDS.items() if command != PAUSE},

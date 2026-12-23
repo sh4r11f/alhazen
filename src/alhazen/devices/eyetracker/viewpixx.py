@@ -3035,7 +3035,10 @@ class ViewPixxTracker:
             _eyes, status = self._eye_status()
 
     def set_keyboard_pause_keys(
-        self, keys: tuple[str, ...], read_keys: Callable[[], list[str]]
+        self,
+        keys: tuple[str, ...],
+        read_keys: Callable[[], list[str]],
+        _bindings: tuple[str, ...] = (),
     ) -> None:
         self._keyboard_pause_keys = tuple(
             key for key in keys if key not in WALK_KEYS or key in PAUSE_KEYS
