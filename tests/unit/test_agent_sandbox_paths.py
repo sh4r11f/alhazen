@@ -21,7 +21,6 @@ from pathlib import Path
 import pytest
 
 from alhazen.agent import isolated
-from alhazen.agent.isolated import Checker
 
 pytestmark = pytest.mark.skipif(
     not sys.platform.startswith("linux"), reason="the sandbox is Linux only"
@@ -68,11 +67,6 @@ if os.environ.get("RUN_SANDBOX"):
         out["ok"], out["tail"] = step.ok, step.tail
 print("RESULT" + json.dumps(out))
 """
-
-
-def _has_bwrap() -> bool:
-    checker, _ = Checker.detect()
-    return checker is not None
 
 
 @pytest.fixture
@@ -147,7 +141,7 @@ def test_the_callers_folder_is_never_in_the_bind_list(tmp_path, case):
     assert str(home) not in out["keep"]
 
 
-@pytest.mark.skipif(not _has_bwrap(), reason="no bubblewrap sandbox on this host")
+@pytest.mark.sandbox
 @pytest.mark.parametrize("case", ["module", "script", "pythonpath"])
 def test_generated_code_cannot_read_the_callers_folder(tmp_path, case):
     home = _home(tmp_path)
@@ -223,7 +217,7 @@ def test_a_virtual_environment_in_the_home_binds_itself_and_not_its_siblings(tmp
     assert not any(_holds(b, real) for b in out["bound"])
 
 
-@pytest.mark.skipif(not _has_bwrap(), reason="no bubblewrap sandbox on this host")
+@pytest.mark.sandbox
 def test_a_virtual_environment_in_the_home_works_without_showing_its_siblings(tmp_path):
     home = _home(tmp_path)
     python = _venv_in(home)

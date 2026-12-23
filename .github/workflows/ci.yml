@@ -73,6 +73,30 @@ jobs:
       - name: Give pyglet a libGLU (GitHub-hosted Linux)
         if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         run: sudo apt-get update -q && sudo apt-get install -y -q libglu1-mesa
+      # The tests marked `sandbox` run generated code inside bubblewrap and
+      # are the only guard that it cannot read the caller's files. Install
+      # bubblewrap, and make those tests fail instead of skip in this job
+      # (ALHAZEN_REQUIRE_SANDBOX, tests/unit/conftest.py). Ubuntu 24.04 lets
+      # only programs with an AppArmor profile make user namespaces; when
+      # bubblewrap is refused for that, it is given a profile of its own, and
+      # the restriction stays on for everything else.
+      - name: Install bubblewrap for the sandbox tests (GitHub-hosted Linux)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        run: |
+          sudo apt-get install -y -q bubblewrap
+          bwrap --version
+          if ! bwrap --unshare-all --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 /usr/bin/true; then
+            echo "bubblewrap may not make user namespaces: adding an AppArmor profile for it alone"
+            printf '%s\n' \
+              'abi <abi/4.0>,' \
+              'include <tunables/global>' \
+              'profile bwrap /usr/bin/bwrap flags=(unconfined) {' \
+              '  userns,' \
+              '}' | sudo tee /etc/apparmor.d/bwrap
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap
+            bwrap --unshare-all --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 /usr/bin/true
+          fi
+          echo "ALHAZEN_REQUIRE_SANDBOX=1" >> "$GITHUB_ENV"
       # Deliberately no [psychopy] extra: the default suite is hardware- and
       # display-free; display-marked tests run manually on
       # machines with a screen.
@@ -86,6 +110,16 @@ jobs:
       # bounds) are deselected: those machines stall threads at random. They
       # run everywhere else (pyproject.toml, markers).
       - run: pytest --cov=alhazen --cov-report=term-missing ${{ runner.environment == 'github-hosted' && '-m "not display and not timing"' || '' }}
+      # The log of the run above does not name its tests. Name the sandbox
+      # ones here, so the log shows that each ran and passed: one that was
+      # skipped or deselected fails this step.
+      - name: The sandbox tests ran (GitHub-hosted Linux)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          pytest -m sandbox -v -rA --no-cov -p no:cacheprovider | tee sandbox-tests.log
+          test "$(grep -c '^PASSED ' sandbox-tests.log)" -eq 7
+          ! grep -E '^(SKIPPED|FAILED|ERROR) ' sandbox-tests.log
       - name: import layering
         if: runner.os == 'Linux'
         run: lint-imports

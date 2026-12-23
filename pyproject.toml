@@ -220,6 +220,11 @@ markers = [
   # those runners deselects these; every other run (a rig, the self-hosted
   # runners, a laptop) keeps them.
   "timing: asserts real elapsed time (sleeps, pulse widths); deselected on GitHub-hosted CI",
+  # Runs generated code inside the real bubblewrap sandbox (Linux). Skipped
+  # where the sandbox is missing or does not work, unless ALHAZEN_REQUIRE_SANDBOX
+  # is set, as in CI's GitHub-hosted Ubuntu jobs: there such a test fails
+  # instead (tests/unit/conftest.py).
+  "sandbox: needs the working bubblewrap sandbox; skipped without it unless ALHAZEN_REQUIRE_SANDBOX is set",
 ]
 
 # CI runs `pytest --cov=alhazen`; without a floor that measurement could fail

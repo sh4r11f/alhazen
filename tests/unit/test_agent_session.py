@@ -480,7 +480,7 @@ def _sandbox() -> Checker | None:
     return Checker.detect()[0]
 
 
-@pytest.mark.skipif(_sandbox() is None, reason="no process sandbox on this host")
+@pytest.mark.sandbox
 def test_the_same_session_passes_inside_the_host_s_sandbox():
     checker = _sandbox()
     assert checker is not None
