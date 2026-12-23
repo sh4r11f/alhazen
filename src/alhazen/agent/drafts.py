@@ -1122,6 +1122,7 @@ def _session_round(report: Any) -> dict[str, Any]:
                     "completed": found["completed"],
                     "conditions": found["conditions"],
                     "mismatches": found["mismatches"],
+                    "notes": found.get("notes", []),
                 }
             }
     return {}

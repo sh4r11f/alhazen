@@ -50,6 +50,20 @@ def test_a_session_without_responses_needs_no_response_column():
     rows = [{"contrast": "0.5", "completed": "true"}, {"contrast": "0.5", "completed": "true"}]
     result = compared(expectation(), rows)
     assert result.ok and result.status == "completed", result.mismatches
+    # Not a failure, but said where a person reads it: the result, its line and the report.
+    note = (
+        "the trial records have no response_key column: the plan names it but states no "
+        "expected response, so responses were not recorded and not checked"
+    )
+    assert result.notes == (note,)
+    assert result.as_dict()["notes"] == [note]
+    assert result.line().endswith(". Note: " + note)
+
+
+def test_a_recorded_response_column_leaves_no_note():
+    rows = [{"contrast": "0.5", "completed": "true", "response_key": "left"}] * 2
+    result = compared(expectation(), rows)
+    assert result.ok and result.notes == () and "Note" not in result.line()
 
 
 def test_a_stated_response_still_needs_its_column():

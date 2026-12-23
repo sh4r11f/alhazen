@@ -188,6 +188,8 @@ class Result:
     too_long: bool = False
     seconds: float = 0.0  # how long the session ran
     limit: float = 0.0  # how long it was allowed to run
+    # Things a person should see that are not failures.
+    notes: tuple[str, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -226,7 +228,8 @@ class Result:
             if self.too_long
             else "Simulated session NOT complete"
         )
-        return f"{head}: {self.completed} of {e.total} trials. {rows}"
+        notes = "".join(f". Note: {n}" for n in self.notes)
+        return f"{head}: {self.completed} of {e.total} trials. {rows}{notes}"
 
     def table(self) -> str:
         e = self.expectation
@@ -254,6 +257,7 @@ class Result:
         return {
             "status": self.status,
             "ok": self.ok,
+            "notes": list(self.notes),
             **timing,
             "expected": self.expectation.as_dict(),
             "conditions": [r.as_dict() for r in self.rows],
@@ -418,6 +422,12 @@ def compare(
     if answered and done and all(e.response_column not in r for r in done):
         mismatches.append(f"the trial records have no {e.response_column} column")
         fault = True
+    notes: list[str] = []
+    if not answered and done and all(e.response_column not in r for r in done):
+        notes.append(
+            f"the trial records have no {e.response_column} column: the plan names it but "
+            "states no expected response, so responses were not recorded and not checked"
+        )
     table: list[Row] = []
     for c in e.conditions:
         got = counts.get(c.value, 0)
@@ -462,6 +472,7 @@ def compare(
         too_long,
         seconds,
         limit,
+        tuple(notes),
     )
 
 
