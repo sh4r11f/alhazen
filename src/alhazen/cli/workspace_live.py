@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import platform
 import re
 import shutil
 import threading
@@ -49,7 +50,7 @@ PHASE_EVENTS = 8
 
 
 def system_info(workspace: Any, project_id: str | None) -> dict[str, Any]:
-    """GET /api/system: the dashboard's alhazen, this machine's name and the
+    """GET /api/system: the dashboard's alhazen, this machine's name, host name and the
     free space under the open experiment's folder (None when it cannot be
     read, with the reason)."""
     machine = None
@@ -71,7 +72,13 @@ def system_info(workspace: Any, project_id: str | None) -> dict[str, Any]:
             disk = {"path": str(folder), "free": usage.free, "total": usage.total}
         except (OSError, ValueError, KeyError) as exc:
             disk_error = str(exc)
-    return {"alhazen": __version__, "machine": machine, "disk": disk, "disk_error": disk_error}
+    return {
+        "alhazen": __version__,
+        "machine": machine,
+        "hostname": platform.node(),
+        "disk": disk,
+        "disk_error": disk_error,
+    }
 
 
 def monitor_url(console_tail: str) -> str | None:

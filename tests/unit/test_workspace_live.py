@@ -247,13 +247,15 @@ class TestSystemInfo:
         assert answer["disk"]["path"] == str(tmp_path) and answer["disk"]["free"] > 0
         assert answer["disk"]["total"] >= answer["disk"]["free"]
 
-    def test_an_unknown_experiment_says_why_its_disk_is_not_known(self, tmp_path):
+    def test_an_unknown_experiment_says_why_its_disk_is_not_known(self, monkeypatch):
         def unknown(key):
             raise ValueError("Unknown experiment")
 
         workspace = SimpleNamespace(
             rig_sync=None, project=unknown, machine=SimpleNamespace(machine_name=lambda: None)
         )
+        monkeypatch.setattr(live.platform, "node", lambda: "rig-host")
         answer = live.system_info(workspace, "gone")
         assert answer["disk"] is None and "Unknown experiment" in answer["disk_error"]
         assert answer["machine"] is None
+        assert answer["hostname"] == "rig-host"

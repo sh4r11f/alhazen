@@ -28,6 +28,25 @@ test('the page starts from the parts the page around it holds, and asks for no s
   assert.ok(t.page.main().length > 500);
 });
 
+for (const [from, name, expected] of [
+  [null, 'Rig & <Bay> "A"', 'localhost'],
+  ['mana', 'Rig & <Bay> "A"', 'Rig & <Bay> "A"'],
+  ['mana', null, 'rig-host'],
+]) {
+  test(`the sidebar connection says ${expected} when opened from ${from || 'the rig'}`, async () => {
+    const {page} = await load({change: (fx) => {
+      if (from) fx.experiments.remote = {from};
+      fx.rig_configs.machine = {label: name || 'Library alias', name_state: name ? 'local' : 'none'};
+      fx.system = {...fx.system, machine: fx.rig_configs.machine.label, hostname: 'rig-host'};
+    }});
+    const conn = page.document.querySelector('.conn'), label = `Connected to ${expected}`;
+    assert.equal(conn.getAttribute('title'), label);
+    assert.equal(conn.querySelector('.lbl').textContent, label);
+    assert.equal(conn.querySelector('.sr').textContent, label);
+    assert.equal(conn.querySelector('bay'), null);
+  });
+}
+
 test('Browse… is off from the start, with the reason, and the path is typed in', async () => {
   const t = await load({change: (fx) => { fx.experiments.remote = {from: 'mana', view_only: false, no_browse: REASON}; }});
   await t.page.open('register');
