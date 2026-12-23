@@ -822,11 +822,6 @@ def build_session(
         rig_cfg = rig_cfg.model_copy(update={"live_monitor": live_monitor_cfg})
 
     reward_policy = None
-    background_color = (
-        validate_background_color(task.background_color())
-        if task is not None
-        else WINDOW_BACKGROUND
-    )
     reward_policies: tuple[RewardPolicy, ...] = ()
     live_monitor_spec = LiveMonitorSpec()
     training: TrainingSupervisor | None = None
@@ -979,6 +974,12 @@ def build_session(
         # the task rather than from what was captured above.
         task_params = task.params
         reward_policy = task.reward
+
+    background_color = (
+        validate_background_color(task.background_color())
+        if task is not None
+        else WINDOW_BACKGROUND
+    )
 
     # The snapshot is built from `cfg`, and `cfg` is built HERE — after the
     # curriculum block — because a curriculum rewrites the task's parameters
