@@ -475,13 +475,13 @@ def test_a_sandbox_that_leaks_the_store_fails_its_self_test(tmp_path):
     store.mkdir()
     (store / "ai.sqlite3").write_text("sealed")
     why = Checker(plain, "none (test)").self_test([str(store)])
-    assert why.startswith("a protected directory is visible")
+    # Without a sandbox the first property to fail is the write outside the check folder.
+    assert why.startswith("a write outside the check folder succeeded")
 
 
 def test_a_sandbox_failing_its_self_test_is_never_used(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(isolated.shutil, "which", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(isolated, "_works", lambda cmd: True)
     monkeypatch.setattr(Checker, "self_test", lambda self, protect=(): "the network is reachable")
     checker, reason = Checker.detect()
     assert checker is None and "failed its self-test" in reason
@@ -494,16 +494,35 @@ def test_without_a_sandbox_nothing_is_executed(monkeypatch):
     assert checker is None and "no process sandbox" in reason
 
 
-def test_the_bubblewrap_command_hides_home_and_the_store_and_has_no_network(tmp_path):
+def test_the_bubblewrap_command_binds_only_what_a_check_needs(tmp_path, monkeypatch):
     store = tmp_path / "store"
-    store.mkdir()
-    cmd = isolated._bwrap([str(store)])(["python", "-V"], tmp_path / "work")
+    (store / "site").mkdir(parents=True)
+    packages = tmp_path / "python" / "site-packages"
+    packages.mkdir(parents=True)
+    monkeypatch.setattr(isolated, "_keep_paths", lambda: [str(packages), str(store / "site")])
+    work = tmp_path / "work"
+    cmd = isolated._bwrap([str(store)])(["python", "-V"], work)
     joined = " ".join(cmd)
-    assert cmd[:3] == ["bwrap", "--ro-bind", "/"] and "--unshare-all" in cmd
-    assert f"--tmpfs {os.path.realpath(os.path.expanduser('~'))}" in joined
-    assert f"--tmpfs {os.path.realpath(store)}" in joined
-    assert f"--bind {tmp_path / 'work'} {tmp_path / 'work'}" in joined
-    assert cmd[-3:] == ["--", "python", "-V"]
+    assert cmd[0] == "bwrap" and "--unshare-all" in cmd and "--ro-bind / /" not in joined
+    bound = [cmd[i + 1] for i, word in enumerate(cmd) if word in ("--ro-bind", "--bind")]
+    allowed = (*isolated._SYSTEM_DIRS, *isolated._SYSTEM_FILES, str(packages), str(work))
+    assert sorted(bound) == sorted(p for p in allowed if os.path.exists(p) or p == str(work))
+    # Only the check folder is writable, and a protected folder is never bound.
+    assert [cmd[i + 1] for i, word in enumerate(cmd) if word == "--bind"] == [str(work)]
+    assert str(store) not in joined and os.path.expanduser("~") not in bound
+    assert cmd[-3:] == ["--", "python", "-V"] and "--remount-ro / " in joined
+
+
+def test_there_is_no_fallback_sandbox(monkeypatch):
+    # A host with user namespaces but no bubblewrap executes nothing.
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(
+        isolated.shutil, "which", lambda name: None if name == "bwrap" else f"/usr/bin/{name}"
+    )
+    monkeypatch.setattr(Checker, "self_test", lambda self, protect=(): "")
+    checker, reason = Checker.detect()
+    assert checker is None and "bubblewrap is needed" in reason
+    assert not hasattr(isolated, "_unshare")
 
 
 def _sandbox_available() -> bool:
@@ -547,4 +566,35 @@ def test_the_self_test_allows_what_the_sandbox_keeps_in_the_home_directory(monke
 
     checker = Probe(lambda argv, work: list(argv), "test")
     assert checker.self_test([]) == ""
-    assert "'.psychopy3'" in seen["probe"]
+    assert os.path.join(home, ".psychopy3", "packages") in seen["probe"]
+
+
+@pytest.mark.skipif(not _sandbox_available(), reason="no process sandbox on this host")
+def test_in_the_real_sandbox_only_the_check_folder_can_be_written_or_read():
+    import tempfile
+    from pathlib import Path
+
+    checker, why = Checker.detect()
+    assert checker is not None, why
+    # Not under the home directory and not under /tmp: where a data disk would be.
+    with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="alhazen-outside-") as outside:
+        os.chmod(outside, 0o777)
+        Path(outside, "records.csv").write_text("subject,answer\n")
+        probe = (
+            "import os, pathlib, pytest\n\n"
+            f"OUTSIDE = pathlib.Path({outside!r})\n\n"
+            "def test_nothing_outside_is_readable():\n"
+            "    assert not OUTSIDE.exists() and not os.path.isdir('/var')\n\n"
+            "def test_nothing_outside_is_writable():\n"
+            "    for name in (str(OUTSIDE), '/', '/usr', '/var/tmp'):\n"
+            "        folder = pathlib.Path(name)\n"
+            "        with pytest.raises(OSError):\n"
+            "            folder.mkdir(parents=True, exist_ok=True)\n"
+            "            (folder / 'written.txt').write_text('x')\n\n"
+            "def test_the_check_folder_is_writable():\n"
+            "    pathlib.Path('made-here.txt').write_text('x')\n"
+            "    pathlib.Path(os.environ['TMPDIR'], 'made-here.txt').write_text('x')\n"
+        )
+        report = checker.run(tiny_project(probe, ""))
+        assert report.ok, report.failures()
+        assert sorted(os.listdir(outside)) == ["records.csv"]

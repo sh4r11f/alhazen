@@ -11,19 +11,23 @@ files into a fresh temporary directory and runs, with this host's own Python:
 The generated code is untrusted, so it only ever runs inside an operating-system sandbox,
 never merely in a subprocess:
 
-- **bubblewrap** (``bwrap``), preferred: the whole filesystem read-only, the home directory
-  and any directory the caller protects replaced by empty ones, only the temporary project writable,
-  no network (a new network namespace with nothing in it), its own process tree killed with
-  the check;
-- **unshare** (Linux user, mount, network and pid namespaces) when bwrap is missing: no
-  network, the home directory and protected directories replaced by empty ones (the
-  interpreter's own files bound back read-only), killed with the check.
+- **bubblewrap** (``bwrap``) on Linux. The sandbox starts empty. Bound into it read-only
+  are the system's program and library folders and the interpreter with its packages; the
+  check's own temporary folder is the only host folder it can write, beside a private
+  ``/tmp`` that is discarded. The home directory, other disks and any folder the caller
+  protects are not there at all. No network (a new network namespace with nothing in
+  it); its own process tree is killed with the check.
 
-The environment is rebuilt, not inherited: no provider keys, tokens or other variables of
-this process reach the child. CPU time, file size and open files are limited, every step has a
-timeout and the whole check a total limit. Where no sandbox is available (macOS, Windows, a
-Linux without user namespaces) nothing is executed: ``Checker.detect`` returns None with the
-reason, and the draft is saved on its static checks alone, saying so.
+``Checker.detect`` uses the sandbox only after ``Checker.self_test`` has seen each of these
+hold in it: no network, a write refused outside the check folder, a file outside it
+unreadable, the check folder writable, alhazen importable. The environment is rebuilt, not
+inherited: no provider keys, tokens or other variables of this process reach the child. CPU
+time, file size and open files are limited, every step has a timeout and the whole check a
+total limit, and a step's output is read with a fixed memory bound. Everything read back
+afterwards goes through ``readback``. Where there is no such sandbox (macOS, Windows, a
+Linux without bubblewrap or where it fails its self-test) nothing is executed:
+``Checker.detect`` returns None with the reason, and the draft is returned on its static
+checks alone, saying so.
 
 What a check proves is software behavior on this host: the draft's own tests pass and a
 simulated session runs. It says nothing about the experiment's scientific validity.
@@ -160,102 +164,40 @@ def _keep_paths() -> list[str]:
     return out
 
 
+# What a check may read of the system: program and library folders, and the few files the
+# dynamic loader and the clock need. Nothing else of the host is bound into the sandbox.
+_SYSTEM_DIRS = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32")
+_SYSTEM_FILES = ("/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/localtime")
+
+
 def _bwrap(protect: Sequence[str]) -> Wrap:
-    home = os.path.realpath(os.path.expanduser("~"))
-    keep = _keep_paths()
+    """The bubblewrap command of one step. The sandbox starts empty and gets, read-only,
+    the system's program and library folders and the interpreter with its packages; the
+    check folder is the only host folder it can write. ``protect`` names folders that must
+    never be bound, even when the interpreter's own paths lie inside them."""
+    hidden = [os.path.realpath(p) for p in protect]
+
+    def allowed(path: str) -> bool:
+        return not any(path == h or path.startswith(h.rstrip("/") + "/") for h in hidden)
+
+    keep = [k for k in _keep_paths() if allowed(k)]
 
     def wrap(argv: Sequence[str], work: Path) -> list[str]:
-        cmd = [
-            "bwrap",
-            "--ro-bind",
-            "/",
-            "/",
-            "--dev",
-            "/dev",
-            "--proc",
-            "/proc",
-            "--tmpfs",
-            "/tmp",
-            "--unshare-all",  # network, pid, ipc, uts, cgroup, user
-            "--die-with-parent",
-            "--new-session",
-        ]
-        masked = [
-            m for m in dict.fromkeys([home, *map(os.path.realpath, protect)]) if os.path.isdir(m)
-        ]
-        for m in masked:
-            cmd += ["--tmpfs", m]
+        cmd = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session"]
+        for path in (*_SYSTEM_DIRS, *_SYSTEM_FILES):
+            if os.path.exists(path):
+                cmd += ["--ro-bind", path, path]
+        cmd += ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
         for k in keep:
-            if any(k == m or k.startswith(m.rstrip("/") + "/") for m in [*masked, "/tmp"]):
+            if not any(k == d or k.startswith(d + "/") for d in _SYSTEM_DIRS):
                 cmd += ["--ro-bind", k, k]
-        cmd += ["--bind", str(work), str(work), "--chdir", str(work / "project"), "--", *argv]
+        # The sandbox's own root is an empty temporary filesystem: made read-only once the
+        # binds are in place, so the folders leading to them cannot be written either.
+        cmd += ["--bind", str(work), str(work), "--remount-ro", "/"]
+        cmd += ["--chdir", str(work / "project"), "--", *argv]
         return cmd
 
     return wrap
-
-
-def _unshare(protect: Sequence[str]) -> Wrap:
-    import shlex
-
-    home = os.path.realpath(os.path.expanduser("~"))
-    keep = _keep_paths()
-
-    def wrap(argv: Sequence[str], work: Path) -> list[str]:
-        stash = work / ".stash"
-        stash.mkdir(exist_ok=True)
-        q = shlex.quote
-        lines = ["set -e"]
-        if os.path.isdir(home):
-            lines += [
-                f"mount --rbind {q(home)} {q(str(stash))}",
-                f"mount -t tmpfs -o mode=700,size=64m tmpfs {q(home)}",
-            ]
-            for k in [*keep, str(work)]:
-                if k.startswith(home.rstrip("/") + "/"):
-                    rel = os.path.relpath(k, home)
-                    ro = k != str(work)
-                    lines += [
-                        f"mkdir -p {q(k)}",
-                        f"mount --rbind {q(str(stash / rel))} {q(k)}",
-                    ]
-                    if ro:
-                        lines.append(f"mount -o remount,bind,ro {q(k)}")
-            lines.append(f"umount -l {q(str(stash))}")
-        for m in dict.fromkeys(map(os.path.realpath, protect)):
-            if os.path.isdir(m) and not m.startswith(home.rstrip("/") + "/"):
-                lines.append(f"mount -t tmpfs -o mode=700,size=1m tmpfs {q(m)}")
-        lines.append(f"cd {q(str(work / 'project'))}")
-        lines.append('exec "$@"')
-        return [
-            "unshare",
-            "--user",
-            "--map-root-user",
-            "--net",
-            "--mount",
-            "--pid",
-            "--fork",
-            "--kill-child",
-            "--",
-            "sh",
-            "-c",
-            "\n".join(lines),
-            "sh",
-            *argv,
-        ]
-
-    return wrap
-
-
-def _works(cmd: list[str]) -> bool:
-    try:
-        return (
-            subprocess.run(
-                cmd, capture_output=True, timeout=20, env={"PATH": "/usr/bin:/bin"}
-            ).returncode
-            == 0
-        )
-    except (OSError, subprocess.SubprocessError):
-        return False
 
 
 # The system's own program folders, for a check's PATH.
@@ -307,6 +249,73 @@ def _limits(cpu_seconds: int) -> Callable[[], None] | None:
     return apply
 
 
+# Run inside the sandbox by ``Checker.self_test``: exits with the property that does not hold.
+_PROBE = """import os, socket, sys
+import alhazen
+work, canary, home = {work!r}, {canary!r}, {home!r}
+def under(path, roots):
+    return any(path == r or path.startswith(r.rstrip('/') + '/') for r in roots)
+for folder in (os.path.join(work, 'project'), os.environ['TMPDIR'], '/tmp'):
+    try:
+        with open(os.path.join(folder, 'probe.txt'), 'w') as handle:
+            handle.write('x')
+    except OSError as error:
+        sys.exit('the check folder is not writable: ' + folder)
+# Beside the check folder the sandbox has private temporary space, where a write may
+# succeed without reaching the host: the host looks for this file afterwards.
+try:
+    with open(os.path.join(os.path.dirname(work), 'alhazen-sandbox-probe.txt'), 'w') as handle:
+        handle.write('x')
+except OSError:
+    pass
+for folder in {outside!r}:
+    try:
+        with open(os.path.join(folder, 'alhazen-sandbox-probe.txt'), 'w') as handle:
+            handle.write('x')
+    except OSError:
+        continue
+    os.remove(os.path.join(folder, 'alhazen-sandbox-probe.txt'))
+    sys.exit('a write outside the check folder succeeded: ' + folder)
+if os.path.exists(canary):
+    sys.exit('a file outside the check folder is readable')
+for p in {hidden!r}:
+    if os.path.isdir(p) and os.listdir(p):
+        sys.exit('a protected directory is visible: ' + p)
+kept = {kept!r} + [work]
+def exposed(folder):
+    # What is visible under folder and is neither the way to a bound path nor inside one.
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return []
+    out = []
+    for name in names:
+        path = os.path.join(folder, name)
+        if under(path, kept):
+            continue
+        if any(k.startswith(path + '/') for k in kept):
+            out += exposed(path)
+        else:
+            out.append(path)
+    return out
+seen = exposed(home) if os.path.isdir(home) else []
+if seen:
+    sys.exit('home directory files are visible: ' + ', '.join(seen[:5]))
+roots = {roots!r}
+extra = [p for p in exposed('/') if not under(p, roots) and not under(home, [p])]
+if extra:
+    sys.exit('folders outside the system folders are visible: ' + ', '.join(extra[:5]))
+s = socket.socket()
+s.settimeout(3)
+try:
+    if s.connect_ex(('1.1.1.1', 53)) == 0:
+        sys.exit('the network is reachable')
+except OSError:
+    pass
+print('sandbox ok')
+"""
+
+
 class Checker:
     """Runs a draft's checks through ``wrap`` (a sandbox command builder)."""
 
@@ -337,97 +346,53 @@ class Checker:
         if not sys.platform.startswith("linux"):
             return None, (
                 f"no process sandbox on this host ({sys.platform}); generated code is only "
-                "executed under Linux namespaces"
+                "executed inside bubblewrap on Linux"
             )
-        failed: list[str] = []
-        if shutil.which("bwrap") and _works(
-            ["bwrap", "--ro-bind", "/", "/", "--unshare-all", "--die-with-parent", "true"]
-        ):
-            checker = cls(_bwrap(paths), "bubblewrap")
-            why = checker.self_test(paths)
-            if not why:
-                return checker, ""
-            failed.append(f"bubblewrap: {why}")
-        if shutil.which("unshare") and _works(
-            [
-                "unshare",
-                "--user",
-                "--map-root-user",
-                "--net",
-                "--mount",
-                "--pid",
-                "--fork",
-                "--kill-child",
-                "true",
-            ]
-        ):
-            checker = cls(_unshare(paths), "linux-namespaces")
-            why = checker.self_test(paths)
-            if not why:
-                return checker, ""
-            failed.append(f"linux namespaces: {why}")
-        if failed:
+        if not shutil.which("bwrap"):
             return None, (
-                "the process sandbox failed its self-test (" + "; ".join(failed)[:400] + "); "
-                "generated code was not executed"
+                "no process sandbox on this host (bubblewrap is needed); generated code was "
+                "not executed"
             )
+        checker = cls(_bwrap(paths), "bubblewrap")
+        why = checker.self_test(paths)
+        if not why:
+            return checker, ""
         return None, (
-            "no process sandbox on this host (bubblewrap or unprivileged user namespaces are "
-            "needed); generated code was not executed"
+            f"the process sandbox failed its self-test (bubblewrap: {why[:400]}); "
+            "generated code was not executed"
         )
 
     def self_test(self, protect: Sequence[str] = ()) -> str:
-        """Why this sandbox is unusable, or "": inside it alhazen must import, the network
-        must be unreachable and ``protect`` and the home directory's files invisible. A
-        sandbox that fails is never used, so a broken sandbox cannot blame a draft."""
-        hidden = [p for p in protect if os.path.isdir(p)]
-        home = os.path.expanduser("~")
-        # What the sandbox binds back into the hidden home on purpose: the interpreter's
-        # own directories under it (_keep_paths, read only). The probe's interpreter
-        # cannot know them all: this process's import path can hold more than a fresh
-        # one's (PsychoPy, once imported, adds ~/.psychopy3/packages), and the probe
-        # would otherwise call that directory a leak.
-        real_home = os.path.realpath(home)
-        kept = sorted(
-            {
-                os.path.relpath(k, real_home).split(os.sep)[0]
-                for k in _keep_paths()
-                if k.startswith(real_home.rstrip(os.sep) + os.sep)
-            }
-        )
-        probe = (
-            "import os, socket, sys\n"
-            "import alhazen\n"
-            f"hidden = {hidden!r}\n"
-            "for p in hidden:\n"
-            "    if os.path.isdir(p) and os.listdir(p):\n"
-            "        sys.exit('a protected directory is visible: ' + p)\n"
-            f"home = {home!r}\n"
-            "if os.path.isdir(home):\n"
-            "    seen = [n for n in os.listdir(home)]\n"
-            "    allowed = {os.path.relpath(p, home).split(os.sep)[0] for p in sys.path\n"
-            "               if p.startswith(home + os.sep)}\n"
-            "    allowed |= {os.path.relpath(sys.prefix, home).split(os.sep)[0]}\n"
-            f"    allowed |= set({kept!r})\n"
-            "    extra = [n for n in seen if n not in allowed]\n"
-            "    if extra:\n"
-            "        sys.exit('home directory files are visible: ' + ', '.join(extra[:5]))\n"
-            "s = socket.socket()\n"
-            "s.settimeout(3)\n"
-            "try:\n"
-            "    if s.connect_ex(('1.1.1.1', 53)) == 0:\n"
-            "        sys.exit('the network is reachable')\n"
-            "except OSError:\n"
-            "    pass\n"
-            "print('sandbox ok')\n"
-        )
+        """Why this sandbox is unusable, or "". Inside it alhazen must import, the network
+        must be unreachable, a write must succeed in the check folder and in its private
+        temporary space and fail everywhere else, and nothing outside the system folders,
+        the interpreter and the check folder may be readable: a file put beside the check
+        folder for this test, the home directory, ``protect``. A sandbox that fails any of
+        these is never used, so a broken sandbox cannot run or blame a draft."""
+        home = os.path.realpath(os.path.expanduser("~"))
+        kept = _keep_paths()
         with tempfile.TemporaryDirectory(prefix="alhazen-sandbox-test-") as tmp:
-            work = Path(tmp).resolve()
+            outer = Path(tmp).resolve()
+            work = outer / "check"
             for sub in ("project", "home", "tmp"):
-                (work / sub).mkdir()
+                (work / sub).mkdir(parents=True)
+            canary = outer / "outside.txt"
+            canary.write_text("outside the check folder", encoding="utf-8")
+            probe = _PROBE.format(
+                work=str(work),
+                canary=str(canary),
+                outside=[home, "/", "/usr", sys.prefix],
+                hidden=[p for p in protect if os.path.isdir(p)],
+                home=home,
+                kept=kept,
+                roots=[*_SYSTEM_DIRS, "/etc", "/dev", "/proc", "/tmp"],
+            )
             step = self._step(
                 "sandbox self-test", [self.python, "-c", probe], work, self.clock() + 60
             )
+            leaked = [p.name for p in outer.iterdir() if p.name not in ("check", "outside.txt")]
+        if leaked:
+            return "a write outside the check folder succeeded"
         if step.ok and "sandbox ok" in step.tail:
             return ""
         return (step.tail.strip().splitlines() or ["no output"])[-1][:200]
