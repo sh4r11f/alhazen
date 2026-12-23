@@ -13,9 +13,10 @@ from dashboard_e2e import Dashboard, Page, scaffold, wait_for
 from test_e2e_sessions import launch, put, setup, switch
 
 from alhazen.cli.monitor_proxy import saved_page
+from alhazen.live_monitor.panels import frame_intervals_panel
 from alhazen.live_monitor.runtime import page_html
 
-BOXES = """() => [...document.querySelectorAll('#grid .panel')].map(card => {
+BOXES = """doc => [...(doc ?? document).querySelectorAll('#grid .panel')].map(card => {
     const {x, y, width, height} = card.getBoundingClientRect();
     const footer = card.querySelector('footer');
     const children = [...card.children].filter(n => n.offsetHeight)
@@ -34,6 +35,33 @@ BOXES = """() => [...document.querySelectorAll('#grid .panel')].map(card => {
     };
 })"""
 
+REWARD_FOOTER = """doc => {
+    const card = [...(doc ?? document).querySelectorAll('#grid .panel')].find(
+        card => card.querySelector('h2').textContent === 'Reward earned'
+    );
+    const footer = card.querySelector('footer');
+    return {
+        footer: footer.getBoundingClientRect().toJSON(),
+        boxes: [...footer.querySelectorAll('summary, button')].map(el => {
+            const {x, y, right, height} = el.getBoundingClientRect();
+            return {x, y: y + height / 2, right};
+        }),
+    };
+}"""
+
+
+def read_framed_monitor(tab: Any, ready: str, read: str) -> Any:
+    return wait_for(
+        lambda: tab.evaluate(
+            f"""ready => {{
+                const monitor = document.querySelector('iframe')?.contentDocument;
+                return monitor?.querySelector(ready) ? ({read})(monitor) : null;
+            }}""",
+            ready,
+        ),
+        f"framed monitor content matching {ready}",
+    )
+
 
 def assert_card_spacing(cards: list[dict[str, Any]]) -> None:
     assert cards
@@ -49,20 +77,7 @@ def assert_card_spacing(cards: list[dict[str, Any]]) -> None:
             assert 0 <= below["y"] - c["y"] - c["height"] <= 24, (c, below)
 
 
-def assert_reward_footer(document: Any) -> None:
-    layout = document.evaluate("""() => {
-        const card = [...document.querySelectorAll('#grid .panel')].find(
-            card => card.querySelector('h2').textContent === 'Reward earned'
-        );
-        const footer = card.querySelector('footer');
-        return {
-            footer: footer.getBoundingClientRect().toJSON(),
-            boxes: [...footer.querySelectorAll('summary, button')].map(el => {
-                const {x, y, right, height} = el.getBoundingClientRect();
-                return {x, y: y + height / 2, right};
-            }),
-        };
-    }""")
+def assert_reward_footer(layout: dict[str, Any]) -> None:
     footer, boxes = layout["footer"], layout["boxes"]
     assert len(boxes) == 4 and max(b["y"] for b in boxes) - min(b["y"] for b in boxes) < 3, boxes
     assert all(footer["x"] <= b["x"] < b["right"] <= footer["x"] + footer["width"] for b in boxes)
@@ -121,18 +136,22 @@ def test_framed_target_map_fits_its_card(page: Page, dashboard: Dashboard) -> No
     target = frame.locator(".tm-target[data-n='2']")
     target.press("Enter")
     assert "Target 2" in frame.locator(".tm-loupe-head").inner_text()
-    bounds = page.page.main_frame.child_frames[0].evaluate("""() => {
-        const card = document.querySelector('.panel:has(.tm[data-loupe=below])');
-        const bottom = selector => card.querySelector(selector).getBoundingClientRect().bottom;
-        const top = selector => card.querySelector(selector).getBoundingClientRect().top;
-        return {
-            loupe: bottom('.tm-loupe'),
-            totals: bottom('.tm'),
-            note: top('.panel-note'),
-            card: card.getBoundingClientRect().bottom,
-            following: document.querySelector('.empty-grid .panel').getBoundingClientRect().top,
-        };
-    }""")
+    bounds = read_framed_monitor(
+        page.page,
+        ".panel:has(.tm[data-loupe=below]) .tm-loupe",
+        """document => {
+            const card = document.querySelector('.panel:has(.tm[data-loupe=below])');
+            const bottom = selector => card.querySelector(selector).getBoundingClientRect().bottom;
+            const top = selector => card.querySelector(selector).getBoundingClientRect().top;
+            return {
+                loupe: bottom('.tm-loupe'),
+                totals: bottom('.tm'),
+                note: top('.panel-note'),
+                card: card.getBoundingClientRect().bottom,
+                following: document.querySelector('.empty-grid .panel').getBoundingClientRect().top,
+            };
+        }""",
+    )
     assert bounds["loupe"] < bounds["totals"] <= bounds["note"] < bounds["card"], bounds
     assert bounds["card"] < bounds["following"], bounds
     assert not page.errors, page.errors
@@ -181,11 +200,14 @@ def test_framed_procedure_does_not_cover_trial(
     frame = tab.frame_locator("iframe")
     active_target = frame.locator("#trial-stage .tm-walk[data-state=active]")
     active_target.wait_for()
-    document = tab.main_frame.child_frames[0]
-    idle = document.evaluate("""() => ({
-        bandHeight: document.querySelector('#guide-band').getBoundingClientRect().height,
-        trialY: document.querySelector('#trial-view').getBoundingClientRect().y,
-    })""")
+    idle = read_framed_monitor(
+        tab,
+        "#trial-stage .tm-walk[data-state=active]",
+        """document => ({
+            bandHeight: document.querySelector('#guide-band').getBoundingClientRect().height,
+            trialY: document.querySelector('#trial-view').getBoundingClientRect().y,
+        })""",
+    )
     assert idle["bandHeight"] <= 40
     state.update(
         revision=2,
@@ -200,19 +222,23 @@ def test_framed_procedure_does_not_cover_trial(
     )
     frame.locator("#procedure").wait_for()
     frame.locator("#routine").wait_for()
-    layout = document.evaluate("""() => {
-        const trial = document.querySelector('#trial-view').getBoundingClientRect();
-        const gaps = ['procedure', 'routine'].map(id => {
-            const b = document.getElementById(id).getBoundingClientRect();
-            return Math.max(b.left - trial.right, trial.left - b.right, b.top - trial.bottom,
-                trial.top - b.bottom);
-        });
-        return {
-            gap: Math.min(...gaps),
-            bandHeight: document.querySelector('#guide-band').getBoundingClientRect().height,
-            trialY: trial.y,
-        };
-    }""")
+    layout = read_framed_monitor(
+        tab,
+        "body:has(#routine:not([hidden])) #procedure:not([hidden])",
+        """document => {
+            const trial = document.querySelector('#trial-view').getBoundingClientRect();
+            const gaps = ['procedure', 'routine'].map(id => {
+                const b = document.getElementById(id).getBoundingClientRect();
+                return Math.max(b.left - trial.right, trial.left - b.right, b.top - trial.bottom,
+                    trial.top - b.bottom);
+            });
+            return {
+                gap: Math.min(...gaps),
+                bandHeight: document.querySelector('#guide-band').getBoundingClientRect().height,
+                trialY: trial.y,
+            };
+        }""",
+    )
     assert layout.pop("gap") >= 0
     if width == 1650:
         assert layout == idle
@@ -620,20 +646,30 @@ def test_simulated_monitor_cards_stay_put_and_fill_their_room(
 
     state.pop("calibration_routine", None)
     histogram = next(p for p in state["panels"] if p["title"] == "Frame intervals")
-    histogram["section"] = "Behaviour"
-    histogram["data"]["note"] += "; 42 dropped frames — the flip is not waiting for vsync"
     reward = next(p for p in state["panels"] if p["title"] == "Reward earned")
     if reward["data"]["form"] == "empty":
         reward["data"] = {
             "form": "line",
             "series": [{"name": "reward delivered", "points": [[i, i * 0.3] for i in range(22)]}],
         }
-    old_page = f"<script>const STATIC_STATE = {json.dumps(state)};</script>"
-    rebuilt = saved_page(old_page)
-    assert rebuilt is not None and '"section": "Behavior"' in rebuilt
-    context.route(
-        "**/wide-saved*", lambda route: route.fulfill(content_type="text/html", body=rebuilt)
-    )
+
+    def saved_with_timing(longest: float) -> str:
+        histogram.update(
+            frame_intervals_panel([1 / 60] * 378 + [0.025] * 41 + [longest], 1 / 60, 0.020)
+        )
+        histogram["section"] = "Behaviour"
+        old_page = f"<script>const STATIC_STATE = {json.dumps(state)};</script>"
+        rebuilt = saved_page(old_page)
+        assert rebuilt is not None and '"section": "Behavior"' in rebuilt
+        return rebuilt
+
+    saved_layouts = {1010: saved_with_timing(0.025), 2900: saved_with_timing(0.050)}
+
+    def serve_saved(route: Any) -> None:
+        width = saved.viewport_size["width"]
+        route.fulfill(content_type="text/html", body=saved_layouts[width])
+
+    context.route("**/wide-saved*", serve_saved)
     context.route(
         "**/wide-frame",
         lambda route: route.fulfill(
@@ -648,23 +684,22 @@ def test_simulated_monitor_cards_stay_put_and_fill_their_room(
             saved.set_viewport_size({"width": width, "height": 900})
             saved.goto(f"{dashboard.origin}/wide-frame")
             frame = saved.frame_locator("iframe")
-            grid = frame.locator("#grid")
-            grid.locator(".panel").first.wait_for()
-            document = saved.main_frame.child_frames[0]
-            cards = document.evaluate(BOXES)
+            cards = read_framed_monitor(saved, "#grid .panel", BOXES)
             assert len({c["x"] for c in cards if c["y"] == cards[0]["y"]}) >= columns
             assert all(c["width"] <= 560 for c in cards), cards
             assert_card_spacing(cards)
-            assert_reward_footer(document)
+            assert_reward_footer(read_framed_monitor(saved, "#grid .panel", REWARD_FOOTER))
             note = frame.locator(".panel-note[data-status=critical]").filter(
                 has_text="42 dropped frames"
             )
             summary = note.locator("summary")
             assert summary.is_visible() and summary.inner_text() == "Warning: 42 dropped frames"
             summary.press("Enter")
-            assert note.locator(".note-full").is_visible()
+            full_note = note.locator(".note-full")
+            assert full_note.is_visible()
+            assert ("1 frame longer than 2.5 periods" in full_note.inner_text()) == (width == 2900)
             summary.click()
-            assert note.locator(".note-full").is_hidden()
+            assert full_note.is_hidden()
         for width in (1010, 2900):
             saved.set_viewport_size({"width": width, "height": 900})
             saved.goto(f"{dashboard.origin}/wide-saved")
@@ -673,6 +708,6 @@ def test_simulated_monitor_cards_stay_put_and_fill_their_room(
             cards = saved.evaluate(BOXES)
             assert all(c["width"] <= 560 for c in cards)
             assert_card_spacing(cards)
-            assert_reward_footer(saved)
+            assert_reward_footer(saved.evaluate(REWARD_FOOTER))
     finally:
         saved.close()
