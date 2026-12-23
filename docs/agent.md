@@ -108,13 +108,24 @@ hold inside it:
 - **Reads** only of the system's program and library folders (`/usr`, `/bin`,
   `/lib*`, the loader's files in `/etc`), the Python interpreter with its
   packages, and the check folder. Your home directory, other disks and mounts
-  are not in the sandbox at all.
+  are not in the sandbox at all. "The interpreter with its packages" means
+  its installation folders, its standard library and site-packages, and the
+  package folders of an editable alhazen (or of an editable package alhazen
+  needs), found from where those are installed. The folder you start from, a
+  script's folder and `PYTHONPATH` folders are never included, even though
+  Python can import from them. If alhazen itself can only be imported from
+  such a folder (a copy that is not installed), the sandbox is refused with
+  that reason and only the static checks run.
 - A rebuilt environment with no keys or tokens in it, limits on CPU time,
   file size and open files, a time limit per step and for the whole check.
 
 The self-test tries a write and a read outside the check folder, a write
-inside it, the network and `import alhazen`; if any answer is wrong, the
-sandbox is not used. What the checks read back afterwards (trial files, the
+inside it, the network and `import alhazen`. It also looks, from inside, at
+where you stand: your home directory, the folder you started from and every
+folder on Python's import path must not be visible, apart from the
+interpreter's and the packages' own folders, which it works out by itself
+and does not take from the list of folders the sandbox was given. If any
+answer is wrong, the sandbox is not used. What the checks read back afterwards (trial files, the
 session log, pytest's report) must be regular files inside the check folder:
 links, linked folders, FIFOs and devices are not read, and each session's
 records are read only from that session's own folder. A step's output is

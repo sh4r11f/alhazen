@@ -555,16 +555,12 @@ def test_in_the_real_sandbox_the_store_is_hidden_and_the_network_is_gone(tmp_pat
     assert report.ok, report.failures()
 
 
-def test_the_self_test_allows_what_the_sandbox_keeps_in_the_home_directory(monkeypatch, tmp_path):
-    # This process's import path can hold a directory under the home that a fresh
-    # interpreter's does not (PsychoPy adds ~/.psychopy3/packages once imported); the
-    # sandbox binds it back read only, and the probe must not call it a leak.
-    from alhazen.agent import isolated
-
+def test_the_self_test_takes_nothing_it_expects_from_the_bind_list(monkeypatch):
+    # Whatever the bind list holds by mistake must not reach the probe as permitted: the
+    # probe gets where the caller stands, and works out the interpreter's folders itself.
     home = os.path.realpath(os.path.expanduser("~"))
-    monkeypatch.setattr(
-        isolated, "_keep_paths", lambda: [os.path.join(home, ".psychopy3", "packages")]
-    )
+    wrong = os.path.join(home, "somebodys-files")
+    monkeypatch.setattr(isolated, "_keep_paths", lambda: [wrong])
     seen = {}
 
     class Probe(isolated.Checker):
@@ -574,8 +570,11 @@ def test_the_self_test_allows_what_the_sandbox_keeps_in_the_home_directory(monke
 
     checker = Probe(lambda argv, work: list(argv), "test")
     assert checker.self_test([]) == ""
-    # The probe holds the path as a Python literal (backslashes doubled on Windows).
-    assert repr(os.path.join(home, ".psychopy3", "packages"))[1:-1] in seen["probe"]
+    assert "somebodys-files" not in seen["probe"]
+    # The probe holds each path as a Python literal (backslashes doubled on Windows).
+    assert repr(home)[1:-1] in seen["probe"]
+    assert repr(os.path.realpath(os.getcwd()))[1:-1] in seen["probe"]
+    compile(seen["probe"], "probe", "exec")
 
 
 @pytest.mark.skipif(not _sandbox_available(), reason="no process sandbox on this host")

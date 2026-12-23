@@ -36,19 +36,27 @@ simulated session runs. It says nothing about the experiment's scientific validi
 from __future__ import annotations
 
 import contextlib
+import importlib.util
+import json
 import os
 import re
 import shutil
+import site
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+import alhazen
 from alhazen.agent import readback, sessions
 
 STEP_SECONDS = 150  # the tests
@@ -146,20 +154,140 @@ class Report:
 Wrap = Callable[[Sequence[str], Path], list[str]]
 
 
-def _keep_paths() -> list[str]:
-    """Directories the interpreter needs (its prefixes and import path), deepest-first
-    duplicates removed."""
-    found: set[str] = set()
-    for p in (sys.prefix, sys.base_prefix, sys.exec_prefix):
-        found.add(os.path.realpath(p))
+class SandboxRefused(Exception):
+    """The sandbox cannot be set up without exposing a folder it must not show."""
+
+
+def _under(path: str, roots: Iterable[str]) -> bool:
+    return any(path == r or path.startswith(r.rstrip("/") + "/") for r in roots)
+
+
+def _real(path: str) -> str:
+    return os.path.realpath(path)
+
+
+def _real_dir(path: str | None) -> str | None:
+    if not path:
+        return None
+    real = os.path.realpath(path)
+    return real if os.path.isdir(real) else None
+
+
+def _user_site() -> str | None:
+    """The per-user site-packages folder, when this interpreter uses one as it starts: not
+    in a virtual environment and not switched off. What a running program has since made
+    of ``site.USER_SITE`` is not followed."""
+    if sys.prefix != sys.base_prefix or sys.flags.no_user_site or sys.flags.isolated:
+        return None
+    scheme = "nt_user" if os.name == "nt" else "posix_user"
+    try:
+        return sysconfig.get_path("purelib", scheme)
+    except KeyError:
+        return None
+
+
+def _interpreter_folders() -> set[str]:
+    """Where the interpreter, its standard library and its installed packages are."""
     exe = os.path.realpath(sys.executable)
-    found.add(os.path.dirname(os.path.dirname(exe)))
-    for entry in sys.path:
-        if entry and os.path.isdir(entry):
-            found.add(os.path.realpath(entry))
+    candidates: list[str | None] = [
+        sys.prefix,
+        sys.base_prefix,
+        sys.exec_prefix,
+        os.path.dirname(os.path.dirname(exe)),
+        *(sysconfig.get_path(name) for name in ("stdlib", "platstdlib", "purelib", "platlib")),
+        *site.getsitepackages(),
+    ]
+    candidates.append(_user_site())
+    return {real for real in map(_real_dir, candidates) if real}
+
+
+def _requirement_names(dist: metadata.Distribution) -> list[str]:
+    names = []
+    for requirement in dist.requires or []:
+        match = re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*", requirement)
+        if match:
+            names.append(match.group(0))
+    return names
+
+
+def _installed_from(dist: metadata.Distribution) -> dict[str, Any]:
+    """The distribution's own record of where it was installed from (direct_url.json), or
+    {} when it came from an index."""
+    for entry in dist.files or []:
+        if entry.name == "direct_url.json" and entry.parent.name.endswith(".dist-info"):
+            found = json.loads(Path(str(entry.locate())).read_text(encoding="utf-8"))
+            return found if isinstance(found, dict) else {}
+    return {}
+
+
+def _editable_folders() -> set[str]:
+    """The package folders of alhazen and of the packages it needs that are installed
+    from a source folder (an editable install). Found from each distribution's record of
+    where it was installed from, and only the importable packages there: never the source
+    folder as a whole, nor anything merely on the import path."""
+    found: set[str] = set()
+    pending, seen = ["alhazen-vision"], set()
+    while pending:
+        name = re.sub(r"[-_.]+", "-", pending.pop()).lower()
+        if name in seen:
+            continue
+        seen.add(name)
+        try:
+            dist = metadata.distribution(name)
+            direct = _installed_from(dist)
+        except (metadata.PackageNotFoundError, ValueError, OSError):
+            continue
+        pending += _requirement_names(dist)
+        url = str(direct.get("url") or "")
+        if not (direct.get("dir_info") or {}).get("editable") or not url.startswith("file://"):
+            continue
+        root = _real_dir(urllib.request.url2pathname(urllib.parse.urlparse(url).path))
+        if root is None:
+            continue
+        for base in (root, os.path.join(root, "src")):
+            try:
+                names = sorted(os.listdir(base))[:2000]
+            except OSError:
+                continue
+            for child in names:
+                folder = os.path.join(base, child)
+                if not os.path.isfile(os.path.join(folder, "__init__.py")):
+                    continue
+                try:
+                    spec = importlib.util.find_spec(child)
+                except (ImportError, ValueError, AttributeError):
+                    continue
+                places = list(spec.submodule_search_locations or []) if spec else []
+                if os.path.realpath(folder) in {os.path.realpath(p) for p in places}:
+                    found.add(os.path.realpath(folder))
+    return found
+
+
+def _keep_paths() -> list[str]:
+    """The folders the sandbox binds read only besides the system's: the interpreter's
+    prefixes, its standard library and site-packages, and the package folders of an
+    editable alhazen or of its editable dependencies. The import path as a whole is not
+    used: it also holds the folder a program was started from, a script's folder and
+    PYTHONPATH entries, which are someone's files and not packages. Raises SandboxRefused
+    when that leaves alhazen itself out, or when a folder would take the home directory
+    with it."""
+    found = _interpreter_folders() | _editable_folders()
+    package = os.path.dirname(os.path.realpath(alhazen.__file__))
+    if not _under(package, found):
+        raise SandboxRefused(
+            f"alhazen is imported from {package}, which is neither an installed package "
+            "folder nor an editable install; install alhazen to run generated code"
+        )
+    home = os.path.realpath(os.path.expanduser("~"))
+    for path in found:
+        if _under(home, [path]):
+            raise SandboxRefused(
+                f"the interpreter's folder {path} holds the home directory, which the "
+                "sandbox never shows"
+            )
     out: list[str] = []
     for p in sorted(found, key=len):
-        if not any(p == q or p.startswith(q.rstrip("/") + "/") for q in out):
+        if not _under(p, out):
             out.append(p)
     return out
 
@@ -287,7 +415,7 @@ def _limits(cpu_seconds: int) -> Callable[[], None] | None:
 # Run inside the sandbox by ``Checker.self_test``: exits with the property that does not hold.
 _PROBE = """import os, socket, sys
 import alhazen
-work, canary, home = {work!r}, {canary!r}, {home!r}
+work, canary = {work!r}, {canary!r}
 def under(path, roots):
     return any(path == r or path.startswith(r.rstrip('/') + '/') for r in roots)
 for folder in (os.path.join(work, 'project'), os.environ['TMPDIR']):
@@ -316,9 +444,34 @@ if os.path.exists(canary):
 for p in {hidden!r}:
     if os.path.isdir(p) and os.listdir(p):
         sys.exit('a protected directory is visible: ' + p)
-kept = {kept!r} + [work]
+# What may be seen is worked out here, inside the sandbox, from this interpreter and the
+# alhazen it imported: not from the list of folders the sandbox was given.
+import site, sysconfig
+def real(p):
+    return os.path.realpath(p) if p else ''
+own = [real(p) for p in (sys.prefix, sys.base_prefix, sys.exec_prefix)]
+own += [real(sysconfig.get_path(n)) for n in ('stdlib', 'platstdlib', 'purelib', 'platlib')]
+own += [real(p) for p in site.getsitepackages()]
+usersite = real({usersite!r})
+if usersite and os.path.basename(usersite) == 'site-packages' and sys.prefix == sys.base_prefix:
+    own.append(usersite)
+own += [os.path.dirname(os.path.dirname(real(sys.executable)))]
+own = [p for p in own if p and os.path.isdir(p)]
+places = {places!r}
+roots = {roots!r}
+# The package folders of editable installs: each must be a package, and none may be or
+# hold a place the caller stands in.
+packages = [os.path.dirname(real(alhazen.__file__))]
+for p in {packages!r}:
+    if not os.path.isfile(os.path.join(p, '__init__.py')):
+        sys.exit('a folder that is not a package is visible: ' + p)
+    packages.append(p)
+for p in packages:
+    if not under(p, own) and any(under(q, [p]) for q in places):
+        sys.exit('a package folder holds a folder of the caller: ' + p)
+kept = own + packages + [work]
 def exposed(folder):
-    # What is visible under folder and is neither the way to a bound path nor inside one.
+    # What is visible under folder and is neither the way to a kept folder nor inside one.
     try:
         names = os.listdir(folder)
     except OSError:
@@ -328,16 +481,21 @@ def exposed(folder):
         path = os.path.join(folder, name)
         if under(path, kept):
             continue
+        if os.path.islink(path) and under(real(path), own):
+            continue  # a link on the way to the interpreter shows nothing by itself
         if any(k.startswith(path + '/') for k in kept):
             out += exposed(path)
         else:
             out.append(path)
     return out
-seen = exposed(home) if os.path.isdir(home) else []
-if seen:
-    sys.exit('home directory files are visible: ' + ', '.join(seen[:5]))
-roots = {roots!r}
-extra = [p for p in exposed('/') if not under(p, roots) and not under(home, [p])]
+for place in places:
+    if under(place, kept):
+        continue  # the caller stands inside the interpreter's or a package's own folder
+    # The system's folders and the sandbox's private /tmp are not the caller's files.
+    seen = [p for p in exposed(place) if not under(p, roots)]
+    if seen:
+        sys.exit('files of the caller are visible: ' + ', '.join(seen[:5]))
+extra = [p for p in exposed('/') if not under(p, roots)]
 if extra:
     sys.exit('folders outside the system folders are visible: ' + ', '.join(extra[:5]))
 s = socket.socket()
@@ -388,7 +546,13 @@ class Checker:
                 "no process sandbox on this host (bubblewrap is needed); generated code was "
                 "not executed"
             )
-        checker = cls(_bwrap(paths), "bubblewrap")
+        try:
+            checker = cls(_bwrap(paths), "bubblewrap")
+        except SandboxRefused as refused:
+            return (
+                None,
+                f"the process sandbox was not used ({refused}); generated code was not executed",
+            )
         why = checker.self_test(paths)
         if not why:
             return checker, ""
@@ -405,10 +569,18 @@ class Checker:
         folder for this test, the home directory, ``protect``. A sandbox that fails any of
         these is never used, so a broken sandbox cannot run or blame a draft."""
         home = os.path.realpath(os.path.expanduser("~"))
-        kept = _keep_paths()
-        # The links the sandbox makes on the way to the interpreter are its own, not leaks.
-        executable = os.path.abspath(sys.executable)
-        kept += [link for _, link in _links(executable, [*_SYSTEM_DIRS, *kept])]
+        # Where the caller stands: its home, the folder it was started in and everything
+        # on its import path. The probe decides by itself which of these are package
+        # folders; the rest must not be visible.
+        places = [home]
+        for entry in (os.getcwd(), *sys.path):
+            real = _real_dir(entry or os.getcwd())
+            if real and real not in places:
+                places.append(real)
+        try:
+            packages = sorted(_editable_folders() - {os.path.dirname(_real(alhazen.__file__))})
+        except OSError:
+            packages = []
         with tempfile.TemporaryDirectory(prefix="alhazen-sandbox-test-") as tmp:
             outer = Path(tmp).resolve()
             work = outer / "check"
@@ -421,8 +593,9 @@ class Checker:
                 canary=str(canary),
                 outside=[home, "/", "/usr", sys.prefix],
                 hidden=[p for p in protect if os.path.isdir(p)],
-                home=home,
-                kept=kept,
+                places=places,
+                packages=packages,
+                usersite=_user_site() or "",
                 roots=[*_SYSTEM_DIRS, "/etc", "/dev", "/proc", "/tmp"],
             )
             step = self._step(

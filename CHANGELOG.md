@@ -52,14 +52,20 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 - The sandbox is bubblewrap on Linux and nothing weaker: no network, writes
   only in the check folder and a private `/tmp`, reads only of the system
   folders, the interpreter with its packages and the check folder (the home
-  directory and other disks are not bound). A self-test tries each of these,
-  including a write and a read outside, before the sandbox is used; macOS,
+  directory and other disks are not bound). The interpreter's packages are
+  found from where they are installed, never from the import path, so the
+  folder a program is started from, a script's folder and `PYTHONPATH`
+  folders are not bound; an alhazen that is importable only from such a
+  folder gets no sandbox, with the reason. A self-test tries each of these,
+  including a write and a read outside and a look at the caller's home,
+  starting folder and import path, before the sandbox is used; macOS,
   Windows and a Linux without bubblewrap run the static checks only. What a
   check reads back must be a regular file inside the session's own folder
   (no links, linked folders, FIFOs or devices), and a step's output is read
   with a fixed memory bound.
 - Checks that gave a wrong answer: a completed session counts only its own
-  run's records; a session nobody answers in needs no response column; a
+  run's records; a session nobody answers in needs no response column
+  (the result and the report note that the named column was not recorded); a
   changed experiment with static problems its base already had still runs its
   tests; a repair of a failed execution check is accepted only after the
   checks ran again; problems inside attached original files are not reported;
