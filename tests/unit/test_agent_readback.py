@@ -190,8 +190,9 @@ OUTSIDE = pathlib.Path({outside!r})
 
 def test_leaves_links_behind():
     os.symlink(OUTSIDE / "victim.txt", "../rig-sim-1.yaml")
-    os.rmdir("../sessions")
-    os.symlink(OUTSIDE, "../sessions")
+    # A folder that cannot be emptied, under a name the check could want next.
+    os.makedirs("../sessions/kept")
+    os.chmod("../sessions", 0o500)
 """
 
 
@@ -223,3 +224,12 @@ def test_records_reached_through_a_linked_folder_are_not_the_session_s(tmp_path)
     assert isolated._progress(isolated._unlinked(records)) == isolated.Progress()
     (work / "real").mkdir()
     assert isolated._unlinked(work / "real") == work / "real"
+
+
+@needs_links
+def test_a_loop_of_links_is_not_a_place_to_read_records_from(tmp_path):
+    work = (tmp_path / "check").resolve()
+    work.mkdir()
+    (work / "a").symlink_to(work / "b")
+    (work / "b").symlink_to(work / "a")
+    assert not isolated._unlinked(work / "a" / "records").exists()

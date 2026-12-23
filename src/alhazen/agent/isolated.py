@@ -607,11 +607,13 @@ class Checker:
                     # runs: what the tests, an earlier session or a crash check left is
                     # somewhere else and is never counted as this session's.
                     # The steps before this one could write anywhere in the check folder,
-                    # so nothing is written through a link they may have left.
-                    records = _own_folder(work / "sessions") / str(number)
-                    _own_folder(records)
-                    rig = work / f"rig-sim-{number}.yaml"
-                    _write_new(rig, SIM_RIG.format(data=records / "data"))
+                    # so the folder is a new one under a name they could not know: nothing
+                    # they left (a link, a folder that cannot be removed) is in the way.
+                    own = Path(tempfile.mkdtemp(prefix=f"session-{number}-", dir=work))
+                    records = own / "records"
+                    records.mkdir()
+                    rig = own / "rig-sim.yaml"
+                    rig.write_text(SIM_RIG.format(data=records / "data"), encoding="utf-8")
                     argv = [
                         self.python,
                         "run.py",
@@ -661,32 +663,6 @@ class Checker:
 MAX_JUNIT_BYTES = 4 * 1024 * 1024
 
 
-def _remove(path: Path) -> None:
-    """Remove whatever is at ``path`` without following a link."""
-    if path.is_symlink() or (os.path.lexists(path) and not path.is_dir()):
-        with contextlib.suppress(OSError):
-            path.unlink()
-    else:
-        shutil.rmtree(path, ignore_errors=True)
-
-
-def _own_folder(path: Path) -> Path:
-    """``path`` as a new, empty, real folder, replacing whatever sandboxed code left
-    under that name (a link is removed, never followed)."""
-    _remove(path)
-    path.mkdir()
-    return path
-
-
-def _write_new(path: Path, text: str) -> None:
-    """Write ``text`` to a file created here: whatever had the name is removed first and
-    a link put there meanwhile is refused, so the write cannot land anywhere else."""
-    _remove(path)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    with os.fdopen(os.open(path, flags, 0o644), "w", encoding="utf-8") as handle:
-        handle.write(text)
-
-
 def _unlinked(folder: Path) -> Path:
     """``folder`` when the way to it holds no link, else a folder that does not exist: the
     session that just ran could have replaced a folder above its records with a link to
@@ -694,7 +670,7 @@ def _unlinked(folder: Path) -> Path:
     when it is made, so a real path that differs means a link below it.)"""
     try:
         same = folder.resolve() == folder
-    except OSError:
+    except (OSError, RuntimeError):  # RuntimeError: a loop of links, before Python 3.13
         same = False
     return folder if same else folder / "replaced-by-a-link"
 
