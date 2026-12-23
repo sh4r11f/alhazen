@@ -25,6 +25,144 @@ newest one always matches `version` in `pyproject.toml`. `Unreleased` collects
 changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
+## Unreleased
+
+### Added
+
+- **`link` in `server.json`.** `true` when the dashboard can be reached
+  through the terminal link, `false` when it was started without it; absent
+  from a dashboard older than this. A tool can tell which it is without
+  starting one.
+- **This dashboard from a paired page (Mana's Open dashboard).** The terminal
+  link has a `dashboard` call that passes one request (GET or POST) of the
+  paired page on to this computer's dashboard and hands back its answer
+  (`cli/link_forward.py`): its pages, its API and the monitors it passes on, so
+  sessions are started and controlled from Mana. The session still runs here;
+  no frame waits for the network. `dashboard_assets` and `dashboard_asset` give
+  the dashboard page's own parts with their sha256. An answer too long for a
+  line (1 MiB) comes in chunks, and a held long poll holds up no other call.
+  The dashboard's token and the monitors' tokens stay on this computer.
+- Requests from Mana are marked `X-Alhazen-Remote: mana`. For them **Browse…**
+  is off with the reason and paths are typed; no chooser or browser window
+  opens on this computer. Every change asked for from Mana is one line on the
+  dashboard's console and in `remote_writes.jsonl` in its state folder
+  (`cli/remote_access.py`).
+- From Mana the dashboard shows and acts on only the experiments in the connected
+  library; requests naming any other are refused. None is added from there: the
+  page has a button that opens the library on the platform, and shows a copy
+  once it is put on this computer.
+- From Mana a running session of an experiment that is not in the library can be
+  watched, not controlled: its monitor, gaze and camera are shown, and every
+  request that acts on it is refused with the reason. The link's `runs` call
+  says so per run (`watch_only`), and lists no other run of such an experiment.
+- The library connection is changed only on this computer: connecting and
+  disconnecting are refused from Mana.
+- **`alhazen dashboard --link-view-only`** (also
+  `ALHAZEN_DASHBOARD_LINK=view-only`, or `{"view_only": true}` in `link.json`
+  in the state folder; `alhazen machine link --link-view-only`): Mana can show
+  this machine's dashboard and change nothing. Without it, control is allowed.
+- The link's `camera` topic: the live monitor's eye-camera frames as PNG, only
+  while subscribed, at most 10 a second and 400 kB of pixels each; frames that
+  come in between are dropped and the session never waits.
+- **The live monitor for a paired page, started by the dashboard.** A page
+  paired with this computer through a terminal window (Mana Terminal 2.5 or
+  newer) can show a running session's live monitor
+  ([docs/workspace.md](docs/workspace.md#this-dashboard-from-a-paired-page-the-terminal-link)).
+  `alhazen dashboard` runs the link for its own state folder, on a background
+  thread of its own process (`cli/terminal_link.py`, standard library only;
+  never in a session's process, and it starts no process of its own). It joins
+  the newest live terminal window on this computer that offers the app
+  channel, waits quietly while there is none (one line on the console, a look
+  every 3 s), and joins another when its window closes. `GET /api/state` has a
+  new `terminal_link` field: `{enabled, attached, window, view_only}`. Turn it off with
+  `alhazen dashboard --no-link` or `ALHAZEN_DASHBOARD_LINK=0`.
+- **`alhazen machine link`**: the same link as a command of its own, for a
+  dashboard started with `--no-link` (`--sid` names the window). It does not
+  start when the dashboard already runs the link for that state folder, and
+  stops when such a dashboard takes the folder over.
+- The link offers the window the calls `runs`, `snapshot`, `assets` and `asset`
+  (the monitor page this dashboard shows for a run, in parts with their
+  sha256) and one topic per monitor channel (`gaze`, `trial`, `trial_state`,
+  `commands`, `state`, `streams`), asked only while subscribed, through the
+  dashboard's loopback API and monitor proxy.
+
+### Changed
+
+- **A session whose simulated subject never completes a trial now stops.**
+  With the task's autopilot supplying gaze (`--mode simulate`, and `--gaze
+  autopilot` in the other modes, with a window or `--headless`), a
+  `simulation()` whose gaze never satisfied fixation ended every trial
+  `NO_FIXATION`, each was served again, and the session ran until it was
+  killed: a task's `max_consecutive_failures` only pauses, and with nobody in
+  the chair the pause resumes by itself. Now 50 trials in a row that were not
+  completed end the session, with the count of each outcome and what to look
+  at: "Stopped: 50 trials in a row were not completed (50 NO_FIXATION). The
+  simulated participant never did what the task waits for. Check the gaze
+  that MyTask.simulation() returns against the fixation window." The files
+  are closed and the trials so far kept under the rehearsal root,
+  `session.json` has `"status": "stopped"` and the reason, and the command
+  exits 1 where it used to print `session complete`, so the dashboard shows
+  the run as failed with the reason. The streak follows the rules of
+  `max_consecutive_failures` (a completed or `DROPPED_FRAMES` trial ends it;
+  `PAUSED` and device-cut trials do neither) on a count of its own, and the
+  task's limit works as before. There is no setting for it, and a session
+  with a person in the chair is not limited.
+- **`alhazen dashboard` comes up sooner.** Importing `alhazen` no longer
+  imports everything it exports (the names load on first use), pandas and
+  paramiko load when first used, and building the command line no longer
+  imports the analysis for `verify-recording`'s defaults. Measured on a
+  Windows VM by `scripts/profile_dashboard_start.py`: warm, process start to
+  address 0.8 s before and 0.5 s after; with no `.pyc` files, 3.6 to 4.5 s
+  before and 1.8 to 2.0 s after. What the pages show is unchanged.
+
+### Fixed
+
+- **The dashboard's terminal link could outlive `close()`.** Its thread waited in
+  `select` with a limit and then read a socket that waits without one, while
+  `stop()` shut that socket down and closed it from another thread; on macOS a
+  read that began in that moment never returned. The socket no longer blocks in
+  any thread: every read and write waits in `select` with a limit, `stop()` wakes
+  the thread through a socket pair, and only that thread closes its socket. A
+  long line still goes out whole however slowly the window reads it.
+- **Test mode on a rig with a simulated display and the mouse tracker.**
+  `--mode test --rig lab-rehearsal` (and any rig extending it) ended in
+  `AttributeError: '_RecordingWindow' object has no attribute
+  'getContentScaleFactor'`: the mouse tracker was handed the simulated
+  display's stand-in for a window. Test mode is for a person to sit through,
+  so on any rig whose display is simulated it is now refused before anything
+  is written, in one sentence naming `--mode simulate --headless` or a rig
+  with a screen, whatever the tracker and the task. That includes a
+  simulated display with no tracker, which used to start with blank gaze and
+  never end for a task that waits for fixation. `--mode test --simulate
+  tracker --gaze autopilot` (or `--simulate all`) still runs there. The
+  command line, the workspace's launch and the duration estimate say the
+  same sentence. Simulate there no longer builds the mouse when a task has
+  no autopilot tracker. Run and training with something else simulated
+  refuse in one sentence too, and run mode's refusals no longer recommend
+  `--mode test` on a rig with no window. `make_tracker` refuses the pair for
+  any other caller. `tests/unit/test_modes_windowless_rigs.py` runs every mode against
+  those rigs with and without `--headless` and `--windowed`.
+- **Two `alhazen dashboard` started at once opened a dead address.** The one
+  refused the workspace read `server.json` before the other had written its
+  own, found the record of a dashboard killed weeks earlier, and opened and
+  named that address. The holder now replaces the record as soon as it has
+  the lock, and the one refused waits (up to 30 s) for a record whose process
+  exists and whose address answers with its token as this workspace's
+  dashboard before naming or opening it; if none does, it opens nothing and
+  says so. If the holder goes away meanwhile it serves the workspace itself.
+  `--no-browser` opens nothing in any of these.
+- Collapsed live-monitor warnings put the problem before the explanation;
+  a note reporting zero dropped frames no longer warns on that count.
+- Session setup keeps the unregistered-subject section open when a
+  background response redraws the form.
+- The launch blocker keeps its disclosure and keyboard focus on a
+  background redraw when the reason has not changed.
+- Live monitor plots now fill responsive cards instead of leaving a band of
+  unused space beneath the chart. Compact empty cards stay below populated
+  charts, and warnings remain visible when chart notes are collapsed.
+- The dashboard keeps launch and stop controls at the top of the session
+  page, and keeps Setup and General fields readable on very wide screens.
+
 ## 4.4.0 - 2026-12-23
 
 ### Added
@@ -98,148 +236,8 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 - On the pause menu, Ctrl+C now does nothing. It used to be read as C and
   start a calibration. During a trial it ends the session, as before.
 
-### Changed
-
-- **A session whose simulated subject never completes a trial now stops.**
-  With the task's autopilot supplying gaze (`--mode simulate`, and `--gaze
-  autopilot` in the other modes, with a window or `--headless`), a
-  `simulation()` whose gaze never satisfied fixation ended every trial
-  `NO_FIXATION`, each was served again, and the session ran until it was
-  killed: a task's `max_consecutive_failures` only pauses, and with nobody in
-  the chair the pause resumes by itself. Now 50 trials in a row that were not
-  completed end the session, with the count of each outcome and what to look
-  at: "Stopped: 50 trials in a row were not completed (50 NO_FIXATION). The
-  simulated participant never did what the task waits for. Check the gaze
-  that MyTask.simulation() returns against the fixation window." The files
-  are closed and the trials so far kept under the rehearsal root,
-  `session.json` has `"status": "stopped"` and the reason, and the command
-  exits 1 where it used to print `session complete`, so the dashboard shows
-  the run as failed with the reason. The streak follows the rules of
-  `max_consecutive_failures` (a completed or `DROPPED_FRAMES` trial ends it;
-  `PAUSED` and device-cut trials do neither) on a count of its own, and the
-  task's limit works as before. There is no setting for it, and a session
-  with a person in the chair is not limited.
-
 ### Fixed
 
-- **The dashboard's terminal link could outlive `close()`.** Its thread waited in
-  `select` with a limit and then read a socket that waits without one, while
-  `stop()` shut that socket down and closed it from another thread; on macOS a
-  read that began in that moment never returned. The socket no longer blocks in
-  any thread: every read and write waits in `select` with a limit, `stop()` wakes
-  the thread through a socket pair, and only that thread closes its socket. A
-  long line still goes out whole however slowly the window reads it.
-- **Test mode on a rig with a simulated display and the mouse tracker.**
-  `--mode test --rig lab-rehearsal` (and any rig extending it) ended in
-  `AttributeError: '_RecordingWindow' object has no attribute
-  'getContentScaleFactor'`: the mouse tracker was handed the simulated
-  display's stand-in for a window. Test mode is for a person to sit through,
-  so on any rig whose display is simulated it is now refused before anything
-  is written, in one sentence naming `--mode simulate --headless` or a rig
-  with a screen, whatever the tracker and the task. That includes a
-  simulated display with no tracker, which used to start with blank gaze and
-  never end for a task that waits for fixation. `--mode test --simulate
-  tracker --gaze autopilot` (or `--simulate all`) still runs there. The
-  command line, the workspace's launch and the duration estimate say the
-  same sentence. Simulate there no longer builds the mouse when a task has
-  no autopilot tracker. Run and training with something else simulated
-  refuse in one sentence too, and run mode's refusals no longer recommend
-  `--mode test` on a rig with no window. `make_tracker` refuses the pair for
-  any other caller. `tests/unit/test_modes_windowless_rigs.py` runs every mode against
-  those rigs with and without `--headless` and `--windowed`.
-- **Two `alhazen dashboard` started at once opened a dead address.** The one
-  refused the workspace read `server.json` before the other had written its
-  own, found the record of a dashboard killed weeks earlier, and opened and
-  named that address. The holder now replaces the record as soon as it has
-  the lock, and the one refused waits (up to 30 s) for a record whose process
-  exists and whose address answers with its token as this workspace's
-  dashboard before naming or opening it; if none does, it opens nothing and
-  says so. If the holder goes away meanwhile it serves the workspace itself.
-  `--no-browser` opens nothing in any of these.
-
-### Changed
-
-- **`alhazen dashboard` comes up sooner.** Importing `alhazen` no longer
-  imports everything it exports (the names load on first use), pandas and
-  paramiko load when first used, and building the command line no longer
-  imports the analysis for `verify-recording`'s defaults. Measured on a
-  Windows VM by `scripts/profile_dashboard_start.py`: warm, process start to
-  address 0.8 s before and 0.5 s after; with no `.pyc` files, 3.6 to 4.5 s
-  before and 1.8 to 2.0 s after. What the pages show is unchanged.
-
-### Added
-
-- **`link` in `server.json`.** `true` when the dashboard can be reached
-  through the terminal link, `false` when it was started without it; absent
-  from a dashboard older than this. A tool can tell which it is without
-  starting one.
-
-- **This dashboard from a paired page (Mana's Open dashboard).** The terminal
-  link has a `dashboard` call that passes one request (GET or POST) of the
-  paired page on to this computer's dashboard and hands back its answer
-  (`cli/link_forward.py`): its pages, its API and the monitors it passes on, so
-  sessions are started and controlled from Mana. The session still runs here;
-  no frame waits for the network. `dashboard_assets` and `dashboard_asset` give
-  the dashboard page's own parts with their sha256. An answer too long for a
-  line (1 MiB) comes in chunks, and a held long poll holds up no other call.
-  The dashboard's token and the monitors' tokens stay on this computer.
-- Requests from Mana are marked `X-Alhazen-Remote: mana`. For them **Browse…**
-  is off with the reason and paths are typed; no chooser or browser window
-  opens on this computer. Every change asked for from Mana is one line on the
-  dashboard's console and in `remote_writes.jsonl` in its state folder
-  (`cli/remote_access.py`).
-- From Mana the dashboard shows and acts on only the experiments in the connected
-  library; requests naming any other are refused. None is added from there: the
-  page has a button that opens the library on the platform, and shows a copy
-  once it is put on this computer.
-- From Mana a running session of an experiment that is not in the library can be
-  watched, not controlled: its monitor, gaze and camera are shown, and every
-  request that acts on it is refused with the reason. The link's `runs` call
-  says so per run (`watch_only`), and lists no other run of such an experiment.
-- The library connection is changed only on this computer: connecting and
-  disconnecting are refused from Mana.
-- **`alhazen dashboard --link-view-only`** (also
-  `ALHAZEN_DASHBOARD_LINK=view-only`, or `{"view_only": true}` in `link.json`
-  in the state folder; `alhazen machine link --link-view-only`): Mana can show
-  this machine's dashboard and change nothing. Without it, control is allowed.
-- The link's `camera` topic: the live monitor's eye-camera frames as PNG, only
-  while subscribed, at most 10 a second and 400 kB of pixels each; frames that
-  come in between are dropped and the session never waits.
-- **The live monitor for a paired page, started by the dashboard.** A page
-  paired with this computer through a terminal window (Mana Terminal 2.5 or
-  newer) can show a running session's live monitor
-  ([docs/workspace.md](docs/workspace.md#this-dashboard-from-a-paired-page-the-terminal-link)).
-  `alhazen dashboard` runs the link for its own state folder, on a background
-  thread of its own process (`cli/terminal_link.py`, standard library only;
-  never in a session's process, and it starts no process of its own). It joins
-  the newest live terminal window on this computer that offers the app
-  channel, waits quietly while there is none (one line on the console, a look
-  every 3 s), and joins another when its window closes. `GET /api/state` has a
-  new `terminal_link` field: `{enabled, attached, window, view_only}`. Turn it off with
-  `alhazen dashboard --no-link` or `ALHAZEN_DASHBOARD_LINK=0`.
-- **`alhazen machine link`**: the same link as a command of its own, for a
-  dashboard started with `--no-link` (`--sid` names the window). It does not
-  start when the dashboard already runs the link for that state folder, and
-  stops when such a dashboard takes the folder over.
-- The link offers the window the calls `runs`, `snapshot`, `assets` and `asset`
-  (the monitor page this dashboard shows for a run, in parts with their
-  sha256) and one topic per monitor channel (`gaze`, `trial`, `trial_state`,
-  `commands`, `state`, `streams`), asked only while subscribed, through the
-  dashboard's loopback API and monitor proxy.
-
-### Fixed
-
-- Collapsed live-monitor warnings put the problem before the explanation;
-  a note reporting zero dropped frames no longer warns on that count.
-- Session setup keeps the unregistered-subject section open when a
-  background response redraws the form.
-- The launch blocker keeps its disclosure and keyboard focus on a
-  background redraw when the reason has not changed.
-- Live monitor plots now fill responsive cards instead of leaving a band of
-  unused space beneath the chart. Compact empty cards stay below populated
-  charts, and warnings remain visible when chart notes are collapsed.
-- The dashboard keeps launch and stop controls at the top of the session
-  page, and keeps Setup and General fields readable on very wide screens.
 - The live monitor's gaze: a trial's last samples reach the page when the
   trial ends, not with the next trial's first frame. They used to wait through
   the inter-trial interval (about 530 ms late at an ITI of 500 ms), and the
