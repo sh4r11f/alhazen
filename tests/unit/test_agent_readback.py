@@ -151,3 +151,30 @@ def test_a_session_counts_only_the_records_of_its_own_run():
     assert tests.ok, tests.tail
     assert session.session is not None and session.session["status"] == "completed", session.tail
     assert session.session["completed"] == 1 and session.ok
+
+
+# ---------------------------------------------------------------- a step's output
+def test_a_step_s_output_is_drained_but_only_its_tail_is_held(tmp_path, monkeypatch):
+    from tests.unit.test_agent_review import plain
+
+    monkeypatch.setattr(isolated, "OUTPUT_TAIL_BYTES", 4_096)
+    held: list[int] = []
+    drain = isolated._Tail._drain
+
+    def watched(self):
+        drain(self)
+        held.append(len(self._kept))
+
+    monkeypatch.setattr(isolated._Tail, "_drain", watched)
+    (tmp_path / "project").mkdir()
+    noisy = (
+        "import sys\n"
+        "for i in range(40000):\n"
+        "    sys.stdout.write('x' * 99 + '\\n')\n"
+        "print('the end')\n"
+    )
+    checker = isolated.Checker(plain, "none (test)")
+    step = checker._step("noisy", [sys.executable, "-c", noisy], tmp_path, checker.clock() + 60)
+    # Four megabytes were written and read to the end; a few kilobytes were ever kept.
+    assert step.ok and step.tail.rstrip().endswith("the end")
+    assert held and held[0] <= 2 * 4_096 + 65_536

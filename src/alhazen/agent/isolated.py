@@ -38,6 +38,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -51,6 +52,7 @@ SIMULATE_SECONDS = 90  # one simulated session (see ``_settle_simulation``)
 TOTAL_SECONDS = 330  # every step of one check together
 MAX_PARAMETER_FILES = 2
 TAIL_CHARS = 6_000
+OUTPUT_TAIL_BYTES = 256 * 1024  # of a step's output held in memory while it runs
 FILE_SIZE_LIMIT = 256 * 1024 * 1024
 OPEN_FILES_LIMIT = 1024
 
@@ -485,13 +487,14 @@ class Checker:
         except OSError as error:
             return Step(name, False, 0.0, None, False, f"Could not start: {error}")
         timed_out = False
+        tail = _Tail(proc.stdout)
         try:
-            out, _ = proc.communicate(timeout=limit)
+            proc.wait(timeout=limit)
         except subprocess.TimeoutExpired:
             timed_out = True
             _kill(proc)
-            out, _ = proc.communicate()
-        text = (out or b"").decode("utf-8", "replace")
+            proc.wait()
+        text = tail.close().decode("utf-8", "replace")
         text = text.replace(str(work / "project") + "/", "").replace(str(work), "<check>")
         text = re.sub(r"\x1b\[[0-9;]*m", "", text)
         home = os.path.expanduser("~")
@@ -782,6 +785,38 @@ def _settle_session(
         session=result.as_dict(),
         evidence=sessions.evidence(work, rows, expectation),
     )
+
+
+class _Tail:
+    """The last ``OUTPUT_TAIL_BYTES`` of a step's output, read as it is written. The pipe
+    is drained to its end whatever its length, so the child never blocks on a full pipe
+    and this process never holds more than the tail."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+        self._kept = bytearray()
+        self._thread = threading.Thread(target=self._drain, daemon=True)
+        self._thread.start()
+
+    def _drain(self) -> None:
+        try:
+            while True:
+                chunk = self._stream.read1(65_536)
+                if not chunk:
+                    return
+                self._kept += chunk
+                if len(self._kept) > 2 * OUTPUT_TAIL_BYTES:
+                    del self._kept[:-OUTPUT_TAIL_BYTES]
+        except (OSError, ValueError):
+            return
+
+    def close(self) -> bytes:
+        """What was kept, once the output has ended (or, for a grandchild that still holds
+        the pipe, after a short wait)."""
+        self._thread.join(5)
+        with contextlib.suppress(OSError):
+            self._stream.close()
+        return bytes(self._kept[-OUTPUT_TAIL_BYTES:])
 
 
 def _failed_tests(path: Path) -> tuple[str, ...]:
