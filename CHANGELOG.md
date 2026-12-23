@@ -27,6 +27,34 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ## Unreleased
 
+### Added
+
+- **`alhazen.agent`: build an experiment from a description**
+  ([docs/agent.md](docs/agent.md)). `alhazen.agent.build(...)` takes a title, a
+  brief or methods text, optional attached files and a provider, model and
+  your own API key, and returns the files of a runnable experiment on the
+  `alhazen new` starter with a report (the plan's summary, the checks, the
+  completed-session comparison, token usage). With `base=` it changes an
+  existing experiment from its files instead. It writes nothing and needs no
+  account, service or web server. The draft is planned and written in bounded
+  requests, checked statically on every host and, where the host has a process
+  sandbox, by running its own tests and a simulated session; failures go back
+  for at most two repairs, and a draft that still fails is not returned.
+- **`alhazen build`**: the same from a shell:
+  `alhazen build --title ... (--brief TEXT | --methods FILE) [--attach FILE ...]
+  --provider ... --model ... --out DIR [--knowledge FILE] [--json]`. The key is
+  read from the provider's environment variable (`ANTHROPIC_API_KEY`,
+  `OPENAI_API_KEY`, `GEMINI_API_KEY` or `GOOGLE_API_KEY`), never from an
+  argument, and is never printed, logged or written. An `--out` folder that is
+  not empty is refused; a failed draft writes nothing and exits 1 with the
+  reason; a host without a sandbox runs the static checks only and says so.
+- `knowledge=` / `--knowledge FILE` replaces the packaged guide the prompts
+  carry (`alhazen/agent/knowledge/experiment-anatomy.md`) for one build, and
+  the report records the sha256 of the text used.
+- `alhazen.agent` is a new layer directly below `alhazen.cli` and above
+  `alhazen.platform_client`. `import alhazen` and every other command leave it
+  unloaded. No new dependencies.
+
 ### Fixed
 
 - The live monitor's gaze: a trial's last samples reach the page when the

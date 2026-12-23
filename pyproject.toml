@@ -190,6 +190,9 @@ alhazen = [
   # with them offline. tests/unit/test_calibration_targets.py checks a built
   # wheel carries every file the manifest names.
   "calibration_images/*",
+  # The guide the experiment-building agent's prompts carry (alhazen.agent.prompts reads
+  # it at runtime). tests/unit/test_agent_build.py checks a built wheel carries it.
+  "agent/knowledge/*",
 ]
 
 [project.urls]
@@ -377,6 +380,11 @@ type = "layers"
 # nothing above config, and stay mutually independent of core.
 layers = [
   "alhazen.cli",
+  # The experiment-building agent (`alhazen build`, alhazen.agent.build): prompts, the
+  # provider wire formats and the checks of a drafted experiment. cli runs it; it uses
+  # platform_client's errors, bundle rules and path safety, the scaffold, and reads
+  # config, devices and task for the names and signatures a draft must match.
+  "alhazen.agent",
   # What a rig shares with an Experiment Platform (the library protocol, bundles,
   # sources, upload servers). cli adapts it; it never imports cli, and it imports
   # nothing that runs or presents an experiment (it reads experiment source as text).

@@ -551,6 +551,30 @@ makes possible.
     options:
       members: [SorterSim, SortedSpikePublisher]
 
+## Building an experiment from a description
+
+[Building an experiment from a description](agent.md) is the guide.
+
+::: alhazen.agent.builder
+    options:
+      members: [build, Built]
+
+::: alhazen.agent.attachments
+    options:
+      members: [Attachment]
+
+::: alhazen.agent.isolated
+    options:
+      members: [Checker]
+
+::: alhazen.agent.drafts
+    options:
+      members: [DraftStopped]
+
+::: alhazen.agent.providers
+    options:
+      members: [ProviderError]
+
 ## Errors
 
 ::: alhazen.errors
