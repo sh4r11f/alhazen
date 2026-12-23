@@ -402,10 +402,17 @@ def test_the_runner_reports_each_step_and_never_passes_the_servers_environment(m
     assert "sk-never-there" not in json.dumps(report.as_dict())
 
 
+# Where a fake run.py finds the folder its session records into: beside the rig file.
+RECORDS = (
+    "import sys\nRECORDS = pathlib.Path(sys.argv[sys.argv.index('--rig') + 1]).parent / 'records'\n"
+)
+
+
 def test_a_long_simulated_session_that_records_trials_passes_as_stopped():
     run = (
         "import pathlib, time\n"
-        "d = pathlib.Path('../sessions/1/data-rehearsal/sub-sim'); d.mkdir(parents=True)\n"
+        + RECORDS
+        + "d = (RECORDS / 'data-rehearsal/sub-sim'); d.mkdir(parents=True)\n"
         "(d / 'x_trials.csv').write_text('trial,outcome\\n0,DONE\\n1,DONE\\n')\n"
         "print('two trials', flush=True)\ntime.sleep(60)\n"
     )
@@ -417,7 +424,8 @@ def test_a_long_simulated_session_that_records_trials_passes_as_stopped():
 def test_trials_logged_by_a_running_session_count_as_progress():
     run = (
         "import pathlib, time\n"
-        "d = pathlib.Path('../sessions/1/data-rehearsal/v0.1.0/sub-sim/ses-001/run-01')\n"
+        + RECORDS
+        + "d = (RECORDS / 'data-rehearsal/v0.1.0/sub-sim/ses-001/run-01')\n"
         "d.mkdir(parents=True)\n"
         "(d / 'session.log').write_text(''.join(\n"
         "    f'2026-11-02 INFO alhazen.session.runner: trial {i} attempt 1: CORRECT\\n'\n"
@@ -435,8 +443,7 @@ def test_a_session_whose_every_attempt_is_cut_short_fails_with_the_reason():
         "condition re-served (tracker_stopped)"
     )
     run = (
-        "import pathlib, time\n"
-        "d = pathlib.Path('../sessions/1/data-rehearsal/run-01')\n"
+        "import pathlib, time\n" + RECORDS + "d = (RECORDS / 'data-rehearsal/run-01')\n"
         "d.mkdir(parents=True)\n"
         f"(d / 'session.log').write_text(chr(10).join({line!r}.format(i=i) for i in range(50)))\n"
         "time.sleep(60)\n"
