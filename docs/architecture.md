@@ -59,12 +59,14 @@ src/alhazen/
 ├── testing/        # PUBLIC fakes: FakeClock/FakeDisplay/FakeStimulus/Scripted*/EventCollector
 │                  # and SortedSpikePublisher, the sorter that lives outside this repo
 ├── _scaffold/      # the template `alhazen new` renders
+├── agent/          # the experiment-building agent: build(), prompts and knowledge/, the
+│                   #   bounded drafts, static and sandboxed checks, providers (agent.md)
 └── cli/            # new · run · dashboard · validate · rigs · preview · check-rig · sim-sorter ·
-                    #   calibrate · report
+                    #   calibrate · report · build
 ```
 
 Layering is enforced by import-linter (pyproject `[tool.importlinter]`),
-top to bottom: `cli` → `platform_client` → `rigtests` → `modes` →
+top to bottom: `cli` → `agent` → `platform_client` → `rigtests` → `modes` →
 `session | testing | analysis` → `training` →
 `task` → `live_monitor` → `paradigms | devices` → `core | neural` →
 `stimuli | scenes` → `display` → `config | data | _scaffold | plotting` →
@@ -82,8 +84,13 @@ drives. `rigtests`, the rig testing tasks and the analysis of their runs
 simulated subject. `cli` adapts `modes`; the ruler that `--mode measure` and
 `alhazen calibrate ruler` both draw lives in `display/ruler.py` so that
 `modes` never imports from `cli`. `_scaffold` imports nothing from alhazen but
-`errors`, and its line keeps it that way. `platform_client` (what a rig shares with an Experiment Platform: the library
-protocol, bundles, sources and upload servers) sits directly under `cli` and imports
+`errors`, and its line keeps it that way. `agent` (the experiment-building agent behind
+`alhazen build`, [agent.md](agent.md)) sits directly under `cli`, which is the only package
+that imports it, and nothing loads it until a build is asked for; it uses
+`platform_client`'s errors, bundle rules and path safety, renders the starter with
+`_scaffold`, and reads `config`, `devices` and `task` for the names and signatures a draft
+must match. `platform_client` (what a rig shares with an Experiment Platform: the library
+protocol, bundles, sources and upload servers) sits under `agent` and imports
 nothing that runs or presents an experiment. The Experiment Platform itself (catalogue,
 accounts, machines, the AI assistant and its web app) is the separate `alhazen-platform`
 package. It depends on alhazen and adds `alhazen platform ...` through the
