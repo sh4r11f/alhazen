@@ -51,6 +51,13 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Fixed
 
+- **The dashboard's terminal link could outlive `close()`.** Its thread waited in
+  `select` with a limit and then read a socket that waits without one, while
+  `stop()` shut that socket down and closed it from another thread; on macOS a
+  read that began in that moment never returned. The socket no longer blocks in
+  any thread: every read and write waits in `select` with a limit, `stop()` wakes
+  the thread through a socket pair, and only that thread closes its socket. A
+  long line still goes out whole however slowly the window reads it.
 - **Test mode on a rig with a simulated display and the mouse tracker.**
   `--mode test --rig lab-rehearsal` (and any rig extending it) ended in
   `AttributeError: '_RecordingWindow' object has no attribute

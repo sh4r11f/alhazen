@@ -590,7 +590,9 @@ class Link:
         self.alive = alive
         self.retry_s = retry_s
         self.stopped = threading.Event()
-        self._sock: socket.socket | None = None
+        # The connection being served: its socket, and the pair that ends it. Only the
+        # serving thread closes these; every other thread writes to the pair instead.
+        self._conn: tuple[socket.socket, socket.socket, socket.socket] | None = None
         self._send_lock = threading.Lock()
         self._lock = threading.Lock()
         self._feeds: dict[str, threading.Event] = {}
@@ -607,14 +609,43 @@ class Link:
                 line = json.dumps(message, separators=(",", ":"), allow_nan=False).encode() + b"\n"
                 if len(line) > LINE_MAX:
                     return False
-                sock.sendall(line)
-        except ValueError:
+                self._sendall(sock, line)
+        except ValueError:  # not JSON, or the serving thread closed the socket meanwhile
             return False
         except OSError:
-            with contextlib.suppress(OSError):
-                sock.close()
+            self._end(sock)
             return False
         return True
+
+    def _sendall(self, sock: socket.socket, line: bytes) -> None:
+        """All of ``line``, however long the window takes to read it. The socket never
+        blocks, so each wait is a ``select`` with a limit: an ``OSError`` when the
+        connection is over or was told to end before the line was out."""
+        left = memoryview(line)
+        while left:
+            with self._lock:
+                conn = self._conn
+            if conn is None or conn[0] is not sock:
+                raise OSError("the connection is over")
+            ended, writable, _ = select.select([conn[1]], [sock], [], IDLE_S)
+            if ended:
+                raise OSError("the connection was told to end")
+            if not writable:
+                continue
+            try:
+                left = left[sock.send(left) :]
+            except (BlockingIOError, InterruptedError):
+                continue
+
+    def _end(self, sock: socket.socket | None = None) -> None:
+        """Tell the serving thread to end its connection (only the one on ``sock``, when
+        given) and close the socket itself. Safe from any thread, any number of times."""
+        with self._lock:
+            conn = self._conn
+            if conn is None or (sock is not None and conn[0] is not sock):
+                return
+            with contextlib.suppress(OSError):  # full: it was told already
+                conn[2].send(b"\0")
 
     def _stop_feeds(self) -> None:
         with self._lock:
@@ -630,12 +661,7 @@ class Link:
     def stop(self) -> None:
         self.stopped.set()
         self._stop_feeds()
-        sock = self._sock
-        if sock is not None:
-            with contextlib.suppress(OSError):
-                sock.shutdown(socket.SHUT_RDWR)
-            with contextlib.suppress(OSError):
-                sock.close()
+        self._end()
 
     # ------------------------------------------------------------------ calls
     def _answer(self, name: Any, args: Any) -> Any:
@@ -805,13 +831,17 @@ class Link:
     def _serve(self, sid: str, record: dict[str, Any]) -> None:
         """Join one window and serve it until the connection ends."""
         sock = socket.create_connection(("127.0.0.1", int(record["port"])), timeout=5)
-        self._sock = sock
-        if self.stopped.is_set():  # stop() ran while this was connecting
-            sock.close()
-            self._sock = None
-            return
+        ended, end = socket.socketpair()
         try:
-            sock.settimeout(self.join_s)  # until it says ready, then for as long as it lasts
+            # Never blocking, in any thread: a wait on this socket is a ``select`` with a
+            # limit, so no read or write can outlast ``stop``.
+            sock.setblocking(False)
+            ended.setblocking(False)
+            end.setblocking(False)
+            with self._lock:
+                self._conn = (sock, ended, end)
+            if self.stopped.is_set():  # stop() ran while this was connecting
+                return
             ready_by = time.monotonic() + self.join_s
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             hello = {
@@ -825,17 +855,22 @@ class Link:
                 return
             buffer = b""
             while not self.stopped.is_set():
-                # Never a wait without an end: ``stop`` ends this within ``IDLE_S`` even
-                # where closing a socket does not wake the thread reading it.
-                try:
-                    readable, _, _ = select.select([sock], [], [], min(IDLE_S, self.join_s))
-                except ValueError:  # closed by ``stop``
+                # Never a wait without an end: ``stop`` (or a send that failed in another
+                # thread) writes to ``end``, which wakes this at once, and ``IDLE_S`` is
+                # the limit if that byte could not be written.
+                readable, _, _ = select.select([sock, ended], [], [], min(IDLE_S, self.join_s))
+                if ended in readable:
                     return
                 if not readable:
                     if self._joined is None and time.monotonic() >= ready_by:
                         return  # it never said ready
                     continue
-                data = sock.recv(65536)
+                try:
+                    data = sock.recv(65536)
+                except (BlockingIOError, InterruptedError):
+                    # Readable a moment ago and not now. Waiting here instead is how this
+                    # thread once outlived ``close``.
+                    continue
                 if not data:
                     return
                 buffer += data
@@ -847,14 +882,14 @@ class Link:
                         continue
                     if isinstance(message, dict) and not self._take(sock, sid, message):
                         return
-                if self._joined is not None:
-                    sock.settimeout(None)
         finally:
             self._stop_feeds()
-            self._sock = None
+            with self._lock:
+                self._conn = None
             self._joined = None
-            with contextlib.suppress(OSError):
-                sock.close()
+            for each in (sock, ended, end):
+                with contextlib.suppress(OSError):
+                    each.close()
 
     def _take(self, sock: socket.socket, sid: str, message: dict[str, Any]) -> bool:
         """One line from the window. False when it ends the connection."""

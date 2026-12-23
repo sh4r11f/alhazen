@@ -171,6 +171,13 @@ class _Window:
             with contextlib.suppress(OSError):
                 conn.shutdown(socket.SHUT_RDWR)
             conn.close()
+        # Windows refuses to remove a file for the moment a link has it open to read it.
+        for _ in range(200):
+            try:
+                self.path.unlink(missing_ok=True)
+                return
+            except PermissionError:
+                time.sleep(0.01)
         self.path.unlink(missing_ok=True)
 
 
@@ -851,6 +858,148 @@ def test_a_window_that_never_answers_the_hello_is_waited_on_quietly(owned):
     _until(lambda: silent.hellos >= 3)
     assert owned.logged == ["no terminal window to join; waiting for one"]
     assert owned.link.status() == {"enabled": True, "attached": False, "window": None}
+
+
+class _Stale:
+    """The link's socket, which from ``armed`` on has nothing to read whatever ``select``
+    said: a read that waits never returns, one that does not wait says so."""
+
+    def __init__(self, sock: socket.socket) -> None:
+        self.sock = sock
+        self.armed = False
+        self.reading = threading.Event()
+        self.release = threading.Event()
+        self.closed_by: list[str] = []
+        self.shut_by: list[str] = []
+
+    def __getattr__(self, name: str):
+        return getattr(self.sock, name)
+
+    def fileno(self) -> int:
+        return self.sock.fileno()
+
+    def recv(self, size: int) -> bytes:
+        if not self.armed:
+            return self.sock.recv(size)
+        self.reading.set()
+        if self.sock.gettimeout() == 0:
+            raise BlockingIOError
+        self.release.wait()
+        raise OSError("closed under a waiting read")
+
+    def shutdown(self, how: int) -> None:
+        self.shut_by.append(threading.current_thread().name)
+        self.sock.shutdown(how)
+
+    def close(self) -> None:
+        self.closed_by.append(threading.current_thread().name)
+        self.sock.close()
+
+
+def test_close_ends_a_thread_whose_socket_was_readable_and_then_had_nothing(owned, monkeypatch):
+    """What left the thread in ``sock.recv`` after ``close``: ``select`` says there is
+    something to read, there is not by the time it is read, and then the link is stopped."""
+    made: list[_Stale] = []
+    connect, wait = socket.create_connection, terminal_link.select.select
+
+    def connected(*args, **kwargs):
+        made.append(_Stale(connect(*args, **kwargs)))
+        return made[-1]
+
+    def readable(reads, writes, others, timeout=None):
+        stale = [each for each in reads if isinstance(each, _Stale) and each.armed]
+        if not stale:
+            return wait(reads, writes, others, timeout)
+        time.sleep(0.001)
+        found = wait(reads, writes, others, 0)
+        return [*stale, *(each for each in found[0] if each not in stale)], found[1], found[2]
+
+    monkeypatch.setattr(terminal_link.socket, "create_connection", connected)
+    monkeypatch.setattr(terminal_link.select, "select", readable)
+    window = owned.window("s_stale")
+    owned.link.start()
+    window.joined()
+    _until(lambda: owned.link.status()["attached"])
+    held = made[-1]
+    try:
+        held.armed = True
+        assert held.reading.wait(5), "the link never read its socket"
+        started = time.monotonic()
+        owned.link.close(2)
+        assert not owned.link.alive(), _where(owned.link._thread)
+        assert time.monotonic() - started < 1.0
+    finally:
+        held.release.set()
+    # Its socket is closed by the thread that reads it, and by no other.
+    assert held.closed_by == ["terminal-link"] and held.shut_by == []
+
+
+def _pair(link: Link):
+    """A connection as ``_serve`` holds one, without a window: the link's end, the other
+    end, and what puts it away."""
+    ours, theirs = socket.socketpair()
+    ended, end = socket.socketpair()
+    for each in (ours, ended, end):
+        each.setblocking(False)
+    link._conn = (ours, ended, end)
+
+    def away() -> None:
+        link._conn = None
+        for each in (ours, theirs, ended, end):
+            each.close()
+
+    return ours, theirs, away
+
+
+# More than any system's socket buffers hold between them, so a send has to wait.
+LONG = [{"t": "reply", "id": number, "data": "x" * 900_000} for number in range(40)]
+
+
+def _send_long(link: Link, sock: socket.socket, sent: list[bool]) -> threading.Thread:
+    def send() -> None:
+        for message in LONG:
+            sent.append(link._send(sock, dict(message)))
+            if not sent[-1]:
+                return
+
+    sender = threading.Thread(target=send, daemon=True)
+    sender.start()
+    return sender
+
+
+def test_long_lines_go_out_whole_to_a_window_that_reads_late(tmp_path):
+    link = Link(tmp_path, run_dir=tmp_path)
+    ours, theirs, away = _pair(link)
+    sent: list[bool] = []
+    try:
+        sender = _send_long(link, ours, sent)
+        time.sleep(0.5)  # nothing is read yet
+        assert sender.is_alive() and len(sent) < len(LONG)
+        theirs.settimeout(10)
+        got = b""
+        while got.count(b"\n") < len(LONG):
+            got += theirs.recv(1 << 20)
+        sender.join(5)
+        assert sent == [True] * len(LONG)
+        assert [json.loads(line) for line in got.splitlines()] == LONG
+    finally:
+        away()
+
+
+def test_stop_ends_a_send_the_window_is_not_reading(tmp_path):
+    link = Link(tmp_path, run_dir=tmp_path)
+    ours, _, away = _pair(link)
+    sent: list[bool] = []
+    try:
+        sender = _send_long(link, ours, sent)
+        time.sleep(0.5)
+        assert sender.is_alive()
+        link.stop()
+        sender.join(1)
+        assert not sender.is_alive() and sent[-1] is False
+        assert ours.fileno() != -1  # ended, and left for the serving thread to close
+    finally:
+        away()
 
 
 def test_another_link_taking_its_window_does_not_end_the_dashboards_link(owned):
