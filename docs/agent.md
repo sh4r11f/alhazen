@@ -24,7 +24,7 @@ alhazen build --title "Tilt discrimination" \
 | Argument | Meaning |
 | --- | --- |
 | `--title` | The experiment's name. The package, task class and task name follow from it, as with `alhazen new`. |
-| `--brief TEXT` or `--methods FILE` | The description: one of the two. Both are bounded at 6,000 characters; longer material goes in `--attach`. |
+| `--brief TEXT` or `--methods FILE` | The description: one of the two. At most 40,000 characters (a methods section fits); longer text is refused, never cut, and goes in `--attach`. |
 | `--attach FILE` | A file sent with every request and kept unchanged in the experiment under `stimuli/attachments/` (repeatable, at most 10). Text is excerpted into the request; images are sent to models that read images. |
 | `--provider`, `--model` | `anthropic`, `openai` or `google`, and that provider's model id. |
 | `--out DIR` | Where the experiment is written. It must be missing or empty. |
@@ -87,19 +87,54 @@ experiment already had are reported, not blamed on the change.
     - *static*, on every host, nothing executed: imports between the files,
       names alhazen does not have, simulated devices and overridden methods
       against alhazen's own signatures;
-    - *execution*, only inside an operating-system sandbox (bubblewrap or
-      Linux user namespaces: no network, the home directory hidden, a rebuilt
-      environment with no keys in it): the experiment's own tests, a simulated
-      session per parameter file, and the completed session compared with what
-      the plan expected.
+    - *execution*, only inside an operating-system sandbox (see below): the
+      experiment's own tests, a simulated session per parameter file, and the
+      completed session compared with what the plan expected.
 5. **Repairs.** Failures go back to the model at most twice, each rewriting
    only the files that must change. An experiment whose problems remain is not
    returned.
 
-Where no sandbox is available (macOS, Windows, a Linux without user
-namespaces) nothing is executed. The static checks still run, `alhazen build`
-says `Static checks only: <reason>`, and the report's `checks.execution.ran`
-is `false` with the same reason.
+### The sandbox
+
+Generated code runs on your computer, so it runs only inside
+[bubblewrap](https://github.com/containers/bubblewrap) on Linux
+(`apt install bubblewrap`), and only after a self-test has seen each of these
+hold inside it:
+
+- **No network.**
+- **Writes** only in the check's own temporary folder and a private `/tmp`,
+  both discarded afterwards. The sandbox's root and everything else are
+  read-only.
+- **Reads** only of the system's program and library folders (`/usr`, `/bin`,
+  `/lib*`, the loader's files in `/etc`), the Python interpreter with its
+  packages, and the check folder. Your home directory, other disks and mounts
+  are not in the sandbox at all.
+- A rebuilt environment with no keys or tokens in it, limits on CPU time,
+  file size and open files, a time limit per step and for the whole check.
+
+The self-test tries a write and a read outside the check folder, a write
+inside it, the network and `import alhazen`; if any answer is wrong, the
+sandbox is not used. What the checks read back afterwards (trial files, the
+session log, pytest's report) must be regular files inside the check folder:
+links, linked folders, FIFOs and devices are not read, and each session's
+records are read only from that session's own folder. A step's output is
+read with a fixed memory bound; its last 6,000 characters go to the model
+when a repair is asked for.
+
+| Host | What runs |
+| --- | --- |
+| Linux with bubblewrap that passes the self-test | static and execution checks |
+| Linux without bubblewrap, or where the self-test fails | static checks only |
+| macOS | static checks only |
+| Windows | static checks only |
+
+Where nothing is executed, `alhazen build` says
+`Static checks only: <reason>`, and the report's `checks.execution.ran` is
+`false` with the same reason. There is no weaker fallback.
+
+When an execution check has failed, the experiment is returned only after the
+checks have run again and passed. If the time left does not allow that run,
+the build stops with the last failure and says it could not be rechecked.
 
 One draft is bounded as a whole: 32 requests, 2,000,000 input and 256,000
 output tokens, and 40 minutes, counted over every request including failed

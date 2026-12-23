@@ -48,6 +48,22 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   argument, and is never printed, logged or written. An `--out` folder that is
   not empty is refused; a failed draft writes nothing and exits 1 with the
   reason; a host without a sandbox runs the static checks only and says so.
+  The description may be 40,000 characters; longer text is refused, never cut.
+- The sandbox is bubblewrap on Linux and nothing weaker: no network, writes
+  only in the check folder and a private `/tmp`, reads only of the system
+  folders, the interpreter with its packages and the check folder (the home
+  directory and other disks are not bound). A self-test tries each of these,
+  including a write and a read outside, before the sandbox is used; macOS,
+  Windows and a Linux without bubblewrap run the static checks only. What a
+  check reads back must be a regular file inside the session's own folder
+  (no links, linked folders, FIFOs or devices), and a step's output is read
+  with a fixed memory bound.
+- Checks that gave a wrong answer: a completed session counts only its own
+  run's records; a session nobody answers in needs no response column; a
+  changed experiment with static problems its base already had still runs its
+  tests; a repair of a failed execution check is accepted only after the
+  checks ran again; problems inside attached original files are not reported;
+  a Google model is accepted as `<name>` or `models/<name>`.
 - `knowledge=` / `--knowledge FILE` replaces the packaged guide the prompts
   carry (`alhazen/agent/knowledge/experiment-anatomy.md`) for one build, and
   the report records the sha256 of the text used.
