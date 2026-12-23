@@ -244,7 +244,14 @@ def test_alhazen_importable_only_from_the_callers_folder_is_refused(tmp_path):
     shutil.move(os.path.join(site, "alhazen"), str(home / "alhazen"))
     out = _start(home, [python, "-m", "startme"], home, True)
     assert "neither an installed package folder nor an editable install" in out["refused"]
-    assert "the process sandbox was not used" in out["why"] and "tail" not in out
+    # detect() looks for bubblewrap first, so only a host that has it gets as far as the
+    # refusal. Either way nothing was executed.
+    if shutil.which("bwrap"):
+        assert "the process sandbox was not used" in out["why"]
+        assert "neither an installed package folder nor an editable install" in out["why"]
+    else:
+        assert "no process sandbox on this host (bubblewrap is needed)" in out["why"]
+    assert "tail" not in out
 
 
 def test_an_editable_install_binds_its_package_folders_only(tmp_path, monkeypatch):
