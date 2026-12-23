@@ -79,7 +79,36 @@
   const UPBOX = 'main [data-up-box]';
   const asking = () => [...document.querySelectorAll(UPBOX)].filter((n) => n.dataset.upBox && n.firstChild);
   const reask = (was) => { for (const old of was) { const n = [...document.querySelectorAll(UPBOX)].find((x) => x.dataset.upBox === old.dataset.upBox); if (n && n !== old && !n.firstChild) n.replaceWith(old); } };
-  const rerender = (bg) => { K._nav = false; const was = typed(), asked = asking(); takeBound(); K._bg = bg === true; try { window.dispatchEvent(new HashChangeEvent('hashchange')); } finally { K._bg = false; } retype(was); reask(asked); };
+  function keepLaunchBlocker(launch) {
+    const details = launch.querySelector('.launch-blocker details');
+    const summary = details?.querySelector('summary');
+    if (!summary) return () => {};
+    const {open} = details, reason = summary.textContent, focused = document.activeElement === summary;
+    return (next) => {
+      const details = next?.querySelector('.launch-blocker details');
+      const summary = details?.querySelector('summary');
+      if (!summary) return;
+      details.open = open && summary.textContent === reason;
+      if (focused && !document.querySelector('dialog[open]')) summary.focus({preventScroll: true});
+    };
+  }
+  const rerender = (bg) => {
+    K._nav = false;
+    const was = typed(), asked = asking(), hash = hashNow();
+    const typedFold = '#launch-form details.typed';
+    const subjectOpen = document.querySelector(typedFold)?.open;
+    const launches = [...document.querySelectorAll('main [data-launch]')].map((n) =>
+      [n.dataset.launch, keepLaunchBlocker(n)]);
+    takeBound();
+    K._bg = bg === true;
+    try { window.dispatchEvent(new HashChangeEvent('hashchange')); } finally { K._bg = false; }
+    const subject = hashNow() === hash && document.querySelector(typedFold);
+    if (subjectOpen && subject) subject.open = true;
+    retype(was); reask(asked);
+    if (hashNow() === hash) {
+      for (const [layout, restore] of launches) restore(document.querySelector(`main [data-launch="${layout}"]`));
+    }
+  };
   const replaceHash = (href) => { if (location.hash === href) rerender(); else location.replace(href); };
   const quiet = (href) => { try { history.replaceState(null, '', href); } catch { /* file:// in some browsers */ } const p = parse(); ctx.q = p.q; if (onRun(ctx.p0) && run.state !== 'ready') run.href = hashNow(); };
   const mmss = (s) => { s = Math.max(0, Math.floor(s)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
@@ -343,17 +372,9 @@
     window.Safe.soft('Launch row, estimate', askEstimate);
     document.querySelectorAll('[data-launch]').forEach((n) => {
       const active = document.activeElement, control = active && n.contains(active) && active.dataset;
-      const blocker = n.querySelector('.launch-blocker details');
-      const summary = blocker?.querySelector('summary');
-      const open = blocker?.open;
-      const reason = summary?.textContent;
+      const restore = keepLaunchBlocker(n);
       n.innerHTML = launchInner(n.dataset.launch);
-      const nextBlocker = n.querySelector('.launch-blocker details');
-      if (nextBlocker && summary) {
-        const nextSummary = nextBlocker.querySelector('summary');
-        nextBlocker.open = open && nextSummary.textContent === reason;
-        if (active === summary) nextSummary.focus({preventScroll: true});
-      }
+      restore(n);
       if (control && control.act) {
         const next = [...n.querySelectorAll('[data-act]')].find((el) => el.dataset.act === control.act && el.dataset.name === control.name);
         if (next) next.focus({preventScroll: true});

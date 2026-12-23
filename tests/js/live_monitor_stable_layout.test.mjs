@@ -64,6 +64,34 @@ const setupOf = (reason, extra) => ({
 const cameraPanel = (setup) => ({ title: 'Camera', data: { form: 'image', stream: true, controls: [], setup: setup } });
 const cameraPage = (setup, status = 'calibrating') => page({ status: status, panels: [cameraPanel(setup)] });
 const card = (live_monitor) => live_monitor.byId('grid').children[0];
+
+describe('collapsed panel notes', () => {
+  const explanation = 'bins ⅛ of a frame period; a locked panel fills the bin at 16.67 ms';
+  const cases = [
+    [explanation, [{ label: 'dropped', value: '6 (3.0%)', status: 'critical' }],
+      '6 dropped frames'],
+    [explanation, [{ label: 'under ½ frame', value: '10', status: 'critical' }],
+      '10 intervals under half a frame'],
+    [explanation + ' · 42 dropped frames.', [], '42 dropped frames'],
+    [explanation + ' · 0 dropped frames.', [{ label: 'dropped', value: '0 (0.0%)' }], ''],
+    [explanation + ' · 0 dropped frames. The flip is not waiting for vsync.', [],
+      'The flip is not waiting for vsync'],
+    [explanation + ' · 2 frames longer than 2.5 periods, off the axis.', [],
+      '2 frames longer than 2.5 periods'],
+  ];
+  for (const [note, stats, warning] of cases) {
+    it('shows ' + (warning || 'no warning for zero dropped frames'), async () => {
+      const live_monitor = await page({ panels: [
+        { title: 'Frame intervals', data: { form: 'histogram', bins: [], note, stats } },
+      ] });
+      const details = card(live_monitor).querySelector('.panel-note');
+      assert.equal(details.querySelector('summary').textContent, warning ? 'Warning: ' + warning : note);
+      assert.equal(details.dataset.status, warning ? 'critical' : undefined);
+      assert.equal(details.querySelector('.note-full').textContent, note);
+    });
+  }
+});
+
 /** The elements the controls' column is made of, in order, by class. */
 const skeleton = (live_monitor) => card(live_monitor).querySelector('.camera-setup-panel')
   .querySelectorAll('*')

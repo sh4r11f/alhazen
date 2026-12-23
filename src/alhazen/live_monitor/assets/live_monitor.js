@@ -3933,6 +3933,22 @@ function drawEyeResults(card, data) {
 
 const populatedPanels = new Map();
 
+function panelWarning(data) {
+  const stats = (data.stats || []).filter(stat => stat.status === 'critical');
+  for (const {label, value} of stats) {
+    if (label === 'dropped') return value.replace(/\s*\(.*/, '') + ' dropped frames';
+    if (label === 'under ½ frame') return value + ' intervals under half a frame';
+  }
+  const timing = data.note.matchAll(/\b([\d,]+(?:\.\d+)?) (dropped frames?|frames? longer than 2\.5 periods|(?:frames?|intervals?) under half a (?:frame|period))\b/gi);
+  for (const [text, count] of timing) {
+    if (Number(count.replace(/,/g, '')) > 0) return text;
+  }
+  const vsync = data.note.match(/\b(?:the flip is )?not waiting for vsync\b/i);
+  if (vsync) return vsync[0];
+  if (stats.length) return stats[0].label + ': ' + stats[0].value;
+  return '';
+}
+
 function buildPanel(panel, index, openTables, openNotes) {
   const card = htmlEl('section', 'panel');
   /* The title alone: panels are not lettered (a, b, c …), at the owner's
@@ -3974,10 +3990,9 @@ function buildPanel(panel, index, openTables, openNotes) {
     const note = htmlEl('details', 'panel-note', null, card);
     note.dataset.panel = String(index);
     note.open = openNotes.has(index);
-    const warning = (data.stats || []).some(stat => stat.status === 'critical') ||
-      /\b(?:dropped frames?|not waiting for vsync|frames? longer than 2\.5 periods)\b/i.test(data.note);
+    const warning = panelWarning(data);
     if (warning) note.dataset.status = 'critical';
-    htmlEl('summary', null, (warning ? 'Warning: ' : '') + data.note, note);
+    htmlEl('summary', null, warning ? 'Warning: ' + warning : data.note, note);
     htmlEl('p', 'note-full', data.note, note);
   }
   const footer = htmlEl('footer', 'panel-footer', null, card);
