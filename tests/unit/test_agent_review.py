@@ -574,7 +574,8 @@ def test_the_self_test_allows_what_the_sandbox_keeps_in_the_home_directory(monke
 
     checker = Probe(lambda argv, work: list(argv), "test")
     assert checker.self_test([]) == ""
-    assert os.path.join(home, ".psychopy3", "packages") in seen["probe"]
+    # The probe holds the path as a Python literal (backslashes doubled on Windows).
+    assert repr(os.path.join(home, ".psychopy3", "packages"))[1:-1] in seen["probe"]
 
 
 @pytest.mark.skipif(not _sandbox_available(), reason="no process sandbox on this host")

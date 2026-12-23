@@ -38,7 +38,7 @@ def timed(call, seconds: float = 5.0):
 
 def test_a_regular_file_inside_the_folder_is_read_up_to_the_limit(tmp_path):
     (tmp_path / "run").mkdir()
-    (tmp_path / "run" / "a_trials.csv").write_text(TRIALS, encoding="utf-8")
+    (tmp_path / "run" / "a_trials.csv").write_bytes(TRIALS.encode())
     found = readback.find(tmp_path, "*_trials.csv")
     assert [p.name for p in found] == ["a_trials.csv"]
     assert readback.read(tmp_path, found[0], 1 << 20) == TRIALS.encode()
