@@ -91,9 +91,16 @@ class Provider:
     stream_above: int = 0
 
 
+def model_name(provider_id: str, model: Any) -> str:
+    """``model`` as the tables and request paths here name it. Google's API also calls a
+    model by its resource name, ``models/<name>``; both spellings mean the same model."""
+    name = str(model or "").strip()
+    return name.removeprefix("models/") if provider_id == "google" else name
+
+
 def supports_images(provider_id: str, model: str) -> bool:
     """Conservative model-family capability, not a promise of upstream key access."""
-    model = model.lower()
+    model = model_name(provider_id, model).lower()
     if provider_id == "anthropic":
         return model.startswith(
             (
@@ -319,7 +326,8 @@ def _google_build(
     }
     if system:
         body["systemInstruction"] = {"parts": [{"text": system}]}
-    return f"{GOOGLE_BASE}/models/{model}:generateContent", {"x-goog-api-key": key}, body
+    name = model_name("google", model)
+    return f"{GOOGLE_BASE}/models/{name}:generateContent", {"x-goog-api-key": key}, body
 
 
 def _google_parse(reply: Any) -> Reply:
@@ -484,7 +492,7 @@ def max_output_tokens(provider_id: str, model: str) -> int:
     """The most output tokens ``model`` at ``provider_id`` may be asked for in one request, as
     far as this table knows; the provider's safe fallback for a model it does not know."""
     provider(provider_id)
-    name = str(model or "").strip().lower().removeprefix("models/")
+    name = model_name(provider_id, model).lower()
     for pattern, limit in _OUTPUT_LIMITS.get(provider_id, ()):
         if re.match(pattern, name):
             return limit

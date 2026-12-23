@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from tests.unit.agent_support import ME, Bench, Shelf, experiment
+from tests.unit.agent_support import ME, Bench, Shelf, _Response, experiment
 from tests.unit.test_agent_review import (
     GOOD_TASK,
     REQUIRED,
@@ -117,3 +117,28 @@ def test_a_problem_inside_an_attached_python_original_is_not_the_draft_s(bench):
     assert len(fake.calls) == 2 and made["checks"]["repairs"] == 0
     kept = [p for p in made["files"] if p.startswith("stimuli/attachments/")]
     assert len(kept) == 1 and made["files"][kept[0]] == b"def broken(:\n"
+
+
+# ---------------------------------------------------------------- Google model ids
+@pytest.mark.parametrize("model", ["gemini-2.5-pro", "models/gemini-2.5-pro"])
+def test_a_google_model_is_the_same_by_name_or_by_resource_name(model):
+    seen = []
+
+    def opener(request, timeout):
+        seen.append(request.full_url)
+        return _Response({"candidates": [{"content": {"parts": [{"text": "yes"}]}}]})
+
+    providers.complete(
+        "google",
+        "key",
+        model,
+        "sys",
+        [providers.Message("user", "hello")],
+        max_tokens=30,
+        opener=opener,
+    )
+    assert seen[0].split("?")[0].endswith("/models/gemini-2.5-pro:generateContent")
+    assert providers.supports_images("google", model)
+    assert providers.max_output_tokens("google", model) == providers.max_output_tokens(
+        "google", "gemini-2.5-pro"
+    )
