@@ -552,6 +552,9 @@
   }
   narrow.addEventListener('change', () => { overlay = false; applySide(); });
   function shell() {
+    const rigMachine = fx.rig_configs.machine;
+    const machine = (rigMachine?.name_state !== 'none' && rigMachine?.label) || fx.system.hostname || 'this machine';
+    const connected = esc('Connected to ' + (B.remote().from === 'mana' ? machine : 'localhost'));
     document.body.classList.add('r4');
     document.getElementById('app').innerHTML = `<aside class="side" id="side" aria-label="Workspace">
       <div class="side-head"><a class="brand" href="#/overview" aria-label="Alhazen home: Overview"><span class="markbox">${MARK}${RING}</span><span class="brand-name">Alhazen<small>Experiment workspace</small></span></a>
@@ -560,7 +563,7 @@
       <div class="nav-head"><span class="label lbl">Experiments</span>${B.remote().add ? '' : `<button type="button" class="icon flat" data-act="open" data-name="r4-register" aria-label="Register an experiment" title="Register an experiment">${IC.plus}</button>`}</div>
       <nav class="tree" aria-label="Experiments" id="tree"></nav>
       <div class="side-bottom">${cfg.ui ? `<button type="button" class="key setbtn" data-menu="settings" aria-haspopup="menu" aria-expanded="false" title="Settings">${IC.gear}<span class="lbl">Settings</span></button><div id="menu-settings" hidden aria-label="Settings"></div>` : `<details class="menu" id="setmenu"><summary class="key" title="Settings">${IC.gear}<span class="lbl">Settings</span></summary><div class="pop" id="setpop"></div></details>`}
-        <p class="conn" title="Connected to localhost"><span class="lamp live" aria-hidden="true"></span><span class="lbl" aria-hidden="true">Connected to localhost</span><span class="sr">Connected to localhost</span></p></div></aside>
+        <p class="conn" title="${connected}"><span class="lamp live" aria-hidden="true"></span><span class="lbl" aria-hidden="true">${connected}</span><span class="sr">${connected}</span></p></div></aside>
       <div class="mainc"><header class="top"><nav class="crumb" aria-label="Breadcrumb" id="crumb"></nav>
         <span class="spacer"></span>${key('Ask AI', 'ai')}${key('Shut down', 'shutdown')}</header>
         <main id="main"></main></div>`;

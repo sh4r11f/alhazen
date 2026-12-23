@@ -205,11 +205,13 @@
    * so the trials run can pass the number planned: "22 of 20" would read as a fault. With the session's count of
    * completed trials: those done of those planned, and how many were repeated. Without it (an older report):
    * the trials run and the number planned, side by side. */
+  const repeats = (rep) => Number.isFinite(rep?.trials) && Number.isFinite(rep?.completed)
+    ? Math.max(0, rep.trials - rep.completed) : null;
   L.trialCount = (rep, total) => {
     if (!rep) return {line: 'no trial yet', value: '–', label: 'Trials done'};
     const run = rep.trials || 0, done = rep.completed;
     if (typeof done !== 'number') return {line: `${run} ${run === 1 ? 'trial' : 'trials'}${total ? ` · ${total} planned` : ''}`, value: String(run), label: `Trials${total ? ` · ${total} planned` : ''}`};
-    const again = Math.max(0, run - done), more = again ? ` · ${again} repeated` : '';
+    const again = repeats(rep), more = again ? ` · ${again} repeated` : '';
     return {line: `${done}${total ? ` of ${total}` : ''} done${more}`, value: `${done}${total ? ` of ${total}` : ''}`, label: `Trials done${more}`};
   };
 
@@ -251,12 +253,11 @@
     }
     if (rep !== drawnReport) {
       drawnReport = rep;
-      const others = rep && rep.success ? Math.max(0, rep.success.of - rep.success.success) : 0;
       set('done', done); set('correct', rep && rep.success ? `${rep.success.success} / ${rep.success.of}` : '0 / 0');
       /* The session's proportion correct, as the original Live session drew it beside the monitor. */
       const dial = L.root.querySelector('[data-live-dial]');
       if (dial) { const ok = rep && rep.success ? rep.success : null, f = ok && ok.of ? ok.success / ok.of : 0, html = K.dial({fraction: f, value: ok && ok.of ? Math.round(100 * f) + '%' : '–', label: 'Correct', size: 96}); if (dial.dataset.key !== html) { dial.dataset.key = html; dial.innerHTML = html; } }
-      set('breaks', rep ? others : '–'); set('reward', rep && rep.reward != null ? rep.reward : '–');
+      set('breaks', repeats(rep) ?? '–'); set('reward', rep && rep.reward != null ? rep.reward : '–');
       set('drops', '–');
       set('rt', rep && rep.rt && rep.rt.median != null ? Math.round(rep.rt.median) + ' ms' : '–');
       set('outcomes', rep && rep.outcomes.length ? rep.outcomes.map((o) => `${o.name} ${o.count}`).join(' · ') : 'No trial finished yet');

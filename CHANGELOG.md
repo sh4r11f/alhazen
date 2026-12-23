@@ -117,6 +117,11 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Fixed
 
+- Live session counts fixation breaks and aborts from trials that did not
+  complete, and shows a dash when the report does not provide both counts.
+- The dashboard sidebar opened from Mana names the rig's computer instead of
+  saying it is connected to localhost.
+
 - **The dashboard's terminal link could outlive `close()`.** Its thread waited in
   `select` with a limit and then read a socket that waits without one, while
   `stop()` shut that socket down and closed it from another thread; on macOS a

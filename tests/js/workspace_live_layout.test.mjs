@@ -178,7 +178,24 @@ test('no trial repeated: done of planned, and nothing about repeats', async () =
   const page = await started('simulate', '#/live', {}, {...REPORT, trials: 7, completed: 7});
   page.Live.total = 20; await page.Live.tick(); await page.settle();
   assert.deepEqual(counted(page), {bar: '7 of 20 done', value: '7 of 20', label: 'Trials done'});
+  assert.equal(page.document.querySelector('.liveside [data-live="breaks"]').textContent, '0');
 });
+
+for (const [name, counts, expected] of [
+  ['wrong answers and early ends', {trials: 45, completed: 40, success: {success: 39, of: 40}}, '5'],
+  ['no success count', {trials: 45, completed: 40, success: null}, '5'],
+  ['unknown completion count', {trials: 45, completed: null}, '–'],
+  ['missing trial count', {completed: 40}, '–'],
+]) {
+  test(`Live session counts fixation breaks and aborts with ${name}`, async () => {
+    const page = await started('simulate', '#/live', {}, {...REPORT, ...counts});
+    await page.Live.tick(); await page.settle();
+    const read = (key) => page.document.querySelector(`.liveside [data-live="${key}"]`).textContent;
+    assert.equal(read('breaks'), expected);
+    if (expected === '5') assert.match(counted(page).label, /5 repeated$/);
+    if (counts.success) assert.equal(read('correct'), '39 / 40');
+  });
+}
 
 test('a session that does not say which trials completed: trials run beside trials planned, never “n of N”', async () => {
   const page = await started('simulate', '#/live', {}, {...REPORT, trials: 22, completed: null});
