@@ -3,6 +3,35 @@
 Each of these is a seam the framework was built around: something an
 experiment will need that the core deliberately does not decide.
 
+## Set experimenter command keys
+
+The rig YAML can override the experimenter's keyboard shortcuts. For example,
+this leaves all plain letters free for the subject:
+
+```yaml
+command_keys:
+  skip_trial: ctrl+s
+  pause: ctrl+p
+  calibrate: ctrl+c
+  quit: ctrl+q
+  manual_reward: ctrl+r
+  promote_stage: [ctrl+u, ctrl+bracketright]
+  demote_stage: ctrl+d
+  hold_stage: ctrl+h
+```
+
+Leave out `command_keys` to keep the usual shortcuts. If you set it, list
+each command and give it a key, a list of keys, or `null` to remove its
+shortcut. Quit must have a key. Shortcuts cannot belong to two commands.
+`ctrl`, `alt` and `shift` can be combined; case and modifier order do not
+matter. The pause menu and live monitor show the rig's bindings. Removing a
+shortcut does not remove the corresponding live monitor button.
+
+Use the default `event` response backend to share a letter between a plain
+response and a modified command. The timestamped `ptb` backend reads a
+separate queue without modifiers, so use different base keys for responses
+and experimenter shortcuts with that backend.
+
 ## Add a stimulus
 
 Implement `update(dt)` and `draw()`. Convert degrees to pixels **once**, at
@@ -368,6 +397,28 @@ curriculum with every stage scale set to zero can run without payouts.
 The Run page's Rig summary shows what was measured; session.json's
 `reward.volumes` says what each entry came to in µL, or null where nothing
 was measured.
+
+## Set the experiment's background colour
+
+Override `Task.background_color()` to choose what the window clears to:
+
+```python
+class MyTask(Task):
+    def background_color(self) -> tuple[float, float, float]:
+        return (-1.0, -1.0, -1.0)  # black
+```
+
+Return red, green and blue levels from −1 to 1. White is `(1.0, 1.0, 1.0)`;
+if you don't override the method, the window still uses mid-grey
+(`(0.0, 0.0, 0.0)`). You can also read the colour from `self.params`.
+This is a task setting, not a rig setting: it stays with the experiment
+when you run on another rig.
+
+The window uses this colour behind stimuli and messages, on the blank
+frame that ends a trial, and throughout the interval before the next
+trial. A configured photodiode patch still draws black in its corner on
+the trial-end blank. The colour is recorded under `display.background_color`
+in `session.json`, including for simulated sessions.
 
 ## Say what the subject reads before trial one
 

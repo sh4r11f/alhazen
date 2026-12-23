@@ -31,6 +31,7 @@ from alhazen.core.events import EventSchema
 from alhazen.core.trial import OutcomeSet
 from alhazen.data.exposure import ExposureView
 from alhazen.data.presentations import ItemSet, PresentationEvents
+from alhazen.display.background import WINDOW_BACKGROUND
 from alhazen.errors import ConfigError
 from alhazen.live_monitor.spec import LiveMonitorSpec
 from alhazen.paradigms.base import Condition, TrialSource
@@ -109,6 +110,11 @@ class Task:
                 f"task {cls.__name__} declares instructions = {cls.__dict__['instructions']!r}; "
                 f"it must be a method — def instructions(self) -> str | None — returning "
                 f"the text the subject reads, or None to declare that there is none"
+            )
+        if "background_color" in cls.__dict__ and not callable(cls.background_color):
+            raise TypeError(
+                f"task {cls.__name__} declares background_color = "
+                f"{cls.__dict__['background_color']!r}; it must be a method returning an RGB triple"
             )
         # The two params hooks run before the task exists — they decide the
         # params it is built with — so the framework calls them on the class.
@@ -354,6 +360,13 @@ class Task:
         validation's targets, after the rig's own, so the calibration is
         measured where the task needs it. None by default."""
         return []
+
+    def background_color(self) -> tuple[float, float, float]:
+        """The session window's clear colour in PsychoPy RGB (-1 to 1).
+
+        Override to use a fixed colour or read one from the task's params.
+        """
+        return WINDOW_BACKGROUND
 
     # ------------------------------------------------------------------
     # What every session shows before trial one

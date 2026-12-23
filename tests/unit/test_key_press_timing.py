@@ -417,13 +417,11 @@ class TestResponseKeysAreNotCommandKeys:
         with pytest.raises(ValueError, match=r"'p'.*PAUSE"):
             harness.engine.run_trial(harness.ctx(), [phase])
 
-    def test_the_bare_key_of_a_modifier_combination_is_refused_too(self):
-        """ctrl+c reaches the keyboard as 'c'; the command poll takes it."""
+    def test_the_bare_key_of_a_modifier_combination_is_not_reserved(self):
         commands = KeyboardCommands(keymap={"ctrl+q": Command.QUIT}, key_getter=lambda names: [])
         harness = EngineHarness(commands=commands, declared_events=("RESPONSE_CUE", "RESPONSE"))
 
-        with pytest.raises(ValueError, match="'q'"):
-            harness.engine.run_trial(harness.ctx(), [window(keys={"q": LEFT})])
+        harness.engine.run_trial(harness.ctx(), [window(keys={"q": LEFT})])
 
     def test_an_adjustment_commit_key_is_checked_as_well(self):
         commands = KeyboardCommands(key_getter=lambda names: [])

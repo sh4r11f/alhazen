@@ -10,8 +10,11 @@ one both source repos trained their experimenters on.
 from __future__ import annotations
 
 from collections.abc import Callable
-from enum import Enum, auto
 from typing import Protocol
+
+from alhazen.config.command_keys import DEFAULT_KEYMAP as DEFAULT_KEYMAP
+from alhazen.config.command_keys import KEY_ALIASES, MODIFIERS
+from alhazen.config.command_keys import Command as Command
 
 # A key getter is handed the filter it should apply — a list of key names, or
 # None for "every key". See KeyboardCommands._get_keys for why the caller and
@@ -19,39 +22,13 @@ from typing import Protocol
 KeyGetter = Callable[[list[str] | None], list[tuple[str, dict[str, bool]]]]
 
 
-class Command(Enum):
-    SKIP_TRIAL = auto()  # abort this trial, keep the session going
-    PAUSE = auto()  # end the trial as PAUSED; runner opens the pause menu
-    # Recalibrate the eye tracker. Only while paused (the pause menu's C row):
-    # in a trial the engine refuses it with ``paused_only_refusal`` and the
-    # trial goes on, the same rule the live monitor's Calibrate button has.
-    CALIBRATE = auto()
-    QUIT = auto()  # end the whole session (data collected so far is saved)
-    MANUAL_REWARD = auto()  # deliver a reward now; does not end the trial
-    # Training controls. None of these ends the trial: the runner applies
-    # them between trials, because a stage change mid-trial would record one
-    # row at a difficulty that was only true for part of it.
-    PROMOTE_STAGE = auto()
-    DEMOTE_STAGE = auto()
-    HOLD_STAGE = auto()  # toggle: suspend automatic transitions
-
-
-DEFAULT_KEYMAP: dict[str, Command] = {
-    "escape": Command.SKIP_TRIAL,
-    "p": Command.PAUSE,
-    "c": Command.CALIBRATE,
-    "ctrl+c": Command.QUIT,
-    "r": Command.MANUAL_REWARD,
-    # Bracket keys for the stage the subject is on: right for forward, left
-    # for back, and 'h' to hold where it is. PsychoPy/pyglet reports these two
-    # by name, never as the literal character, so the names are what a real
-    # rig binds; the literals stay for scripted callers that spell them out.
-    "bracketright": Command.PROMOTE_STAGE,
-    "bracketleft": Command.DEMOTE_STAGE,
-    "]": Command.PROMOTE_STAGE,
-    "[": Command.DEMOTE_STAGE,
-    "h": Command.HOLD_STAGE,
-}
+def key_binding(key: str, modifiers: dict[str, bool]) -> str:
+    key = key.lower()
+    held = [mod for mod in MODIFIERS if modifiers.get(mod)]
+    if modifiers.get("option") and "alt" not in held:
+        held.insert(int("ctrl" in held), "alt")
+    held += [mod for mod in ("windows", "command") if modifiers.get(mod)]
+    return "+".join([*held, key])
 
 
 def paused_only_refusal(label: str) -> str:
@@ -76,6 +53,10 @@ class NullCommands:
     """No experimenter present (unattended simulated sessions, CI)."""
 
     def reserved_keys(self) -> dict[str, Command]:
+        return {}
+
+    @property
+    def keymap(self) -> dict[str, Command]:
         return {}
 
     def poll(self) -> list[Command]:
@@ -103,24 +84,28 @@ class KeyboardCommands:
     ) -> None:
         self._keymap = dict(DEFAULT_KEYMAP if keymap is None else keymap)
         self._key_getter = key_getter
+        self._unmatched: list[str] = []
+        self._deferred: list[Command] = []
+        self._bases = self._base_keys()
+
+    @property
+    def keymap(self) -> dict[str, Command]:
+        return dict(self._keymap)
 
     def _base_keys(self) -> list[str]:
         """The map's keys, with modifier combinations reduced to the key that
         actually arrives from the keyboard ("ctrl+c" -> "c"); poll()
         re-applies the modifier."""
-        return sorted({name.split("+")[-1] for name in self._keymap})
+        bases = {name.split("+")[-1] for name in self._keymap}
+        bases.update(alias for alias, key in KEY_ALIASES.items() if key in bases)
+        return sorted(bases)
 
     def reserved_keys(self) -> dict[str, Command]:
-        """The keys this source takes off the keyboard during a trial, each
-        with the command it is bound to. A modifier combination reserves its
-        bare key ("ctrl+c" reserves "c"): the poll reads the bare key
-        whether or not the modifier is held. A subject's response bound to
-        one of these would never arrive, or would arrive as the command, so
-        the engine refuses a phase that binds one (``refuse_command_keys``).
-        """
-        reserved: dict[str, Command] = {}
-        for name in sorted(self._keymap):
-            reserved.setdefault(name.split("+")[-1], self._keymap[name])
+        """Bare response keys the task cannot use without running a command."""
+        reserved = {name: command for name, command in self._keymap.items() if "+" not in name}
+        reserved.update(
+            (alias, reserved[key]) for alias, key in KEY_ALIASES.items() if key in reserved
+        )
         return reserved
 
     def _get_keys(self, names: list[str] | None) -> list[tuple[str, dict[str, bool]]]:
@@ -143,16 +128,45 @@ class KeyboardCommands:
         return event.getKeys(keyList=names, modifiers=True)
 
     def poll(self) -> list[Command]:
-        commands = []
-        for key, modifiers in self._get_keys(self._base_keys()):
-            name = f"ctrl+{key}" if modifiers.get("ctrl") else key
-            cmd = self._keymap.get(name)
+        commands, self._deferred = self._deferred, []
+        for key, modifiers in self._get_keys(self._bases):
+            name = key_binding(key, modifiers)
+            cmd = self._command_for(name)
             if cmd is not None:
                 commands.append(cmd)
+            elif name == key.lower():
+                self._unmatched.append(key)
         return commands
 
+    def _command_for(self, binding: str) -> Command | None:
+        modifiers, separator, key = binding.rpartition("+")
+        return self._keymap.get(binding) or self._keymap.get(
+            modifiers + separator + KEY_ALIASES.get(key, key)
+        )
+
+    def take_unmatched_keys(self) -> list[str]:
+        keys, self._unmatched = self._unmatched, []
+        return keys
+
+    def read_response_keys(self, names: list[str] | None) -> list[str]:
+        """Read remaining window keys, catching commands received after poll()."""
+        keys = self.take_unmatched_keys()
+        for key, modifiers in self._get_keys(names):
+            name = key_binding(key, modifiers)
+            cmd = self._command_for(name)
+            if cmd is not None:
+                self._deferred.append(cmd)
+            elif name == key.lower() or key.lower() not in self._bases:
+                keys.append(key)
+        return keys if names is None else [key for key in keys if key in names]
+
     def poll_raw_keys(self) -> list[str]:
-        return [key for key, _ in self._get_keys(None)]
+        self._unmatched.clear()
+        self._deferred.clear()
+        return [
+            key_binding(KEY_ALIASES.get(key.lower(), key), modifiers)
+            for key, modifiers in self._get_keys(None)
+        ]
 
 
 # Where a poll's commands came from (``MergedCommands.last_source``). A
@@ -203,12 +217,26 @@ class MergedCommands:
     def poll_raw_keys(self) -> list[str]:
         return self._local.poll_raw_keys()
 
+    @property
+    def keymap(self) -> dict[str, Command]:
+        return dict(getattr(self._local, "keymap", {}))
+
+    def take_unmatched_keys(self) -> list[str]:
+        take = getattr(self._local, "take_unmatched_keys", None)
+        return list(take()) if take is not None else []
+
+    def read_response_keys(self, names: list[str] | None) -> list[str]:
+        reader = getattr(self._local, "read_response_keys", None)
+        return list(reader(names)) if reader is not None else []
+
     def reserved_keys(self) -> dict[str, Command]:
         reserved = getattr(self._local, "reserved_keys", None)
         return dict(reserved()) if reserved is not None else {}
 
 
-def refuse_command_keys(commands: object, phases: object) -> None:
+def refuse_command_keys(
+    commands: object, phases: object, *, timestamped_keyboard: bool = False
+) -> None:
     """ValueError if a phase binds a response key the command source reserves.
 
     A phase says which keys it reads through a ``response_keys`` attribute
@@ -219,10 +247,21 @@ def refuse_command_keys(commands: object, phases: object) -> None:
     """
     reserved_keys = getattr(commands, "reserved_keys", None)
     reserved = reserved_keys() if reserved_keys is not None else {}
-    if not reserved:
+    # PTB reports only base names from a second OS queue, without modifiers.
+    # It cannot reliably separate a chord from a plain press of the same key.
+    modified_bases = {
+        name.split("+")[-1]
+        for name in getattr(commands, "keymap", {})
+        if timestamped_keyboard and "+" in name
+    }
+    ptb_only = (
+        modified_bases | {alias for alias, key in KEY_ALIASES.items() if key in modified_bases}
+    ) - reserved.keys()
+    if not reserved and not ptb_only:
         return
     for phase in phases:  # type: ignore[attr-defined]
-        clash = sorted(set(getattr(phase, "response_keys", ())) & set(reserved))
+        response_keys = set(getattr(phase, "response_keys", ()))
+        clash = sorted(response_keys & reserved.keys())
         if clash:
             listed = ", ".join(f"{key!r} ({reserved[key].name})" for key in clash)
             raise ValueError(
@@ -230,4 +269,10 @@ def refuse_command_keys(commands: object, phases: object) -> None:
                 f"keys: {listed}. A press would run the command and never reach the task. "
                 f"Bind other keys for the response, or give the session a command keymap "
                 f"without them."
+            )
+        if ptb_clash := sorted(response_keys & ptb_only):
+            raise ValueError(
+                f"{type(phase).__name__} binds response key(s) {', '.join(ptb_clash)} also "
+                "used in experimenter shortcuts. The PTB keyboard can't distinguish modifier "
+                "bindings; choose other command keys or use devices.response.backend: event."
             )

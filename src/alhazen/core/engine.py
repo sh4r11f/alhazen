@@ -256,12 +256,14 @@ class TrialEngine:
         flip_markers: Sequence[FlipMarker] = (),
         queue_manual_reward: Callable[[], Any] | None = None,
         reward_worker: RewardCompletionSource | None = None,
+        timestamped_keyboard: bool = False,
     ) -> None:
         self._display = display
         self._clock = clock
         self._bus = bus
         self._schema = schema
         self._commands = commands
+        self._timestamped_keyboard = timestamped_keyboard
         self._frame_monitor = frame_monitor
         self._input_provider = input_provider or _null_inputs
         # Health checks run every frame, not once at trial start: a trial
@@ -369,7 +371,7 @@ class TrialEngine:
                 )
         # A response key that is also an experimenter command key is refused
         # here too, before a frame: the command poll would take the press.
-        refuse_command_keys(self._commands, phases)
+        refuse_command_keys(self._commands, phases, timestamped_keyboard=self._timestamped_keyboard)
 
         self._frame_index = 0
         # "none" from the start, overwritten only when a fault happens: every

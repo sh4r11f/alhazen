@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from alhazen.config.models import MonitorConfig
+from alhazen.display.background import WINDOW_BACKGROUND as WINDOW_BACKGROUND
+from alhazen.display.background import validate_background_color
 from alhazen.display.bit_depth import OutputPrecision
 from alhazen.display.drawing_size import mismatch_sentence
 from alhazen.display.frames import FramePeriod, measure_frame_period
@@ -279,11 +281,6 @@ BUNDLED_FONT_FILES = {
 # The green is the session's "information" colour (display.palette); the
 # pause menu keeps orange and a fault keeps red, so the border colour alone
 # says which of the three a panel is.
-# What the window is cleared to at every flip, in PsychoPy's rgb (-1 to 1):
-# mid-grey. It is set once, when the window opens, and nothing changes it, so
-# a calibration's and a validation's targets and a task's trials are drawn on
-# the same background (docs/eye-tracker.md, "The calibration background").
-WINDOW_BACKGROUND = (0, 0, 0)
 MESSAGE_FONT = MONO_FONT
 MESSAGE_COLOR = TERMINAL_TEXT
 MESSAGE_OUTLINE = TERMINAL_GREEN
@@ -434,10 +431,16 @@ class PsychoPyDisplay:
     kind = "psychopy"
 
     def __init__(
-        self, monitor: MonitorConfig, windowed: bool = False, *, high_bit_depth: bool = False
+        self,
+        monitor: MonitorConfig,
+        windowed: bool = False,
+        *,
+        high_bit_depth: bool = False,
+        background_color: tuple[float, float, float] = WINDOW_BACKGROUND,
     ) -> None:
         self._monitor = monitor
         self._windowed = windowed
+        self._background_color = validate_background_color(background_color)
         # The window VPixx's M16 and C48 examples open for their shader:
         # useFBO=True, depthBits=16 (HIGH_BIT_DEPTH_WINDOW). False, the
         # default, opens the window exactly as before.
@@ -494,7 +497,7 @@ class PsychoPyDisplay:
             screen=self._monitor.screen_index,
             monitor=mon,
             units="pix",
-            color=WINDOW_BACKGROUND,
+            color=self._background_color,
             allowGUI=self._windowed,
             # No measurement here. PsychoPy's own check (getActualFrameRate,
             # behind "Attempting to measure frame rate of screen, please
@@ -673,6 +676,7 @@ class PsychoPyDisplay:
             log.debug("the GL context could not be described", exc_info=True)
         return {
             "backend": "psychopy",
+            "background_color": list(self._background_color),
             "window": window is not None,
             "fullscreen": None if fullscreen is None else bool(fullscreen),
             "requested_fullscreen": bool(self._monitor.fullscreen and not self._windowed),
@@ -982,9 +986,8 @@ class PsychoPyDisplay:
 
         Three parts, in one flip: a dark panel with a border in the menu's
         colour, the heading, and the rows. The panel is what makes this read
-        as a modal state rather than as a caption — a session's own background
-        is mid-grey, and coloured text alone on mid-grey does not say "stopped"
-        from across the room the way a bordered panel does.
+        as a modal state rather than as a caption and keeps it readable
+        regardless of the session's background.
 
         Sizes come off the panel's height, exactly as ``show_message`` does, so
         the menu is the same physical size on a 768-line CRT and a 2160-line

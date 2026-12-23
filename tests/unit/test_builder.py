@@ -568,7 +568,7 @@ class TestAFailedBuildReleasesWhatItHeld:
         released, _ = self.wire(monkeypatch)
 
         class NoRenderer:
-            def __init__(self, monitor, windowed=False):
+            def __init__(self, monitor, **kwargs):
                 raise DisplayError("no renderer on this machine")
 
         monkeypatch.setattr(builder_module, "PsychoPyDisplay", NoRenderer)
@@ -596,7 +596,7 @@ class TestAFailedBuildReleasesWhatItHeld:
         class RefusedWindow:
             kind = "psychopy"
 
-            def __init__(self, monitor, windowed=False):
+            def __init__(self, monitor, **kwargs):
                 self.window = None
 
             def open(self):
@@ -697,7 +697,7 @@ class TestARefusedSessionLeavesTheDataRootAsItWas:
         class WrongSizedScreen:
             kind = "psychopy"
 
-            def __init__(self, monitor, windowed=False):
+            def __init__(self, monitor, **kwargs):
                 self.window = None
 
             def open(self):

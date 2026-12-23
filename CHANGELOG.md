@@ -27,6 +27,16 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ## Unreleased
 
+### Added
+
+- Tasks can set the window's background colour, including between trials
+  and behind instructions and pause screens. Existing tasks keep mid-grey.
+  The colour used is saved in `session.json`.
+
+- Rigs can move experimenter commands to different keys, including shortcuts
+  such as Ctrl+P. With commands on shortcuts, tasks can use plain letters as
+  responses without treating the shortcuts as answers.
+
 ### Fixed
 
 - The live monitor's gaze: a trial's last samples reach the page when the

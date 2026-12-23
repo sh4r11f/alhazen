@@ -1949,6 +1949,8 @@ class ViewPixxTracker:
         # Where the calibration walk reads the live monitor's commands
         # (set_command_source); None: the keyboard alone.
         self._commands: CommandSource | None = None
+        self._keyboard_pause_keys = PAUSE_KEYS
+        self._read_session_keys: Callable[[], list[str]] | None = None
         # Where the calibration walk reports its progress (set_progress_hook);
         # None until the session's eye-tracker monitor installs one.
         self._progress: ProgressHook | None = None
@@ -2988,7 +2990,8 @@ class ViewPixxTracker:
         assert self._display is not None  # calibrate() checked
         cfg = self._cfg
         window = self._display.window
-        start_line = f"press SPACE to start, {STOP_KEYS_LABEL} to go back to the pause menu"
+        stop_label = " or ".join([*(key.upper() for key in self._keyboard_pause_keys), "ESC"])
+        start_line = f"press SPACE to start, {stop_label} to go back to the pause menu"
         _eyes, status = self._eye_status()
         body = calibration_guide(
             tracker="TRACKPixx3",
@@ -3006,7 +3009,7 @@ class ViewPixxTracker:
             n_targets=n_targets,
             area=cfg.calibration_area,
             advance=self._advance,
-            keys=GUIDE_KEYS,
+            keys=(*GUIDE_KEYS[:-1], (stop_label, GUIDE_KEYS[-1][1])),
             status=status,
             start_line=start_line,
         )
@@ -3022,7 +3025,7 @@ class ViewPixxTracker:
         guide_keys = [ACCEPT_KEYS[0], ABORT_KEY, *PAUSE_KEYS]
         while True:
             self._report("calibration guide", f"{status} · {start_line}")
-            keys = command_keys(self._commands, guide_keys) or read_keys(
+            keys = command_keys(self._commands, guide_keys) or self._read_walk_keys(
                 event, guide_keys, STATUS_REFRESH_S
             )
             if keys:
@@ -3030,6 +3033,28 @@ class ViewPixxTracker:
             if getattr(window, "_closed", False):
                 return False
             _eyes, status = self._eye_status()
+
+    def set_keyboard_pause_keys(
+        self, keys: tuple[str, ...], read_keys: Callable[[], list[str]]
+    ) -> None:
+        self._keyboard_pause_keys = keys
+        self._read_session_keys = read_keys
+
+    def _read_walk_keys(
+        self, event: Any, allowed: Sequence[str], wait_s: float = 0
+    ) -> list[str] | None:
+        if self._read_session_keys is None:
+            return read_keys(event, allowed, wait_s) if wait_s else poll_keys(event, allowed)
+        deadline = time.monotonic() + wait_s
+        while True:
+            keys = [
+                PAUSE_KEYS[0] if key in self._keyboard_pause_keys else key
+                for key in self._read_session_keys()
+                if key in self._keyboard_pause_keys or (key in allowed and key not in PAUSE_KEYS)
+            ]
+            if keys or time.monotonic() >= deadline:
+                return keys or None
+            time.sleep(0.005)
 
     def _wait_for_keys(self, event: Any, window: Any, target: TargetPresenter) -> list[str] | None:
         """One refresh's wait for the experimenter's keys, between two reads
@@ -3048,10 +3073,10 @@ class ViewPixxTracker:
         if commanded:
             return commanded
         if not target.animated:
-            return read_keys(event, WALK_KEYS, STATUS_REFRESH_S)
+            return self._read_walk_keys(event, WALK_KEYS, STATUS_REFRESH_S)
         deadline = self._clock.now() + STATUS_REFRESH_S
         while True:
-            keys = poll_keys(event, WALK_KEYS) or command_keys(self._commands, WALK_KEYS)
+            keys = self._read_walk_keys(event, WALK_KEYS) or command_keys(self._commands, WALK_KEYS)
             if keys or getattr(window, "_closed", False) or self._clock.now() >= deadline:
                 return keys
             target.draw()

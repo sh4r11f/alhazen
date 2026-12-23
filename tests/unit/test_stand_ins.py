@@ -307,7 +307,7 @@ def bench(monkeypatch):
     """The device layer of a real rig, faked where it meets the hardware."""
     made = []
 
-    def display(monitor, windowed=False):
+    def display(monitor, **kwargs):
         made.append("display")
         return BenchDisplay(monitor.refresh_rate_hz, frame_period_s=0.0)
 

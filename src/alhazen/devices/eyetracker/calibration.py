@@ -33,7 +33,9 @@ from typing import Any
 
 import numpy as np
 
+from alhazen.config.command_keys import KEY_ALIASES
 from alhazen.config.models import CalibrationTargetConfig
+from alhazen.core.commands import key_binding
 from alhazen.devices.eyetracker.calibration_targets import CalibrationTargets
 from alhazen.devices.eyetracker.protocol import STOPPED_ENDED
 from alhazen.display.screen import Screen
@@ -295,6 +297,7 @@ def make_calibration_graphics(
     on_poll: Callable[[], None] | None = None,
     on_target: Callable[[tuple[float, float] | None], None] | None = None,
     drive_keys: Callable[[list[str]], list[str]] | None = None,
+    use_key_modifiers: Callable[[], bool] | None = None,
     on_clear: Callable[[], None] | None = None,
     camera_input: Any | None = None,
 ) -> Any:
@@ -526,7 +529,15 @@ def make_calibration_graphics(
             keys = []
             pressed = event.getKeys(modifiers=True)
             if drive_keys is not None:
-                pressed = [(name, {}) for name in drive_keys([name for name, _ in pressed])]
+                names = (
+                    [
+                        key_binding(KEY_ALIASES.get(name, name), modifiers)
+                        for name, modifiers in pressed
+                    ]
+                    if use_key_modifiers is not None and use_key_modifiers()
+                    else [name for name, _ in pressed]
+                )
+                pressed = [(name, {}) for name in drive_keys(names)]
             for key_name, modifiers in pressed:
                 code, modifier = resolve_key(key_name, modifiers, pylink)
                 keys.append(pylink.KeyInput(code, modifier))

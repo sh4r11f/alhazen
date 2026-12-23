@@ -290,6 +290,14 @@ class TestTheDefaultIsUnchanged:
         assert ordinary_display.high_bit_depth_window is None
         assert special_display.high_bit_depth_window["use_fbo"] is True
 
+    def test_the_fbo_window_uses_the_tasks_background(self, monkeypatch):
+        seen = fake_psychopy(monkeypatch, PsychoPyWindow)
+        display = PsychoPyDisplay(MONITOR, high_bit_depth=True, background_color=(1, 0, -1))
+        display.open()
+        (options,) = seen
+        assert options["useFBO"] is True
+        assert options["color"] == (1, 0, -1)
+
     def test_a_default_session_records_that_nothing_was_requested(self, tmp_path):
         build(rig_file(tmp_path)).run()
         (card,) = (tmp_path / "data").rglob("session.json")

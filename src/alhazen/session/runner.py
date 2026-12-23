@@ -62,7 +62,7 @@ from alhazen.config.models import (
 )
 from alhazen.config.reward_calibration import load_reward_calibration
 from alhazen.core.clock import Clock
-from alhazen.core.commands import LOCAL_SOURCE, Command, CommandSource
+from alhazen.core.commands import DEFAULT_KEYMAP, LOCAL_SOURCE, Command, CommandSource
 from alhazen.core.engine import QuitRequested, TrialEngine, TrialResult
 from alhazen.core.events import Event, EventBus
 from alhazen.core.trial import (
@@ -140,7 +140,13 @@ from alhazen.session.operator_commands import (
     Result,
     command_payload,
 )
-from alhazen.session.pause import PauseMenu, QuitConfirmation
+from alhazen.session.pause import (
+    PauseMenu,
+    QuitConfirmation,
+    command_labels,
+    instructions_start_key,
+    key_label,
+)
 from alhazen.session.pause_control import PauseController
 from alhazen.session.procedure_control import ProcedureControl
 from alhazen.session.recorder import DataRecorder, GazeInputLog
@@ -641,8 +647,11 @@ class SessionRunner:
         # A runner given a live monitor and none (a test's) makes its own,
         # which then serves the pauses only.
         if live_monitor is not None and operator_commands is None:
-            operator_commands = OperatorCommands(live_monitor)
+            operator_commands = OperatorCommands(
+                live_monitor, keymap=getattr(commands, "keymap", None)
+            )
         self._operator = operator_commands
+        self._keymap = getattr(commands, "keymap", None) or DEFAULT_KEYMAP
         # Somebody is at the rig to answer a blocking screen (a keyboard and a
         # rendering display): what the instruction screen's offer to the
         # live monitor needs, since an auto-start never reads it.
@@ -1185,7 +1194,7 @@ class SessionRunner:
                     # actually completed.
                     fault = "REWARD FAILURE — check the pump" if reward_failed else None
                     if reward_line_fault is not None:
-                        fault = REWARD_LINE_FAULT_HEADING
+                        fault = self._reward_line_fault_heading()
                     if not self._pauses.handle(result.record, fault=fault):
                         self._stop_reason = (
                             REWARD_FAULT_QUIT
@@ -1494,6 +1503,7 @@ class SessionRunner:
         operator = self._operator
         if operator is None or self._on_pause_attended is False:
             return self._await_start()
+        quit_keys = getattr(self._quit_confirmation, "quit_keys", ("escape",))
         operator.offer(
             Offer(
                 "waiting",
@@ -1501,7 +1511,10 @@ class SessionRunner:
                     "resume": "the session starts",
                     "quit": "the session is cancelled; nothing more is recorded",
                 },
-                {"resume": "space", "quit": "escape"},
+                {
+                    "resume": instructions_start_key(quit_keys),
+                    "quit": " or ".join(key_label(key) for key in quit_keys),
+                },
                 "the instructions screen",
             )
         )
@@ -1521,9 +1534,11 @@ class SessionRunner:
         live monitor, in the status the session is in."""
         if self._live_monitor is None:
             return
+        keys = getattr(self._quit_confirmation, "keys_label", "ESC")
+        confirm = "a second ESC quits" if keys == "ESC" else f"press {keys} again to quit"
         self._publish_live_monitor(
             self._live_monitor_status or "running",
-            f"ESC pressed at the rig ({where}): a second ESC quits, any other key goes back.",
+            f"{keys} pressed at the rig ({where}): {confirm}, any other key goes back.",
         )
 
     def _procedure_control(self) -> ProcedureControl:
@@ -1933,7 +1948,7 @@ class SessionRunner:
                 self._stop_reason = REWARD_FAULT_UNATTENDED
                 return False
             self._iti_began_t = None
-            if not self._pauses.handle({}, fault=REWARD_LINE_FAULT_HEADING):
+            if not self._pauses.handle({}, fault=self._reward_line_fault_heading()):
                 self._stop_reason = REWARD_FAULT_QUIT
                 return False
         return True
@@ -2187,11 +2202,19 @@ class SessionRunner:
         state = getattr(self._tracker, "calibration_state", None)
         if state is None or state():
             return True
-        log.warning(
-            "the eye tracker reports NO calibration before trial 1; pausing until one is "
-            "done (C on the pause screen, or the live monitor's Calibrate button)"
-        )
-        return self._pauses.handle({}, fault="TRACKER NOT CALIBRATED — press C to calibrate")
+        key = command_labels(self._keymap).get(Command.CALIBRATE)
+        log.warning("the eye tracker reports NO calibration before trial 1")
+        hint = f" — press {key} to calibrate" if key is not None else ""
+        return self._pauses.handle({}, fault=f"TRACKER NOT CALIBRATED{hint}")
+
+    def _reward_line_fault_heading(self) -> str:
+        label = command_labels(self._keymap).get(Command.MANUAL_REWARD)
+        if label is None:
+            return (
+                "REWARD LINE FAULTED — rewards are stopped. Inspect the valve and line "
+                "before resetting the fault with the live monitor."
+            )
+        return REWARD_LINE_FAULT_HEADING.replace("press R (Reward)", f"press {label} (Reward)")
 
     def _start_tracker_trial(self, ctx: TrialContext, attempt: int) -> None:
         """Refresh the tracker's operator overlay and open its recording

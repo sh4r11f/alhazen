@@ -362,6 +362,7 @@ class EyeLinkTracker:
         self._preview_frames = 0
         # The live monitor's commands for a calibration (set_command_source).
         self._command_source: CommandSource | None = None
+        self._keyboard_commands = _KEY_COMMANDS
         self._untaken_warned = False
         # Where review 2.3 kept its marker for this rig's file name
         # (<data_root>/eyelink/<edf_host_filename>.on-host.json). Its
@@ -824,6 +825,9 @@ class EyeLinkTracker:
             on_target=self._drive_target,
             on_clear=self._drive_cleared,
             drive_keys=self._drive_keys,
+            use_key_modifiers=lambda: (
+                self._in_setup and self._keyboard_commands is not _KEY_COMMANDS
+            ),
             camera_input=self._camera_setup,
         )
         self._graphics = graphics
@@ -1224,6 +1228,15 @@ class EyeLinkTracker:
             if hook is not None:
                 hook(index, MANUAL if index in self._sent_targets else AUTO)
 
+    def set_keyboard_pause_keys(
+        self, keys: tuple[str, ...], _read_keys: Callable[[], list[str]]
+    ) -> None:
+        self._keyboard_commands = {
+            **{key: command for key, command in _KEY_COMMANDS.items() if command != PAUSE},
+            "escape": PAUSE,
+            **dict.fromkeys(keys, PAUSE),
+        }
+
     def _drive_keys(self, pressed: list[str]) -> list[str]:
         """What the tracker is sent at one ``get_input_key()`` (calibration.py
         ``drive_keys``). During a calibration: the drive's keys, for the
@@ -1263,7 +1276,9 @@ class EyeLinkTracker:
             else:
                 reader.poll()
             says = TrackerSays(reader.calibrating, reader.code, reader.mode)
-            commands = [_KEY_COMMANDS[key] for key in pressed if key in _KEY_COMMANDS]
+            commands = [
+                self._keyboard_commands[key] for key in pressed if key in self._keyboard_commands
+            ]
             commands += self._camera_polled(drive, reader.mode)
             if self._command_source is not None:
                 # Only what the drive can act on now: a Resume clicked
