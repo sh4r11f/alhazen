@@ -131,7 +131,7 @@ def test_leaves_trial_files_behind():
 RECORDING_RUN = """import pathlib, re, sys
 
 rig = pathlib.Path(sys.argv[sys.argv.index("--rig") + 1]).read_text()
-root = pathlib.Path(re.search(r"data_root: (.+)", rig).group(1).strip())
+root = pathlib.Path(re.search(r"data_root: (.+)", rig).group(1).strip().strip("'"))
 run = root.parent / "data-rehearsal" / "run-01"
 run.mkdir(parents=True)
 (run / "x_trials.csv").write_text(

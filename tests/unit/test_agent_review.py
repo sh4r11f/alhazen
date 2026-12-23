@@ -494,6 +494,7 @@ def test_without_a_sandbox_nothing_is_executed(monkeypatch):
     assert checker is None and "no process sandbox" in reason
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="bubblewrap is Linux only")
 def test_the_bubblewrap_command_binds_only_what_a_check_needs(tmp_path, monkeypatch):
     store = tmp_path / "store"
     (store / "site").mkdir(parents=True)
@@ -600,6 +601,7 @@ def test_in_the_real_sandbox_only_the_check_folder_can_be_written_or_read():
         assert sorted(os.listdir(outside)) == ["records.csv"]
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="bubblewrap is Linux only")
 def test_links_on_the_way_to_the_interpreter_are_made_in_the_sandbox(tmp_path, monkeypatch):
     # A virtual environment whose python is a link through a linked folder beside the
     # real installation: the links outside what is bound are recreated, not followed.

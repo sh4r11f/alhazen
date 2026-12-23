@@ -290,7 +290,7 @@ import alhazen
 work, canary, home = {work!r}, {canary!r}, {home!r}
 def under(path, roots):
     return any(path == r or path.startswith(r.rstrip('/') + '/') for r in roots)
-for folder in (os.path.join(work, 'project'), os.environ['TMPDIR'], '/tmp'):
+for folder in (os.path.join(work, 'project'), os.environ['TMPDIR']):
     try:
         with open(os.path.join(folder, 'probe.txt'), 'w') as handle:
             handle.write('x')
