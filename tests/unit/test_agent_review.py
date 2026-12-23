@@ -598,3 +598,24 @@ def test_in_the_real_sandbox_only_the_check_folder_can_be_written_or_read():
         report = checker.run(tiny_project(probe, ""))
         assert report.ok, report.failures()
         assert sorted(os.listdir(outside)) == ["records.csv"]
+
+
+def test_links_on_the_way_to_the_interpreter_are_made_in_the_sandbox(tmp_path, monkeypatch):
+    # A virtual environment whose python is a link through a linked folder beside the
+    # real installation: the links outside what is bound are recreated, not followed.
+    real = tmp_path / "pythons" / "cpython-3.11.9" / "bin"
+    real.mkdir(parents=True)
+    (real / "python3.11").write_text("")
+    (tmp_path / "pythons" / "cpython-3.11").symlink_to(tmp_path / "pythons" / "cpython-3.11.9")
+    venv = tmp_path / "venv" / "bin"
+    venv.mkdir(parents=True)
+    (venv / "python").symlink_to(tmp_path / "pythons" / "cpython-3.11" / "bin" / "python3.11")
+    bound = [str(tmp_path / "venv"), str(tmp_path / "pythons" / "cpython-3.11.9")]
+    assert isolated._links(str(venv / "python"), bound) == [
+        (str(tmp_path / "pythons" / "cpython-3.11.9"), str(tmp_path / "pythons" / "cpython-3.11"))
+    ]
+    monkeypatch.setattr(isolated, "_keep_paths", lambda: bound)
+    monkeypatch.setattr(sys, "executable", str(venv / "python"))
+    cmd = isolated._bwrap([])(["python"], tmp_path / "work")
+    at = cmd.index("--symlink")
+    assert cmd[at + 2] == str(tmp_path / "pythons" / "cpython-3.11")

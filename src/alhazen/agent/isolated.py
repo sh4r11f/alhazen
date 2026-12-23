@@ -164,6 +164,34 @@ def _keep_paths() -> list[str]:
     return out
 
 
+def _links(path: str, bound: Sequence[str]) -> list[tuple[str, str]]:
+    """The links on the way from ``path`` to the file it names that lie outside every
+    folder in ``bound``, as (target, link): a virtual environment's interpreter is often
+    reached through a link beside the real installation, which the sandbox must have too."""
+
+    def inside(candidate: str) -> bool:
+        return any(candidate == b or candidate.startswith(b.rstrip("/") + "/") for b in bound)
+
+    out: list[tuple[str, str]] = []
+    pending = [path]
+    seen: set[str] = set()
+    while pending and len(seen) < 40:
+        current = pending.pop()
+        walked = "/"
+        for part in [p for p in current.split("/") if p]:
+            walked = os.path.join(walked, part)
+            if walked in seen or not os.path.islink(walked):
+                continue
+            seen.add(walked)
+            target = os.readlink(walked)
+            if not inside(walked):
+                out.append((target, walked))
+            rest = current[len(walked) :]
+            pending.append(os.path.normpath(os.path.join(os.path.dirname(walked), target)) + rest)
+            break
+    return out
+
+
 # What a check may read of the system: program and library folders, and the few files the
 # dynamic loader and the clock need. Nothing else of the host is bound into the sandbox.
 _SYSTEM_DIRS = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32")
@@ -181,6 +209,11 @@ def _bwrap(protect: Sequence[str]) -> Wrap:
         return not any(path == h or path.startswith(h.rstrip("/") + "/") for h in hidden)
 
     keep = [k for k in _keep_paths() if allowed(k)]
+    links = [
+        pair
+        for pair in _links(os.path.abspath(sys.executable), [*_SYSTEM_DIRS, *keep])
+        if allowed(os.path.realpath(pair[1]))
+    ]
 
     def wrap(argv: Sequence[str], work: Path) -> list[str]:
         cmd = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session"]
@@ -193,6 +226,8 @@ def _bwrap(protect: Sequence[str]) -> Wrap:
                 cmd += ["--ro-bind", k, k]
         # The sandbox's own root is an empty temporary filesystem: made read-only once the
         # binds are in place, so the folders leading to them cannot be written either.
+        for target, link in links:
+            cmd += ["--symlink", target, link]
         cmd += ["--bind", str(work), str(work), "--remount-ro", "/"]
         cmd += ["--chdir", str(work / "project"), "--", *argv]
         return cmd
@@ -371,6 +406,9 @@ class Checker:
         these is never used, so a broken sandbox cannot run or blame a draft."""
         home = os.path.realpath(os.path.expanduser("~"))
         kept = _keep_paths()
+        # The links the sandbox makes on the way to the interpreter are its own, not leaks.
+        executable = os.path.abspath(sys.executable)
+        kept += [link for _, link in _links(executable, [*_SYSTEM_DIRS, *kept])]
         with tempfile.TemporaryDirectory(prefix="alhazen-sandbox-test-") as tmp:
             outer = Path(tmp).resolve()
             work = outer / "check"
