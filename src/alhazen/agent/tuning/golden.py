@@ -308,7 +308,7 @@ def _faults(value: Any, problems: list[str]) -> tuple[Fault, ...]:
             problems.append(f"{where}: name must be lower-case letters, digits and hyphens")
         elif any(name == other.name for other in out):
             problems.append(f"{where}: name {name!r} is used twice")
-        if fault["item"] not in items:
+        if not isinstance(fault["item"], str) or fault["item"] not in items:
             problems.append(
                 f"{where}: item {fault['item']!r} is not a rubric item ({', '.join(sorted(items))})"
             )

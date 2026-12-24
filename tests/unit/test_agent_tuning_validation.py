@@ -299,6 +299,17 @@ def test_evidence_is_collected_again_when_the_files_or_the_seeds_change(
     assert collected == ["candidate"] * 3
 
 
+def test_another_gateway_is_asked_again(golden, tmp_path, collected):
+    opener = ScriptedReviewer(careful)
+    out = tmp_path / "out"
+    review_candidate(golden, golden.files, out, reviewer(opener))
+    review_candidate(golden, golden.files, out, reviewer(opener))
+    assert len(opener.requests) == 1
+    other = Reviewer("openai", "gpt-5", KEY, base_url="https://gateway.test/openai", opener=opener)
+    review_candidate(golden, golden.files, out, other)
+    assert len(opener.requests) == 2
+
+
 def test_evidence_made_without_a_sandbox_is_not_kept_as_the_files_evidence(
     golden, tmp_path, monkeypatch
 ):
@@ -312,6 +323,18 @@ def test_evidence_made_without_a_sandbox_is_not_kept_as_the_files_evidence(
     for _ in range(2):
         validation.kept_evidence(golden.files, tmp_path / "out", validation.Settings())
     assert len(calls) == 2
+
+    # Nor is a record without its pictures: the host may have a window next time.
+    def no_window(files, **options):
+        calls.append(1)
+        return Evidence(
+            isolation="bubblewrap", not_produced=[{"part": "pictures", "why": "no Xvfb"}]
+        )
+
+    monkeypatch.setattr(validation, "collect", no_window)
+    for _ in range(2):
+        validation.kept_evidence(golden.files, tmp_path / "other", validation.Settings())
+    assert len(calls) == 4
 
 
 # ------------------------------------------------------------------ review_candidate
@@ -374,7 +397,7 @@ def test_validate_exits_1_and_says_which_expectation_failed(tmp_path, shell, cap
     assert said.err.count("FAILED: fault ") == 4
 
 
-def test_review_prints_each_item_and_writes_the_reviews(tmp_path, shell, capsys):
+def test_review_prints_each_item_and_writes_the_reviews(tmp_path, shell, collected, capsys):
     entry = write_entry(tmp_path / "entry")
     candidate = tmp_path / "candidate"
     golden = golden_module.load(entry)
@@ -388,6 +411,14 @@ def test_review_prints_each_item_and_writes_the_reviews(tmp_path, shell, capsys)
     assert "    Responses and feedback: none\n        - The keys are swapped." in said
     assert "    Runs a full session: full" in said
     assert (out / "candidate" / "review-1.json").is_file()
+
+    # An output folder inside the candidate's is not read as part of the candidate.
+    inside = candidate / "reviews"
+    for _ in range(2):
+        assert main(model("tune", "review", str(entry), str(candidate), "--out", str(inside))) == 0
+    # Once for the first folder and once for this one: the second run read it back.
+    assert collected.count("candidate") == 2
+    assert "review 1: total 85" in capsys.readouterr().out
 
     shell.decide = lambda text, turn: "I cannot say."
     other = tmp_path / "other"

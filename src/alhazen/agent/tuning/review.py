@@ -56,6 +56,12 @@ _DATA_SUFFIXES = {
     ".edf", ".asc", ".jsonl", ".log",
 }  # fmt: skip
 _DATA_FOLDERS = ("data", "results", "output", "outputs", "logs")
+# Files that usually hold a key or a password: never sent to a provider.
+_SECRETS = re.compile(
+    r"(\.env(\..*)?|.*\.(pem|key|p12|pfx|keystore|netrc)|\.netrc|\.pypirc|\.npmrc|"
+    r"id_(rsa|dsa|ecdsa|ed25519)|credentials(\..*)?|secrets?(\..*)?)\Z",
+    re.IGNORECASE,
+)
 
 SYSTEM = """You review one implementation of a published experiment (the candidate) for \
 the alhazen framework, and fill a rubric. You are given the paper's methods text, a \
@@ -161,9 +167,12 @@ class Review:
 # ------------------------------------------------------------------ the request
 def left_out_reason(path: str, body: bytes, budget: Budget) -> tuple[str, bool]:
     """Why a file is not in a request ("" when it is), and whether that is by kind: a lock
-    file, a notebook, generated data or a file that is not text is never source, so leaving
+    file, a notebook, generated data, a file that may hold credentials or a file that is not
+    text is never source, so leaving
     it out takes nothing from the evidence. A file left out for its size does."""
     pure = PurePosixPath(path)
+    if _SECRETS.match(pure.name):
+        return "a file that may hold credentials", True
     if pure.name in _LOCKS or pure.suffix == ".lock":
         return "a lock file", True
     if pure.suffix == ".ipynb":
@@ -449,9 +458,14 @@ def _images(
 
     for i, j in pairs:
         a, b = _rendered(ours[i]), _rendered(theirs[j])
-        trial_pairs, _, _ = pair_trials([segments(t) for t in a], [segments(t) for t in b])
+        trial_pairs, left, right = pair_trials([segments(t) for t in a], [segments(t) for t in b])
         for x, y in trial_pairs:
             take("reference", reference_images, f"sessions/{i}/rendered/trials/{x}", a[x])
+            take("candidate", candidate_images, f"sessions/{j}/rendered/trials/{y}", b[y])
+        # Trials without a partner are shown too: a missing phase leaves every trial so.
+        for x in left:
+            take("reference", reference_images, f"sessions/{i}/rendered/trials/{x}", a[x])
+        for y in right:
             take("candidate", candidate_images, f"sessions/{j}/rendered/trials/{y}", b[y])
     images, labels = [], []
     for side, at, path in chosen:
@@ -485,14 +499,14 @@ def check_answer(text: str, request: Request) -> tuple[dict[str, Any], list[str]
             continue
         item_id, level, findings = item["id"], item["level"], item["findings"]
         where = f"item {item_id!r}"
-        if item_id not in request.asked:
+        if not isinstance(item_id, str) or item_id not in request.asked:
             problems.append(f"{where}: not one of the items to judge")
             continue
         if item_id in out:
             problems.append(f"{where}: given twice")
             continue
         out[item_id] = {"level": level, "findings": findings}
-        if level not in rubric.VALUES:
+        if not isinstance(level, str) or level not in rubric.VALUES:
             problems.append(f"{where}: level {level!r} is not full, partial or none")
         if not isinstance(findings, list):
             problems.append(f"{where}: findings must be a list")
@@ -661,10 +675,14 @@ def review(request: Request, ask: Ask, *, provider: str = "", model: str = "") -
         for item_id, given in answer.items():
             levels[item_id] = given["level"]
             findings[item_id] = given["findings"]
+    not_assessed = dict(request.not_assessed)
+    for item_id, level in levels.items():
+        if level is None:
+            not_assessed.setdefault(item_id, "the candidate has no finished session")
     return Review(
         levels=levels,
         findings=findings,
-        not_assessed=dict(request.not_assessed),
+        not_assessed=not_assessed,
         score=rubric.score(levels),
         pairing=request.pairing,
         left_out=request.left_out,

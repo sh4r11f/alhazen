@@ -105,7 +105,8 @@ with it; and what was left out.
 - **Pictures.** For a model that reads images, up to 8 different pictures of paired
   rendered trials for each implementation.
 - **Budget.** 800,000 characters of text, about 200,000 tokens (`review.Budget`). Lock files, notebooks,
-  generated data (`data/`, `.csv`, `.npy`, …) and files that are not text are never sent.
+  generated data (`data/`, `.csv`, `.npy`, …), files that may hold credentials (`.env`,
+  `*.pem`, `id_rsa`, …) and files that are not text are never sent.
   A file is sent whole or not at all; one over 60,000 characters, or one the budget has no
   room for, is left out, and then the two items judged from the files are not assessed.
   Fewer rendered trials are summarised when the two summaries would take over a third of

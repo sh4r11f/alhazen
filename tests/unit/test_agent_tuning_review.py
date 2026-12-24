@@ -4,6 +4,7 @@ process. The evidence is the hand-written record of the comparison's tests."""
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -128,6 +129,8 @@ def test_lock_files_notebooks_and_generated_data_are_left_out_and_named(golden):
         "data/sub-01/trials.csv": b"a,b\n1,2\n",
         "results.csv": b"a,b\n1,2\n",
         "stimuli/face.png": b"\x89PNG\r\n\x1a\n\x00\x00",
+        ".env": b"OPENAI_API_KEY=not-a-real-key\n",
+        "deploy/id_rsa": b"-----BEGIN KEY-----\n",
     }
     request = request_for(golden, files=files)
     held = blocks(request.text)
@@ -137,6 +140,8 @@ def test_lock_files_notebooks_and_generated_data_are_left_out_and_named(golden):
         ("data/sub-01/trials.csv", "generated data"),
         ("results.csv", "generated data"),
         ("stimuli/face.png", "not text"),
+        (".env", "a file that may hold credentials"),
+        ("deploy/id_rsa", "a file that may hold credentials"),
     ):
         assert f"candidate file {path}" not in held
         assert f'candidate file "{path}": {why}' in request.left_out
@@ -144,6 +149,7 @@ def test_lock_files_notebooks_and_generated_data_are_left_out_and_named(golden):
         assert path not in request.lines["candidate"]
     # None of these is source: the items judged from the files are still asked for.
     assert {"unstated", "code"} <= set(request.asked)
+    assert "not-a-real-key" not in request.text
     assert left_out_reason("src/task.py", b"x = 1\n", Budget()) == ("", False)
 
 
@@ -199,6 +205,14 @@ def test_pictures_of_both_sides_go_to_a_model_that_reads_images(golden, tmp_path
         golden, golden.files, ours, theirs, reads_images=True, budget=Budget(images=2), **folders
     )
     assert len(few.images) == 4
+
+    # Trials that cannot be paired (a phase is missing in one) are still shown.
+    short = copy.deepcopy(theirs)
+    for trial in short["sessions"][0]["rendered"]["trials"]:
+        trial["pictures"] = trial["pictures"][1:]
+    unpaired = build_request(golden, golden.files, ours, short, reads_images=True, **folders)
+    shown = blocks(unpaired.text)["pictures"]
+    assert sum("candidate" in label for label in shown) == 4 and "stimulus" in unpaired.asked
 
     blind = build_request(golden, golden.files, ours, theirs, reads_images=False, **folders)
     assert blind.images == () and "pictures" not in blocks(blind.text)
@@ -525,6 +539,7 @@ def test_a_candidate_with_no_finished_session_scores_zero_and_no_model_is_asked(
     assert found.score.total == 0.0 and found.score.complete
     assert found.levels["runs"] == "none" and found.levels["design"] is None
     assert found.record["requests"] == 0
+    assert found.not_assessed["unstated"] == "the candidate has no finished session"
 
 
 def test_a_session_that_finished_on_one_clock_only_is_a_partial_run(golden):

@@ -205,6 +205,10 @@ def _review(args: argparse.Namespace) -> int:
             return 0 if found.ok else 1
         project = Path(args.candidate)
         files = {path: body for path, body, _ in blobs_from_dir(project, untracked=True)}
+        if out.resolve().is_relative_to(project.resolve()):
+            # An output folder inside the candidate's is not part of the candidate.
+            inside = out.resolve().relative_to(project.resolve()).as_posix() + "/"
+            files = {path: body for path, body in files.items() if not path.startswith(inside)}
         hidden += [p for p in _hidden(project, out) if p not in hidden]
         reviews = review_candidate(
             golden,

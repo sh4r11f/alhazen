@@ -75,6 +75,10 @@ def test_a_reference_that_changed_is_refused_and_both_sums_are_said(tmp_path):
             {"faults": [{**FAULTS[0], "item": "speed"}]},
             "faults, entry 1: item 'speed' is not a rubric item",
         ),
+        (
+            {"faults": [{**FAULTS[0], "item": ["timing"]}]},
+            "faults, entry 1: item ['timing'] is not a rubric item",
+        ),
         ({"faults": [FAULTS[0], FAULTS[0]]}, "name 'fixation-one-frame-long' is used twice"),
         (
             {"faults": [{**FAULTS[0], "edits": []}]},

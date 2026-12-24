@@ -83,7 +83,15 @@ def kept_calls(folder: Path, reviewer: Reviewer, repeat: int) -> review_module.A
             for m in messages
         ]
         what = json.dumps(
-            [reviewer.provider, reviewer.model, system, said, max_tokens, repeat],
+            [
+                reviewer.provider,
+                reviewer.model,
+                reviewer.base_url,
+                system,
+                said,
+                max_tokens,
+                repeat,
+            ],
             sort_keys=True,
         )
         path = folder / (hashlib.sha256(what.encode("utf-8")).hexdigest() + ".json")
@@ -106,8 +114,8 @@ def _write(path: Path, data: Any) -> None:
 
 
 def kept_evidence(files: Mapping[str, bytes], folder: Path, settings: Settings) -> Evidence:
-    """The evidence for ``files`` in ``folder``: read back when it was collected from the
-    same files with the same seeds and limits, else collected and written there."""
+    """The evidence for ``files`` in ``folder``: read back when it was collected whole from
+    the same files with the same seeds and limits, else collected and written there."""
     source = {
         "files": files_sha256(files),
         "seeds": list(settings.seeds),
@@ -129,7 +137,9 @@ def kept_evidence(files: Mapping[str, bytes], folder: Path, settings: Settings) 
         protect=settings.protect,
     )
     found.write(folder)
-    if found.isolation:  # without a sandbox nothing was run: try again next time
+    # A record with a part missing (no sandbox, no window) is made again next time: the
+    # host may have what it lacked.
+    if found.isolation and not found.not_produced:
         _write(mark, source)
     return found
 
