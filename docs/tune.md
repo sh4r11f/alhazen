@@ -9,6 +9,9 @@ alhazen tune evidence PROJECT --out DIR [--seed N ...] [--trials N]
 alhazen tune compare REFERENCE_DIR CANDIDATE_DIR [--json]
 ```
 
+`PROJECT`'s files are those of a snapshot (no `.venv`, no data folders); in a git work
+tree, the files git tracks and the new ones it does not ignore.
+
 In Python: `alhazen.agent.tuning.collect(files, seeds=..., images=folder)` returns an
 `Evidence`, and `alhazen.agent.tuning.compare(reference, candidate)` returns the rows.
 
@@ -44,7 +47,8 @@ network), the X server included, and is read back as data. Without the sandbox n
 run. Without `Xvfb` or PsychoPy the sessions are run and no picture is made. In both cases
 `not_produced` in `evidence.json` names the part and the reason. A session that crashes,
 never ends or records nothing is an outcome in the record (`crashed`, `timed_out`,
-`no_trials`), not an error.
+`no_trials`), not an error. The screen of a break between blocks is not counted among the
+pictures of the trial before it.
 
 ## What the comparison measures
 
@@ -58,6 +62,9 @@ name:
   maximum);
 - keys: presses of each key, presses followed by an event within a frame, and how the
   trials they were pressed in ended (`completed`, `success`).
+
+A part that either record says was not produced is a row of its own, not aligned: two
+records with nothing in them are not two experiments that agree.
 
 Each row has the measure, the value in each experiment, the difference and the place in
 each `evidence.json` the value comes from. Sessions are paired by their order in `run.py`;

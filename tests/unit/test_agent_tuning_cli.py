@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import sys
 
+import pytest
 from tests.unit.test_agent_tuning_compare import experiment
 
 from alhazen.agent.isolated import Checker
@@ -58,3 +60,32 @@ def test_evidence_without_a_sandbox_writes_what_was_not_produced(tmp_path, capsy
     written = load(out)
     assert written.seeds == [3, 4] and written.sessions == []
     assert [p.name for p in out.iterdir()] == ["evidence.json"]
+
+
+def test_a_project_measured_from_its_own_environment_keeps_that_environment(tmp_path, monkeypatch):
+    from alhazen.cli import tune_cli
+
+    project, out = tmp_path / "experiment", tmp_path / "out"
+    for name in (".venv", "data", "configs"):
+        (project / name).mkdir(parents=True)
+    assert tune_cli._hidden(project, out) == [project, out]
+    monkeypatch.setattr(sys, "prefix", str(project / ".venv"))
+    assert tune_cli._hidden(project, out) == [project / "configs", project / "data", out]
+
+
+def test_files_git_does_not_track_yet_are_part_of_the_project(tmp_path):
+    import shutil
+    import subprocess
+
+    from alhazen.platform_client.bundles import blobs_from_dir
+
+    if shutil.which("git") is None:
+        pytest.skip("no git on this host")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text("data/\n")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "old.csv").write_text("ignored")
+    (tmp_path / "new.yaml").write_text("n: 1")
+    subprocess.run(["git", "add", ".gitignore"], cwd=tmp_path, check=True)
+    assert [b[0] for b in blobs_from_dir(tmp_path)] == [".gitignore"]
+    assert [b[0] for b in blobs_from_dir(tmp_path, untracked=True)] == [".gitignore", "new.yaml"]

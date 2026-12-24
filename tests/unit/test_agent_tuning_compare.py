@@ -238,3 +238,13 @@ def test_a_moving_stimulus_is_one_stretch_and_trials_pair_by_their_pictures():
     # Equal trials first, then the same kinds of pictures in order of duration.
     assert pair_trials([short, long], [late, short]) == ([(0, 1), (1, 0)], [], [])
     assert pair_trials([short], [[{"kind": "fixed", "frames": 30}]]) == ([], [0], [0])
+
+
+def test_two_records_with_nothing_in_them_are_not_reported_as_equal():
+    empty = {"sessions": [], "not_produced": [{"part": "sessions", "why": "no sandbox"}]}
+    rows = differences(compare(empty, empty))
+    assert [(r.measure, r.reference, r.candidate, r.aligned) for r in rows] == [
+        ("not produced: sessions", ["no sandbox"], ["no sandbox"], False)
+    ]
+    (row,) = differences(compare(empty, {"sessions": []}))
+    assert (row.reference_at, row.candidate, row.candidate_at) == ("not_produced", None, "")

@@ -18,13 +18,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.unit.test_agent_session import GOOD, WRONG_MAPPING, project
+from tests.unit.test_agent_session import GOOD, TASK_YAML, WRONG_MAPPING, project
 
 from alhazen._scaffold import scaffold
 from alhazen.agent.isolated import Checker
 from alhazen.agent.tuning import Evidence, Limits, collect, compare, load
 from alhazen.agent.tuning import evidence as evidence_module
 from alhazen.agent.tuning.compare import (
+    block_counts,
     differences,
     intervals,
     key_table,
@@ -145,7 +146,8 @@ def test_a_scaffolded_experiment_is_run_twice_and_rendered(tmp_path):
     assert "/tmp/" not in text
     again = load(out)
     assert again.as_dict() == json.loads(text)
-    assert differences(compare(evidence, again)) == []
+    unlike = differences(compare(evidence, again))
+    assert [r.measure for r in unlike] == ["not produced: pictures"] * (not a_window_can_open())
 
 
 @pytest.mark.sandbox
@@ -170,13 +172,17 @@ def test_keys_are_recorded_and_a_growing_interval_shows_only_on_the_moving_clock
         {"part": "pictures", "why": "no folder was given for the pictures"}
     ]
 
+    # No pictures on either side: listed as not measured, beside what was.
+    no_pictures = "not produced: pictures"
     swapped = differences(compare(reference, collect(project(WRONG_MAPPING))))
     assert {row.measure for row in swapped} == {
+        no_pictures,
         "session 1: key 'left': trials ended as",
         "session 1: key 'right': trials ended as",
     }
 
     late = differences(compare(reference, collect(project(AFTER_BOOKKEEPING))))
+    late = [row for row in late if row.measure != no_pictures]
     assert late and all("(moving clock)" in row.measure for row in late)
     gap = next(r for r in late if "trial end to the next trial start" in r.measure)
     # The whole 50 ms interval now follows the bookkeeping instead of holding it.
@@ -197,11 +203,17 @@ assert DRAWN.count("make_fixation") == 2
 @pytest.mark.sandbox
 @pytest.mark.slow
 def test_a_picture_that_a_key_press_ended_is_marked_in_the_timeline(tmp_path):
-    if not a_window_can_open():
-        pytest.skip("no off-screen X server or no PsychoPy on this host")
     evidence = collect(project(DRAWN), images=tmp_path, limits=Limits(rendered_trials=2))
     (session,) = evidence.sessions
     rendered = session["rendered"]
+    if not a_window_can_open():
+        # Python 3.13 has no PsychoPy, a host may have no Xvfb: said, and nothing drawn.
+        assert rendered["outcome"] != "rendered" and rendered["trials"] == []
+        assert [m["part"] for m in evidence.not_produced] == ["pictures"]
+        assert [r.measure for r in differences(compare(evidence, evidence))] == [
+            "not produced: pictures"
+        ]
+        return
     assert (rendered["outcome"], len(rendered["trials"])) == ("rendered", 2)
     # One trial of each tilt, though the first two trials of this seed are the same one.
     assert sorted(t["condition"]["tilt_deg"] for t in rendered["trials"]) == [-10.0, 10.0]
@@ -214,6 +226,30 @@ def test_a_picture_that_a_key_press_ended_is_marked_in_the_timeline(tmp_path):
         assert [s["kind"] for s in segments(trial)] == ["key", "fixed"]
     assert press_to_picture(session) == [2, 2]
     assert differences(compare(evidence, evidence)) == []
+
+
+@pytest.mark.sandbox
+@pytest.mark.slow
+def test_the_screen_of_a_break_between_blocks_is_not_a_picture_of_the_trial(tmp_path):
+    two_blocks = TASK_YAML.replace(
+        "n_per_condition: 4", "n_per_condition: 2\n  blocks:\n    n_blocks: 2"
+    )
+    assert "n_blocks" in two_blocks
+    evidence = collect(
+        project(DRAWN, two_blocks), images=tmp_path, limits=Limits(rendered_trials=6)
+    )
+    (session,) = evidence.sessions
+    assert block_counts(session) == [4, 4]
+    if not a_window_can_open():
+        assert session["rendered"]["trials"] == []
+        return
+    assert session["rendered"]["outcome"] == "rendered"
+    # The fourth trial is followed by the break, whose own screen is left out.
+    shapes = [
+        [(p["first_frame"], p["frames"]) for p in t["pictures"]]
+        for t in session["rendered"]["trials"]
+    ]
+    assert shapes == [[(0, 3), (3, 1)]] * 6
 
 
 @pytest.mark.sandbox
@@ -368,3 +404,18 @@ def test_a_moving_stimulus_keeps_evenly_spaced_images_and_says_so(tmp_path):
     assert (held["thinned"], held["frames"], len(held["kept"])) == (False, 30, 1)
     on_disk = sorted(p.name for p in tmp_path.glob("*.png"))
     assert on_disk == sorted([*moving["kept"], *held["kept"]])
+
+
+def test_a_folder_the_experiment_replaced_with_a_link_is_not_read(tmp_path):
+    outside = tmp_path / "outside"
+    (outside / "pictures").mkdir(parents=True)
+    (outside / "record.jsonl").write_text('{"k": "end", "status": "finished"}\n')
+    (outside / "listing.json").write_text('{"sessions": [{"task": "t"}]}')
+    (outside / "pictures" / "trial-0001-picture-00000.png").write_bytes(PNG + b"host file")
+    work = tmp_path / "check"
+    work.mkdir()
+    (work / "tuning").symlink_to(outside, target_is_directory=True)
+    assert evidence_module._lines(work) == []
+    assert evidence_module._read_listing(work)["sessions"] == []
+    kept = evidence_module._keep_image(work, tmp_path / "out", "trial-0001-picture-00000.png")
+    assert kept is None and not (tmp_path / "out").exists()
