@@ -178,6 +178,11 @@ class Taps:
         self._delays = delays
         self._before_build = before_build
         self._condition: frozenset[str] = frozenset()
+        self._on: dict[str, Callable[[], None]] = {}
+
+    def on(self, name: str, call: Callable[[], None]) -> None:
+        """Call ``call`` each time the session emits the event ``name``."""
+        self._on[name] = call
 
     def wire(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
         """``build_session``'s arguments as ``run.py`` gave them, with the clock and the
@@ -210,6 +215,8 @@ class Taps:
             t=event.t,
             payload=event.payload,
         )
+        if event.name in self._on:
+            self._on[event.name]()
 
     def _wrap(self, task: Any) -> None:
         build_trial, score = task.build_trial, task.score

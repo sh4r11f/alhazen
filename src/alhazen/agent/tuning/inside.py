@@ -22,6 +22,7 @@ read back as data.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import runpy
@@ -140,6 +141,11 @@ def run_session(request: dict[str, Any], project: Path, out: Path) -> None:
         from alhazen.config.loader import load_rig
 
         monitor = load_rig(rig).monitor
+        if importlib.util.find_spec("psychopy") is None:
+            version = ".".join(str(part) for part in sys.version_info[:2])
+            reason = f"PsychoPy is not installed for this Python ({version}), so no window opens"
+            stream.write("end", status="no_window", reason=reason)
+            return
         try:
             server = render.start_x_server(monitor.width_px, monitor.height_px)
         except render.NoXServer as missing:
@@ -171,6 +177,9 @@ def run_session(request: dict[str, Any], project: Path, out: Path) -> None:
     def build_session(**arguments: Any) -> Any:
         runner = real(**taps.wire(arguments))
         taps.listen(runner)
+        if pictures is not None:
+            # A break between blocks draws its own screen: not a picture of the trial.
+            taps.on("PAUSED", lambda: pictures.end(taps.clock.now()))
         return runner
 
     builder.build_session = build_session
