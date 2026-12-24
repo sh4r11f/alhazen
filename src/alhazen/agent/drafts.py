@@ -327,7 +327,7 @@ class Job:
     secrets: providers.RequestSecrets = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        self.secrets = providers.RequestSecrets(self.base_url)
+        self.secrets = providers.RequestSecrets(self.base_url, key=self.key)
 
 
 @dataclass
@@ -760,7 +760,7 @@ def generate(job: Job, budget: Budget) -> Outcome:
     except InvalidRequest as error:
         raise DraftStopped(
             job.secrets.text(stopped_message(error, budget)),
-            redact_report(getattr(error, "session", None), job.secrets),
+            redact_checks(getattr(error, "session", None), job.secrets),
         ) from None
     except providers.ProviderError as error:
         raise providers.ProviderError(
@@ -776,17 +776,24 @@ def stopped_message(error: Exception, budget: Budget) -> str:
     return f"{text} No experiment was saved ({budget.spent()})."
 
 
-def redact_report(value: Any, secrets: providers.RequestSecrets) -> Any:
-    if isinstance(value, str):
-        return secrets.text(value)
+def redact_attempt(attempt: dict[str, Any], secrets: providers.RequestSecrets) -> dict[str, Any]:
+    return (
+        {**attempt, "reason": secrets.text(attempt["reason"])} if "reason" in attempt else attempt
+    )
+
+
+def redact_checks(value: Any, secrets: providers.RequestSecrets) -> Any:
     if isinstance(value, list):
-        return [redact_report(item, secrets) for item in value]
+        return [redact_checks(item, secrets) for item in value]
     if isinstance(value, dict):
         return {
             name: (
-                {secrets.text(label): count for label, count in item.items()}
-                if name == "responses" and isinstance(item, dict)
-                else redact_report(item, secrets)
+                secrets.text(item)
+                if name in ("line", "reason", "table", "tail") and isinstance(item, str)
+                else [secrets.text(line) for line in item]
+                if name in ("assumptions", "inherited", "mismatches", "notes", "static")
+                and isinstance(item, list)
+                else redact_checks(item, secrets)
             )
             for name, item in value.items()
         }

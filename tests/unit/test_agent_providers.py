@@ -52,7 +52,7 @@ class TestProviders:
         assert opener.requests[0].get_header("X-gateway") == "token"
 
     def test_a_transport_error_cannot_expose_the_endpoint_or_header_values(self):
-        marker, token = "path-marker", "header-marker"
+        marker, token = "private-path-marker", "private-header-marker"
         base = f"https://gateway.example/{marker}"
         url = f"{base}/v1/chat/completions"
         opener = FakeOpener({f"POST {url}": urllib.error.URLError(f"{url} {marker} {token}")})
@@ -69,6 +69,15 @@ class TestProviders:
                 headers=lambda: {"X-Gateway": token},
             )
         assert marker not in str(failed.value) and token not in str(failed.value)
+
+    def test_redaction_preserves_public_values_but_always_hides_the_base_path_and_key(self):
+        secrets = providers.RequestSecrets("https://gateway.example/api", key="K")
+        public = ("api", "1", providers.ANTHROPIC_VERSION, "application/json; charset=utf-8")
+        secrets.add_headers({str(i): value for i, value in enumerate(public)})
+        assert secrets.text(" ".join(public)) == " ".join(public)
+        assert secrets.text("https://gateway.example/api /api K") == (
+            "[redacted] [redacted] [redacted]"
+        )
 
     def test_each_provider_builds_its_own_request_shape(self):
         turns = [Message("user", "hi"), Message("assistant", "hello"), Message("user", "more")]

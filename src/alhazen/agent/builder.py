@@ -214,7 +214,7 @@ def build(
         combined = {**start.files, **done.written}
         generated = _settle(job, budget, lambda: check_draft_files(combined))
         generated = _settle(job, budget, lambda: attachments.merge_source(generated, sources))
-        report = _generation(provider, done, budget, model, starter=start)
+        report = _generation(provider, done, budget, model, job.secrets, starter=start)
     else:
         original = dict(base)
         sources = attachments.source_files(uploads, original)
@@ -250,9 +250,8 @@ def build(
                 {p: raw for p, raw in generated.items() if p not in sources}, sources
             ),
         )
-        report = _generation(provider, done, budget, model)
+        report = _generation(provider, done, budget, model, job.secrets)
     report["knowledge"] = guide_report
-    report = drafts.redact_report(report, job.secrets)
     report["endpoint"] = "custom" if base_url else "default"
     return Built(files=generated, summary=job.secrets.text(done.summary), report=report)
 
@@ -270,6 +269,7 @@ def _generation(
     done: drafts.Outcome,
     budget: drafts.Budget,
     model: str,
+    secrets: providers.RequestSecrets,
     *,
     starter: drafts.Starter | None = None,
 ) -> dict[str, Any]:
@@ -278,6 +278,7 @@ def _generation(
     report = budget.report()
     generation: dict[str, Any] = {
         **report,
+        "attempts": [drafts.redact_attempt(attempt, secrets) for attempt in report["attempts"]],
         "files": sorted(done.written),
         "deleted": list(done.deleted),
         "batches": sum(1 for a in report["attempts"] if a.get("outcome") == "written"),
@@ -295,5 +296,5 @@ def _generation(
         "stop": done.last.stop,
         "usage": dict(report["usage"]),
         "generation": generation,
-        "checks": done.checks,
+        "checks": drafts.redact_checks(done.checks, secrets),
     }

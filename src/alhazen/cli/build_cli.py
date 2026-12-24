@@ -106,15 +106,13 @@ def run(args: argparse.Namespace) -> int:
     base_url = (
         args.base_url if args.base_url is not None else os.environ.get("ALHAZEN_AGENT_BASE_URL")
     )
-    secrets = RequestSecrets(base_url)
     out = Path(args.out)
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
-        return _fail(
-            args, secrets.text(f"{out} exists and is not an empty folder; nothing was written")
-        )
+        return _fail(args, f"{out} exists and is not an empty folder; nothing was written")
     key, variable = _key(args.provider, os.environ)
     if not key:
         return _fail(args, f"no API key: set {variable} in the environment")
+    secrets = RequestSecrets(base_url, key=key)
     try:
         if args.methods is not None:
             brief = Path(args.methods).read_text(encoding="utf-8")
@@ -152,24 +150,24 @@ def run(args: argparse.Namespace) -> int:
             base_url=base_url,
         )
     except PlatformError as error:
-        return _fail(args, secrets.text(str(error).replace(key, "[key]")))
+        return _fail(args, secrets.text(str(error)))
     # The draft took minutes: the folder is checked again, so a build that finished
     # meanwhile is not written over.
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
-        return _fail(args, secrets.text(f"{out} is no longer empty; nothing was written"))
+        return _fail(args, f"{out} is no longer empty; nothing was written")
     _write(out, built.files)
     report = built.report
     if args.json:
         print(
             json.dumps(
-                {"ok": True, "out": secrets.text(str(out)), "summary": built.summary, **report},
+                {"ok": True, "out": str(out), "summary": built.summary, **report},
                 indent=2,
                 default=str,
             )
         )
         return 0
     usage = report["usage"]
-    print(secrets.text(f"Wrote {len(built.files)} files to {out}"))
+    print(f"Wrote {len(built.files)} files to {out}")
     if built.summary:
         print(built.summary)
     line = (report.get("checks") or {}).get("line")

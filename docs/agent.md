@@ -194,6 +194,8 @@ Only use a gateway you trust with the provider key and the experiment descriptio
 
 Python also accepts `headers=`: a mapping that overrides request headers, or a
 zero-argument callable returning a mapping. The agent calls it before each
-request so it can supply rotating tokens. Endpoint URLs and header values are
-not reported; echoed values are redacted from build diagnostics. The report
-records only `endpoint: default` or `endpoint: custom`.
+request so it can supply rotating tokens. Build diagnostics redact the endpoint
+URL, its path, the provider key, and individual path segments and header values
+of at least 16 characters, excluding public provider constants and content
+types. Structured report fields are preserved; the endpoint is recorded as
+`endpoint: default` or `endpoint: custom`.

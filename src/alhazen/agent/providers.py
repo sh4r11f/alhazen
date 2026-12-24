@@ -515,24 +515,44 @@ def generation_budget(provider_id: str, model: str) -> tuple[int, int]:
 Opener = Callable[..., Any]
 Headers = Mapping[str, str] | Callable[[], Mapping[str, str]]
 
+_CONTENT_TYPE = re.compile(
+    r"(?:application|audio|example|font|haptics|image|message|model|multipart|text|video)"
+    r"/[a-z0-9!#$&^_.+*-]+(?:\s*;.*)?",
+    re.IGNORECASE,
+)
+
+
+def _possible_credential(value: str) -> bool:
+    return (
+        len(value) >= 16
+        and value not in (ANTHROPIC_VERSION, "alhazen")
+        and not _CONTENT_TYPE.fullmatch(value.strip())
+    )
+
 
 class RequestSecrets:
     """Redact endpoint and header values, including headers from earlier requests."""
 
-    def __init__(self, base_url: str | None = None) -> None:
-        self._values: set[str] = set()
+    def __init__(self, base_url: str | None = None, *, key: str = "") -> None:
+        self._values = {key} if key else set()
         if base_url:
-            self._values.update((base_url, base_url.rstrip("/")))
+            self._values.update(value for value in (base_url, base_url.rstrip("/")) if value)
             try:
                 path = urlsplit(base_url).path
             except ValueError:
                 return
-            for value in (path.rstrip("/"), *path.split("/")):
-                self._values.update((value, unquote(value)))
-            self._values.discard("")
+            path = path.rstrip("/")
+            if path:
+                self._values.update((path, unquote(path)))
+                for segment in path.split("/"):
+                    self._values.update(
+                        value
+                        for value in (segment, unquote(segment))
+                        if _possible_credential(value)
+                    )
 
     def add_headers(self, values: Mapping[str, str]) -> None:
-        self._values.update(value for value in values.values() if value)
+        self._values.update(value for value in values.values() if _possible_credential(value))
 
     def text(self, text: str) -> str:
         if not self._values:
@@ -761,10 +781,7 @@ def complete(
     url, request_headers, body = p.build(key, model, system, messages, max_tokens)
     if base_url:
         url = _endpoint(url, base_url)
-    secrets = _secrets if _secrets is not None else RequestSecrets(base_url)
-    if base_url or headers is not None:
-        secrets.add_headers(request_headers)
-        secrets.add_headers({"provider key": key})
+    secrets = _secrets if _secrets is not None else RequestSecrets(base_url, key=key)
     if headers is not None:
         try:
             extra = dict(headers() if callable(headers) else headers)

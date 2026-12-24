@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -34,12 +35,13 @@ from tests.unit.test_agent_batched_drafts import (
     REQUIRED,
     TASK,
     TITLE,
+    Clock,
     Provider,
     body_for,
     plan,
     reply,
 )
-from tests.unit.test_agent_review import FakeChecker, passing
+from tests.unit.test_agent_review import FakeChecker, failing, passing
 
 from alhazen.agent import Built, build, builder, drafts, isolated, prompts, providers
 from alhazen.agent.attachments import Attachment
@@ -247,13 +249,68 @@ def test_the_spec_alone_can_change_in_plan_batch_and_repair(use, tmp_path, as_pa
     }
 
 
+@pytest.mark.parametrize("route", ["openai", "a/stop"])
+def test_gateway_does_not_redact_structured_build_metadata(route):
+    base_url = f"https://gateway.example.com/{route}"
+    model = "openai/gpt-5"
+    answers = openai_answers(planned(*REQUIRED), {"files": {p: body_for(p) for p in REQUIRED}})
+    for answer in answers:
+        answer["model"] = model + "-snapshot"
+    opener = FakeOpener({f"POST {base_url}/v1/chat/completions": answers})
+
+    built = ask(base_url=base_url, opener=opener, model=model, checker=FakeChecker(passing()))
+    report = built.report
+    assert report["provider"] == "openai" and report["endpoint"] == "custom"
+    assert report["model"] == model + "-snapshot" and report["stop"] == "stop"
+    digest = report["knowledge"]["sha256"]
+    assert re.fullmatch(r"[0-9a-f]{64}", digest)
+    assert digest == hashlib.sha256(prompts.knowledge().encode()).hexdigest()
+    generation = report["generation"]
+    assert generation["files"] == sorted(REQUIRED) and generation["deleted"] == []
+    assert generation["starter"]["package"] == PKG
+    assert [attempt["stage"] for attempt in generation["attempts"]] == ["plan", "files"]
+    assert all(attempt["stop"] == "stop" for attempt in generation["attempts"])
+    assert report["checks"]["static"] == "passed"
+
+
+def test_an_invalid_gateway_url_keeps_its_error_readable():
+    opener = FakeOpener({})
+    with pytest.raises(drafts.DraftStopped, match="The provider base URL must be an HTTP"):
+        ask(base_url="/", opener=opener)
+    assert not opener.requests
+
+
+def test_a_gateway_with_a_short_header_preserves_the_default_report_and_summary():
+    base_url = "https://gateway.example/api/symbolic-proxy-for/token/secret-long-gateway-id-987654"
+    summary = "1000 input tokens; wrote tests/test_api_rules.py and src/tokenizer/task.py"
+
+    def run(url, **options):
+        answers = openai_answers(
+            planned(*REQUIRED, summary=summary), {"files": {p: body_for(p) for p in REQUIRED}}
+        )
+        report = passing()
+        report.steps[0] = replace(report.steps[0], tail="11 tests passed")
+        opener = FakeOpener({f"POST {url}/v1/chat/completions": answers})
+        return ask(opener=opener, checker=FakeChecker(report), clock=Clock(), **options)
+
+    default = run("https://api.openai.com")
+    custom = run(base_url, base_url=base_url, headers={"X-Test-Flag": "1"})
+
+    assert default.report["endpoint"] == "default"
+    assert custom.report == {**default.report, "endpoint": "custom"}
+    assert custom.summary == default.summary == summary
+    assert custom.report["checks"]["execution"]["steps"][0]["tail"] == "11 tests passed"
+
+
 def test_custom_gateway_rotates_headers_and_does_not_report_echoed_secrets(caplog):
     caplog.set_level(logging.DEBUG)
-    echoed = f"{BASE_URL} {ENDPOINT_MARKER} {HEADER_MARKER}-0 {HEADER_MARKER}-1"
+    echoed = f"{BASE_URL} {ENDPOINT_MARKER} {HEADER_MARKER}-0 {HEADER_MARKER}-1 {KEY}"
     planned_body = planned(*REQUIRED, summary=echoed)
-    answers = openai_answers(planned_body, {"files": {p: body_for(p) for p in REQUIRED}})
-    answers[-1]["model"] = echoed
-    answers[-1]["choices"][0]["finish_reason"] = echoed
+    answers = openai_answers(
+        planned_body,
+        {"files": {p: body_for(p) for p in REQUIRED}},
+        {"files": {TASK: body_for(TASK)}, "note": "fixed"},
+    )
     opener = FakeOpener({f"POST {OPENAI_URL}": answers})
     issued: list[str] = []
 
@@ -261,15 +318,19 @@ def test_custom_gateway_rotates_headers_and_does_not_report_echoed_secrets(caplo
         issued.append(f"{HEADER_MARKER}-{len(issued)}")
         return {"authorization": issued[-1], "accept": "application/custom+json"}
 
-    built = ask(base_url=BASE_URL, headers=headers, opener=opener)
+    checked = passing()
+    checked.steps[0] = replace(checked.steps[0], tail=echoed)
+    checker = FakeChecker(failing("tests (pytest)", echoed), checked)
+    built = ask(base_url=BASE_URL, headers=headers, opener=opener, checker=checker)
     assert built.report["endpoint"] == "custom"
     assert "usage" in built.report
-    assert len(issued) == len(opener.requests) == 2
+    assert len(issued) == len(opener.requests) == 3
     assert [r.get_header("Authorization") for r in opener.requests] == issued
     assert all(r.get_header("Accept") == "application/custom+json" for r in opener.requests)
     public = json.dumps(built.report) + built.summary + caplog.text
-    assert all(secret not in public for secret in (BASE_URL, ENDPOINT_MARKER, HEADER_MARKER))
+    assert all(secret not in public for secret in (BASE_URL, ENDPOINT_MARKER, HEADER_MARKER, KEY))
     assert not any(value in public for value in issued)
+    assert "failed steps" in caplog.text and "[redacted]" in caplog.text
 
 
 @pytest.mark.parametrize("provider_failure", [False, True])
@@ -372,7 +433,7 @@ def test_the_key_is_never_printed_logged_or_written(cli, use, caplog):
     # Not even when the provider's own message repeats it.
     use(lambda call: providers.ProviderError(f"OpenAI refused the key {KEY}", 401))
     code, stdout, stderr = run(into=out.with_name("second"))
-    assert code == 1 and KEY not in stdout + stderr and "[key]" in stderr
+    assert code == 1 and KEY not in stdout + stderr and "[redacted]" in stderr
     assert not out.with_name("second").exists()
 
 
@@ -453,13 +514,39 @@ def test_the_cli_uses_the_gateway_without_printing_it(cli, monkeypatch, from_opt
     monkeypatch.setenv(
         "ALHAZEN_AGENT_BASE_URL", "https://unused.example" if from_option else BASE_URL
     )
-    echoed = f"{BASE_URL} {ENDPOINT_MARKER} {KEY}"
+    build_with_gateway = builder.build
+    monkeypatch.setattr(
+        builder,
+        "build",
+        lambda **opts: build_with_gateway(headers={"X-Token": HEADER_MARKER}, **opts),
+    )
+    echoed = f"{BASE_URL} {ENDPOINT_MARKER} {HEADER_MARKER} {KEY}"
     opener = FakeOpener({f"POST {OPENAI_URL}": http_error(403, {"error": {"message": echoed}})})
     monkeypatch.setattr(providers.urllib.request, "urlopen", opener)
     code, stdout, stderr = run(*args, "--json")
     assert code == 1 and "403" in json.loads(stdout)["error"]
     assert [r.full_url for r in opener.requests] == [OPENAI_URL]
-    assert all(secret not in stdout + stderr for secret in (BASE_URL, ENDPOINT_MARKER, KEY))
+    assert all(
+        secret not in stdout + stderr for secret in (BASE_URL, ENDPOINT_MARKER, HEADER_MARKER, KEY)
+    )
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_the_cli_reports_the_written_path_verbatim_with_a_gateway(cli, monkeypatch, as_json):
+    run, out = cli
+    base_url = "https://gateway.example.com/openai"
+    answers = openai_answers(planned(*REQUIRED), {"files": {p: body_for(p) for p in REQUIRED}})
+    opener = FakeOpener({f"POST {base_url}/v1/chat/completions": answers})
+    monkeypatch.setattr(providers.urllib.request, "urlopen", opener)
+    out = out.with_name("openai")
+
+    code, stdout, _ = run("--base-url", base_url, *(["--json"] if as_json else []), into=out)
+
+    assert code == 0 and (out / TASK).is_file()
+    if as_json:
+        assert json.loads(stdout)["out"] == str(out)
+    else:
+        assert f" files to {out}\n" in stdout
 
 
 def test_methods_and_attachments_are_read_from_files(cli, use, tmp_path):
