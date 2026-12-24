@@ -248,3 +248,21 @@ def test_two_records_with_nothing_in_them_are_not_reported_as_equal():
     ]
     (row,) = differences(compare(empty, {"sessions": []}))
     assert (row.reference_at, row.candidate, row.candidate_at) == ("not_produced", None, "")
+
+
+def test_a_rendering_that_stopped_early_is_not_compared_as_a_whole_one():
+    # Both stopped after the same two trials of twelve: every duration row is equal.
+    reference, candidate = experiment(), experiment()
+    for record in (reference, candidate):
+        record.sessions[0]["rendered"].update(outcome="partial", asked=12, missing=10)
+    rows = compare(reference, candidate)
+    lone = [row for row in rows if not row.aligned]
+    assert [(r.measure, r.reference, r.candidate, r.reference_at) for r in lone] == [
+        ("session 1: trials asked for and not rendered", 10, 10, "sessions/0/rendered")
+    ]
+    assert lone[0].differs
+    # One side whole, the other not.
+    whole = experiment()
+    whole.sessions[0]["rendered"].update(asked=2, missing=0)
+    (lone_row,) = [row for row in compare(whole, candidate) if not row.aligned]
+    assert (lone_row.reference, lone_row.candidate) == (0, 10)

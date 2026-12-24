@@ -21,10 +21,13 @@ at its time limit leaves what it had recorded until then.
 
 from __future__ import annotations
 
+import contextlib
+import importlib
 import json
 import math
 import random
-from collections.abc import Callable, Mapping
+import time
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -257,6 +260,53 @@ class Taps:
         task.score = recorded_score
 
 
+# Read before the time functions are replaced, so that what these modules bound when they
+# were imported (a queue's timeout, a child process's deadline) stays on real time.
+_REAL_TIME_FIRST = (
+    "asyncio",
+    "concurrent.futures",
+    "multiprocessing",
+    "queue",
+    "sched",
+    "selectors",
+    "socket",
+    "subprocess",
+    "threading",
+)
+
+
+@contextlib.contextmanager
+def session_time(clock: Any) -> Iterator[None]:
+    """While this is open, ``time.monotonic`` and ``time.perf_counter`` (and their ``_ns``
+    forms) read the session's clock.
+
+    A task's simulated subject usually asks the time itself, by calling one of them or by
+    binding it as a default argument when its module is imported. On real time its presses
+    would come due against a session that runs on simulated time. ``time.time`` and
+    ``time.sleep`` are left alone, and so is everything bound before this opens: the
+    standard library's waits, the window's own library, the X server's start. The step's
+    limits are kept by the sandbox, outside this process."""
+    for name in _REAL_TIME_FIRST:
+        with contextlib.suppress(ImportError):
+            importlib.import_module(name)
+    names = ("monotonic", "perf_counter", "monotonic_ns", "perf_counter_ns")
+    real = {name: getattr(time, name) for name in names}
+
+    def seconds() -> float:
+        return float(clock.now())
+
+    def nanoseconds() -> int:
+        return int(clock.now() * 1e9)
+
+    try:
+        for name in names:
+            setattr(time, name, nanoseconds if name.endswith("_ns") else seconds)
+        yield
+    finally:
+        for name, function in real.items():
+            setattr(time, name, function)
+
+
 def settings(arguments: Mapping[str, Any]) -> dict[str, Any]:
     """What ``run.py`` gave ``build_session``, as the record keeps it: a value as it is, a
     configuration model as its fields, an object (the task, a device) as its class. The
@@ -275,4 +325,13 @@ def settings(arguments: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-__all__ = ["Delays", "RecordFull", "Stream", "Taps", "columns", "plain", "settings"]
+__all__ = [
+    "Delays",
+    "RecordFull",
+    "Stream",
+    "Taps",
+    "columns",
+    "plain",
+    "session_time",
+    "settings",
+]

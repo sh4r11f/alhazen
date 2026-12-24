@@ -443,6 +443,21 @@ def _pictures(name: str, ref: Mapping[str, Any], cand: Mapping[str, Any], at: st
     ours, theirs = _rendered(ref), _rendered(cand)
     where = f"{at}/rendered/trials"
     rows = [_row(f"{name}: rendered trials", len(ours), len(theirs), where, where)]
+    missing = [int((s.get("rendered") or {}).get("missing") or 0) for s in (ref, cand)]
+    if any(missing) and (ours or theirs):
+        # Part of what was asked for: equal counts of what was rendered say nothing of
+        # the trials that were not. (Nothing rendered at all is "not produced: pictures".)
+        rows.append(
+            Row(
+                f"{name}: trials asked for and not rendered",
+                missing[0],
+                missing[1],
+                None,
+                f"{at}/rendered",
+                f"{at}/rendered",
+                aligned=False,
+            )
+        )
     a, b = [segments(t) for t in ours], [segments(t) for t in theirs]
     pairs, left, right = pair_trials(a, b)
     for i, j in pairs:

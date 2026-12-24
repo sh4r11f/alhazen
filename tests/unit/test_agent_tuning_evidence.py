@@ -21,7 +21,7 @@ import pytest
 from tests.unit.test_agent_session import GOOD, TASK_YAML, WRONG_MAPPING, project
 
 from alhazen._scaffold import scaffold
-from alhazen.agent.isolated import Checker
+from alhazen.agent.isolated import Checker, Step
 from alhazen.agent.tuning import Evidence, Limits, collect, compare, load
 from alhazen.agent.tuning import evidence as evidence_module
 from alhazen.agent.tuning.compare import (
@@ -72,6 +72,15 @@ def a_window_can_open() -> bool:
 
 
 # ------------------------------------------------------------------ in the sandbox
+@pytest.mark.sandbox
+@pytest.mark.slow
+def test_sessions_beyond_the_limit_are_named_as_not_run(tmp_path):
+    evidence = collect(scaffolded(tmp_path), limits=Limits(sessions=0))
+    assert evidence.sessions == [] and len(evidence.listing["left_out"]) == 1
+    (missing,) = [m for m in evidence.not_produced if m["part"] == "sessions"]
+    assert missing["why"].startswith("1 of the 1 sessions run.py declares were not run")
+
+
 @pytest.mark.sandbox
 @pytest.mark.slow
 def test_a_scaffolded_experiment_is_run_twice_and_rendered(tmp_path):
@@ -190,6 +199,67 @@ def test_keys_are_recorded_and_a_growing_interval_shows_only_on_the_moving_clock
 
 
 # The tilt task with something to see: a fixation point up until the key is pressed.
+# The usual simulated subject: it asks the time itself and presses 300 ms after the cue.
+TIMED_OBSERVER = """class ScriptedObserver:
+    def __init__(self{argument}) -> None:
+        self._tilt: float | None = None
+        self._due: float | None = None
+
+    def on_event(self, event) -> None:
+        if event.name == "TRIAL_START":
+            self._tilt = float(event.payload["tilt_deg"])
+            self._due = None
+        elif event.name == "RESPONSE_CUE" and self._tilt is not None:
+            self._due = {now}() + 0.3
+
+    def poll(self) -> ResponseSample:
+        if self._due is None or self._tilt is None or {now}() < self._due:
+            return ResponseSample()
+        self._due = None
+        return ResponseSample(keys=(KEY_FOR_TILT[self._tilt],))
+
+
+"""
+
+
+def timed(argument: str, now: str) -> str:
+    start, end = GOOD.index("class ScriptedObserver:"), GOOD.index("class TiltTaskTask(Task):")
+    observer = TIMED_OBSERVER.format(argument=argument, now=now)
+    return (
+        GOOD[:start].replace("import numpy", "import time\n\nimport numpy")
+        + (
+            observer.replace(
+                "self._due: float | None = None",
+                "self._now = now\n" + " " * 8 + "self._due: float | None = None",
+            )
+            if argument
+            else observer
+        )
+        + GOOD[end:]
+    )
+
+
+@pytest.mark.sandbox
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("argument", "now"),
+    [
+        ("", "time.monotonic"),  # called where it is needed
+        (", now=time.monotonic", "self._now"),  # bound when the module is imported
+        (", now=time.perf_counter", "self._now"),
+    ],
+)
+def test_a_simulated_subject_that_asks_the_time_itself_is_on_the_session_clock(argument, now):
+    # A second to answer: in real time the whole session is over before the press is due.
+    yaml = TASK_YAML.replace("ms: 30000}", "ms: 1000}")
+    (session,) = collect(project(timed(argument, now), yaml)).sessions
+    for clock in ("still", "moving"):
+        run = session["runs"][clock]
+        assert (run["outcome"], len(run["trials"])) == ("finished", 8), clock
+        assert [t["alhazen"]["outcome"] for t in run["trials"]] == ["CORRECT"] * 8, clock
+        assert sorted(k["key"] for k in run["keys"]) == ["left"] * 4 + ["right"] * 4, clock
+
+
 DRAWN = GOOD.replace(
     'stimuli={"grating": NullStimulus("grating")}',
     'stimuli={"grating": make_fixation(setup.display, setup.screen, 0.5)}',
@@ -468,3 +538,90 @@ def test_a_psychopy_that_does_not_import_leaves_the_pictures_not_produced(tmp_pa
         'PsychoPy could not be imported (ImportError: Library "GLU" not found.), '
         "so no window opens",
     )
+
+
+# ---------------------------------------------------------------- a step a limit ended
+@pytest.mark.parametrize(
+    ("status", "said"),
+    [
+        (152, "the step was ended by SIGXCPU (the step's limit on processor time)"),  # wrapped
+        (-24, "the step was ended by SIGXCPU (the step's limit on processor time)"),
+        (153, "the step was ended by SIGXFSZ (the step's limit on the size of a file)"),
+        (-11, "the step was ended by SIGSEGV"),
+        (0, ""),
+        (1, ""),
+        (None, ""),
+    ],
+)
+def test_a_step_that_a_signal_ended_names_the_signal_and_its_limit(status, said):
+    assert evidence_module.ended_by_signal(status) == said
+
+
+def test_a_killed_step_s_reason_is_the_signal_and_not_the_last_line_printed():
+    step = Step("session", False, 284.0, 152, False, "seed: 1 (as given with --seed)\n")
+    trials = [{"recorded": True}, {"recorded": True}, {"recorded": False}]
+    assert evidence_module._outcome(step, {"trials": trials, "end": {}}, "finished") == (
+        "killed",
+        "the step was ended by SIGXCPU (the step's limit on processor time), "
+        "with 3 trials built and 2 recorded",
+    )
+
+
+class StoppedEarly:
+    """A checker whose rendering step was killed after ``rendered`` trials."""
+
+    def __init__(self, rendered: int, status: int | None = 152) -> None:
+        self.rendered, self.status, self.asked_for = rendered, status, {}
+
+    def run_module(self, files, module, arguments, **asked):
+        self.asked_for = asked
+        trials = [{"n": n, "condition": {"c": n}, "recorded": True} for n in range(1, 13)]
+        record = {"trials": trials, "end": {}, "rendered": trials[: self.rendered]}
+        step = Step("rendered trials", False, 284.0, self.status, self.status is None, "seed: 1")
+        return step, record
+
+
+def render(checker: StoppedEarly, tmp_path: Path) -> dict[str, Any]:
+    request = {"do": "render", "trials": list(range(1, 13))}
+    session = [{"n": n, "condition": {"c": n}} for n in range(1, 13)]
+    return evidence_module._render(
+        checker,
+        {},
+        request,
+        2000,
+        Limits(),
+        tmp_path / "session-01",
+        session,  # type: ignore[arg-type]
+    )
+
+
+def test_a_rendering_that_stops_early_keeps_its_trials_and_says_how_many_are_missing(tmp_path):
+    checker = StoppedEarly(10)
+    rendered = render(checker, tmp_path)
+    assert (rendered["outcome"], rendered["asked"], rendered["missing"]) == ("partial", 12, 2)
+    assert [t["n"] for t in rendered["trials"]] == list(range(1, 11))
+    assert rendered["reason"] == (
+        "2 of the 12 trials asked for were not rendered: the step was ended by SIGXCPU "
+        "(the step's limit on processor time), with 12 trials built and 12 recorded"
+    )
+    # The step has the rendering's own time, and processor time for every processor.
+    assert checker.asked_for["seconds"] == Limits().render_seconds
+    assert checker.asked_for["cpu_seconds"] == Limits().render_seconds * (os.cpu_count() or 1)
+
+    timed_out = render(StoppedEarly(3, status=None), tmp_path)
+    assert (timed_out["outcome"], timed_out["missing"]) == ("partial", 9)
+    assert "stopped at its time limit after 284 s" in timed_out["reason"]
+
+    nothing = render(StoppedEarly(0), tmp_path)
+    assert (nothing["outcome"], nothing["missing"], nothing["trials"]) == ("killed", 12, [])
+
+
+def test_the_processor_time_of_a_step_is_its_own_seconds_unless_more_is_given(monkeypatch):
+    from alhazen.agent import isolated
+
+    given: list[int] = []
+    monkeypatch.setattr(isolated, "_limits", lambda seconds: given.append(seconds))
+    checker = Checker(lambda argv, work: [sys.executable, "-c", "pass"], "none (test)")
+    for cpu in (None, 80.0):
+        checker.run_module({}, "x", name="s", seconds=20, read=lambda work: None, cpu_seconds=cpu)
+    assert given[0] in (24, 25) and given[1] == 85  # the step's own, less what had passed

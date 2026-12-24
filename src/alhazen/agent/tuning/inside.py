@@ -14,7 +14,8 @@ read back as data.
   session is the one ``run.py`` builds, with every setting it gives it. The one thing
   replaced, in this process only, is the ``build_session`` the modes call: the same
   function, given the same arguments plus the simulated clock and the taps
-  (``recording``).
+  (``recording``). While ``run.py`` runs, ``time.monotonic`` and ``time.perf_counter``
+  read that clock too, so a simulated subject that asks the time itself is on it.
 - ``{"do": "render", ..., "trials", "max_changes"}``: the same session again with a real
   window in place of the simulated display (``render``), stopped once the trials asked for
   have been shown; pictures to ``pictures/``.
@@ -195,7 +196,8 @@ def run_session(request: dict[str, Any], project: Path, out: Path) -> None:
     sys.argv = [str(project / "run.py"), *argv]
     status, reason = "finished", ""
     try:
-        runpy.run_path(str(project / "run.py"), run_name="__main__")
+        with recording.session_time(taps.clock):
+            runpy.run_path(str(project / "run.py"), run_name="__main__")
     except SystemExit as stop:
         if stop.code not in (0, None):
             status, reason = "stopped", f"run.py ended with status {stop.code}"

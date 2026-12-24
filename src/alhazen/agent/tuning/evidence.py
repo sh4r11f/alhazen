@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
@@ -53,8 +54,9 @@ class Limits:
 
     rendered_trials: int = 12  # per session
     picture_changes: int = 60  # images kept per rendered trial before thinning
-    sessions: int = 8  # task and parameter file pairs
+    sessions: int = 32  # task and parameter file pairs
     step_seconds: float = 300  # one session, once
+    render_seconds: float = 900  # one session's rendered trials
     total_seconds: float = 3600  # the whole run
     rows: int = 5_000
     events: int = 60_000
@@ -143,6 +145,15 @@ def collect(
         "problem": problem,
         "left_out": [_name(s) for s in declared[limits.sessions :]],
     }
+    if evidence.listing["left_out"]:
+        left_out = evidence.listing["left_out"]
+        evidence.not_produced.append(
+            {
+                "part": "sessions",
+                "why": f"{len(left_out)} of the {len(declared)} sessions run.py declares were "
+                f"not run (the limit is {limits.sessions}): " + ", ".join(left_out),
+            }
+        )
     if not declared:
         evidence.not_produced = [
             {"part": "sessions", "why": problem},
@@ -176,9 +187,13 @@ def collect(
         session["runs"]["moving"].pop("settings", None)
         chosen = choose(session["runs"]["still"]["trials"], limits.rendered_trials)
         if not chosen:
-            rendered = _not_rendered("the session built no trial to render")
+            rendered = _not_rendered(
+                "no trial was asked for"
+                if limits.rendered_trials <= 0
+                else "the session built no trial to render"
+            )
         elif images is None:
-            rendered = _not_rendered("no folder was given for the pictures")
+            rendered = _not_rendered("no folder was given for the pictures", len(chosen))
         else:
             rendered = _render(
                 checker,
@@ -194,7 +209,9 @@ def collect(
                 images / f"session-{number + 1:02d}",
                 session["runs"]["still"]["trials"],
             )
-        if rendered["outcome"] != "rendered":
+        if rendered["outcome"] == "partial":
+            no_pictures[f"session {number + 1}: {rendered['reason']}"] = None
+        elif rendered["outcome"] != "rendered":
             no_pictures[rendered["reason"]] = None
         session["rendered"] = rendered
         evidence.sessions.append(session)
@@ -221,6 +238,28 @@ def choose(trials: Sequence[Mapping[str, Any]], limit: int) -> list[int]:
 # ------------------------------------------------------------------ reading back
 def _name(session: Mapping[str, Any]) -> str:
     return f"{session['task']} ({session['parameters'] or 'its own parameters'})"
+
+
+# The limits the sandbox sets on a step, by the signal the kernel sends when one is passed.
+_LIMIT_OF_SIGNAL = {
+    "SIGXCPU": "the step's limit on processor time",
+    "SIGXFSZ": "the step's limit on the size of a file",
+    "SIGKILL": "sent from outside: the limit on memory or processor time, or the host",
+}
+
+
+def ended_by_signal(status: int | None) -> str:
+    """What to say of a step that a signal ended, and "" for one that left by itself. A
+    process the sandbox wraps reports the signal as 128 plus its number."""
+    if status is None or 0 <= status <= 128 or status > 192:
+        return ""
+    number = -status if status < 0 else status - 128
+    try:
+        name = signal.Signals(number).name
+    except ValueError:
+        name = f"signal {number}"
+    limit = _LIMIT_OF_SIGNAL.get(name)
+    return f"the step was ended by {name}" + (f" ({limit})" if limit else "")
 
 
 def _said(step: Step, otherwise: str) -> str:
@@ -354,6 +393,11 @@ def _outcome(step: Step, record: Mapping[str, Any], done: str) -> tuple[str, str
         )
     if step.exit is None and not status:
         return "not_run", step.tail.strip()[:400]
+    killed = ended_by_signal(step.exit)
+    if killed:
+        return "killed", (
+            f"{killed}, with {len(record['trials'])} trials built and {recorded} recorded"
+        )
     if status == "finished" and done == "finished":
         if recorded:
             return "finished", ""
@@ -402,8 +446,15 @@ def _run(
     return {"outcome": outcome, "reason": reason, "seconds": step.seconds, **record}
 
 
-def _not_rendered(reason: str) -> dict[str, Any]:
-    return {"outcome": "not_produced", "reason": reason, "seconds": 0.0, "trials": []}
+def _not_rendered(reason: str, asked: int = 0) -> dict[str, Any]:
+    return {
+        "outcome": "not_produced",
+        "reason": reason,
+        "seconds": 0.0,
+        "asked": asked,
+        "missing": asked,
+        "trials": [],
+    }
 
 
 def _render(
@@ -415,8 +466,9 @@ def _render(
     images: Path,
     session_trials: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
+    asked = len(request["trials"])
     if seconds < 5:
-        return _not_rendered("the evidence run's total time was used up")
+        return _not_rendered("the evidence run's total time was used up", asked)
 
     def read(work: Path) -> dict[str, Any]:
         lines = _lines(work)
@@ -424,21 +476,41 @@ def _render(
         record["rendered"] = _rendered_trials(lines, record, work, images)
         return record
 
+    seconds = min(seconds, limits.render_seconds)
     step, record = checker.run_module(
-        files, MODULE, [json.dumps(request)], name="rendered trials", seconds=seconds, read=read
+        files,
+        MODULE,
+        [json.dumps(request)],
+        name="rendered trials",
+        seconds=seconds,
+        read=read,
+        # The software renderer draws on every processor at once, and processor time is
+        # counted over all of them: the step's own time is what limits it.
+        cpu_seconds=seconds * (os.cpu_count() or 1),
     )
     outcome, reason = _outcome(step, record, "shown")
     conditions = {t["n"]: t["condition"] for t in session_trials}
     for trial in record["rendered"]:
         trial["same_condition_as_session"] = conditions.get(trial["n"]) == trial["condition"]
-    if record["rendered"] and outcome in ("shown", "finished", "ended_early"):
+    missing = max(0, asked - len(record["rendered"]))
+    if outcome in ("shown", "finished"):
+        reason = "the session ended before the trials to render were shown" if missing else ""
+        if not record["rendered"]:
+            reason = "no picture was recorded"
+    if not missing:
         outcome, reason = "rendered", ""
-    elif outcome in ("shown", "finished"):
-        outcome, reason = "not_produced", "no picture was recorded"
+    elif record["rendered"]:
+        # What was rendered is kept, and never passes for all that was asked for.
+        outcome = "partial"
+        reason = f"{missing} of the {asked} trials asked for were not rendered: {reason}"
+    elif outcome in ("shown", "finished", "ended_early"):
+        outcome = "not_produced"
     return {
         "outcome": outcome,
         "reason": reason,
         "seconds": step.seconds,
+        "asked": asked,
+        "missing": missing,
         "folder": images.name,
         "trials": record["rendered"],
     }

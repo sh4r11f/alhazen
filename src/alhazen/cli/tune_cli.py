@@ -94,7 +94,7 @@ def _evidence(args: argparse.Namespace) -> int:
         name = f"{session['task']} ({session['parameters'] or 'its own parameters'})"
         print(
             f"{_plain(name)}, seed {session['seed']}: {_plain(runs)}; "
-            f"{len(rendered['trials'])} trials rendered"
+            f"{len(rendered['trials'])} of {rendered.get('asked', 0)} trials rendered"
         )
     for missing in evidence.not_produced:
         said = _plain(f"{missing['part']}: {missing['why']}")

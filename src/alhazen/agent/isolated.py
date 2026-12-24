@@ -641,6 +641,7 @@ class Checker:
         work: Path,
         deadline: float,
         seconds: float | None = None,
+        cpu_seconds: float | None = None,
     ) -> Step:
         left = deadline - self.clock()
         if left < 5:
@@ -659,7 +660,7 @@ class Checker:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
-                preexec_fn=_limits(int(limit) + 5),
+                preexec_fn=_limits(int(limit if cpu_seconds is None else cpu_seconds) + 5),
             )
         except OSError as error:
             return Step(name, False, 0.0, None, False, f"Could not start: {error}")
@@ -714,10 +715,13 @@ class Checker:
         name: str,
         seconds: float,
         read: Callable[[Path], _Read],
+        cpu_seconds: float | None = None,
     ) -> tuple[Step, _Read]:
         """Copy ``files`` into a temporary project and run ``python -m module arguments``
         there as one step: the same sandbox, environment and limits as every step of
-        ``run``, stopped after ``seconds``. ``module`` is one of alhazen's own, which the
+        ``run``, stopped after ``seconds``. Its processor time is limited to the same
+        number of seconds, or to ``cpu_seconds`` for a step whose work runs on several
+        threads at once. ``module`` is one of alhazen's own, which the
         sandbox already holds; the project's files are what it works on. The check folder
         is ``read`` before it is removed, whether or not the step succeeded, and what
         ``read`` returns comes back with the step; ``read`` gets the folder and must take
@@ -731,6 +735,7 @@ class Checker:
                 work,
                 self.clock() + seconds,
                 seconds,
+                cpu_seconds,
             )
             return step, read(work)
 

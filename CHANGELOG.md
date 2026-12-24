@@ -38,6 +38,9 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   prints the measured differences between two such records without using any name the
   experiments chose. `alhazen.agent.tuning` is the same in Python; `Checker.run_module`
   runs one of alhazen's modules in the sandbox. No model is called.
+  The experiment's own reads of `time.monotonic` and `time.perf_counter` get the session's
+  clock, so its simulated subject answers on simulated time. A step ended by a signal says
+  which; rendering that stops early keeps its trials and is marked `partial`.
 
 - Experiment builds can replace the experiment spec independently of the alhazen reference,
   and can use a compatible provider gateway with optional rotating request headers.

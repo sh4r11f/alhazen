@@ -42,6 +42,40 @@ session has the shipped trial counts and every setting `run.py` gives it.
   that fell in it. A trial with more than 60 changes keeps evenly spaced images and says
   `thinned`; every change stays in the timeline.
 
+### Whose clock
+
+The session's clock is simulated. The experiment's own code usually asks the time itself:
+a simulated subject calls `time.monotonic()` to decide when its key press is due, or binds
+it as a default argument when its module is imported. So in the process that runs
+`run.py`, for as long as `run.py` runs, these four read the session's clock:
+
+| Replaced | Left as it is |
+| --- | --- |
+| `time.monotonic`, `time.perf_counter`, `time.monotonic_ns`, `time.perf_counter_ns` | `time.time`, `time.sleep`, `time.process_time`, `datetime` |
+
+The experiment's modules are imported after the replacement, so a function bound at import
+is the replaced one. Code that waits on real time is not touched: the standard library's
+threads, queues, selectors and subprocesses are imported first and wait in C; the X server
+is started before `run.py`; PsychoPy and pyglet keep their own clocks. The step's limits on
+time, processor time, memory and files are kept by the sandbox from outside the process
+and do not read these functions. An experiment that waits for the clock to move without
+flipping a frame or calling the session's clock never ends, and is stopped at the step's
+limit (`timed_out`).
+
+### Limits
+
+Each run of a session is one step with its own limits. A still or moving run has 300 s. A
+rendered run has 900 s, and as much processor time as that on every processor, since the
+software renderer draws on several threads. One evidence run has 3600 s in all and covers
+the first 32 sessions `run.py` declares; `listing.left_out` and `not_produced` name any
+others.
+
+A step that a signal ended says which, and the limit that sends it (`SIGXCPU`: processor
+time), with outcome `killed`. When rendering stops early, the trials already rendered stay
+in the record, `rendered.outcome` is `partial`, `rendered.asked` and `rendered.missing`
+count the trials, and `not_produced` says how many are missing and why. `compare` then
+gives a row "trials asked for and not rendered", not aligned.
+
 Everything runs inside the process sandbox of `alhazen build`'s checks (bubblewrap, no
 network), the X server included, and is read back as data. Without the sandbox nothing is
 run. Without `Xvfb` or PsychoPy the sessions are run and no picture is made. In both cases
@@ -78,6 +112,12 @@ press is marked and its duration is not compared.
   measures a display, a real clock, dropped frames or input latency.
 - **No subject.** Responses are the task's simulated subject's. A key mapping that the
   simulated subject follows faithfully looks the same in both experiments.
+- **One simulated rig, one session at a time.** The rig is 1920 by 1080 at 60 Hz and
+  57 cm, with no devices, and each session starts in a fresh copy of the project. A
+  parameter file that needs an eye tracker, a sync line, another refresh rate or viewing
+  distance, a measured calibration, or data from an earlier session is refused by the
+  experiment's own checks; the session's outcome is `stopped` or `crashed` with the
+  experiment's message.
 - **No practice label.** alhazen has no marker for practice trials. A practice block shows
   as a block with its own counts; a practice parameter file as its own session.
 - **Blocks without breaks.** A block is seen by alhazen's block-break event, so blocks run

@@ -102,6 +102,13 @@ def use_system_fonts(folder: Path) -> None:
     os.environ["FONTCONFIG_FILE"] = str(config)
 
 
+def _save(pixels: bytes, size: tuple[int, int], path: Path) -> None:
+    from PIL import Image
+
+    image = Image.frombuffer("RGBA", size, pixels, "raw", "RGBA", 0, -1)
+    image.convert("RGB").save(path)
+
+
 class Pictures:
     """The frames of the trials being rendered, as pictures: see the module's text.
     ``wanted`` are the trials (counted as they are built) to keep pictures of."""
@@ -136,9 +143,11 @@ class Pictures:
         """One frame was shown, at ``now``: ``pixels`` are its bytes, ``save`` writes it."""
         if self.trial is None:
             return
-        digest = hashlib.blake2b(pixels, digest_size=12).digest()
-        if digest != self._last:
-            self._last = digest
+        # Most frames repeat the one before: comparing the bytes costs far less than
+        # hashing them, and the hash is only needed for a picture that is new.
+        if pixels != self._last:
+            self._last = pixels
+            digest = hashlib.blake2b(pixels, digest_size=12).digest()
             name = ""
             if self._changes % self._stride == 0:
                 name = f"trial-{self.trial:04d}-picture-{self._changes:05d}.png"
@@ -214,10 +223,25 @@ class RenderDisplay(PsychoPyDisplay):
         self._require_open()
         # The frame about to be shown, read from the back buffer: after the swap the
         # software renderer's front buffer cannot be read back.
-        image = self.window._getFrame(buffer="back")
+        pixels, size = self._back_buffer()
         self.window.flip(clearBuffer=clear)
         self._advance(self.frame_period_s)
-        self._pictures.frame(image.tobytes(), image.save, self._now())
+        self._pictures.frame(pixels, lambda path: _save(pixels, size, path), self._now())
+
+    def _back_buffer(self) -> tuple[bytes, tuple[int, int]]:
+        """The back buffer's pixels as they are, bottom row first. An image is made of
+        them only for a picture that is kept (``_save``): making one for every frame was
+        most of the time a rendered trial took."""
+        import ctypes
+
+        from pyglet import gl
+
+        width, height = (int(n) for n in self.window.frameBufferSize)
+        buffer = (ctypes.c_ubyte * (width * height * 4))()
+        gl.glReadBuffer(gl.GL_BACK)
+        gl.glPixelStorei(gl.GL_PACK_ALIGNMENT, 1)
+        gl.glReadPixels(0, 0, width, height, gl.GL_RGBA, gl.GL_UNSIGNED_BYTE, buffer)
+        return bytes(buffer), (width, height)
 
     def clear(self) -> None:
         """Before a rendered trial is built: what was drawn while nothing was shown is
