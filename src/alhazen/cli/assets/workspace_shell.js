@@ -665,14 +665,16 @@
   function live() {
     const s = cur(), total = () => (est.answer && est.answer.counts && est.answer.counts.trials) || 0;
     const kept = run.state === 'running' ? null : s || K.last;
-    const page = kept && B.trialMode(kept.mode) && kept.hasData && kept.page === 'figures/live_monitor.html' && kept.root && kept.dataId;
+    const recorded = kept && B.trialMode(kept.mode) && kept.hasData && kept.root && kept.dataId;
+    const page = recorded && kept.page === 'figures/live_monitor.html';
     if (run.state === 'running' && s) { Live.start(document.body, {run: s.launch, started: s.started, total: total(), restart: run.fresh, onDone, media: (d) => B.sessionMedia(s, d)}); run.fresh = false; }
     else if ((run.state === 'done' || run.state === 'stopped') && s) Live.final(document.body, {run: s.launch});
     /* The last run's record, of a launch without trials: its report is read once, into the same place. */
     else if (s || K.last) { const x = s || K.last; if (!B.trialMode(x.mode) && x.launch) Live.final(document.body, {run: x.launch}); else Live.stop(); }
     else Live.stop();
     Live.root = Live.root || document.body;
-    Live.saved(page ? K.runQuery(kept) : '');
+    const drops = recorded && !['running', 'starting', 'stopping'].includes(kept.status) && document.querySelector('[data-live="drops"]');
+    Live.saved(page || drops ? K.runQuery(kept) : '', page);
   }
   function tick() {
     const t = mmss(Live.t);

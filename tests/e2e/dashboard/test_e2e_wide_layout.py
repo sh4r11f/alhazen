@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import Any
 import pytest
 from dashboard_e2e import Dashboard, Page, scaffold, wait_for
 from playwright.sync_api import expect
-from test_e2e_sessions import launch, put, setup, switch
+from test_e2e_sessions import choose_rig, fitted, launch, put, setup, switch
 
 from alhazen.cli.monitor_proxy import saved_page
 from alhazen.live_monitor.panels import frame_intervals_panel
@@ -671,6 +672,32 @@ def test_live_frame_drops_and_accuracy_denominators(
     capture("results-trial-attempts", ".results .dials")
     tab.set_viewport_size({"width": 1440, "height": 900})
     capture("results-trial-attempts-wide", ".results .dials")
+
+
+def test_finished_frame_drops_without_a_live_monitor(
+    page: Page, dashboard: Dashboard, experiment: Path, request: pytest.FixtureRequest
+) -> None:
+    rig = fitted(dashboard, "no-live-monitor", live_monitor={"enabled": False})
+    rig_id = dashboard.rig(rig)["id"]
+    request.addfinalizer(lambda: dashboard.post("/api/machine-rigs/delete", {"id": rig_id}))
+    pid = setup(page, dashboard, "simulate")
+    choose_rig(page, rig)
+    put(page, "usubject", "framedropsnomonitor")
+    put(page, "uinitials", "AB")
+    switch(page, "headless", True)
+    run = launch(page, dashboard)
+    finished = dashboard.wait_run(run["id"], 90)
+    assert finished["status"] == "completed"
+    folder = next((experiment / "data-rehearsal").rglob("sub-framedropsnomonitor/ses-*/run-*"))
+    assert not (folder / "figures/live_monitor.html").exists()
+
+    page.open(f"#/results?project={pid}")
+    dial = page.page.get_by_role("img", name="Dropped frames (", exact=False).locator("text")
+    expect(dial).to_have_text(re.compile(r"^\d+$"))
+    count = dial.text_content()
+
+    page.open(f"#/live?project={pid}")
+    expect(page.page.locator('[data-live="drops"]')).to_have_text(count)
 
 
 def test_simulated_monitor_cards_stay_put_and_fill_their_room(

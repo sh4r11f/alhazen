@@ -335,6 +335,13 @@ def _table_file(folder: Path, kind: str, card: dict[str, Any] | None) -> Path | 
     return candidates[0] if candidates else None
 
 
+def _table_card(folder: Path) -> dict[str, Any] | None:
+    try:
+        return _read_json(folder / "session.json")
+    except (OSError, ValueError):
+        return None
+
+
 def _count_lines(path: Path) -> int:
     """Data rows in a CSV by counting line ends, without parsing it: the
     listing must stay quick on a folder of hundreds of runs. A quoted cell
@@ -701,13 +708,7 @@ class DataView:
         problems: list[str] = []
         for run_id in run_ids:
             folder = _run_folder(root.path, run_id)
-            card = None
-            if (folder / "session.json").is_file():
-                try:
-                    card = _read_json(folder / "session.json")
-                except (OSError, ValueError):
-                    card = None  # said in the run's own detail; the glob finds the file
-            path = _table_file(folder, kind, card)
+            path = _table_file(folder, kind, _table_card(folder))
             if path is None:
                 raise FileNotFoundError(f"The run {run_id} has no {kind} table")
             header, rows, count, frame_drops = _read_csv(
@@ -803,13 +804,29 @@ class DataView:
         and Session setup show beside that page, so they agree with its panels.
         The last live report was read up to a few seconds before the end and can
         be a trial short. ``available`` is False when the run saved no monitor
-        page or its snapshot cannot be read."""
+        page or its snapshot cannot be read. With no page, the saved frame
+        table can still supply the drop count."""
         from alhazen.cli.monitor_proxy import saved_state
         from alhazen.cli.workspace_live import summarize
 
         folder = _run_folder(self._root(project_id, root_id).path, run_id)
         try:
             state = saved_state(path_inside(folder, SAVED_PAGES[0]).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            drops = None
+            try:
+                path = _table_file(folder, "frames", _table_card(folder))
+                if path is not None:
+                    _, _, _, drops = _read_csv(
+                        path_inside(folder, path.relative_to(folder).as_posix()),
+                        0,
+                        run_id,
+                        [],
+                        count_drops=True,
+                    )
+            except (OSError, ValueError):
+                pass
+            return {"available": False, "frame_drops": drops}
         except (OSError, ValueError):
             state = None
         if state is None:
