@@ -565,11 +565,20 @@ def test_launch_bar_shows_estimate_refusal_without_fix(page: Page, dashboard: Da
 def test_live_frame_drops_and_accuracy_denominators(
     page: Page, dashboard: Dashboard, tmp_path: Path
 ) -> None:
+    tab = page.page
+
+    def estimate(route: Any) -> None:
+        response = route.fetch()
+        data = response.json()
+        if data.get("counts"):
+            data["counts"]["trials"] = 3
+        route.fulfill(response=response, json=data)
+
+    tab.route("**/api/estimate", estimate)
     pid = setup(page, dashboard, "simulate")
     put(page, "usubject", "framelabels")
     put(page, "uinitials", "AB")
     switch(page, "headless", True)
-    tab = page.page
     tab.set_viewport_size({"width": 390, "height": 900})
     frame_drops = None
     final = {}
@@ -580,11 +589,19 @@ def test_live_frame_drops_and_accuracy_denominators(
         ["", False],
         ["", False],
     ]
+    accuracy = {
+        "trials": len(trials),
+        "completed": 3,
+        "success": {"of": 3, "success": 2},
+        "outcomes": [
+            {"label": "correct", "name": "Correct", "count": 2},
+            {"label": "wrong", "name": "Wrong", "count": 1},
+            {"label": "fixation_break", "name": "Fixation break", "count": 2},
+        ],
+    }
 
     def live_report(route: Any) -> None:
-        report = dict(
-            available=True, trials=5, completed=3, success={"of": 3, "success": 2}, outcomes=[]
-        )
+        report = {"available": True, **accuracy}
         if frame_drops is not None:
             report["frame_drops"] = frame_drops
         route.fulfill(json=report)
@@ -592,10 +609,7 @@ def test_live_frame_drops_and_accuracy_denominators(
     def final_report(route: Any) -> None:
         response = route.fetch()
         final.update(response.json())
-        route.fulfill(
-            response=response,
-            json={**final, "trials": 5, "completed": 3, "success": {"of": 3, "success": 2}},
-        )
+        route.fulfill(response=response, json={**final, **accuracy})
 
     def trials_table(route: Any) -> None:
         route.fulfill(json={"columns": ["success", "completed"], "rows": trials})
@@ -607,26 +621,31 @@ def test_live_frame_drops_and_accuracy_denominators(
     def capture(name: str, selector: str) -> None:
         tab.locator(selector).screenshot(path=tmp_path / f"{name}.png")
 
-    def label_fits(label: str) -> bool:
+    def label_fits(label: str, copies: int) -> bool:
         return tab.evaluate(
-            """label => {
+            """([label, copies]) => {
                 const elements = [...document.querySelectorAll('figcaption, .liveside .k')]
                     .filter(n => n.textContent === label);
-                return elements.length > 0 && elements.every(el => {
+                return elements.length === copies && elements.every(el => {
                     const {left, right} = el.getBoundingClientRect();
                     return left >= 0 && right <= innerWidth && el.scrollWidth <= el.clientWidth;
                 });
             }""",
-            label,
+            [label, copies],
         )
 
     launch_id = launch(page, dashboard)["id"]
     tab.evaluate("route => { location.hash = route }", f"#/live?project={pid}")
     counts = tab.locator(".liveside .counts")
     drops = counts.locator('[data-live="drops"]')
-    correct = tab.get_by_role("img", name="Correct (completed trials): 67%")
+    label = "Correct (2 of 3 completed trials)"
+    correct = tab.get_by_role("img", name=f"{label}: 67%")
     expect(correct).to_be_visible()
-    expect(counts.get_by_text("Correct (completed trials)", exact=True)).to_be_visible()
+    expect(counts.get_by_text(label, exact=True)).to_be_visible()
+    expect(counts.locator('[data-live="trials-n"]')).to_have_text("3 of 3")
+    expect(tab.locator('[data-live="outcomes"]')).to_have_text(
+        "Correct 2 · Wrong 1 · Fixation break 2"
+    )
     expect(drops).to_have_text("–")
     capture("live-missing-drops", ".liveside")
     frame_drops = 0
@@ -635,7 +654,7 @@ def test_live_frame_drops_and_accuracy_denominators(
     frame_drops = 6
     expect(drops).to_have_text("6")
     capture("live-changing-drops", ".liveside")
-    assert label_fits("Correct (completed trials)")
+    assert label_fits(label, 2)
 
     assert dashboard.wait_run(launch_id, 90)["status"] == "completed"
     wait_for(
@@ -648,8 +667,10 @@ def test_live_frame_drops_and_accuracy_denominators(
     expect(tab.get_by_role("img", name="Correct (2 of 5 trial attempts): 40%")).to_be_visible()
     drop_dial = tab.get_by_role("img", name="Dropped frames (", exact=False)
     expect(drop_dial.locator("text")).to_have_text(str(final["frame_drops"]))
-    assert label_fits("Correct (2 of 5 trial attempts)")
+    assert label_fits("Correct (2 of 5 trial attempts)", 1)
     capture("results-trial-attempts", ".results .dials")
+    tab.set_viewport_size({"width": 1440, "height": 900})
+    capture("results-trial-attempts-wide", ".results .dials")
 
 
 def test_simulated_monitor_cards_stay_put_and_fill_their_room(

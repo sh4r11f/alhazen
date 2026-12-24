@@ -253,10 +253,11 @@
     }
     if (rep !== drawnReport) {
       drawnReport = rep;
-      set('done', done); set('correct', rep && rep.success ? `${rep.success.success} / ${rep.success.of}` : '0 / 0');
+      const ok = rep?.success, label = ok ? `Correct (${ok.success} of ${ok.of} completed trials)` : 'Correct (completed trials)';
+      set('done', done); set('correct', ok ? `${ok.success} / ${ok.of}` : '0 / 0'); set('correct-k', label);
       /* The session's proportion correct, as the original Live session drew it beside the monitor. */
       const dial = L.root.querySelector('[data-live-dial]');
-      if (dial) { const ok = rep && rep.success ? rep.success : null, f = ok && ok.of ? ok.success / ok.of : 0, html = K.dial({fraction: f, value: ok && ok.of ? Math.round(100 * f) + '%' : '–', label: 'Correct (completed trials)', size: 96}); if (dial.dataset.key !== html) { dial.dataset.key = html; dial.innerHTML = html; } }
+      if (dial) { const f = ok && ok.of ? ok.success / ok.of : 0, html = K.dial({fraction: f, value: ok && ok.of ? Math.round(100 * f) + '%' : '–', label, size: 96}); if (dial.dataset.key !== html) { dial.dataset.key = html; dial.innerHTML = html; } }
       set('breaks', repeats(rep) ?? '–'); set('reward', rep && rep.reward != null ? rep.reward : '–');
       set('rt', rep && rep.rt && rep.rt.median != null ? Math.round(rep.rt.median) + ' ms' : '–');
       set('outcomes', rep && rep.outcomes.length ? rep.outcomes.map((o) => `${o.name} ${o.count}`).join(' · ') : 'No trial finished yet');

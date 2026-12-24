@@ -174,15 +174,15 @@ test('Live session shows measured zero and later frame drops; old reports show a
   assert.equal(drops(), '–');
 });
 
-for (const [success, correct, percent] of [
-  [{success: 2, of: 3}, '2 / 3', '67%'],
-  [{success: 0, of: 0}, '0 / 0', '–'],
-  [null, '0 / 0', '–'],
+for (const [success, correct, percent, label] of [
+  [{success: 2, of: 3}, '2 / 3', '67%', 'Correct (2 of 3 completed trials)'],
+  [{success: 0, of: 0}, '0 / 0', '–', 'Correct (0 of 0 completed trials)'],
+  [null, '0 / 0', '–', 'Correct (completed trials)'],
 ]) {
   test(`Live Correct uses completed trials: ${JSON.stringify(success)}`, async () => {
     const page = await started('simulate', '#/live', {}, {...REPORT, trials: 5, completed: 3, success});
     await page.settle();
-    const doc = page.document, label = 'Correct (completed trials)';
+    const doc = page.document;
     const value = doc.querySelector('[data-live="correct"]');
     assert.equal(value.textContent, correct);
     assert.equal(value.nextElementSibling.textContent, label);
