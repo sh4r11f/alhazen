@@ -104,6 +104,7 @@ def compare(
     cand = candidate.as_dict() if isinstance(candidate, Evidence) else candidate
     ours, theirs = list(ref.get("sessions") or []), list(cand.get("sessions") or [])
     rows = [_row("sessions", len(ours), len(theirs), "sessions", "sessions")]
+    rows += _not_produced(ref, cand)
     for index in range(max(len(ours), len(theirs))):
         at = f"sessions/{index}"
         if index >= len(ours) or index >= len(theirs):
@@ -123,6 +124,29 @@ def compare(
             continue
         rows += _session(index, ours[index], theirs[index], at)
     return rows
+
+
+def _not_produced(ref: Mapping[str, Any], cand: Mapping[str, Any]) -> list[Row]:
+    """A part either record lacks was not measured, so it is not aligned: two records
+    with nothing in them are not two experiments that agree."""
+    whys: dict[str, tuple[list[str], list[str]]] = {}
+    for side, record in enumerate((ref, cand)):
+        for missing in record.get("not_produced") or []:
+            if isinstance(missing, Mapping):
+                part = str(missing.get("part"))
+                whys.setdefault(part, ([], []))[side].append(str(missing.get("why")))
+    return [
+        Row(
+            f"not produced: {part}",
+            ours or None,
+            theirs or None,
+            None,
+            "not_produced" if ours else "",
+            "not_produced" if theirs else "",
+            aligned=False,
+        )
+        for part, (ours, theirs) in sorted(whys.items())
+    ]
 
 
 def _row(measure: str, reference: Any, candidate: Any, ref_at: str, cand_at: str) -> Row:
