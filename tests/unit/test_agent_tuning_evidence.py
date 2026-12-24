@@ -430,3 +430,41 @@ def test_a_session_run_py_left_with_a_status_says_what_it_printed_last():
         "stopped",
         "run.py ended with status 1: no window: the driver is missing",
     )
+
+
+def test_a_psychopy_that_does_not_import_leaves_the_pictures_not_produced(tmp_path, monkeypatch):
+    import importlib
+
+    from alhazen.agent.isolated import Step
+    from alhazen.agent.tuning import inside, render
+
+    class Server:
+        stopped = False
+
+        def terminate(self) -> None:
+            self.stopped = True
+
+    server = Server()
+    module = importlib.import_module
+
+    def no_glu(name: str, package: str | None = None) -> Any:
+        if name == "psychopy.visual":
+            raise ImportError('Library "GLU" not found.')
+        return module(name, package)
+
+    monkeypatch.setattr(inside.importlib.util, "find_spec", lambda name: object())
+    monkeypatch.setattr(render, "start_x_server", lambda width, height: server)
+    monkeypatch.setattr(render, "use_system_fonts", lambda out: None)
+    monkeypatch.setattr(inside.importlib, "import_module", no_glu)
+    (tmp_path / "tuning").mkdir()
+    inside.run_session({"seed": 1, "do": "render"}, tmp_path, tmp_path / "tuning")
+
+    assert server.stopped
+    lines = evidence_module._lines(tmp_path)
+    record = {"trials": [], "end": lines[-1]}
+    step = Step("render", True, 1.0, 0, False, "")
+    assert evidence_module._outcome(step, record, "rendered") == (
+        "no_window",
+        'PsychoPy could not be imported (ImportError: Library "GLU" not found.), '
+        "so no window opens",
+    )
