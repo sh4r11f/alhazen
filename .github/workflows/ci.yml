@@ -83,7 +83,9 @@ jobs:
       - name: Install bubblewrap for the sandbox tests (GitHub-hosted Linux)
         if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         run: |
-          sudo apt-get install -y -q bubblewrap
+          # xvfb: the off-screen X server `alhazen tune evidence` starts inside the
+          # sandbox to render trials (tests/unit/test_agent_tuning_evidence.py).
+          sudo apt-get install -y -q bubblewrap xvfb
           bwrap --version
           if ! bwrap --unshare-all --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 /usr/bin/true; then
             echo "bubblewrap may not make user namespaces: adding an AppArmor profile for it alone"
@@ -118,7 +120,7 @@ jobs:
         shell: bash
         run: |
           pytest -m sandbox -v -rA --no-cov -p no:cacheprovider | tee sandbox-tests.log
-          test "$(grep -c '^PASSED ' sandbox-tests.log)" -eq 7
+          test "$(grep -c '^PASSED ' sandbox-tests.log)" -eq 13
           ! grep -E '^(SKIPPED|FAILED|ERROR) ' sandbox-tests.log
       - name: import layering
         if: runner.os == 'Linux'

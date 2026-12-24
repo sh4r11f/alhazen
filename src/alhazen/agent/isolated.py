@@ -54,7 +54,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from importlib import metadata
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import alhazen
 from alhazen.agent import readback, sessions
@@ -152,6 +152,7 @@ class Report:
 
 
 Wrap = Callable[[Sequence[str], Path], list[str]]
+_Read = TypeVar("_Read")
 
 
 class SandboxRefused(Exception):
@@ -704,6 +705,35 @@ class Checker:
         except (OSError, subprocess.SubprocessError):
             return False
 
+    def run_module(
+        self,
+        files: Mapping[str, bytes],
+        module: str,
+        arguments: Sequence[str] = (),
+        *,
+        name: str,
+        seconds: float,
+        read: Callable[[Path], _Read],
+    ) -> tuple[Step, _Read]:
+        """Copy ``files`` into a temporary project and run ``python -m module arguments``
+        there as one step: the same sandbox, environment and limits as every step of
+        ``run``, stopped after ``seconds``. ``module`` is one of alhazen's own, which the
+        sandbox already holds; the project's files are what it works on. The check folder
+        is ``read`` before it is removed, whether or not the step succeeded, and what
+        ``read`` returns comes back with the step; ``read`` gets the folder and must take
+        what the step wrote through ``readback``."""
+        with tempfile.TemporaryDirectory(prefix="alhazen-draft-check-") as tmp:
+            work = Path(tmp).resolve()
+            _lay_out(work, files).mkdir(exist_ok=True)
+            step = self._step(
+                name,
+                [self.python, "-m", module, *arguments],
+                work,
+                self.clock() + seconds,
+                seconds,
+            )
+            return step, read(work)
+
     def run(
         self,
         files: Mapping[str, bytes],
@@ -728,15 +758,7 @@ class Checker:
         deadline = self.clock() + total
         with tempfile.TemporaryDirectory(prefix="alhazen-draft-check-") as tmp:
             work = Path(tmp).resolve()
-            project = work / "project"
-            for sub in ("home", "tmp", "sessions"):
-                (work / sub).mkdir()
-            for path, body in files.items():
-                target = project / path
-                if not target.resolve().is_relative_to(project.resolve()):
-                    continue  # paths were checked before; never write outside the project
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(body)
+            project = _lay_out(work, files)
             if (project / "tests").is_dir():
                 if self.has_pytest():
                     junit = work / "tmp" / "junit.xml"
@@ -831,6 +853,20 @@ class Checker:
             report.ran = False
             report.reason = report.reason or "the draft has no tests and no task to simulate"
         return report
+
+
+def _lay_out(work: Path, files: Mapping[str, bytes]) -> Path:
+    """The check folder's own folders and the project's files under ``work``; the project."""
+    project = work / "project"
+    for sub in ("home", "tmp", "sessions"):
+        (work / sub).mkdir()
+    for path, body in files.items():
+        target = project / path
+        if not target.resolve().is_relative_to(project.resolve()):
+            continue  # paths were checked before; never write outside the project
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(body)
+    return project
 
 
 MAX_JUNIT_BYTES = 4 * 1024 * 1024

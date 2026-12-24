@@ -158,6 +158,10 @@ def main(argv: list[str] | None = None) -> int:
     from alhazen.cli.build_cli import add_parser as add_build_parser
 
     add_build_parser(sub)
+    # `alhazen tune evidence|compare`: what an experiment does, recorded (alhazen.cli.tune_cli).
+    from alhazen.cli.tune_cli import add_parser as add_tune_parser
+
+    add_tune_parser(sub)
     calibrate = sub.add_parser("calibrate", help="check a monitor's geometry and gamma")
     calibrate_sub = calibrate.add_subparsers(dest="calibration")
     ruler = calibrate_sub.add_parser(
@@ -2564,6 +2568,12 @@ def _build(args: argparse.Namespace) -> int:
     return run(args)
 
 
+def _tune(args: argparse.Namespace) -> int:
+    from alhazen.cli.tune_cli import run
+
+    return run(args)
+
+
 # Packages that add `alhazen <command>` subcommands register an object (usually a module)
 # under the `alhazen.commands` entry point group. It provides add_parser(sub), which adds
 # the subparser named like the entry point, and run(args) -> int.
@@ -2634,6 +2644,7 @@ _COMMANDS: dict[str, Handler] = {
     "machine": lambda args, parser: _machine(args),
     "stimuli": lambda args, parser: _stimuli(args),
     "build": lambda args, parser: _build(args),
+    "tune": lambda args, parser: _tune(args),
     "preview": _stoppable(_preview),
     "new": _new,
     "run": lambda args, parser: _run_session(_with_explicit_flags(args)),

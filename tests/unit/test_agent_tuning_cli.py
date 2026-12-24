@@ -1,0 +1,60 @@
+"""``alhazen tune``: the two commands, from the command line's side."""
+
+from __future__ import annotations
+
+import json
+
+from tests.unit.test_agent_tuning_compare import experiment
+
+from alhazen.agent.isolated import Checker
+from alhazen.agent.tuning import load
+from alhazen.cli.main import main
+
+
+def test_compare_prints_every_row_and_marks_the_ones_that_differ(tmp_path, capsys):
+    experiment().write(tmp_path / "reference")
+    experiment(fixation_frames=31).write(tmp_path / "candidate")
+    assert main(["tune", "compare", str(tmp_path / "reference"), str(tmp_path / "candidate")]) == 0
+    out = capsys.readouterr().out
+    assert "[same] session 1: design: completed trials per condition" in out
+    assert "[differs] session 1: rendered trial, picture durations in frames" in out
+    assert '    difference [1, "key", 0]' in out
+    assert "(sessions/0/rendered/trials/0/pictures)" in out
+
+    assert (
+        main(
+            ["tune", "compare", "--json", str(tmp_path / "reference"), str(tmp_path / "candidate")]
+        )
+        == 0
+    )
+    rows = json.loads(capsys.readouterr().out)
+    assert {
+        "measure",
+        "reference",
+        "candidate",
+        "difference",
+        "reference_at",
+        "candidate_at",
+    } <= set(rows[0])
+    assert [r["difference"] for r in rows if r["measure"].endswith("in frames")] == [
+        [1, "key", 0]
+    ] * 2
+
+
+def test_compare_says_when_a_folder_holds_no_evidence(tmp_path, capsys):
+    experiment().write(tmp_path / "reference")
+    assert main(["tune", "compare", str(tmp_path / "reference"), str(tmp_path / "nothing")]) == 2
+    assert "CANNOT READ THE EVIDENCE" in capsys.readouterr().err
+
+
+def test_evidence_without_a_sandbox_writes_what_was_not_produced(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(Checker, "detect", classmethod(lambda cls, protect=(): (None, "no bwrap")))
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "run.py").write_text("TASKS = {}\n", encoding="utf-8")
+    out = tmp_path / "out"
+    assert main(["tune", "evidence", str(project), "--out", str(out), "--seed", "3", "4"]) == 1
+    assert "NOT PRODUCED: sessions: no bwrap" in capsys.readouterr().err
+    written = load(out)
+    assert written.seeds == [3, 4] and written.sessions == []
+    assert [p.name for p in out.iterdir()] == ["evidence.json"]

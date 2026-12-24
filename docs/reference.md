@@ -575,6 +575,18 @@ makes possible.
     options:
       members: [ProviderError]
 
+## Comparing two implementations
+
+[Evidence and comparison](tune.md) is the guide.
+
+::: alhazen.agent.tuning.evidence
+    options:
+      members: [collect, load, Evidence, Limits]
+
+::: alhazen.agent.tuning.compare
+    options:
+      members: [compare, Row]
+
 ## Errors
 
 ::: alhazen.errors
