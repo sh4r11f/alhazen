@@ -361,7 +361,12 @@ def _outcome(step: Step, record: Mapping[str, Any], done: str) -> tuple[str, str
     if status == done:
         return done, ""
     if status in ("no_window", "not_built", "record_full", "stopped", "crashed"):
-        return status, str(end.get("reason") or "")[:2000] or _said(step, status)
+        reason = str(end.get("reason") or "")[:2000]
+        if status == "stopped" and reason:
+            # run.py left with a status: the last line it printed says what stopped it.
+            said = _said(step, "")
+            return status, f"{reason}: {said}" if said else reason
+        return status, reason or _said(step, status)
     if status == "finished":
         return "ended_early", "the session ended before the trials to render were shown"
     return "crashed", _said(step, f"the step ended with status {step.exit} and no record")

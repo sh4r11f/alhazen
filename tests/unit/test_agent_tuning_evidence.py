@@ -419,3 +419,14 @@ def test_a_folder_the_experiment_replaced_with_a_link_is_not_read(tmp_path):
     assert evidence_module._read_listing(work)["sessions"] == []
     kept = evidence_module._keep_image(work, tmp_path / "out", "trial-0001-picture-00000.png")
     assert kept is None and not (tmp_path / "out").exists()
+
+
+def test_a_session_run_py_left_with_a_status_says_what_it_printed_last():
+    from alhazen.agent.isolated import Step
+
+    step = Step("render", False, 3.0, 0, False, "Traceback\nno window: the driver is missing\n")
+    record = {"trials": [], "end": {"status": "stopped", "reason": "run.py ended with status 1"}}
+    assert evidence_module._outcome(step, record, "rendered") == (
+        "stopped",
+        "run.py ended with status 1: no window: the driver is missing",
+    )
