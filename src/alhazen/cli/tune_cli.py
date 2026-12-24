@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -49,6 +50,24 @@ def run(args: argparse.Namespace) -> int:
     return _evidence(args) if args.tune == "evidence" else _compare(args)
 
 
+def _hidden(project: Path, out: Path) -> list[Path]:
+    """The folders the code that runs is never shown: the output folder and the project's
+    own. An experiment is usually measured from its own environment, so the folder of the
+    project that holds this interpreter or alhazen is left out, or no sandbox could start."""
+    import alhazen
+
+    needed = [os.path.realpath(p) for p in (sys.prefix, sys.base_prefix, alhazen.__file__)]
+
+    def holds_the_runtime(folder: Path) -> bool:
+        real = os.path.realpath(folder)
+        return any(n == real or n.startswith(real.rstrip(os.sep) + os.sep) for n in needed)
+
+    if not holds_the_runtime(project):
+        return [project, out]
+    inside = [p for p in sorted(project.iterdir()) if p.is_dir() and not p.is_symlink()]
+    return [p for p in [*inside, out] if not holds_the_runtime(p)]
+
+
 def _evidence(args: argparse.Namespace) -> int:
     from alhazen.agent.tuning.evidence import Limits, collect
     from alhazen.platform_client.bundles import blobs_from_dir
@@ -56,15 +75,14 @@ def _evidence(args: argparse.Namespace) -> int:
 
     out = Path(args.out)
     try:
-        files = {path: body for path, body, _ in blobs_from_dir(Path(args.project))}
+        files = {path: body for path, body, _ in blobs_from_dir(Path(args.project), untracked=True)}
     except PlatformError as error:
         print(f"CANNOT READ THE PROJECT: {error}", file=sys.stderr)
         return 2
     limits = Limits() if args.trials is None else Limits(rendered_trials=args.trials)
     out.mkdir(parents=True, exist_ok=True)
-    # The project and the output folder are never shown to the code that runs.
     evidence = collect(
-        files, seeds=args.seed, limits=limits, images=out, protect=[Path(args.project), out]
+        files, seeds=args.seed, limits=limits, images=out, protect=_hidden(Path(args.project), out)
     )
     path = evidence.write(out)
     for session in evidence.sessions:

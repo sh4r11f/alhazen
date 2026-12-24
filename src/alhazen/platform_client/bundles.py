@@ -398,16 +398,20 @@ def blobs_from_zip(raw: bytes, max_expanded: int = MAX_ARCHIVE_EXPANDED) -> list
     return sorted(blobs, key=lambda b: b[0])
 
 
-def blobs_from_dir(root: Path) -> list[Blob]:
+def blobs_from_dir(root: Path, *, untracked: bool = False) -> list[Blob]:
     """The files of a folder: the git-tracked files when it is a git work tree, otherwise
     every regular file outside version-control, environment and data folders. Symbolic
-    links are refused, never followed."""
+    links are refused, never followed. ``untracked``: in a work tree, also the files git
+    does not track yet and does not ignore."""
     root = Path(root)
     if not root.is_dir():
         raise BundleError(f"{root.name!r} is not a folder")
     names: list[str]
     if (root / ".git").exists():
-        out = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=False)
+        listing = ["git", "ls-files", "-z"]
+        if untracked:
+            listing += ["--cached", "--others", "--exclude-standard"]
+        out = subprocess.run(listing, cwd=root, capture_output=True, check=False)
         if out.returncode != 0:
             raise BundleError(
                 "git could not list the folder's files: "
