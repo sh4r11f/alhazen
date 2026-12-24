@@ -29,6 +29,19 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Added
 
+- **`alhazen tune`: what an experiment does, recorded and compared**
+  ([docs/tune.md](docs/tune.md)). `alhazen tune evidence PROJECT --out DIR` runs every task
+  and parameter file of the experiment's `run.py` as a full session inside the process
+  sandbox, on simulated time, twice (a clock that stands still between frames, and one that
+  also moves while a row is written and the next trial is built), and renders the first
+  trials on an off-screen window, one image per change of picture. `alhazen tune compare`
+  prints the measured differences between two such records without using any name the
+  experiments chose. `alhazen.agent.tuning` is the same in Python; `Checker.run_module`
+  runs one of alhazen's modules in the sandbox. No model is called.
+  The experiment's own reads of `time.monotonic` and `time.perf_counter` get the session's
+  clock, so its simulated subject answers on simulated time. A step ended by a signal says
+  which; rendering that stops early keeps its trials and is marked `partial`.
+
 - Experiment builds can replace the experiment spec independently of the alhazen reference,
   and can use a compatible provider gateway with optional rotating request headers.
 

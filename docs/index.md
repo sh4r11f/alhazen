@@ -52,6 +52,8 @@ neural recording all come from the framework.
   backend or a training stage.
 - **[Build from a description](agent.md)** — `alhazen build`: a methods
   section in, a checked, runnable experiment out, with your own AI provider key.
+- **[Evidence and comparison](tune.md)** — `alhazen tune`: what an experiment
+  does on simulated time, recorded, and two such records compared.
 - **[Scenes](scenes.md)** — stimuli designed in illusion-studio, run
   unchanged.
 - **[Experiment database](database.md)** — query subjects, sessions, frames,

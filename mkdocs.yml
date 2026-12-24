@@ -66,6 +66,7 @@ nav:
   - Figures: plotting.md
   - Experiment workspace: workspace.md
   - Build from a description: agent.md
+  - Evidence and comparison: tune.md
   - Versioning and releases: versioning.md
   - Design proposals:
       - Precomputed sessions: design/precomputed-sessions.md
