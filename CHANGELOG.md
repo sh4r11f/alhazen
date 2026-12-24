@@ -42,8 +42,36 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   clock, so its simulated subject answers on simulated time. A step ended by a signal says
   which; rendering that stops early keeps its trials and is marked `partial`.
 
+- **`alhazen tune review` and `alhazen tune validate`: a reviewer that fills a rubric from
+  the evidence, and the proof that it works** ([docs/tune-review.md](docs/tune-review.md)).
+  A golden entry (`alhazen.agent.tuning.golden`) is a folder kept outside the package: a
+  paper's methods text, a reference implementation with its commit and sha256, its known
+  deviations, the values the paper leaves unstated, and planted faults. `tune review`
+  sends a model the methods, both implementations, a summary of both evidence records,
+  the measured rows and pictures of rendered trials, within a size budget, and takes back
+  strict JSON: a level and findings per rubric item, every finding citing evidence that
+  code checks exists. A candidate with no finished session scores 0 and an item without
+  its evidence is not assessed, both decided by code. `tune validate` reviews the
+  reference against itself and against each planted fault and exits 1 when the reference
+  does not get the levels its entry declares (full marks, except on an item a known
+  deviation was audited to cost) or a fault does not lower its item below the level the
+  reference got. A stopped run resumes without repeating an answered call. A request is
+  at most 400,000 characters, checked on the finished text; what both sides have alike is
+  sent once, and the size of each part is in the result.
+- **Evidence version 2: which key counted as correct.** Each session of `evidence.json`
+  has `answers`: per condition, the keys pressed and how those trials ended. A record of
+  version 1 still loads.
+
 - Experiment builds can replace the experiment spec independently of the alhazen reference,
   and can use a compatible provider gateway with optional rotating request headers.
+
+### Changed
+
+- **`alhazen tune compare` pairs sessions by what they contain**, not by their order in
+  `run.py` ([docs/tune.md](docs/tune.md#how-sessions-are-paired)): a candidate may list
+  its sessions in another order or have more or fewer. A new row, `session pairing`,
+  shows the pairs; a session without a partner is `reference session N, not paired` or
+  `candidate session N, not paired` (it was `session N`).
 
 ## 4.4.0 - 2026-12-23
 

@@ -9,6 +9,9 @@ alhazen tune evidence PROJECT --out DIR [--seed N ...] [--trials N]
 alhazen tune compare REFERENCE_DIR CANDIDATE_DIR [--json]
 ```
 
+`alhazen tune review` and `alhazen tune validate`, which give these facts to a reviewer
+model, are in [Reviewing a candidate](tune-review.md).
+
 `PROJECT`'s files are those of a snapshot (no `.venv`, no data folders); in a git work
 tree, the files git tracks and the new ones it does not ignore, by the same rule.
 
@@ -30,6 +33,13 @@ session has the shipped trial counts and every setting `run.py` gives it.
 
 - **Trial table.** Each row is split into alhazen's own columns, the times of its events,
   the condition's parameters and the experiment's columns.
+- **Answer table** (`answers`, per session; evidence version 2). For each condition, in
+  the experiment's own labels: the trials built, and for each different sequence of keys
+  pressed in a trial, how many trials and how they ended (`completed, success`, with the
+  experiment's own outcome name). Two experiments that swap their two answer keys, each
+  with a simulated subject that follows its own mapping, differ here and in no measured
+  row. Labels cannot be aligned by code, so `compare` makes no row of it; a reviewer is
+  given both tables.
 - **Moving clock.** The amount for each gap depends on the seed and the trial's number
   only, so two experiments get the same amounts. The part spent while the row is written
   is inside an interval timed from the trial's end (until it is longer than the interval)
@@ -101,17 +111,44 @@ A part that either record says was not produced is a row of its own, not aligned
 records with nothing in them are not two experiments that agree.
 
 Each row has the measure, the value in each experiment, the difference and the place in
-each `evidence.json` the value comes from. Sessions are paired by their order in `run.py`;
-rendered trials by their pictures (the module text of `alhazen.agent.tuning.compare` gives
+each `evidence.json` the value comes from. Rendered trials are paired by their pictures (the module text of `alhazen.agent.tuning.compare` gives
 the rule). What has no partner is listed as not aligned. A picture that ends with a key
 press is marked and its duration is not compared.
+
+### How sessions are paired
+
+By what they did, never by their names: a candidate may list its sessions in another
+order, or have more or fewer. Only sessions run with the same seed can be paired. Every
+such pair of a reference session and a candidate session has a distance, compared part
+by part in this order:
+
+1. one finished on the still clock and the other did not;
+2. the difference in the number of different conditions;
+3. the trials that would have to move for the completed trials per condition to be equal
+   (sorted counts, the shorter list padded with zeros);
+4. the same for the completed trials per block;
+5. the rendered trials left without a partner of exactly equal picture durations;
+6. how far apart the two are in their records' order.
+
+The closest pair is taken, then the closest among the sessions that remain, until one
+side has none left. The row `session pairing` lists the pairs, a session's rows are named
+by the reference's number and say where they are in each record, and a session left over
+is a row `reference session N, not paired` or `candidate session N, not paired`.
+
+### Versions of `evidence.json`
+
+| Version | Change |
+| --- | --- |
+| 1 | The first. |
+| 2 | Each session has `answers`. Reading a version 1 record computes them from its still-clock run. |
 
 ## What it does not show
 
 - **No panel.** Time is simulated and every frame is exactly one refresh: nothing here
   measures a display, a real clock, dropped frames or input latency.
 - **No subject.** Responses are the task's simulated subject's. A key mapping that the
-  simulated subject follows faithfully looks the same in both experiments.
+  simulated subject follows faithfully gives the same rows in both experiments; only the
+  answer table tells them apart.
 - **One simulated rig, one session at a time.** The rig is 1920 by 1080 at 60 Hz and
   57 cm, with no devices, and each session starts in a fresh copy of the project. A
   parameter file that needs an eye tracker, a sync line, another refresh rate or viewing

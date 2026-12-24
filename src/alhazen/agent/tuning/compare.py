@@ -14,7 +14,8 @@ does not depend on a name is compared:
   a frame, and how the trials it was pressed in ended (alhazen's ``completed`` and
   ``success``).
 
-Sessions are paired by their order in ``run.py``. Rendered trials are paired by their
+Sessions are paired by what they contain (``pair_sessions``), never by their names or
+their order alone. Rendered trials are paired by their
 pictures: first those whose durations agree exactly, then, among trials with the same
 number and kind of pictures, in order of duration. Whatever has no partner is a row with
 ``aligned`` False. A picture that ends with a key press (one read during its last two frames)
@@ -33,7 +34,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from alhazen.agent.tuning.evidence import Evidence
+from alhazen.agent.tuning.evidence import Evidence, ending
 
 CLOCKS = ("still", "moving")
 MOVING_RUN = 3  # this many pictures of one frame each, in a row, are one moving stretch
@@ -105,25 +106,98 @@ def compare(
     ours, theirs = list(ref.get("sessions") or []), list(cand.get("sessions") or [])
     rows = [_row("sessions", len(ours), len(theirs), "sessions", "sessions")]
     rows += _not_produced(ref, cand)
-    for index in range(max(len(ours), len(theirs))):
-        at = f"sessions/{index}"
-        if index >= len(ours) or index >= len(theirs):
-            one = ours[index] if index < len(ours) else None
-            other = theirs[index] if index < len(theirs) else None
+    pairs, left, right = pair_sessions(ours, theirs)
+    rows.append(
+        Row(
+            "session pairing (reference session, candidate session)",
+            [_label(i, ours[i]) for i, _ in pairs],
+            [_label(j, theirs[j]) for _, j in pairs],
+            None,
+            "sessions",
+            "sessions",
+            aligned=not left and not right,
+        )
+    )
+    for i, j in pairs:
+        rows += _session(i, ours[i], theirs[j], f"sessions/{i}", f"sessions/{j}")
+    for side, alone, sessions in ((0, left, ours), (1, right, theirs)):
+        for index in alone:
+            label, at = _label(index, sessions[index]), f"sessions/{index}"
             rows.append(
                 Row(
-                    f"session {index + 1}",
-                    "present" if one else None,
-                    "present" if other else None,
+                    f"{'candidate' if side else 'reference'} session {index + 1}, not paired",
+                    None if side else label,
+                    label if side else None,
                     None,
-                    at if one else "",
-                    at if other else "",
+                    "" if side else at,
+                    at if side else "",
                     aligned=False,
                 )
             )
-            continue
-        rows += _session(index, ours[index], theirs[index], at)
     return rows
+
+
+def _label(index: int, session: Mapping[str, Any]) -> str:
+    """A session as a person would name it. Shown, never compared."""
+    return (
+        f"{index + 1}: {session.get('task')} "
+        f"({session.get('parameters') or 'its own parameters'}), seed {session.get('seed')}"
+    )
+
+
+def session_distance(ref: Mapping[str, Any], cand: Mapping[str, Any]) -> tuple[int, ...]:
+    """How unlike two sessions are, most important first: whether one finished on the
+    still clock and the other did not; the difference in the number of different
+    conditions; the trials that would have to move for the completed trials per condition
+    (sorted, shorter list padded with zeros) to be equal; the same for the completed
+    trials per block; the rendered trials left without a partner of exactly equal picture
+    durations."""
+    finished = [_run(s, "still").get("outcome") == "finished" for s in (ref, cand)]
+    ours, theirs = condition_counts(ref), condition_counts(cand)
+    a, b = [segments(t) for t in _rendered(ref)], [segments(t) for t in _rendered(cand)]
+    exact = _pair_pass(a, b, list(range(len(a))), list(range(len(b))), exact=True)
+    return (
+        int(finished[0] != finished[1]),
+        abs(len(ours) - len(theirs)),
+        _apart(ours, theirs),
+        _apart(block_counts(ref), block_counts(cand)),
+        len(a) + len(b) - 2 * len(exact),
+    )
+
+
+def _apart(ours: Sequence[int], theirs: Sequence[int]) -> int:
+    size = max(len(ours), len(theirs))
+    one, other = [*ours, *[0] * size][:size], [*theirs, *[0] * size][:size]
+    return sum(abs(x - y) for x, y in zip(one, other, strict=True))
+
+
+def pair_sessions(
+    ours: Sequence[Mapping[str, Any]], theirs: Sequence[Mapping[str, Any]]
+) -> tuple[list[tuple[int, int]], list[int], list[int]]:
+    """Pairs of (reference session, candidate session) by position in each record, and the
+    positions left without a partner on each side.
+
+    Only sessions run with the same seed can be paired. Every such pair has a distance
+    (``session_distance``), followed by how far apart the two are in their records'
+    order. The pair with the smallest distance is taken, then the smallest among the
+    sessions that remain, until one side has none left for that seed. So two records of
+    the same sessions in a different order pair each session with itself, sessions that
+    cannot be told apart by what they did pair in order, and a record with more sessions
+    leaves the least alike without a partner."""
+    candidates = sorted(
+        (*session_distance(a, b), abs(i - j), i, j)
+        for i, a in enumerate(ours)
+        for j, b in enumerate(theirs)
+        if a.get("seed") == b.get("seed")
+    )
+    pairs: list[tuple[int, int]] = []
+    left, right = set(range(len(ours))), set(range(len(theirs)))
+    for *_, i, j in candidates:
+        if i in left and j in right:
+            pairs.append((i, j))
+            left.remove(i)
+            right.remove(j)
+    return sorted(pairs), sorted(left), sorted(right)
 
 
 def _not_produced(ref: Mapping[str, Any], cand: Mapping[str, Any]) -> list[Row]:
@@ -153,15 +227,27 @@ def _row(measure: str, reference: Any, candidate: Any, ref_at: str, cand_at: str
     return Row(measure, reference, candidate, difference(reference, candidate), ref_at, cand_at)
 
 
-def _session(index: int, ref: Mapping[str, Any], cand: Mapping[str, Any], at: str) -> list[Row]:
+def _session(
+    index: int, ref: Mapping[str, Any], cand: Mapping[str, Any], at: str, cand_at: str
+) -> list[Row]:
+    """One pair's rows, named by the reference's session; ``where`` is a place below a
+    session, the same in both records."""
     name = f"session {index + 1}"
     rows: list[Row] = []
 
     def both(measure: str, function: Any, where: str) -> None:
-        rows.append(_row(f"{name}: {measure}", function(ref), function(cand), where, where))
+        rows.append(
+            _row(
+                f"{name}: {measure}",
+                function(ref),
+                function(cand),
+                f"{at}/{where}",
+                f"{cand_at}/{where}",
+            )
+        )
 
     for clock in CLOCKS:
-        where = f"{at}/runs/{clock}"
+        where = f"runs/{clock}"
         both(f"outcome ({clock} clock)", lambda s, c=clock: _run(s, c).get("outcome"), where)
         both(
             f"trials built ({clock} clock)",
@@ -178,14 +264,14 @@ def _session(index: int, ref: Mapping[str, Any], cand: Mapping[str, Any], at: st
             lambda s, c=clock: len(_completed(s, c)),
             where + "/trials",
         )
-    still = f"{at}/runs/still"
+    still = "runs/still"
     both("design: different conditions", lambda s: len(condition_counts(s)), still + "/trials")
     both("design: completed trials per condition", condition_counts, still + "/trials")
     both("design: share of trials per condition", condition_shares, still + "/trials")
     both("design: blocks", lambda s: len(block_counts(s)), still + "/events")
     both("design: completed trials per block", block_counts, still + "/events")
     for clock in CLOCKS:
-        where = f"{at}/runs/{clock}/events"
+        where = f"runs/{clock}/events"
         for measure, values in intervals(_run(ref, clock)).items():
             theirs = intervals(_run(cand, clock))[measure]
             rows.append(
@@ -193,15 +279,15 @@ def _session(index: int, ref: Mapping[str, Any], cand: Mapping[str, Any], at: st
                     f"{name}: {measure}, ms ({clock} clock)",
                     summary(values),
                     summary(theirs),
-                    where,
-                    where,
+                    f"{at}/{where}",
+                    f"{cand_at}/{where}",
                 )
             )
-    rows += _pictures(name, ref, cand, at)
+    rows += _pictures(name, ref, cand, at, cand_at)
     both(
         "key press to the next picture, frames",
         lambda s: summary(press_to_picture(s)),
-        f"{at}/rendered/trials",
+        "rendered/trials",
     )
     pressed, pressed_too = key_table(ref), key_table(cand)
     for key in sorted({*pressed, *pressed_too}):
@@ -212,8 +298,8 @@ def _session(index: int, ref: Mapping[str, Any], cand: Mapping[str, Any], at: st
                     f"{name}: key {key!r}: {field}",
                     pressed.get(key, {}).get(field, empty),
                     pressed_too.get(key, {}).get(field, empty),
-                    still + "/keys",
-                    still + "/keys",
+                    f"{at}/{still}/keys",
+                    f"{cand_at}/{still}/keys",
                 )
             )
     return rows
@@ -329,24 +415,11 @@ def key_table(session: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
         t = press["t"]
         if any(t - 1e-9 <= stamp <= t + frame + 1e-6 for stamp in stamps):
             entry["followed by an event within a frame"] += 1
-        entry["trials ended as"][_ending(endings.get(press.get("n")))] += 1
+        entry["trials ended as"][ending(endings.get(press.get("n")))] += 1
     return {
         key: {**entry, "trials ended as": dict(sorted(entry["trials ended as"].items()))}
         for key, entry in table.items()
     }
-
-
-def _ending(row: Mapping[str, Any] | None) -> str:
-    if row is None:
-        return "no row"
-    if row.get("completed") is not True:
-        return "not completed"
-    success = row.get("success")
-    return (
-        "completed, success"
-        if success is True
-        else ("completed, no success" if success is False else "completed")
-    )
 
 
 # ------------------------------------------------------------------ rendered trials
@@ -415,34 +488,50 @@ def pair_trials(
 ) -> tuple[list[tuple[int, int]], list[int], list[int]]:
     """Pairs of (reference trial, candidate trial) by position in each list, and the
     positions left without a partner on each side: see the module's text."""
-    pairs: list[tuple[int, int]] = []
     left, right = list(range(len(ours))), list(range(len(theirs)))
-    for exact in (True, False):
-        waiting: dict[tuple[Any, ...], list[int]] = defaultdict(list)
-        for j in right:
-            waiting[_signature(theirs[j], exact)].append(j)
-        if not exact:
-            left.sort(key=lambda i: [s["frames"] for s in ours[i]])
-            for group in waiting.values():
-                group.sort(key=lambda j: [s["frames"] for s in theirs[j]])
-        for i in list(left):
-            found = waiting.get(_signature(ours[i], exact))
-            if found:
-                j = found.pop(0)
-                pairs.append((i, j))
-                left.remove(i)
-                right.remove(j)
+    pairs = _pair_pass(ours, theirs, left, right, exact=True)
+    pairs += _pair_pass(ours, theirs, left, right, exact=False)
     return sorted(pairs), sorted(left), sorted(right)
+
+
+def _pair_pass(
+    ours: Sequence[Sequence[Mapping[str, Any]]],
+    theirs: Sequence[Sequence[Mapping[str, Any]]],
+    left: list[int],
+    right: list[int],
+    *,
+    exact: bool,
+) -> list[tuple[int, int]]:
+    """One pass of ``pair_trials`` over the positions still in ``left`` and ``right``,
+    which lose the ones it pairs."""
+    pairs: list[tuple[int, int]] = []
+    waiting: dict[tuple[Any, ...], list[int]] = defaultdict(list)
+    for j in right:
+        waiting[_signature(theirs[j], exact)].append(j)
+    if not exact:
+        left.sort(key=lambda i: [s["frames"] for s in ours[i]])
+        for group in waiting.values():
+            group.sort(key=lambda j: [s["frames"] for s in theirs[j]])
+    for i in list(left):
+        found = waiting.get(_signature(ours[i], exact))
+        if found:
+            j = found.pop(0)
+            pairs.append((i, j))
+            left.remove(i)
+            right.remove(j)
+    return pairs
 
 
 def _rendered(session: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return list((session.get("rendered") or {}).get("trials") or [])
 
 
-def _pictures(name: str, ref: Mapping[str, Any], cand: Mapping[str, Any], at: str) -> list[Row]:
+def _pictures(
+    name: str, ref: Mapping[str, Any], cand: Mapping[str, Any], at: str, cand_at: str
+) -> list[Row]:
     ours, theirs = _rendered(ref), _rendered(cand)
-    where = f"{at}/rendered/trials"
-    rows = [_row(f"{name}: rendered trials", len(ours), len(theirs), where, where)]
+    where, there = f"{at}/rendered/trials", f"{cand_at}/rendered/trials"
+    rows = [_row(f"{name}: rendered trials", len(ours), len(theirs), where, there)]
     missing = [int((s.get("rendered") or {}).get("missing") or 0) for s in (ref, cand)]
     if any(missing) and (ours or theirs):
         # Part of what was asked for: equal counts of what was rendered say nothing of
@@ -454,7 +543,7 @@ def _pictures(name: str, ref: Mapping[str, Any], cand: Mapping[str, Any], at: st
                 missing[1],
                 None,
                 f"{at}/rendered",
-                f"{at}/rendered",
+                f"{cand_at}/rendered",
                 aligned=False,
             )
         )
@@ -469,7 +558,7 @@ def _pictures(name: str, ref: Mapping[str, Any], cand: Mapping[str, Any], at: st
                     _shown(b[j], unit),
                     _stretch_difference(a[i], b[j], unit),
                     f"{where}/{i}/pictures",
-                    f"{where}/{j}/pictures",
+                    f"{there}/{j}/pictures",
                 )
             )
     for i in left:
@@ -492,7 +581,7 @@ def _pictures(name: str, ref: Mapping[str, Any], cand: Mapping[str, Any], at: st
                 _shown(b[j], "frames"),
                 None,
                 "",
-                f"{where}/{j}/pictures",
+                f"{there}/{j}/pictures",
                 aligned=False,
             )
         )
@@ -519,8 +608,10 @@ __all__ = [
     "differences",
     "intervals",
     "key_table",
+    "pair_sessions",
     "pair_trials",
     "press_to_picture",
     "segments",
+    "session_distance",
     "summary",
 ]

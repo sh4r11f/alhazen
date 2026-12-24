@@ -577,7 +577,8 @@ makes possible.
 
 ## Comparing two implementations
 
-[Evidence and comparison](tune.md) is the guide.
+[Evidence and comparison](tune.md) and [Reviewing a candidate](tune-review.md) are the
+guides.
 
 ::: alhazen.agent.tuning.evidence
     options:
@@ -586,6 +587,22 @@ makes possible.
 ::: alhazen.agent.tuning.compare
     options:
       members: [compare, Row]
+
+::: alhazen.agent.tuning.golden
+    options:
+      members: [load, Golden, Expected, GoldenError, files_sha256, apply_fault]
+
+::: alhazen.agent.tuning.rubric
+    options:
+      members: [ITEMS, Item, Score, score]
+
+::: alhazen.agent.tuning.review
+    options:
+      members: [build_request, review, Budget, Request, Review, ReviewInvalid]
+
+::: alhazen.agent.tuning.validation
+    options:
+      members: [review_candidate, validate, Reviewer, Settings, Validation]
 
 ## Errors
 

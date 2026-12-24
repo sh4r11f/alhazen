@@ -39,7 +39,7 @@ from typing import Any
 from alhazen.agent import readback
 from alhazen.agent.isolated import Checker, Step
 
-VERSION = 1
+VERSION = 2  # 2: each session has ``answers`` (``answer_table``)
 MODULE = "alhazen.agent.tuning.inside"
 FRAME_S = 1 / 60  # the evidence rig's monitor (``inside.RIG``)
 MAX_RECORD_BYTES = 96 * 1024 * 1024
@@ -96,8 +96,72 @@ class Evidence:
 
 
 def load(folder: Path) -> Evidence:
-    """The evidence ``alhazen tune evidence`` wrote to ``folder``."""
-    return Evidence.from_dict(json.loads((folder / "evidence.json").read_text(encoding="utf-8")))
+    """The evidence ``alhazen tune evidence`` wrote to ``folder``. A record of version 1
+    has no ``answers``; they are made here from its still-clock runs, as version 2 does."""
+    evidence = Evidence.from_dict(
+        json.loads((folder / "evidence.json").read_text(encoding="utf-8"))
+    )
+    for session in evidence.sessions:
+        if "answers" not in session:
+            session["answers"] = answer_table((session.get("runs") or {}).get("still") or {})
+    return evidence
+
+
+def ending(row: Mapping[str, Any] | None) -> str:
+    """How a trial ended, by alhazen's own ``completed`` and ``success``."""
+    if row is None:
+        return "no row"
+    if row.get("completed") is not True:
+        return "not completed"
+    success = row.get("success")
+    return (
+        "completed, success"
+        if success is True
+        else ("completed, no success" if success is False else "completed")
+    )
+
+
+def answer_table(run: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Which keys were pressed in the trials of each condition of one run, and how those
+    trials ended: per condition (its parameters as the experiment names them), the trials
+    built, and for each different sequence of keys pressed in a trial, the number of
+    trials and their endings. An ending is ``ending`` with the experiment's own outcome
+    name in brackets. Conditions are in the order they first appeared.
+
+    Two experiments that swap their two answer keys, each with a simulated subject that
+    follows its own mapping, differ here and nowhere else when the answers are equally
+    frequent."""
+    pressed: dict[Any, list[str]] = {}
+    for press in run.get("keys") or []:
+        pressed.setdefault(press.get("n"), []).append(str(press.get("key")))
+    table: dict[str, dict[str, Any]] = {}
+    for trial in run.get("trials") or []:
+        condition = trial.get("condition")
+        entry = table.setdefault(
+            json.dumps(condition, sort_keys=True),
+            {"condition": condition, "trials": 0, "pressed": {}},
+        )
+        entry["trials"] += 1
+        keys = pressed.get(trial.get("n"), [])
+        row = trial.get("alhazen") if trial.get("recorded") else None
+        how = ending(row)
+        if row is not None and row.get("outcome") is not None:
+            how += f" [{row['outcome']}]"
+        group = entry["pressed"].setdefault(
+            json.dumps(keys), {"keys": keys, "trials": 0, "ended": {}}
+        )
+        group["trials"] += 1
+        group["ended"][how] = group["ended"].get(how, 0) + 1
+    return [
+        {
+            **entry,
+            "pressed": [
+                {**group, "ended": dict(sorted(group["ended"].items()))}
+                for _, group in sorted(entry["pressed"].items())
+            ],
+        }
+        for entry in table.values()
+    ]
 
 
 def collect(
@@ -184,6 +248,7 @@ def collect(
                 limits,
             )
         session["settings"] = session["runs"]["still"].pop("settings", {})
+        session["answers"] = answer_table(session["runs"]["still"])
         session["runs"]["moving"].pop("settings", None)
         chosen = choose(session["runs"]["still"]["trials"], limits.rendered_trials)
         if not chosen:
@@ -614,4 +679,4 @@ def _keep_image(work: Path, images: Path, name: Any) -> str | None:
     return f"{images.name}/{name}"
 
 
-__all__ = ["Evidence", "Limits", "choose", "collect", "load"]
+__all__ = ["Evidence", "Limits", "answer_table", "choose", "collect", "ending", "load"]

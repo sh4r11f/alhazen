@@ -120,7 +120,7 @@ jobs:
         shell: bash
         run: |
           pytest -m sandbox -v -rA --no-cov -p no:cacheprovider | tee sandbox-tests.log
-          test "$(grep -c '^PASSED ' sandbox-tests.log)" -eq 18
+          test "$(grep -c '^PASSED ' sandbox-tests.log)" -eq 23
           ! grep -E '^(SKIPPED|FAILED|ERROR) ' sandbox-tests.log
       - name: import layering
         if: runner.os == 'Linux'
