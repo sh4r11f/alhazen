@@ -697,7 +697,19 @@ def test_finished_frame_drops_without_a_live_monitor(
     count = dial.text_content()
 
     page.open(f"#/live?project={pid}")
-    expect(page.page.locator('[data-live="drops"]')).to_have_text(count)
+    drops = page.page.locator('[data-live="drops"]')
+    expect(drops).to_have_text(count)
+    page.go(f"#/results?project={pid}")
+    expect(dial).to_have_text(count)
+    returned = page.page.evaluate(
+        """route => {
+            history.pushState(null, '', route);
+            window.dispatchEvent(new HashChangeEvent('hashchange'));
+            return document.querySelector('[data-live="drops"]').textContent;
+        }""",
+        f"#/live?project={pid}",
+    )
+    assert returned == count
 
 
 def test_simulated_monitor_cards_stay_put_and_fill_their_room(
