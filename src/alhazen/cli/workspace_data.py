@@ -335,6 +335,13 @@ def _table_file(folder: Path, kind: str, card: dict[str, Any] | None) -> Path | 
     return candidates[0] if candidates else None
 
 
+def _table_card(folder: Path) -> dict[str, Any] | None:
+    try:
+        return _read_json(folder / "session.json")
+    except (OSError, ValueError):
+        return None
+
+
 def _count_lines(path: Path) -> int:
     """Data rows in a CSV by counting line ends, without parsing it: the
     listing must stay quick on a folder of hundreds of runs. A quoted cell
@@ -697,19 +704,20 @@ class DataView:
         sources: list[tuple[str, list[str], list[list[str]], int, Path]] = []
         columns: list[str] = []
         total = 0
+        frame_drops = None
         problems: list[str] = []
         for run_id in run_ids:
             folder = _run_folder(root.path, run_id)
-            card = None
-            if (folder / "session.json").is_file():
-                try:
-                    card = _read_json(folder / "session.json")
-                except (OSError, ValueError):
-                    card = None  # said in the run's own detail; the glob finds the file
-            path = _table_file(folder, kind, card)
+            path = _table_file(folder, kind, _table_card(folder))
             if path is None:
                 raise FileNotFoundError(f"The run {run_id} has no {kind} table")
-            header, rows, count = _read_csv(path, MAX_TABLE_ROWS - total, run_id, problems)
+            header, rows, count, frame_drops = _read_csv(
+                path,
+                MAX_TABLE_ROWS - total,
+                run_id,
+                problems,
+                count_drops=kind == "frames" and not pooled,
+            )
             total += count
             for name in header:
                 if name not in columns:
@@ -735,6 +743,7 @@ class DataView:
             "added": added,
             "rows": out,
             "total": total,
+            **({"frame_drops": frame_drops} if kind == "frames" and not pooled else {}),
             "capped": total > len(out),
             "limit": MAX_TABLE_ROWS,
             "files": [
@@ -795,13 +804,29 @@ class DataView:
         and Session setup show beside that page, so they agree with its panels.
         The last live report was read up to a few seconds before the end and can
         be a trial short. ``available`` is False when the run saved no monitor
-        page or its snapshot cannot be read."""
+        page or its snapshot cannot be read. With no page, the saved frame
+        table can still supply the drop count."""
         from alhazen.cli.monitor_proxy import saved_state
         from alhazen.cli.workspace_live import summarize
 
         folder = _run_folder(self._root(project_id, root_id).path, run_id)
         try:
             state = saved_state(path_inside(folder, SAVED_PAGES[0]).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            drops = None
+            try:
+                path = _table_file(folder, "frames", _table_card(folder))
+                if path is not None:
+                    _, _, _, drops = _read_csv(
+                        path_inside(folder, path.relative_to(folder).as_posix()),
+                        0,
+                        run_id,
+                        [],
+                        count_drops=True,
+                    )
+            except (OSError, ValueError):
+                pass
+            return {"available": False, "frame_drops": drops}
         except (OSError, ValueError):
             state = None
         if state is None:
@@ -888,9 +913,9 @@ class DataView:
 
 
 def _read_csv(
-    path: Path, room: int, run_id: str, problems: list[str]
-) -> tuple[list[str], list[list[str]], int]:
-    """A CSV's header, up to ``room`` rows of text cells, and its row count.
+    path: Path, room: int, run_id: str, problems: list[str], *, count_drops: bool = False
+) -> tuple[list[str], list[list[str]], int, int | None]:
+    """A CSV's header, up to ``room`` rows, row count, and optional full drop count.
 
     Read with the csv module, so quoted cells with commas and line breaks
     (the trials file stores JSON in some) come out whole. A row with more or
@@ -901,6 +926,7 @@ def _read_csv(
     """
     rows: list[list[str]] = []
     count = 0
+    drops = None
     ragged = 0
     line = 0
     try:
@@ -910,6 +936,7 @@ def _read_csv(
             if header is None:
                 raise ValueError(f"{run_id}: {path.name} is empty (no header line)")
             width = len(header)
+            dropped = header.index("dropped") if count_drops and "dropped" in header else None
             for cells in reader:
                 line = reader.line_num
                 if not cells:
@@ -923,6 +950,12 @@ def _read_csv(
                             f"cells, the header {width}"
                         )
                     cells = (cells + [""] * width)[:width]
+                if dropped is not None:
+                    flag = cells[dropped].lower()
+                    if flag in ("true", "false"):
+                        drops = (drops or 0) + (flag == "true")
+                    else:
+                        dropped = drops = None
                 if len(rows) < room:
                     rows.append(cells)
     except csv.Error as exc:
@@ -933,4 +966,4 @@ def _read_csv(
         raise ValueError(f"{run_id}: {path.name} is not UTF-8 text: {exc}") from exc
     if ragged > 3:
         problems.append(f"{run_id}: {path.name} has {ragged} damaged rows in all")
-    return header, rows, count
+    return header, rows, count, drops

@@ -161,6 +161,35 @@ test('Live session of a Demo keeps its viewer and frames nothing', async () => {
 
 /* Trials ended early (a fixation break, an abort) are served again, so the session runs more trials than planned. */
 const REPORT = {available: true, stale: false, status: 'running', outcomes: [], success: {success: 0, of: 0}, rt: null, last_trial: null, reward: null, controls: []};
+test('Live session shows measured zero and later frame drops; old reports show a dash', async () => {
+  const page = await started('simulate', '#/live', {}, {...REPORT, frame_drops: 0});
+  await page.settle();
+  const drops = () => page.document.querySelector('[data-live="drops"]').textContent;
+  assert.equal(drops(), '0');
+  page.Live.report = {...REPORT, frame_drops: 4};
+  page.K.rerender(); await page.settle();
+  assert.equal(drops(), '4');
+  page.Live.report = {...REPORT};
+  page.K.rerender(); await page.settle();
+  assert.equal(drops(), '–');
+});
+
+for (const [success, correct, percent, label] of [
+  [{success: 2, of: 3}, '2 / 3', '67%', 'Correct (2 of 3 completed trials)'],
+  [{success: 0, of: 0}, '0 / 0', '–', 'Correct (0 of 0 completed trials)'],
+  [null, '0 / 0', '–', 'Correct (completed trials)'],
+]) {
+  test(`Live Correct uses completed trials: ${JSON.stringify(success)}`, async () => {
+    const page = await started('simulate', '#/live', {}, {...REPORT, trials: 5, completed: 3, success});
+    await page.settle();
+    const doc = page.document;
+    const value = doc.querySelector('[data-live="correct"]');
+    assert.equal(value.textContent, correct);
+    assert.equal(value.nextElementSibling.textContent, label);
+    assert.equal(doc.querySelector('[data-live-dial] svg').getAttribute('aria-label'), `${label}: ${percent}`);
+  });
+}
+
 const counted = (page) => ({
   bar: page.document.querySelector('.out-head [data-live="trials"]').textContent,
   value: page.document.querySelector('.liveside [data-live="trials-n"]').textContent,
@@ -261,8 +290,8 @@ test('a saved monitor’s link taken long before Live session is opened is asked
 });
 
 test('after the run ends the bar, the right column and Session setup read the saved monitor’s numbers, not the last live report', async () => {
-  const last = Object.assign({}, REPORT, {trials: 22, completed: 19, success: {success: 19, of: 19}, reward: '7.60 s'});
-  const final = Object.assign({}, REPORT, {available: true, final: true, trials: 23, completed: 20, success: {success: 20, of: 20}, reward: '8.00 s'});
+  const last = Object.assign({}, REPORT, {trials: 22, completed: 19, success: {success: 19, of: 19}, reward: '7.60 s', frame_drops: 4});
+  const final = Object.assign({}, REPORT, {available: true, final: true, trials: 23, completed: 20, success: {success: 20, of: 20}, reward: '8.00 s', frame_drops: 5});
   const page = await (await started('simulate', '#/live', {final}, last)).end('completed', {data: {page: 'figures/live_monitor.html', trials: 23}});
   await page.settle(); await page.go('#/setup'); await page.settle();
   assert.match(text(page.document.querySelector('[data-setup-ended]').innerHTML), /20 (of \d+ )?done · 3 repeated/);
@@ -271,6 +300,7 @@ test('after the run ends the bar, the right column and Session setup read the sa
   assert.match(get('trials'), /^20 (of \d+ )?done · 3 repeated$/);
   assert.match(get('trials-n'), /^20/); assert.equal(get('trials-k'), 'Trials done · 3 repeated');
   assert.equal(get('correct'), '20 / 20'); assert.equal(get('reward'), '8.00 s');
+  assert.equal(get('drops'), '5');
   /* The page is drawn again (an answer arrives, the runs are read again): the numbers are put back. */
   page.K.rerender(); await page.settle();
   assert.match(get('trials'), /^20 (of \d+ )?done · 3 repeated$/); assert.equal(get('correct'), '20 / 20'); assert.equal(get('reward'), '8.00 s');

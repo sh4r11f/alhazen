@@ -15,9 +15,11 @@ import threading
 import time
 import webbrowser
 import zlib
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 from test_terminal_link import _until, _where, _Window
@@ -49,6 +51,7 @@ class _Monitor:
         self.commands: list[dict] = []
         self.holding = threading.Event()
         self.release = threading.Event()
+        self.state = {"revision": 5, "status": "running", "panels": []}
         monitor = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -67,7 +70,7 @@ class _Monitor:
             def do_GET(self):
                 parts = urlsplit(self.path)
                 query = {k: v[0] for k, v in parse_qs(parts.query).items()}
-                assert self.headers["X-Alhazen-Token"] == MONITOR_TOKEN
+                assert (self.headers["X-Alhazen-Token"] or query.get("token")) == MONITOR_TOKEN
                 if parts.path == "/api/camera":
                     monitor.camera_asked.append((time.monotonic(), query))
                     seq = monitor.newest()
@@ -82,7 +85,7 @@ class _Monitor:
                 if parts.path == "/api/state" and query.get("revision") == "5":
                     monitor.holding.set()
                     monitor.release.wait(20)
-                return self._send(200, b'{"revision": 5, "status": "running", "panels": []}')
+                return self._send(200, json.dumps(monitor.state).encode())
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -266,6 +269,42 @@ def test_a_monitors_own_token_never_reaches_the_window(world, monkeypatch):
     assert said.startswith("http://127.0.0.1:") and said.endswith("/?token=remote")
     with world.window.cond:
         assert MONITOR_TOKEN not in json.dumps(world.window.lines)
+
+
+def test_live_frame_drops_are_the_same_through_the_link_and_on_the_rig(
+    world, tmp_path, monkeypatch
+):
+    def detail(run_id):
+        return {**world.monitor.detail(run_id), "project": "p"}
+
+    monkeypatch.setattr(world.workspace, "detail", detail)
+    monkeypatch.setattr(world.server.library_only, "allowed", lambda: {"p"})
+
+    def both(path, expected):
+        conn = HTTPConnection(*world.server.server_address)
+        try:
+            conn.request("GET", path, headers={"X-Alhazen-Token": world.server.token})
+            response = conn.getresponse()
+            assert response.status == 200
+            local = json.loads(response.read())
+        finally:
+            conn.close()
+        remote = _ask(world, path)
+        assert remote["status"] == 200
+        assert local["frame_drops"] == _json(remote)["frame_drops"] == expected
+
+    for state, expected in [({}, None), ({"frame_drops": 0}, 0), ({"frame_drops": 7}, 7)]:
+        world.monitor.state = {"revision": 5, "status": "running", "panels": [], **state}
+        both(f"/api/runs/{RUN}/live", expected)
+
+    run = "v1.2.0/sub-01/ses-001/run-01_task-demo"
+    figures = tmp_path / run / "figures"
+    figures.mkdir(parents=True)
+    (figures / "live_monitor.html").write_text(
+        '<script>const STATIC_STATE = {"panels": [], "frame_drops": 9};</script>', encoding="utf-8"
+    )
+    monkeypatch.setattr(world.server.data, "_root", lambda *_: SimpleNamespace(path=tmp_path))
+    both("/api/data/final?" + urlencode({"project": "p", "root": "test", "run": run}), 9)
 
 
 # ------------------------------------------------------------------ size

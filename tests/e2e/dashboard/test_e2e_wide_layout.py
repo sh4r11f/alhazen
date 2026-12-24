@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -10,7 +11,8 @@ from typing import Any
 
 import pytest
 from dashboard_e2e import Dashboard, Page, scaffold, wait_for
-from test_e2e_sessions import launch, put, setup, switch
+from playwright.sync_api import expect
+from test_e2e_sessions import choose_rig, fitted, launch, put, setup, switch
 
 from alhazen.cli.monitor_proxy import saved_page
 from alhazen.live_monitor.panels import frame_intervals_panel
@@ -559,6 +561,155 @@ def test_launch_bar_shows_estimate_refusal_without_fix(page: Page, dashboard: Da
     assert summary.inner_text() == f"Cannot start. {message}"
     assert bar.get_by_role("button", name="Fix", exact=True).count() == 0
     assert bar.locator("[data-act=r4-start]").is_disabled()
+
+
+def test_live_frame_drops_and_accuracy_denominators(
+    page: Page, dashboard: Dashboard, tmp_path: Path
+) -> None:
+    tab = page.page
+
+    def estimate(route: Any) -> None:
+        response = route.fetch()
+        data = response.json()
+        if data.get("counts"):
+            data["counts"]["trials"] = 3
+        route.fulfill(response=response, json=data)
+
+    tab.route("**/api/estimate", estimate)
+    pid = setup(page, dashboard, "simulate")
+    put(page, "usubject", "framelabels")
+    put(page, "uinitials", "AB")
+    switch(page, "headless", True)
+    tab.set_viewport_size({"width": 390, "height": 900})
+    frame_drops = None
+    final = {}
+    trials = [
+        [True, True],
+        [True, True],
+        [False, True],
+        ["", False],
+        ["", False],
+    ]
+    accuracy = {
+        "trials": len(trials),
+        "completed": 3,
+        "success": {"of": 3, "success": 2},
+        "outcomes": [
+            {"label": "correct", "name": "Correct", "count": 2},
+            {"label": "wrong", "name": "Wrong", "count": 1},
+            {"label": "fixation_break", "name": "Fixation break", "count": 2},
+        ],
+    }
+
+    def live_report(route: Any) -> None:
+        report = {"available": True, **accuracy}
+        if frame_drops is not None:
+            report["frame_drops"] = frame_drops
+        route.fulfill(json=report)
+
+    def final_report(route: Any) -> None:
+        response = route.fetch()
+        final.update(response.json())
+        route.fulfill(response=response, json={**final, **accuracy})
+
+    def trials_table(route: Any) -> None:
+        route.fulfill(json={"columns": ["success", "completed"], "rows": trials})
+
+    tab.route("**/api/runs/*/live", live_report)
+    tab.route("**/api/data/final?*", final_report)
+    tab.route("**/api/data/table?*kind=trials", trials_table)
+
+    def capture(name: str, selector: str) -> None:
+        tab.locator(selector).screenshot(path=tmp_path / f"{name}.png")
+
+    def label_fits(label: str, copies: int) -> bool:
+        return tab.evaluate(
+            """([label, copies]) => {
+                const elements = [...document.querySelectorAll('figcaption, .liveside .k')]
+                    .filter(n => n.textContent === label);
+                return elements.length === copies && elements.every(el => {
+                    const {left, right} = el.getBoundingClientRect();
+                    return left >= 0 && right <= innerWidth && el.scrollWidth <= el.clientWidth;
+                });
+            }""",
+            [label, copies],
+        )
+
+    launch_id = launch(page, dashboard)["id"]
+    tab.evaluate("route => { location.hash = route }", f"#/live?project={pid}")
+    counts = tab.locator(".liveside .counts")
+    drops = counts.locator('[data-live="drops"]')
+    label = "Correct (2 of 3 completed trials)"
+    correct = tab.get_by_role("img", name=f"{label}: 67%")
+    expect(correct).to_be_visible()
+    expect(counts.get_by_text(label, exact=True)).to_be_visible()
+    expect(counts.locator('[data-live="trials-n"]')).to_have_text("3 of 3")
+    expect(tab.locator('[data-live="outcomes"]')).to_have_text(
+        "Correct 2 · Wrong 1 · Fixation break 2"
+    )
+    expect(drops).to_have_text("–")
+    capture("live-missing-drops", ".liveside")
+    frame_drops = 0
+    expect(drops).to_have_text("0")
+    capture("live-zero-drops", ".liveside")
+    frame_drops = 6
+    expect(drops).to_have_text("6")
+    capture("live-changing-drops", ".liveside")
+    assert label_fits(label, 2)
+
+    assert dashboard.wait_run(launch_id, 90)["status"] == "completed"
+    wait_for(
+        lambda: tab.evaluate("true") and isinstance(final.get("frame_drops"), int),
+        "the saved monitor's measured frame count",
+    )
+    expect(drops).to_have_text(str(final["frame_drops"]))
+
+    tab.evaluate("route => { location.hash = route }", f"#/results?project={pid}")
+    expect(tab.get_by_role("img", name="Correct (2 of 5 trial attempts): 40%")).to_be_visible()
+    drop_dial = tab.get_by_role("img", name="Dropped frames (", exact=False)
+    expect(drop_dial.locator("text")).to_have_text(str(final["frame_drops"]))
+    assert label_fits("Correct (2 of 5 trial attempts)", 1)
+    capture("results-trial-attempts", ".results .dials")
+    tab.set_viewport_size({"width": 1440, "height": 900})
+    capture("results-trial-attempts-wide", ".results .dials")
+
+
+def test_finished_frame_drops_without_a_live_monitor(
+    page: Page, dashboard: Dashboard, experiment: Path, request: pytest.FixtureRequest
+) -> None:
+    rig = fitted(dashboard, "no-live-monitor", live_monitor={"enabled": False})
+    rig_id = dashboard.rig(rig)["id"]
+    request.addfinalizer(lambda: dashboard.post("/api/machine-rigs/delete", {"id": rig_id}))
+    pid = setup(page, dashboard, "simulate")
+    choose_rig(page, rig)
+    put(page, "usubject", "framedropsnomonitor")
+    put(page, "uinitials", "AB")
+    switch(page, "headless", True)
+    run = launch(page, dashboard)
+    finished = dashboard.wait_run(run["id"], 90)
+    assert finished["status"] == "completed"
+    folder = next((experiment / "data-rehearsal").rglob("sub-framedropsnomonitor/ses-*/run-*"))
+    assert not (folder / "figures/live_monitor.html").exists()
+
+    page.open(f"#/results?project={pid}")
+    dial = page.page.get_by_role("img", name="Dropped frames (", exact=False).locator("text")
+    expect(dial).to_have_text(re.compile(r"^\d+$"))
+    count = dial.text_content()
+
+    page.open(f"#/live?project={pid}")
+    drops = page.page.locator('[data-live="drops"]')
+    expect(drops).to_have_text(count)
+    page.go(f"#/results?project={pid}")
+    expect(dial).to_have_text(count)
+    returned = page.page.evaluate(
+        """route => {
+            history.pushState(null, '', route);
+            window.dispatchEvent(new HashChangeEvent('hashchange'));
+            return document.querySelector('[data-live="drops"]').textContent;
+        }""",
+        f"#/live?project={pid}",
+    )
+    assert returned == count
 
 
 def test_simulated_monitor_cards_stay_put_and_fill_their_room(

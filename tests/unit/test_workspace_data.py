@@ -408,6 +408,40 @@ class TestRunDetail:
 
 
 class TestTables:
+    @pytest.mark.parametrize(
+        ("frames", "measurements", "expected"),
+        [
+            ("dropped\nFalse\nTrue\nTrue\n", True, 2),
+            ("dropped\nFalse\nFalse\n", True, 0),
+            ("interval_s\n0.01\n", False, None),
+            ("dropped\n", False, None),
+        ],
+    )
+    def test_final_report_and_results_count_the_same_frame_log(
+        self, view, workspace, project, monkeypatch, frames, measurements, expected
+    ):
+        key, roots = ids(view, workspace)
+        run_id = "v1.2.0/sub-01/ses-001/run-01_task-demo"
+        folder = project / "data" / run_id
+        (folder / "example_frames.csv").write_text(frames, encoding="utf-8")
+        state = {"panels": []}
+        if measurements:
+            state["frame_drops"] = expected
+        saved = folder / SAVED_PAGES[0]
+        saved.write_text(
+            f"<script>const STATIC_STATE = {json.dumps(state)};</script>", encoding="utf-8"
+        )
+        monkeypatch.setattr(data_module, "MAX_TABLE_ROWS", 1)
+        table = view.table(key, roots["data"], [run_id], "frames")
+        final = view.final(key, roots["data"], run_id)
+        assert len(table["rows"]) <= 1
+        assert (table["frame_drops"], final["frame_drops"]) == (expected, expected)
+        saved.unlink()
+        assert view.final(key, roots["data"], run_id) == {
+            "available": False,
+            "frame_drops": expected,
+        }
+
     def test_one_runs_trials_as_text_cells(self, view, workspace):
         key, roots = ids(view, workspace)
         table = view.table(key, roots["data"], ["v1.2.0/sub-01/ses-001/run-01_task-demo"], "trials")
@@ -793,7 +827,7 @@ class TestRoutes:
         page.write_text("<!doctype html><script>1</script>", encoding="utf-8")
         assert json.loads(call(ask)[2]) == {"available": False}
         page.unlink()
-        assert json.loads(call(ask)[2]) == {"available": False}
+        assert json.loads(call(ask)[2]) == {"available": False, "frame_drops": None}
 
     def test_framed_the_saved_snapshot_is_shown_by_this_releases_page(self, routes, project):
         """Live session frames a finished run's monitor: this dashboard's page
