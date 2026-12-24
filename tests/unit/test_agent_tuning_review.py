@@ -150,6 +150,7 @@ def test_lock_files_notebooks_and_generated_data_are_left_out_and_named(golden):
     # None of these is source: the items judged from the files are still asked for.
     assert {"unstated", "code"} <= set(request.asked)
     assert "not-a-real-key" not in request.text
+    assert left_out_reason("src/credentials.py", b"x = 1\n", Budget()) == ("", False)
     assert left_out_reason("src/task.py", b"x = 1\n", Budget()) == ("", False)
 
 

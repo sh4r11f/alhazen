@@ -336,6 +336,14 @@ def test_evidence_made_without_a_sandbox_is_not_kept_as_the_files_evidence(
         validation.kept_evidence(golden.files, tmp_path / "other", validation.Settings())
     assert len(calls) == 4
 
+    # A record kept for other files does not stay marked as theirs once it is replaced.
+    monkeypatch.setattr(validation, "collect", lambda files, **options: Evidence(isolation="x"))
+    validation.kept_evidence(golden.files, tmp_path / "other", validation.Settings())
+    assert (tmp_path / "other" / "source.json").is_file()
+    monkeypatch.setattr(validation, "collect", no_window)
+    validation.kept_evidence({"run.py": b""}, tmp_path / "other", validation.Settings())
+    assert not (tmp_path / "other" / "source.json").exists()
+
 
 # ------------------------------------------------------------------ review_candidate
 def test_a_candidate_is_reviewed_against_the_entry_and_the_reviews_are_written(

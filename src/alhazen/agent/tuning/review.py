@@ -171,7 +171,7 @@ def left_out_reason(path: str, body: bytes, budget: Budget) -> tuple[str, bool]:
     text is never source, so leaving
     it out takes nothing from the evidence. A file left out for its size does."""
     pure = PurePosixPath(path)
-    if _SECRETS.match(pure.name):
+    if _SECRETS.match(pure.name) and pure.suffix != ".py":
         return "a file that may hold credentials", True
     if pure.name in _LOCKS or pure.suffix == ".lock":
         return "a lock file", True
@@ -456,17 +456,24 @@ def _images(
                 seen[side].add(mark)
                 chosen.append((side, f"{at}/pictures/{index}", Path(real)))
 
+    alone: list[tuple[str, Path, str, Mapping[str, Any]]] = []
     for i, j in pairs:
         a, b = _rendered(ours[i]), _rendered(theirs[j])
         trial_pairs, left, right = pair_trials([segments(t) for t in a], [segments(t) for t in b])
         for x, y in trial_pairs:
             take("reference", reference_images, f"sessions/{i}/rendered/trials/{x}", a[x])
             take("candidate", candidate_images, f"sessions/{j}/rendered/trials/{y}", b[y])
-        # Trials without a partner are shown too: a missing phase leaves every trial so.
-        for x in left:
-            take("reference", reference_images, f"sessions/{i}/rendered/trials/{x}", a[x])
-        for y in right:
-            take("candidate", candidate_images, f"sessions/{j}/rendered/trials/{y}", b[y])
+        alone += [
+            ("reference", reference_images, f"sessions/{i}/rendered/trials/{x}", a[x]) for x in left
+        ]
+        alone += [
+            ("candidate", candidate_images, f"sessions/{j}/rendered/trials/{y}", b[y])
+            for y in right
+        ]
+    # Trials without a partner are shown too, after every pair: a missing phase leaves
+    # every trial so.
+    for side, folder, at, trial in alone:
+        take(side, folder, at, trial)
     images, labels = [], []
     for side, at, path in chosen:
         try:

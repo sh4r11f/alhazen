@@ -128,6 +128,7 @@ def kept_evidence(files: Mapping[str, bytes], folder: Path, settings: Settings) 
             return evidence_module.load(folder)
     except (OSError, ValueError, TypeError):
         pass
+    mark.unlink(missing_ok=True)  # what is written next is not the old files' record
     found = collect(
         files,
         seeds=settings.seeds,
