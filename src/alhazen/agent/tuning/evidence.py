@@ -241,6 +241,9 @@ def _name(session: Mapping[str, Any]) -> str:
 
 
 # The limits the sandbox sets on a step, by the signal the kernel sends when one is passed.
+# The sandbox is Linux's, whatever host reads the record: the limits' signals by their
+# numbers there, since ``signal`` only names those of the host it runs on.
+_LINUX_SIGNALS = {6: "SIGABRT", 9: "SIGKILL", 11: "SIGSEGV", 24: "SIGXCPU", 25: "SIGXFSZ"}
 _LIMIT_OF_SIGNAL = {
     "SIGXCPU": "the step's limit on processor time",
     "SIGXFSZ": "the step's limit on the size of a file",
@@ -254,10 +257,12 @@ def ended_by_signal(status: int | None) -> str:
     if status is None or 0 <= status <= 128 or status > 192:
         return ""
     number = -status if status < 0 else status - 128
-    try:
-        name = signal.Signals(number).name
-    except ValueError:
-        name = f"signal {number}"
+    name = _LINUX_SIGNALS.get(number, "")
+    if not name:
+        try:
+            name = signal.Signals(number).name
+        except ValueError:
+            name = f"signal {number}"
     limit = _LIMIT_OF_SIGNAL.get(name)
     return f"the step was ended by {name}" + (f" ({limit})" if limit else "")
 
