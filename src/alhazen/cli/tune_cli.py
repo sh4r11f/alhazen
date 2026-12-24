@@ -91,14 +91,22 @@ def _evidence(args: argparse.Namespace) -> int:
             for clock, run in session["runs"].items()
         )
         rendered = session["rendered"]
+        name = f"{session['task']} ({session['parameters'] or 'its own parameters'})"
         print(
-            f"{session['task']} ({session['parameters'] or 'its own parameters'}), seed "
-            f"{session['seed']}: {runs}; {len(rendered['trials'])} trials rendered"
+            f"{_plain(name)}, seed {session['seed']}: {_plain(runs)}; "
+            f"{len(rendered['trials'])} trials rendered"
         )
     for missing in evidence.not_produced:
-        print(f"NOT PRODUCED: {missing['part']}: {missing['why']}", file=sys.stderr)
+        said = _plain(f"{missing['part']}: {missing['why']}")
+        print(f"NOT PRODUCED: {said}", file=sys.stderr)
     print(f"evidence written to {path} in {evidence.seconds:.0f} s")
     return 1 if any(m["part"] == "sessions" for m in evidence.not_produced) else 0
+
+
+def _plain(text: str) -> str:
+    """Text the experiment had a hand in, safe to print: its names and what it printed can
+    hold characters that move the cursor or recolour the terminal."""
+    return "".join(c if c.isprintable() else "?" for c in text)
 
 
 def _compare(args: argparse.Namespace) -> int:

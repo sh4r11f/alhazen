@@ -50,13 +50,15 @@ def test_compare_says_when_a_folder_holds_no_evidence(tmp_path, capsys):
 
 
 def test_evidence_without_a_sandbox_writes_what_was_not_produced(tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(Checker, "detect", classmethod(lambda cls, protect=(): (None, "no bwrap")))
+    # The reason can hold what the experiment printed: nothing of it steers the terminal.
+    why = "no bwrap\x1b[2J\r"
+    monkeypatch.setattr(Checker, "detect", classmethod(lambda cls, protect=(): (None, why)))
     project = tmp_path / "project"
     project.mkdir()
     (project / "run.py").write_text("TASKS = {}\n", encoding="utf-8")
     out = tmp_path / "out"
     assert main(["tune", "evidence", str(project), "--out", str(out), "--seed", "3", "4"]) == 1
-    assert "NOT PRODUCED: sessions: no bwrap" in capsys.readouterr().err
+    assert "NOT PRODUCED: sessions: no bwrap?[2J?\n" in capsys.readouterr().err
     written = load(out)
     assert written.seeds == [3, 4] and written.sessions == []
     assert [p.name for p in out.iterdir()] == ["evidence.json"]
