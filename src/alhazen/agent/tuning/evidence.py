@@ -232,8 +232,9 @@ def _said(step: Step, otherwise: str) -> str:
 
 def _read_listing(work: Path) -> dict[str, Any]:
     out: dict[str, Any] = {"sessions": [], "problem": ""}
-    folder = work / "tuning"
-    raw = readback.read(folder, folder / "listing.json", 1 << 20, whole=True)
+    # The root of every read is the check folder: the code that ran could have put a
+    # link where ``tuning`` was, and a root is resolved before anything is checked.
+    raw = readback.read(work, work / "tuning" / "listing.json", 1 << 20, whole=True)
     try:
         data = json.loads(raw) if raw is not None else None
     except ValueError:
@@ -258,8 +259,7 @@ def _read_listing(work: Path) -> dict[str, Any]:
 def _lines(work: Path) -> list[dict[str, Any]]:
     """The record's lines, each a JSON object with a kind. The folder's own path, which
     differs from run to run, is written ``<check>``."""
-    folder = work / "tuning"
-    raw = readback.read(folder, folder / "record.jsonl", MAX_RECORD_BYTES)
+    raw = readback.read(work, work / "tuning" / "record.jsonl", MAX_RECORD_BYTES)
     if raw is None:
         return []
     text = raw.decode("utf-8", "replace").replace(str(work), "<check>")
@@ -416,7 +416,7 @@ def _render(
     def read(work: Path) -> dict[str, Any]:
         lines = _lines(work)
         record = _session_record(lines, limits)
-        record["rendered"] = _rendered_trials(lines, record, work / "tuning" / "pictures", images)
+        record["rendered"] = _rendered_trials(lines, record, work, images)
         return record
 
     step, record = checker.run_module(
@@ -440,7 +440,7 @@ def _render(
 
 
 def _rendered_trials(
-    lines: Sequence[Mapping[str, Any]], record: Mapping[str, Any], pictures: Path, images: Path
+    lines: Sequence[Mapping[str, Any]], record: Mapping[str, Any], work: Path, images: Path
 ) -> list[dict[str, Any]]:
     """Each rendered trial's timeline. A picture lasts from the flip that showed it to the
     flip that showed the next; the last one to the moment the next trial is built, the
@@ -472,7 +472,7 @@ def _rendered_trials(
             end = float(after["t"]) if after else ended
             timeline.append(
                 {
-                    "image": _keep_image(pictures, images, name),
+                    "image": _keep_image(work, images, name),
                     "hash": str(line.get("hash")),
                     "first_frame": line["frame"],
                     "frames": (after["frame"] if after else frames) - line["frame"],
@@ -516,11 +516,11 @@ def _within(
     return out
 
 
-def _keep_image(pictures: Path, images: Path, name: Any) -> str | None:
+def _keep_image(work: Path, images: Path, name: Any) -> str | None:
     """Copy one picture out of the check folder; None when it is not a PNG of ours."""
     if not isinstance(name, str) or not _IMAGE.match(name):
         return None
-    body = readback.read(pictures, pictures / name, MAX_IMAGE_BYTES, whole=True)
+    body = readback.read(work, work / "tuning" / "pictures" / name, MAX_IMAGE_BYTES, whole=True)
     if body is None or not body.startswith(_PNG):
         return None
     images.mkdir(parents=True, exist_ok=True)
