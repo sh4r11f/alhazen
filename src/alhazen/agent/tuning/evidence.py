@@ -127,8 +127,8 @@ def collect(
     evidence.isolation = checker.isolation
     deadline = began + limits.total_seconds
 
-    def left() -> float:
-        return min(limits.step_seconds, deadline - time.monotonic())
+    def left(step: float = limits.step_seconds) -> float:
+        return min(step, deadline - time.monotonic())
 
     step, listing = checker.run_module(
         files,
@@ -204,7 +204,7 @@ def collect(
                     "max_changes": limits.picture_changes,
                     **request,
                 },
-                left(),
+                left(limits.render_seconds),
                 limits,
                 images / f"session-{number + 1:02d}",
                 session["runs"]["still"]["trials"],
@@ -476,7 +476,6 @@ def _render(
         record["rendered"] = _rendered_trials(lines, record, work, images)
         return record
 
-    seconds = min(seconds, limits.render_seconds)
     step, record = checker.run_module(
         files,
         MODULE,
@@ -489,6 +488,11 @@ def _render(
         cpu_seconds=seconds * (os.cpu_count() or 1),
     )
     outcome, reason = _outcome(step, record, "shown")
+    if outcome not in ("shown", "finished"):
+        # A step that did not end by itself was stopped inside a trial: its pictures are
+        # not those of a whole trial, and it is not counted as rendered.
+        whole = {t["n"] for t in record["trials"] if t.get("recorded")}
+        record["rendered"] = [t for t in record["rendered"] if t["n"] in whole]
     conditions = {t["n"]: t["condition"] for t in session_trials}
     for trial in record["rendered"]:
         trial["same_condition_as_session"] = conditions.get(trial["n"]) == trial["condition"]

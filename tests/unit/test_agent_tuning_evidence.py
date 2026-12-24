@@ -572,10 +572,14 @@ class StoppedEarly:
 
     def __init__(self, rendered: int, status: int | None = 152) -> None:
         self.rendered, self.status, self.asked_for = rendered, status, {}
+        self.unfinished: set[int] = set()
 
     def run_module(self, files, module, arguments, **asked):
         self.asked_for = asked
-        trials = [{"n": n, "condition": {"c": n}, "recorded": True} for n in range(1, 13)]
+        trials = [
+            {"n": n, "condition": {"c": n}, "recorded": n not in self.unfinished}
+            for n in range(1, 13)
+        ]
         record = {"trials": trials, "end": {}, "rendered": trials[: self.rendered]}
         step = Step("rendered trials", False, 284.0, self.status, self.status is None, "seed: 1")
         return step, record
@@ -588,7 +592,7 @@ def render(checker: StoppedEarly, tmp_path: Path) -> dict[str, Any]:
         checker,
         {},
         request,
-        2000,
+        Limits().render_seconds,
         Limits(),
         tmp_path / "session-01",
         session,  # type: ignore[arg-type]
@@ -607,6 +611,13 @@ def test_a_rendering_that_stops_early_keeps_its_trials_and_says_how_many_are_mis
     # The step has the rendering's own time, and processor time for every processor.
     assert checker.asked_for["seconds"] == Limits().render_seconds
     assert checker.asked_for["cpu_seconds"] == Limits().render_seconds * (os.cpu_count() or 1)
+
+    # The last trial asked for was being shown when the step was ended: not a whole trial.
+    cut = StoppedEarly(12)
+    cut.unfinished = {12}
+    inside_a_trial = render(cut, tmp_path)
+    assert (inside_a_trial["outcome"], inside_a_trial["missing"]) == ("partial", 1)
+    assert [t["n"] for t in inside_a_trial["trials"]] == list(range(1, 12))
 
     timed_out = render(StoppedEarly(3, status=None), tmp_path)
     assert (timed_out["outcome"], timed_out["missing"]) == ("partial", 9)
