@@ -82,20 +82,53 @@ def read_knowledge(knowledge: str | os.PathLike[str] | None) -> tuple[str, dict[
     ``None`` is the packaged guide, a ``str`` is the guide's text itself, and a path
     (``pathlib.Path`` or another ``os.PathLike``) is a UTF-8 file to read. Returns the text
     and ``{"sha256": <of the UTF-8 text>, "source": "packaged" | "text" | <the path>}``."""
-    if knowledge is None:
-        text, source = _prompts.knowledge(), PACKAGED_KNOWLEDGE
-    elif isinstance(knowledge, str):
-        text, source = knowledge, "text"
+    text, source = _read_guide(knowledge, _prompts.knowledge, "knowledge")
+    return text, {"sha256": _sha256(text), "source": source}
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _read_guide(
+    value: str | os.PathLike[str] | None, packaged: Callable[[], str], label: str
+) -> tuple[str, str]:
+    if value is None:
+        text, source = packaged(), PACKAGED_KNOWLEDGE
+    elif isinstance(value, str):
+        text, source = value, "text"
     else:
-        path = Path(knowledge)
+        path = Path(value)
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as error:
-            raise InvalidRequest(f"The knowledge file {path} cannot be read: {error}") from None
+            raise InvalidRequest(f"The {label} file {path} cannot be read: {error}") from None
         source = str(path)
     if not text.strip():
-        raise InvalidRequest("The knowledge text is empty")
-    return text, {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(), "source": source}
+        raise InvalidRequest(f"The {label} text is empty")
+    return text, source
+
+
+def _guides(
+    knowledge: str | os.PathLike[str] | None, spec: str | os.PathLike[str] | None
+) -> tuple[str | None, str | None, dict[str, str]]:
+    if knowledge is not None:
+        if spec is not None:
+            raise InvalidRequest("Pass either knowledge or spec, not both")
+        guide, report = read_knowledge(knowledge)
+        return guide, None, {**report, "reference_sha256": "", "spec_sha256": "", "spec_source": ""}
+    spec_text, source = _read_guide(spec, _prompts.spec, "spec")
+    return (
+        None,
+        spec_text,
+        {
+            "sha256": _sha256(_prompts.knowledge(spec_text=spec_text)),
+            "source": PACKAGED_KNOWLEDGE,
+            "reference_sha256": _sha256(_prompts.reference()),
+            "spec_sha256": _sha256(spec_text),
+            "spec_source": source,
+        },
+    )
 
 
 def build(
@@ -109,6 +142,9 @@ def build(
     checker: Any = None,
     checker_reason: str = NO_CHECKER,
     knowledge: str | os.PathLike[str] | None = None,
+    spec: str | os.PathLike[str] | None = None,
+    base_url: str | None = None,
+    headers: providers.Headers | None = None,
     base: Mapping[str, bytes] | None = None,
     version: str | None = None,
     opener: providers.Opener | None = None,
@@ -119,10 +155,13 @@ def build(
     ``brief`` is the person's own words: a short description or a methods section.
     ``files`` are attachments that go with every request (text is excerpted, images are sent
     to models that read them, and each file is kept unchanged in the result). ``key`` is the
-    caller's own key for ``provider``; it goes to that provider only and is never part of
+    caller's own key for ``provider``; it goes with that provider's request and is never part of
     the result. ``checker`` is a sandboxed runner (``isolated.Checker.detect()``); without
     one only the static checks run and the report says why (``checker_reason``).
-    ``knowledge`` replaces the packaged guide (see ``read_knowledge``).
+    ``spec`` replaces the experiment guidance; ``knowledge`` replaces it and the reference
+    together. Both accept a path to read or text, and cannot be used together.
+    ``base_url`` sends requests to a compatible gateway. ``headers`` overrides request headers
+    and can be a mapping or a zero-argument callable called before each request.
 
     With ``base``, the files of an existing experiment, the result is that experiment
     changed as ``brief`` says (``title`` and ``version`` name it in the request); attached
@@ -138,7 +177,7 @@ def build(
     providers.provider(provider)
     if not str(key or ""):
         raise InvalidRequest("An API key for the provider is required")
-    guide, guide_report = read_knowledge(knowledge)
+    guide, spec_text, guide_report = _guides(knowledge, spec)
     uploads = attachments.prepare(files)
     images = (
         tuple(f for f in uploads if f.image) if providers.supports_images(provider, model) else ()
@@ -151,7 +190,10 @@ def build(
         opener=opener,
         checker=checker,
         checker_reason=checker_reason,
-        knowledge=None if knowledge is None else guide,
+        knowledge=guide,
+        spec=spec_text,
+        base_url=base_url,
+        headers=headers,
     )
     if base is None:
         sources = attachments.source_files(uploads)
@@ -170,8 +212,8 @@ def build(
         budget = drafts.Budget(clock)
         done = drafts.generate(job, budget)
         combined = {**start.files, **done.written}
-        generated = _settle(budget, lambda: check_draft_files(combined))
-        generated = _settle(budget, lambda: attachments.merge_source(generated, sources))
+        generated = _settle(job, budget, lambda: check_draft_files(combined))
+        generated = _settle(job, budget, lambda: attachments.merge_source(generated, sources))
         report = _generation(provider, done, budget, model, starter=start)
     else:
         original = dict(base)
@@ -190,7 +232,7 @@ def build(
         budget = drafts.Budget(clock)
         done = drafts.generate(job, budget)
         generated = _settle(
-            budget, lambda: apply_change(done.written, done.deleted, {**original, **sources})
+            job, budget, lambda: apply_change(done.written, done.deleted, {**original, **sources})
         )
         if any(generated.get(p) != raw for p, raw in sources.items()):
             raise drafts.DraftStopped(
@@ -202,6 +244,7 @@ def build(
                 )
             )
         generated = _settle(
+            job,
             budget,
             lambda: attachments.merge_source(
                 {p: raw for p, raw in generated.items() if p not in sources}, sources
@@ -209,15 +252,17 @@ def build(
         )
         report = _generation(provider, done, budget, model)
     report["knowledge"] = guide_report
-    return Built(files=generated, summary=done.summary, report=report)
+    report = drafts.redact_report(report, job.secrets)
+    report["endpoint"] = "custom" if base_url else "default"
+    return Built(files=generated, summary=job.secrets.text(done.summary), report=report)
 
 
-def _settle(budget: drafts.Budget, check: Callable[[], _T]) -> _T:
+def _settle(job: drafts.Job, budget: drafts.Budget, check: Callable[[], _T]) -> _T:
     """Run a final check of the assembled files; a refusal says what the draft spent."""
     try:
         return check()
     except InvalidRequest as error:
-        raise drafts.DraftStopped(f"{error} No experiment was saved ({budget.spent()}).") from None
+        raise drafts.DraftStopped(job.secrets.text(drafts.stopped_message(error, budget))) from None
 
 
 def _generation(

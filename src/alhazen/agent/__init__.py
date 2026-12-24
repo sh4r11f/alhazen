@@ -7,8 +7,8 @@ account, service or web server; ``alhazen build`` is the same thing from a shell
 
 - ``builder``: ``build()`` and its result, ``Built``.
 - ``drafts``: the bounded plan, batch and repair requests, and the whole-draft limits.
-- ``prompts`` and ``knowledge/``: what the model is told. ``knowledge`` can be replaced per
-  build; the report records the sha256 of the text that was used.
+- ``prompts`` and ``knowledge/``: the rules of engagement, alhazen reference and experiment
+  spec. The spec can be replaced per build; the report records the hashes of the guide.
 - ``contracts`` (static checks, nothing executed), ``isolated`` (the experiment's own tests
   and a simulated session inside a process sandbox) and ``sessions`` (the completed
   session compared with what the plan expected).

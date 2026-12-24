@@ -28,13 +28,15 @@ alhazen build --title "Tilt discrimination" \
 | `--attach FILE` | A file sent with every request and kept unchanged in the experiment under `stimuli/attachments/` (repeatable, at most 10). Text is excerpted into the request; images are sent to models that read images. |
 | `--provider`, `--model` | `anthropic`, `openai` or `google`, and that provider's model id. |
 | `--out DIR` | Where the experiment is written. It must be missing or empty. |
-| `--knowledge FILE` | A guide to use in place of the packaged one (below). |
+| `--spec FILE` | Replace the experiment guidance while keeping the alhazen reference. |
+| `--knowledge FILE` | Replace both packaged texts with one guide. Cannot be used with `--spec`. |
+| `--base-url URL` | A compatible provider gateway (see below). |
 | `--json` | Print the report as JSON on standard output instead of a summary. |
 
 **The key** is read from the provider's usual environment variable
 (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and `GEMINI_API_KEY` or
 `GOOGLE_API_KEY`) and from nowhere else. It is not an argument, it is sent
-only to that provider's API, and it is never printed, logged or written.
+only with the provider request, and it is never printed, logged or written.
 
 **A failed draft writes nothing.** When the provider refuses, an answer is
 cut off, a limit is reached or the checks still fail after the repairs, the
@@ -61,7 +63,7 @@ built = build(
 )
 built.files      # {"run.py": b"...", "src/tilt_discrimination/task.py": b"...", ...}
 built.summary    # what was built and what was assumed
-built.report     # provider, model, stop, usage, generation, checks, knowledge
+built.report     # provider, model, stop, usage, generation, checks, knowledge, endpoint
 ```
 
 `build()` writes nothing: saving `built.files` is yours. A draft that does not
@@ -160,13 +162,38 @@ ones (`alhazen.agent.drafts`).
 | `generation` | Requests, each attempt and its outcome, the limits, the files written and deleted, and the starter's package, task and fixed files. |
 | `checks` | `static`, `execution` (whether it ran, each step), `session` (the expected-versus-completed comparison), `repairs`, and `line`: one sentence saying which checks ran and passed. |
 | `knowledge` | `sha256` of the guide's text and its `source`: `packaged`, `text` or the file's path. |
+| `endpoint` | `default` or `custom`; never the URL or headers. |
 
 ## The guide
 
-Every prompt ends with one Markdown guide to writing an alhazen experiment:
-`alhazen/agent/knowledge/experiment-anatomy.md`, shipped in the package.
-`--knowledge FILE` (or `knowledge=` in Python: a `Path` to read, or the text
-itself as a `str`) uses another guide in its place for that build, in the
-plan, batch and repair requests alike. The report records the sha256 of the
-text that was used, so builds made with different versions of the guide can be
-told apart and compared.
+The model receives three texts in each plan, batch and repair request:
+
+- The rules of engagement in `alhazen.agent.prompts`: the role, starter, writable
+  files and answer format.
+- `alhazen/agent/knowledge/reference.md`: the alhazen repository layout, formats
+  and interfaces.
+- `alhazen/agent/knowledge/spec.md`: guidance on implementing and testing an experiment.
+
+`--spec FILE` replaces only the spec. `--knowledge FILE` still replaces both the
+reference and spec with a single guide. In Python, `spec=` and `knowledge=` each
+take a `Path` to read or the text itself as a `str`. They cannot be used together.
+
+With separate texts, `knowledge.sha256` is the hash of the combined guide and
+`knowledge.source` is `packaged`. The report also gives `reference_sha256`,
+`spec_sha256` and `spec_source` (`packaged`, `text` or the spec file path) in
+the same entry. With a single replacement guide, `sha256` and `source` describe
+that guide as before, and the three separate-text fields are empty.
+
+## Provider endpoint
+
+Set `alhazen build --base-url URL` to use a compatible gateway. If the option is
+absent, the command uses `ALHAZEN_AGENT_BASE_URL` when set. In Python use
+`build(..., base_url=...)`. The provider's own path is appended to the URL
+after removing trailing slashes (for example, Anthropic uses `/v1/messages`).
+Only use a gateway you trust with the provider key and the experiment description.
+
+Python also accepts `headers=`: a mapping that overrides request headers, or a
+zero-argument callable returning a mapping. The agent calls it before each
+request so it can supply rotating tokens. Endpoint URLs and header values are
+not reported; echoed values are redacted from build diagnostics. The report
+records only `endpoint: default` or `endpoint: custom`.

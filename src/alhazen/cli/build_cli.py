@@ -56,13 +56,20 @@ def add_parser(sub: Any) -> None:
     parser.add_argument("--provider", required=True, choices=sorted(KEY_VARIABLES))
     parser.add_argument("--model", required=True, help="the provider's model id")
     parser.add_argument(
-        "--out", required=True, metavar="DIR", help="where to write (missing or empty folder)"
+        "--base-url", metavar="URL", help="provider gateway (default: ALHAZEN_AGENT_BASE_URL)"
     )
     parser.add_argument(
+        "--out", required=True, metavar="DIR", help="where to write (missing or empty folder)"
+    )
+    guide = parser.add_mutually_exclusive_group()
+    guide.add_argument(
         "--knowledge",
         metavar="FILE",
         default=None,
         help="a guide to use in place of the packaged one (its sha256 is in the report)",
+    )
+    guide.add_argument(
+        "--spec", metavar="FILE", help="experiment guidance to use in place of the packaged spec"
     )
     parser.add_argument(
         "--json", action="store_true", help="print the report as JSON instead of a summary"
@@ -94,9 +101,17 @@ def _write(out: Path, files: dict[str, bytes]) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
+    from alhazen.agent.providers import RequestSecrets
+
+    base_url = (
+        args.base_url if args.base_url is not None else os.environ.get("ALHAZEN_AGENT_BASE_URL")
+    )
+    secrets = RequestSecrets(base_url)
     out = Path(args.out)
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
-        return _fail(args, f"{out} exists and is not an empty folder; nothing was written")
+        return _fail(
+            args, secrets.text(f"{out} exists and is not an empty folder; nothing was written")
+        )
     key, variable = _key(args.provider, os.environ)
     if not key:
         return _fail(args, f"no API key: set {variable} in the environment")
@@ -107,7 +122,7 @@ def run(args: argparse.Namespace) -> int:
             brief = args.brief
         attached = [(Path(name), Path(name).read_bytes()) for name in args.attach]
     except (OSError, UnicodeDecodeError) as error:
-        return _fail(args, f"cannot read {error}")
+        return _fail(args, secrets.text(f"cannot read {error}"))
 
     from alhazen.agent import builder
     from alhazen.agent.attachments import Attachment
@@ -116,7 +131,7 @@ def run(args: argparse.Namespace) -> int:
 
     checker, reason = Checker.detect()
     if checker is None:
-        print(f"Static checks only: {reason}.", file=sys.stderr)
+        print(secrets.text(f"Static checks only: {reason}."), file=sys.stderr)
     try:
         built = builder.build(
             title=args.title,
@@ -133,26 +148,28 @@ def run(args: argparse.Namespace) -> int:
             checker=checker,
             checker_reason=reason or builder.NO_CHECKER,
             knowledge=Path(args.knowledge) if args.knowledge else None,
+            spec=Path(args.spec) if args.spec else None,
+            base_url=base_url,
         )
     except PlatformError as error:
-        return _fail(args, str(error).replace(key, "[key]"))
+        return _fail(args, secrets.text(str(error).replace(key, "[key]")))
     # The draft took minutes: the folder is checked again, so a build that finished
     # meanwhile is not written over.
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
-        return _fail(args, f"{out} is no longer empty; nothing was written")
+        return _fail(args, secrets.text(f"{out} is no longer empty; nothing was written"))
     _write(out, built.files)
     report = built.report
     if args.json:
         print(
             json.dumps(
-                {"ok": True, "out": str(out), "summary": built.summary, **report},
+                {"ok": True, "out": secrets.text(str(out)), "summary": built.summary, **report},
                 indent=2,
                 default=str,
             )
         )
         return 0
     usage = report["usage"]
-    print(f"Wrote {len(built.files)} files to {out}")
+    print(secrets.text(f"Wrote {len(built.files)} files to {out}"))
     if built.summary:
         print(built.summary)
     line = (report.get("checks") or {}).get("line")

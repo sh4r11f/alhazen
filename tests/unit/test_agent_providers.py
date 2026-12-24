@@ -16,6 +16,60 @@ from alhazen.platform_client.errors import InvalidRequest
 
 
 class TestProviders:
+    @pytest.mark.parametrize(
+        ("provider", "path", "body"),
+        [
+            ("anthropic", "/v1/messages", {"content": [{"type": "text", "text": "ok"}]}),
+            (
+                "openai",
+                "/v1/chat/completions",
+                {"choices": [{"message": {"content": "ok"}}]},
+            ),
+            (
+                "google",
+                "/v1beta/models/m:generateContent",
+                {"candidates": [{"content": {"parts": [{"text": "ok"}]}}]},
+            ),
+        ],
+    )
+    def test_each_provider_keeps_its_path_on_a_custom_endpoint(self, provider, path, body):
+        base = "https://gateway.example/route/"
+        url = base.rstrip("/") + path
+        opener = FakeOpener({f"POST {url}": body})
+        reply = providers.complete(
+            provider,
+            "k",
+            "m",
+            "",
+            [Message("user", "x")],
+            max_tokens=1,
+            opener=opener,
+            base_url=base,
+            headers={"X-Gateway": "token"},
+        )
+        assert reply.text == "ok"
+        assert [r.full_url for r in opener.requests] == [url]
+        assert opener.requests[0].get_header("X-gateway") == "token"
+
+    def test_a_transport_error_cannot_expose_the_endpoint_or_header_values(self):
+        marker, token = "path-marker", "header-marker"
+        base = f"https://gateway.example/{marker}"
+        url = f"{base}/v1/chat/completions"
+        opener = FakeOpener({f"POST {url}": urllib.error.URLError(f"{url} {marker} {token}")})
+        with pytest.raises(ProviderError, match="could not be reached") as failed:
+            providers.complete(
+                "openai",
+                "k",
+                "m",
+                "",
+                [Message("user", "x")],
+                max_tokens=1,
+                opener=opener,
+                base_url=base,
+                headers=lambda: {"X-Gateway": token},
+            )
+        assert marker not in str(failed.value) and token not in str(failed.value)
+
     def test_each_provider_builds_its_own_request_shape(self):
         turns = [Message("user", "hi"), Message("assistant", "hello"), Message("user", "more")]
         url, headers, body = providers.PROVIDERS["anthropic"].build("k1", "m", "sys", turns, 10)
