@@ -104,7 +104,7 @@ with it; and what was left out.
   its stretches of pictures. Each part names its place in the record (`at`).
 - **Pictures.** For a model that reads images, up to 8 different pictures of paired
   rendered trials for each implementation.
-- **Budget.** 480,000 characters of text (`review.Budget`). Lock files, notebooks,
+- **Budget.** 800,000 characters of text, about 200,000 tokens (`review.Budget`). Lock files, notebooks,
   generated data (`data/`, `.csv`, `.npy`, …) and files that are not text are never sent.
   A file is sent whole or not at all; one over 60,000 characters, or one the budget has no
   room for, is left out, and then the two items judged from the files are not assessed.

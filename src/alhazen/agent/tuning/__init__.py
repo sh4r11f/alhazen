@@ -1,18 +1,23 @@
 """Comparing two implementations of one experiment: a reference checked by hand and a
-candidate. The facts first, which call no model and judge nothing:
+candidate.
+
+The facts, which call no model and judge nothing:
 
 - ``evidence``: run one experiment's sessions inside the process sandbox, on simulated
   time, and record what they did (``collect``, ``Evidence``).
 - ``compare``: the measured differences between two such records (``compare``, ``Row``).
-- ``golden``: a published experiment's methods text, its reference implementation and
-  planted faults, read from a folder kept outside this package (``Golden``).
-- ``rubric``: what a review scores, as data, and the score as a function.
-- ``summary`` and ``review``: one request to a model that fills the rubric from the
-  evidence, and the check of its answer (``build_request``, ``review``).
-- ``validation``: reviews run from a golden entry, and the proof that the reviewer finds
-  the planted faults (``review_candidate``, ``validate``).
 - ``inside``: the file that runs in the sandbox, with ``recording`` (the session's clock
   and what it is made to tell) and ``render`` (the off-screen window and its pictures).
+
+The judgement, which is a model's and is checked against the facts:
+
+- ``golden``: a published experiment's methods text, its reference implementation and
+  planted faults, read from a folder kept outside this package (``Golden``).
+- ``rubric``: what a review scores, as data, and the score as a pure function.
+- ``summary`` and ``review``: one request to a model that fills the rubric from the
+  evidence, and the check of its answer.
+- ``validation``: reviews run from a golden entry, and whether the reviewer finds the
+  entry's planted faults (``review_candidate``, ``validate``).
 
 ``alhazen tune`` is the same from a shell. Nothing here is imported by ``import alhazen``
 or ``import alhazen.agent``; the names below load on first use.

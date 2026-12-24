@@ -193,8 +193,8 @@ def _review(args: argparse.Namespace) -> int:
         return 2
     reviewer = Reviewer(args.provider, args.model, key, base_url=base_url)
     out.mkdir(parents=True, exist_ok=True)
-    # The code that runs sees neither the entry nor what was written about it.
-    hidden = [p for p in _hidden(entry, out) if p != entry] + [entry]
+    # The code that runs sees neither the entry nor what is written about it.
+    hidden = [entry, out]
     try:
         if args.tune == "validate":
             found = validate(

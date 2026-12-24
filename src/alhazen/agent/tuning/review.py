@@ -43,6 +43,7 @@ from alhazen.agent.tuning.compare import (
     segments,
 )
 from alhazen.agent.tuning.golden import Golden, files_sha256
+from alhazen.platform_client.errors import PlatformError
 
 ANSWER_TOKENS = 8_000
 ANSWER_TIMEOUT = providers.GENERATION_TIMEOUT
@@ -111,7 +112,7 @@ class ReviewInvalid(ValueError):
 class Budget:
     """How much one request may hold."""
 
-    chars: int = 480_000  # of the whole request text
+    chars: int = 800_000  # of the whole request text, about 200,000 tokens
     file_chars: int = 60_000  # of one file
     row_chars: int = 800  # of one value of a measured row
     images: int = 8  # for each implementation
@@ -269,7 +270,7 @@ def build_request(
     file_parts: dict[str, list[str]] = {}
     files_missing = ""
     sides = (("reference", golden.files), ("candidate", candidate_files))
-    for side, files in sides:
+    for side, files in reversed(sides):  # the candidate's first: it is what is judged
         lines[side], file_parts[side] = {}, []
         for path in sorted(files):
             why, by_kind = left_out_reason(path, files[path], budget)
@@ -458,7 +459,7 @@ def _images(
             (image,) = attachments.prepare(
                 [attachments.Attachment(path.name, path.read_bytes(), "image/png")]
             )
-        except (OSError, ValueError):
+        except (OSError, ValueError, PlatformError):  # not an image that can be sent
             continue
         if image.image:
             images.append(image)
