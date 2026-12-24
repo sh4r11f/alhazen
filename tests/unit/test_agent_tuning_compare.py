@@ -12,7 +12,8 @@ from __future__ import annotations
 from typing import Any
 
 from alhazen.agent.tuning import Evidence, compare
-from alhazen.agent.tuning.compare import differences, pair_trials, segments
+from alhazen.agent.tuning.compare import differences, pair_sessions, pair_trials, segments
+from alhazen.agent.tuning.evidence import answer_table
 
 FRAME = 1 / 60
 PLAIN = {
@@ -121,6 +122,14 @@ def _rendered(names, n, side, fixation_frames, keys) -> dict[str, Any]:
     }  # fmt: skip
 
 
+PAIRING = "session pairing (reference session, candidate session)"
+
+
+def several(*parts: Evidence) -> Evidence:
+    """One record with the sessions of ``parts``, in that order."""
+    return Evidence(seeds=[1], sessions=[s for part in parts for s in part.sessions])
+
+
 def differing(candidate: Evidence) -> list[str]:
     return [row.measure for row in differences(compare(experiment(), candidate))]
 
@@ -198,10 +207,12 @@ def test_an_interval_that_grows_only_under_the_moving_clock_is_only_in_its_rows(
 def test_what_has_no_partner_is_listed_as_not_aligned():
     rows = compare(experiment(), experiment(sessions=2))
     lone = [row for row in rows if not row.aligned]
+    label = "tilt-task (its own parameters), seed 1"
     assert [(r.measure, r.reference, r.candidate, r.candidate_at) for r in lone] == [
-        ("session 2", None, "present", "sessions/1")
+        (PAIRING, [f"1: {label}"], [f"1: {label}"], "sessions"),
+        ("candidate session 2, not paired", None, f"2: {label}", "sessions/1"),
     ]
-    assert lone[0].differs
+    assert all(row.differs for row in lone)
 
     candidate = experiment()
     extra = candidate.sessions[0]["rendered"]["trials"]
@@ -266,3 +277,111 @@ def test_a_rendering_that_stopped_early_is_not_compared_as_a_whole_one():
     whole.sessions[0]["rendered"].update(asked=2, missing=0)
     (lone_row,) = [row for row in compare(whole, candidate) if not row.aligned]
     assert (lone_row.reference, lone_row.candidate) == (0, 10)
+
+
+# ------------------------------------------------------------------ pairing of sessions
+def test_sessions_listed_in_another_order_are_paired_by_what_they_contain():
+    short, long = experiment(counts=(2, 2)), experiment(RENAMED, counts=(6, 6))
+    reference, candidate = several(short, long), several(long, short)
+    assert pair_sessions(reference.sessions, candidate.sessions) == ([(0, 1), (1, 0)], [], [])
+    rows = compare(reference, candidate)
+    assert differences(rows) == []
+    pairing = next(row for row in rows if row.measure == PAIRING)
+    assert pairing.aligned
+    assert [label[0] for label in pairing.reference] == ["1", "2"]
+    assert [label[0] for label in pairing.candidate] == ["2", "1"]
+    # Every row of a pair says where it is in each record.
+    row = next(r for r in rows if r.measure == "session 1: design: completed trials per condition")
+    assert (row.reference_at, row.candidate_at) == (
+        "sessions/0/runs/still/trials",
+        "sessions/1/runs/still/trials",
+    )
+    assert row.reference == row.candidate == [2, 2]
+
+
+def test_names_do_not_decide_a_pair():
+    # The candidate gives its long session the reference's short session's name.
+    short, long = experiment(counts=(2, 2)), experiment(counts=(6, 6))
+    candidate = several(long, short)
+    candidate.sessions[0]["task"], candidate.sessions[1]["task"] = "tilt-task", "other-task"
+    assert pair_sessions(several(short, long).sessions, candidate.sessions)[0] == [(0, 1), (1, 0)]
+
+
+def test_sessions_that_did_alike_pair_in_order_and_timing_tells_two_designs_apart():
+    same = several(experiment(), experiment())
+    assert pair_sessions(same.sessions, same.sessions)[0] == [(0, 0), (1, 1)]
+    slow, fast = experiment(fixation_frames=60), experiment(fixation_frames=30)
+    assert pair_sessions(several(slow, fast).sessions, several(fast, slow).sessions)[0] == [
+        (0, 1),
+        (1, 0),
+    ]
+
+
+def test_a_candidate_with_more_or_fewer_sessions_leaves_the_least_alike_unpaired():
+    practice, main = experiment(counts=(1, 1)), experiment(counts=(6, 6))
+    extra = experiment(counts=(3, 3))
+    more = several(extra, main, practice)
+    assert pair_sessions(several(practice, main).sessions, more.sessions) == (
+        [(0, 2), (1, 1)],
+        [],
+        [0],
+    )
+    rows = compare(several(practice, main), more)
+    assert [r.measure for r in rows if not r.aligned] == [
+        PAIRING,
+        "candidate session 1, not paired",
+    ]
+    fewer = compare(several(practice, main), main)
+    assert [r.measure for r in fewer if not r.aligned] == [
+        PAIRING,
+        "reference session 1, not paired",
+    ]
+    assert not [r for r in differences(fewer) if r.measure.startswith("session 2:")]
+
+
+def test_sessions_of_different_seeds_are_never_paired():
+    other = experiment()
+    other.sessions[0]["seed"] = 2
+    assert pair_sessions(experiment().sessions, other.sessions) == ([], [0], [0])
+
+
+# ------------------------------------------------------------------ which key counted
+def test_the_answer_table_says_which_key_each_condition_got_and_how_it_ended():
+    run = experiment().sessions[0]["runs"]["still"]
+    assert answer_table(run) == [
+        {
+            "condition": {"tilt": "left tilt"},
+            "trials": 4,
+            "pressed": [{"keys": ["f"], "trials": 4, "ended": {"completed, success [CORRECT]": 4}}],
+        },
+        {
+            "condition": {"tilt": "right tilt"},
+            "trials": 4,
+            "pressed": [{"keys": ["j"], "trials": 4, "ended": {"completed, success [CORRECT]": 4}}],
+        },
+    ]
+
+
+def test_swapped_keys_that_the_subject_follows_change_no_row_but_change_the_table():
+    swapped = experiment(keys=("j", "f"))
+    assert differing(swapped) == []
+    ours, theirs = (
+        {
+            entry["condition"]["tilt"]: [group["keys"] for group in entry["pressed"]]
+            for entry in answer_table(record.sessions[0]["runs"]["still"])
+        }
+        for record in (experiment(), swapped)
+    )
+    assert ours == {"left tilt": [["f"]], "right tilt": [["j"]]}
+    assert theirs == {"left tilt": [["j"]], "right tilt": [["f"]]}
+
+
+def test_trials_without_a_key_and_trials_without_a_row_are_in_the_table():
+    run = experiment().sessions[0]["runs"]["still"]
+    run["keys"] = [k for k in run["keys"] if k["n"] != 1]
+    run["trials"][1]["recorded"] = False
+    (left, _) = answer_table(run)
+    assert left["pressed"] == [
+        {"keys": ["f"], "trials": 3, "ended": {"completed, success [CORRECT]": 2, "no row": 1}},
+        {"keys": [], "trials": 1, "ended": {"completed, success [CORRECT]": 1}},
+    ]

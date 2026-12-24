@@ -3,7 +3,13 @@
 ``alhazen tune evidence PROJECT --out DIR`` runs the experiment in ``PROJECT`` inside the
 process sandbox and writes ``DIR/evidence.json`` with the pictures beside it.
 ``alhazen tune compare REFERENCE_DIR CANDIDATE_DIR`` prints the measured rows for two such
-folders. No model is called and nothing is scored (``alhazen.agent.tuning``).
+folders. Neither calls a model or scores anything (``alhazen.agent.tuning``).
+
+``alhazen tune review GOLDEN CANDIDATE --out DIR`` asks a model to fill the rubric for the
+experiment in ``CANDIDATE`` against the golden entry in ``GOLDEN``, and
+``alhazen tune validate GOLDEN --out DIR`` reviews the entry's reference against itself and
+its planted faults and exits 1 when the reviewer misses one. Both take the provider's key
+from its environment variable, as ``alhazen build`` does.
 
 The agent is imported inside ``run``, so starting ``alhazen`` for any other command does not
 load it.
@@ -17,6 +23,9 @@ import os
 import sys
 from pathlib import Path
 from typing import Any
+
+from alhazen.cli.build_cli import KEY_VARIABLES
+from alhazen.cli.build_cli import _key as provider_key
 
 
 def add_parser(sub: Any) -> None:
@@ -44,9 +53,29 @@ def add_parser(sub: Any) -> None:
     comparison.add_argument("reference", metavar="REFERENCE_DIR")
     comparison.add_argument("candidate", metavar="CANDIDATE_DIR")
     comparison.add_argument("--json", action="store_true", help="print the rows as JSON")
+    reviewing = parts.add_parser(
+        "review", help="a model fills the rubric for a candidate against a golden entry"
+    )
+    reviewing.add_argument("golden", metavar="GOLDEN", help="the golden entry's folder")
+    reviewing.add_argument("candidate", metavar="CANDIDATE", help="the candidate's folder")
+    validating = parts.add_parser(
+        "validate",
+        help="review a golden entry's reference against itself and its planted faults",
+    )
+    validating.add_argument("golden", metavar="GOLDEN", help="the golden entry's folder")
+    for part in (reviewing, validating):
+        part.add_argument("--out", required=True, metavar="DIR", help="evidence and reviews")
+        part.add_argument("--repeat", type=int, default=1, metavar="N", help="reviews of each")
+        part.add_argument("--provider", required=True, choices=sorted(KEY_VARIABLES))
+        part.add_argument("--model", required=True, help="the provider's model id")
+        part.add_argument(
+            "--base-url", metavar="URL", help="provider gateway (default: ALHAZEN_AGENT_BASE_URL)"
+        )
 
 
 def run(args: argparse.Namespace) -> int:
+    if args.tune in ("review", "validate"):
+        return _review(args)
     return _evidence(args) if args.tune == "evidence" else _compare(args)
 
 
@@ -130,3 +159,100 @@ def _compare(args: argparse.Namespace) -> int:
         if row.aligned:
             print(f"    difference {json.dumps(row.difference)}")
     return 0
+
+
+def _review(args: argparse.Namespace) -> int:
+    from alhazen.agent.providers import RequestSecrets
+    from alhazen.agent.tuning import golden as golden_module
+    from alhazen.agent.tuning import rubric
+    from alhazen.agent.tuning.review import ReviewInvalid
+    from alhazen.agent.tuning.validation import Reviewer, Settings, review_candidate, validate
+    from alhazen.platform_client.bundles import blobs_from_dir
+    from alhazen.platform_client.errors import PlatformError
+
+    def fail(reason: str, status: int = 2) -> int:
+        print(f"alhazen tune {args.tune}: {reason}", file=sys.stderr)
+        return status
+
+    if args.repeat < 1:
+        return fail("--repeat must be at least 1")
+    base_url = (
+        args.base_url if args.base_url is not None else os.environ.get("ALHAZEN_AGENT_BASE_URL")
+    )
+    key, variable = provider_key(args.provider, os.environ)
+    if not key:
+        return fail(f"no API key: set {variable} in the environment")
+    secrets = RequestSecrets(base_url, key=key)
+    out, entry = Path(args.out), Path(args.golden)
+    try:
+        golden = golden_module.load(entry)
+    except golden_module.GoldenError as error:
+        print(f"alhazen tune {args.tune}: the golden entry cannot be used:", file=sys.stderr)
+        for problem in error.problems:
+            print(f"  - {_plain(problem)}", file=sys.stderr)
+        return 2
+    reviewer = Reviewer(args.provider, args.model, key, base_url=base_url)
+    out.mkdir(parents=True, exist_ok=True)
+    # The code that runs sees neither the entry nor what was written about it.
+    hidden = [p for p in _hidden(entry, out) if p != entry] + [entry]
+    try:
+        if args.tune == "validate":
+            found = validate(
+                golden, out, reviewer, repeat=args.repeat, settings=Settings(protect=tuple(hidden))
+            )
+            _print_validation(found.as_dict())
+            print(f"validation written to {out / 'validation.json'}")
+            return 0 if found.ok else 1
+        project = Path(args.candidate)
+        files = {path: body for path, body, _ in blobs_from_dir(project, untracked=True)}
+        hidden += [p for p in _hidden(project, out) if p not in hidden]
+        reviews = review_candidate(
+            golden,
+            files,
+            out,
+            reviewer,
+            repeat=args.repeat,
+            settings=Settings(protect=tuple(hidden)),
+        )
+    except ReviewInvalid as error:
+        return fail(secrets.text(_plain(str(error))), 1)
+    except (PlatformError, ValueError) as error:
+        return fail(secrets.text(_plain(str(error))))
+    for number, review in enumerate(reviews, start=1):
+        total = review.score.total
+        said = "incomplete, no total" if total is None else f"total {total:g} of 100"
+        print(f"review {number}: {said}")
+        for item in rubric.ITEMS:
+            level = review.levels[item.id]
+            why = f" ({review.not_assessed[item.id]})" if level is None else ""
+            print(f"    {item.title}: {level or 'not assessed'}{_plain(why)}")
+            for finding in review.findings.get(item.id, []):
+                print(f"        - {_plain(finding['text'])}")
+    print(f"reviews written to {out / 'candidate'}")
+    return 0
+
+
+def _print_validation(found: dict[str, Any]) -> None:
+    own = found["reference"]
+    print(
+        f"reference against itself: {'full marks' if own['full_marks'] else 'NOT full marks'}; "
+        f"totals {own['spread']['totals']}"
+    )
+    for fault in found["faults"]:
+        moved = ", ".join(sorted(fault["other_items_moved"])) or "none"
+        print(
+            f"fault {fault['name']}: {fault['item']} "
+            f"{'lowered' if fault['lowered'] else 'NOT lowered'} ({fault['item_levels']}); "
+            f"other items moved: {moved}; totals {fault['spread']['totals']}"
+        )
+    for name, part in [
+        ("reference", own["spread"]),
+        *((f["name"], f["spread"]) for f in found["faults"]),
+    ]:
+        if part["disagree"]:
+            print(
+                f"spread, {name}: {part['reviews']} reviews disagree on "
+                f"{', '.join(part['disagree'])}; total range {part['total_range']}"
+            )
+    for failure in found["failures"]:
+        print(f"FAILED: {_plain(failure)}", file=sys.stderr)
