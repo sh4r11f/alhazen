@@ -293,6 +293,37 @@ class StoppableLiveMonitor:
         self.stopped = True
 
 
+def test_frame_drops_follow_the_session_frame_log(tmp_path):
+    from alhazen.cli.workspace_live import summarize
+    from alhazen.task.plan import TrialPlan
+    from support import RunForFrames
+
+    live_monitor = StoppableLiveMonitor()
+
+    class Overruns(RunForFrames):
+        def on_frame(self, ctx):
+            harness.display.next_flip_extra = FRAME_S * 2
+            return super().on_frame(ctx)
+
+    phases = iter([RunForFrames(4, COMPLETED), Overruns(4, COMPLETED)])
+    harness = SessionHarness(
+        tmp_path,
+        n_trials=2,
+        live_monitor=live_monitor,
+        build_trial=lambda _setup: TrialPlan(phases=[next(phases)]),
+    )
+    harness.runner.run()
+
+    with harness.paths.frames_path.open() as stream:
+        dropped = sum(row["dropped"].lower() == "true" for row in csv.DictReader(stream))
+    counts = [summarize(state)["frame_drops"] for state in live_monitor.states]
+    assert dropped > 0
+    assert counts[0] is None and 0 in counts
+    assert counts[-1] == dropped
+    measured = [count for count in counts if count is not None]
+    assert measured == sorted(measured)
+
+
 class HandBackTraining:
     """The two calls teardown makes on a curriculum, recorded: saving the
     subject's state, and handing the task back as it was passed in."""

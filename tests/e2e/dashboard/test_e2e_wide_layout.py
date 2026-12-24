@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from dashboard_e2e import Dashboard, Page, scaffold, wait_for
+from playwright.sync_api import expect
 from test_e2e_sessions import launch, put, setup, switch
 
 from alhazen.cli.monitor_proxy import saved_page
@@ -559,6 +560,96 @@ def test_launch_bar_shows_estimate_refusal_without_fix(page: Page, dashboard: Da
     assert summary.inner_text() == f"Cannot start. {message}"
     assert bar.get_by_role("button", name="Fix", exact=True).count() == 0
     assert bar.locator("[data-act=r4-start]").is_disabled()
+
+
+def test_live_frame_drops_and_accuracy_denominators(
+    page: Page, dashboard: Dashboard, tmp_path: Path
+) -> None:
+    pid = setup(page, dashboard, "simulate")
+    put(page, "usubject", "framelabels")
+    put(page, "uinitials", "AB")
+    switch(page, "headless", True)
+    tab = page.page
+    tab.set_viewport_size({"width": 390, "height": 900})
+    frame_drops = None
+    final = {}
+    trials = [
+        [True, True],
+        [True, True],
+        [False, True],
+        ["", False],
+        ["", False],
+    ]
+
+    def live_report(route: Any) -> None:
+        report = dict(
+            available=True, trials=5, completed=3, success={"of": 3, "success": 2}, outcomes=[]
+        )
+        if frame_drops is not None:
+            report["frame_drops"] = frame_drops
+        route.fulfill(json=report)
+
+    def final_report(route: Any) -> None:
+        response = route.fetch()
+        final.update(response.json())
+        route.fulfill(
+            response=response,
+            json={**final, "trials": 5, "completed": 3, "success": {"of": 3, "success": 2}},
+        )
+
+    def trials_table(route: Any) -> None:
+        route.fulfill(json={"columns": ["success", "completed"], "rows": trials})
+
+    tab.route("**/api/runs/*/live", live_report)
+    tab.route("**/api/data/final?*", final_report)
+    tab.route("**/api/data/table?*kind=trials", trials_table)
+
+    def capture(name: str, selector: str) -> None:
+        tab.locator(selector).screenshot(path=tmp_path / f"{name}.png")
+
+    def label_fits(label: str) -> bool:
+        return tab.evaluate(
+            """label => {
+                const elements = [...document.querySelectorAll('figcaption, .liveside .k')]
+                    .filter(n => n.textContent === label);
+                return elements.length > 0 && elements.every(el => {
+                    const {left, right} = el.getBoundingClientRect();
+                    return left >= 0 && right <= innerWidth && el.scrollWidth <= el.clientWidth;
+                });
+            }""",
+            label,
+        )
+
+    launch_id = launch(page, dashboard)["id"]
+    tab.evaluate("route => { location.hash = route }", f"#/live?project={pid}")
+    counts = tab.locator(".liveside .counts")
+    drops = counts.locator('[data-live="drops"]')
+    correct = tab.get_by_role("img", name="Correct (completed trials): 67%")
+    expect(correct).to_be_visible()
+    expect(counts.get_by_text("Correct (completed trials)", exact=True)).to_be_visible()
+    expect(drops).to_have_text("–")
+    capture("live-missing-drops", ".liveside")
+    frame_drops = 0
+    expect(drops).to_have_text("0")
+    capture("live-zero-drops", ".liveside")
+    frame_drops = 6
+    expect(drops).to_have_text("6")
+    capture("live-changing-drops", ".liveside")
+    assert label_fits("Correct (completed trials)")
+
+    assert dashboard.wait_run(launch_id, 90)["status"] == "completed"
+    wait_for(
+        lambda: tab.evaluate("true") and isinstance(final.get("frame_drops"), int),
+        "the saved monitor's measured frame count",
+    )
+    expect(drops).to_have_text(str(final["frame_drops"]))
+
+    tab.evaluate("route => { location.hash = route }", f"#/results?project={pid}")
+    expect(tab.get_by_role("img", name="Correct (2 of 5 trial attempts): 40%")).to_be_visible()
+    drop_dial = tab.get_by_role("img", name="Dropped frames (", exact=False)
+    expect(drop_dial.locator("text")).to_have_text(str(final["frame_drops"]))
+    assert label_fits("Correct (2 of 5 trial attempts)")
+    capture("results-trial-attempts", ".results .dials")
 
 
 def test_simulated_monitor_cards_stay_put_and_fill_their_room(

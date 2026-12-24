@@ -2383,6 +2383,8 @@ class SessionRunner:
             devices=self._device_summary(status),
             gaze_traces=self._updated_gaze_traces(),
         )
+        if self._frame_monitor.has_measurements:
+            state["frame_drops"] = self._frame_monitor.n_dropped
         self._live_monitor_status = status
         self._live_monitor_message = message
         self._live_monitor.publish(state)

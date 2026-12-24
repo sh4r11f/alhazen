@@ -230,7 +230,7 @@
   function draw() {
     if (!L.root) return;
     drawViewer();
-    const tr = L.view, rep = L.finalReport() || (L.report && L.report.available ? L.report : null), done = rep ? rep.trials || 0 : 0;
+    const final = L.finalReport(), tr = L.view, rep = final || (L.report && L.report.available ? L.report : null), done = rep ? rep.trials || 0 : 0;
     /* An older monitor does not say that it is ending; the session's report does. */
     if (L.report && ['complete', 'stopped', 'failed', 'cancelled', 'stopping'].includes(L.report.status)) mon.released = true;
     drawMonitor();
@@ -256,13 +256,13 @@
       set('done', done); set('correct', rep && rep.success ? `${rep.success.success} / ${rep.success.of}` : '0 / 0');
       /* The session's proportion correct, as the original Live session drew it beside the monitor. */
       const dial = L.root.querySelector('[data-live-dial]');
-      if (dial) { const ok = rep && rep.success ? rep.success : null, f = ok && ok.of ? ok.success / ok.of : 0, html = K.dial({fraction: f, value: ok && ok.of ? Math.round(100 * f) + '%' : '–', label: 'Correct', size: 96}); if (dial.dataset.key !== html) { dial.dataset.key = html; dial.innerHTML = html; } }
+      if (dial) { const ok = rep && rep.success ? rep.success : null, f = ok && ok.of ? ok.success / ok.of : 0, html = K.dial({fraction: f, value: ok && ok.of ? Math.round(100 * f) + '%' : '–', label: 'Correct (completed trials)', size: 96}); if (dial.dataset.key !== html) { dial.dataset.key = html; dial.innerHTML = html; } }
       set('breaks', repeats(rep) ?? '–'); set('reward', rep && rep.reward != null ? rep.reward : '–');
-      set('drops', '–');
       set('rt', rep && rep.rt && rep.rt.median != null ? Math.round(rep.rt.median) + ' ms' : '–');
       set('outcomes', rep && rep.outcomes.length ? rep.outcomes.map((o) => `${o.name} ${o.count}`).join(' · ') : 'No trial finished yet');
       html('phasestrip', rep && rep.last_trial && rep.last_trial.events && rep.last_trial.events.length ? phaseStrip(rep.last_trial) : '<li class="none">No trial has finished yet.</li>');
     }
+    set('drops', (L.run && !L.done ? rep : final)?.frame_drops ?? '–');
     const log = L.detail ? (L.detail.log || '') + '\0' + JSON.stringify(L.detail.stop || null) : '';
     if (log !== drawnLog) {
       drawnLog = log;

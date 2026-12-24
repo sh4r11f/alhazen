@@ -7,11 +7,11 @@ import {loadWorkspace, answersFrom, fixture} from './load_workspace.mjs';
 const TABLE = {columns: ['run', 'trial_index', 'rt_ms', 'outcome', 'rewarded'], added: ['run'], files: [{run: 'a', name: 'a_trials.csv', rows: 4, loaded: 4}], problems: [], capped: false, total: 4, limit: 20000,
   rows: [['a', '10', '310.5', 'CORRECT', 'True'], ['a', '9', '', 'fix break', ''], ['a', '100', '95', 'Correct', 'False'], ['a', '2', '1e3', 'abort', 'True']]};
 
-async function data() {
+async function data(table = TABLE, frames = TABLE) {
   const fx = fixture('current'), asked = [];
   const page = await loadWorkspace({answer: answersFrom(fx, (path, body) => {
     if (body !== undefined) return {ok: true};
-    if (path.startsWith('/api/data/table')) { asked.push(path); return structuredClone(TABLE); }
+    if (path.startsWith('/api/data/table')) { asked.push(path); return structuredClone(path.includes('kind=frames') ? frames : table); }
     throw Object.assign(new Error('Not found'), {status: 404});
   })});
   await page.go('#/data');
@@ -68,6 +68,22 @@ test('Results: a session whose trials say rewarded has the Rewarded dial, over t
   assert.match(html, /Rewarded \(2 of 3\)/);
   assert.match(html, />67%</);
 });
+
+for (const [columns, rows, accuracy] of [
+  [['success'], [['True'], ['True'], ['False'], [''], ['']], 'Correct (2 of 5 trial attempts): 40%'],
+  [['success'], [], 'Correct (0 of 0 trial attempts): 0%'],
+  [['outcome'], [['Fix break']], 'Trials: 1'],
+]) {
+  test(`Results labels the recorded attempts: ${accuracy}`, async () => {
+    const {page} = await data({columns, rows}, {columns: ['dropped'], rows: [['False']], total: 4, frame_drops: 2});
+    const session = page.K.sessions.find((x) => x.hasData && !x.noTable);
+    page.B.sessionDials(session); await page.settle();
+    page.B.sessionDials(session); await page.settle();
+    const html = page.B.sessionDials(session);
+    assert.ok(html.includes(`aria-label="${accuracy}"`));
+    assert.ok(html.includes('aria-label="Dropped frames (50.0%): 2"'));
+  });
+}
 
 test('Two session folders that end alike are two sessions', async () => {
   const t = await data(), ids = t.page.K.sessions.map((s) => s.id);

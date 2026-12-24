@@ -283,6 +283,7 @@ def summarize(state: dict[str, Any]) -> dict[str, Any]:
     rewards = _panel(state, "rewards")
     reward_stats = ((rewards or {}).get("data") or {}).get("stats") or []
     controls = state.get("controls") or {}
+    frame_drops = state.get("frame_drops")
     return {
         "status": state.get("status"),
         "identity": state.get("identity") or {},
@@ -290,6 +291,7 @@ def summarize(state: dict[str, Any]) -> dict[str, Any]:
         "completed": _completed(state),
         "outcomes": _outcomes(state),
         "success": _success(state),
+        "frame_drops": frame_drops if type(frame_drops) is int and frame_drops >= 0 else None,
         "rt": _histogram(state),
         "conditions": _grouped(state),
         "last_trial": _last_trial(state),

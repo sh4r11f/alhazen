@@ -117,6 +117,12 @@ it to the new version. `scripts/release_check.py` enforces all of that.
 
 ### Fixed
 
+- Live session shows the measured frame-drop count during and after a run,
+  including through Mana. Results counts all recorded drops, even when the
+  frame table display is capped.
+- Live session and Results identify whether Correct is measured over
+  completed trials or trial attempts.
+
 - Live session counts fixation breaks and aborts from trials that did not
   complete, and shows a dash when the report does not provide both counts.
 - The dashboard sidebar opened from Mana names the rig's computer instead of

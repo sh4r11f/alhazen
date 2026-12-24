@@ -306,6 +306,10 @@ class FrameMonitor:
         """Dropped frames over the whole session so far."""
         return self._n_dropped
 
+    @property
+    def has_measurements(self) -> bool:
+        return bool(self._intervals)
+
     def intervals_s(self) -> np.ndarray:
         """Every measured flip-to-flip interval so far, in order, as an array."""
         return np.asarray(self._intervals, dtype=float)

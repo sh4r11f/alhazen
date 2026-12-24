@@ -697,6 +697,7 @@ class DataView:
         sources: list[tuple[str, list[str], list[list[str]], int, Path]] = []
         columns: list[str] = []
         total = 0
+        frame_drops = None
         problems: list[str] = []
         for run_id in run_ids:
             folder = _run_folder(root.path, run_id)
@@ -709,7 +710,13 @@ class DataView:
             path = _table_file(folder, kind, card)
             if path is None:
                 raise FileNotFoundError(f"The run {run_id} has no {kind} table")
-            header, rows, count = _read_csv(path, MAX_TABLE_ROWS - total, run_id, problems)
+            header, rows, count, frame_drops = _read_csv(
+                path,
+                MAX_TABLE_ROWS - total,
+                run_id,
+                problems,
+                count_drops=kind == "frames" and not pooled,
+            )
             total += count
             for name in header:
                 if name not in columns:
@@ -735,6 +742,7 @@ class DataView:
             "added": added,
             "rows": out,
             "total": total,
+            **({"frame_drops": frame_drops} if kind == "frames" and not pooled else {}),
             "capped": total > len(out),
             "limit": MAX_TABLE_ROWS,
             "files": [
@@ -888,9 +896,9 @@ class DataView:
 
 
 def _read_csv(
-    path: Path, room: int, run_id: str, problems: list[str]
-) -> tuple[list[str], list[list[str]], int]:
-    """A CSV's header, up to ``room`` rows of text cells, and its row count.
+    path: Path, room: int, run_id: str, problems: list[str], *, count_drops: bool = False
+) -> tuple[list[str], list[list[str]], int, int | None]:
+    """A CSV's header, up to ``room`` rows, row count, and optional full drop count.
 
     Read with the csv module, so quoted cells with commas and line breaks
     (the trials file stores JSON in some) come out whole. A row with more or
@@ -901,6 +909,7 @@ def _read_csv(
     """
     rows: list[list[str]] = []
     count = 0
+    drops = None
     ragged = 0
     line = 0
     try:
@@ -910,6 +919,7 @@ def _read_csv(
             if header is None:
                 raise ValueError(f"{run_id}: {path.name} is empty (no header line)")
             width = len(header)
+            dropped = header.index("dropped") if count_drops and "dropped" in header else None
             for cells in reader:
                 line = reader.line_num
                 if not cells:
@@ -923,6 +933,12 @@ def _read_csv(
                             f"cells, the header {width}"
                         )
                     cells = (cells + [""] * width)[:width]
+                if dropped is not None:
+                    flag = cells[dropped].lower()
+                    if flag in ("true", "false"):
+                        drops = (drops or 0) + (flag == "true")
+                    else:
+                        dropped = drops = None
                 if len(rows) < room:
                     rows.append(cells)
     except csv.Error as exc:
@@ -933,4 +949,4 @@ def _read_csv(
         raise ValueError(f"{run_id}: {path.name} is not UTF-8 text: {exc}") from exc
     if ragged > 3:
         problems.append(f"{run_id}: {path.name} has {ragged} damaged rows in all")
-    return header, rows, count
+    return header, rows, count, drops
