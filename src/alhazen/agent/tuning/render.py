@@ -70,8 +70,15 @@ def start_x_server(width: int, height: int) -> subprocess.Popen[bytes]:
     finally:
         os.close(write)
     try:
-        ready = select.select([read], [], [], X_SERVER_SECONDS)[0]
-        number = os.read(read, 32).decode("ascii", "replace").strip() if ready else ""
+        # The number and the newline after it may come in two writes, and the server
+        # gives up when the second finds the pipe closed: read to the end of the line.
+        line = b""
+        while not line.endswith(b"\n") and select.select([read], [], [], X_SERVER_SECONDS)[0]:
+            chunk = os.read(read, 32)
+            if not chunk:
+                break
+            line += chunk
+        number = line.decode("ascii", "replace").strip()
     finally:
         os.close(read)
     if not number.isdigit():
