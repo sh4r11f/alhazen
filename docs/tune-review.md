@@ -128,7 +128,7 @@ what was left out.
     - A candidate's file that is byte for byte the reference's is given once and listed
       as the same; it is cited as the candidate's.
     - A measured row that is the same on both sides keeps its number and its place, and
-      its value only when that is short (40 characters).
+      its value only when that is short (120 characters).
     - In the answer table the names of a condition's values are given once, and key
       sequences that start with the same key are counted together, with one as example.
     - A stretch of pictures is a row of values under one heading.

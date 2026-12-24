@@ -126,7 +126,7 @@ class Budget:
     chars: int = 320_000
     file_chars: int = 60_000  # of one file
     row_chars: int = 800  # of one value of a measured row that differs
-    same_chars: int = 40  # of the value of a row that is the same in both
+    same_chars: int = 120  # of the value of a row that is the same in both
     images: int = 8  # for each implementation
 
 
