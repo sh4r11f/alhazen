@@ -56,7 +56,7 @@ it to the new version. `scripts/release_check.py` enforces all of that.
   does not get the levels its entry declares (full marks, except on an item a known
   deviation was audited to cost) or a fault does not lower its item below the level the
   reference got. A stopped run resumes without repeating an answered call. A request is
-  at most 320,000 characters, checked on the finished text; what both sides have alike is
+  at most 400,000 characters, checked on the finished text; what both sides have alike is
   sent once, and the size of each part is in the result.
 - **Evidence version 2: which key counted as correct.** Each session of `evidence.json`
   has `answers`: per condition, the keys pressed and how those trials ended. A record of

@@ -195,7 +195,7 @@ def test_the_finished_text_is_within_the_budget_and_every_part_is_measured(golde
         else:
             assert {"unstated", "code"} <= set(request.not_assessed)
             assert all(path not in request.lines["reference"] for path in golden.files)
-    assert Budget().chars == 320_000
+    assert Budget().chars == 400_000
 
 
 def test_what_both_sides_have_alike_is_given_once_and_can_still_be_cited(golden):
@@ -232,6 +232,7 @@ def test_a_file_that_is_the_methods_text_and_json_outside_the_code_are_not_sent(
         **golden.files,
         "docs/methods.md": METHODS.encode(),
         "docs/listing.json": b'{"a": 1}',
+        "docs/experiment.json": b'{"assumed": []}',
         "configs/keys.json": b'{"left": "f"}',
     }
     request = request_for(golden, files=files)
@@ -240,6 +241,8 @@ def test_a_file_that_is_the_methods_text_and_json_outside_the_code_are_not_sent(
     )
     assert 'candidate file "docs/listing.json": generated data' in request.left_out
     assert "candidate file configs/keys.json" in blocks(request.text)
+    # The experiment's own account of itself holds the values it declares as assumed.
+    assert "candidate file docs/experiment.json" in blocks(request.text)
     assert {"unstated", "code"} <= set(request.asked)
 
 

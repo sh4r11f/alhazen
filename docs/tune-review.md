@@ -136,10 +136,10 @@ what was left out.
 - **Pictures.** For a model that reads images, up to 8 different pictures of rendered
   trials for each implementation, paired trials first.
 - **Never sent.** Lock files, notebooks, generated data (`data/`, `.csv`, `.npy`, `.json`
-  outside `src/`, `configs/` and `tests/`, …), files that may hold credentials (`.env`,
+  outside `src/`, `configs/` and `tests/` other than `docs/experiment.json`, …), files that may hold credentials (`.env`,
   `*.pem`, `id_rsa`, …) and files that are not text.
-- **Budget.** 320,000 characters for the instructions and the request text together,
-  about 80,000 tokens at four characters a token (`review.Budget`). It is checked on the
+- **Budget.** 400,000 characters for the instructions and the request text together,
+  about 100,000 tokens at four characters a token (`review.Budget`). It is checked on the
   finished text, headings and the list of what was left out included. In a window of
   200,000 tokens that leaves room for 16 images, the answer, and the first answer and the
   correction when the answer is asked for once more.

@@ -55,6 +55,7 @@ _DATA_SUFFIXES = {
     ".csv", ".tsv", ".parquet", ".npy", ".npz", ".pkl", ".pickle", ".h5", ".hdf5", ".mat",
     ".edf", ".asc", ".jsonl", ".log",
 }  # fmt: skip
+_MANIFEST = "docs/experiment.json"  # an experiment's own account: its assumed values are here
 _CODE_FOLDERS = ("src", "configs", "tests")  # where a .json file is not generated data
 _DATA_FOLDERS = ("data", "results", "output", "outputs", "logs")
 # Files that usually hold a key or a password: never sent to a provider.
@@ -119,11 +120,11 @@ class ReviewInvalid(ValueError):
 class Budget:
     """How much one request may hold. ``chars`` bounds the instructions and the request
     text together and is checked on the finished text; at about four characters a token it
-    is 80,000 tokens, which in a window of 200,000 leaves room for the images, the answer
+    is 100,000 tokens, which in a window of 200,000 leaves room for the images, the answer
     (``ANSWER_TOKENS``) and, when the answer is asked for once more, the first answer and
     the correction."""
 
-    chars: int = 320_000
+    chars: int = 400_000
     file_chars: int = 60_000  # of one file
     row_chars: int = 800  # of one value of a measured row that differs
     same_chars: int = 120  # of the value of a row that is the same in both
@@ -188,7 +189,11 @@ def left_out_reason(path: str, body: bytes, budget: Budget) -> tuple[str, bool]:
         pure.suffix.lower() in _DATA_SUFFIXES
         or pure.parts[0] in _DATA_FOLDERS
         or pure.parts[0].startswith("data-")
-        or (pure.suffix.lower() == ".json" and pure.parts[0] not in _CODE_FOLDERS)
+        or (
+            pure.suffix.lower() == ".json"
+            and pure.parts[0] not in _CODE_FOLDERS
+            and path != _MANIFEST
+        )
     ):
         return "generated data", True
     try:
