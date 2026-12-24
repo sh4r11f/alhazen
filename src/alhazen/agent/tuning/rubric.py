@@ -27,7 +27,7 @@ TRIALS = "trials"  # a paired session finished on both sides: trial tables and e
 PICTURES = "pictures"  # every paired, finished session was rendered whole on both sides
 IMAGES = "images"  # pictures of both sides are in the request and the model reads images
 ANSWERS = "answers"  # the table of keys pressed per condition, on both sides
-FILES = "files"  # every source file of both implementations is in the request, whole
+FILES = "files"  # every source file of the candidate is in the request, whole
 
 
 @dataclass(frozen=True)

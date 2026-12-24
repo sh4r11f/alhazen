@@ -590,7 +590,7 @@ guides.
 
 ::: alhazen.agent.tuning.golden
     options:
-      members: [load, Golden, GoldenError, files_sha256, apply_fault]
+      members: [load, Golden, Expected, GoldenError, files_sha256, apply_fault]
 
 ::: alhazen.agent.tuning.rubric
     options:

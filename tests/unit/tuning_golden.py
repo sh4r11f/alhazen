@@ -444,8 +444,16 @@ def blocks(text: str) -> dict[str, list[str]]:
         elif line == "<<<end>>>":
             name = None
         else:
-            numbered = re.fullmatch(r" *(\d+)\| (.*)", line)
+            numbered = re.fullmatch(r"(\d+)\| (.*)", line)
             assert numbered and int(numbered.group(1)) == len(found[name]) + 1, line
             found[name].append(numbered.group(2))
     assert name is None
+    # What is given once for both: as each side's, the way a reader takes it.
+    for path in found.get("candidate files the same as the reference's", []):
+        found[f"candidate file {path}"] = found[f"reference file {path}"]
+    for side in ("reference", "candidate"):
+        if "evidence both" in found:
+            found[f"evidence {side}"] = found["evidence both"] + [
+                line for line in found[f"evidence {side}"] if line != "(nothing more)"
+            ]
     return found

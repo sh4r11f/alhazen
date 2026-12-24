@@ -32,6 +32,7 @@ from alhazen.agent.tuning import golden as golden_module
 from alhazen.agent.tuning import validation
 from alhazen.agent.tuning.evidence import Evidence
 from alhazen.agent.tuning.review import ReviewInvalid
+from alhazen.agent.tuning.summary import answer_rows
 from alhazen.agent.tuning.validation import Reviewer, review_candidate, spread, validate
 from alhazen.cli.main import main
 
@@ -89,7 +90,9 @@ def careful(text: str, turn: int) -> dict[str, Any]:
         levels["design"] = ("partial", [{"text": "The sides are not equal.", "cites": shares}])
     summary = [json.loads(line) for line in held["evidence candidate"]]
     answers = next(line["answers"] for line in summary if "answers" in line)
-    keys = {entry["condition"]["tilt"]: entry["pressed"][0]["keys"] for entry in answers["table"]}
+    keys = {
+        entry["condition"]["tilt"]: entry["pressed"][0]["keys"] for entry in answer_rows(answers)
+    }
     if keys["left tilt"] != ["f"]:
         cite = {"evidence": "candidate", "at": answers["at"]}
         levels["responses"] = ("none", [{"text": "The keys are swapped.", "cites": [cite]}])
@@ -522,6 +525,8 @@ def test_review_prints_each_item_and_writes_the_reviews(tmp_path, shell, collect
     assert main(model("tune", "review", str(entry), str(candidate), "--out", str(out))) == 0
     said = capsys.readouterr().out
     assert "review 1: total 85 of 100" in said
+    assert said.startswith("request: ") and " characters, about " in said.split("\n")[0]
+    assert "    left out of it: " in said.split("\n")[1]
     assert "    Responses and feedback: none\n        - The keys are swapped." in said
     assert "    Runs a full session: full" in said
     assert (out / "candidate" / "review-1.json").is_file()

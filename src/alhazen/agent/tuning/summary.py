@@ -2,10 +2,14 @@
 evidence a pair of records has. Pure functions.
 
 A full record has every trial, event and key press of every run; the summary keeps, for
-each session, the counts, the conditions as the experiment labels them, the answer table,
-the first trial's row and events, the times between trials and each rendered trial as its
-stretches of pictures. Every part says where in the record it comes from (``at``), which
-is the place a reviewer cites.
+each session, the counts, the answer table (each condition as the experiment labels it,
+its trials, and the keys pressed in them by first key), the first trial's row and events,
+the times between trials and each rendered trial as its stretches of pictures. Every part
+says where in the record it comes from (``at``), which is the place a reviewer cites.
+
+Nothing is written twice: a condition's label is given once for each session, key
+sequences that start with the same key are counted together with one of them as the
+example, and a stretch of pictures is a row of values under one heading (``STRETCH``).
 """
 
 from __future__ import annotations
@@ -32,6 +36,11 @@ from alhazen.agent.tuning.evidence import answer_table
 
 MAX_TEXT = 600  # of any one value copied from the record
 MAX_LISTED = 40  # conditions, events or keys listed in one place
+# What each value of a row of the answer table is, and of one of its "pressed", in order.
+ANSWER = ("condition", "trials", "completed", "pressed")
+PRESSED = ("keys of one such trial", "different key sequences", "trials", "how they ended")
+# What each value of a stretch of pictures is, in order.
+STRETCH = ("first picture", "last picture", "kind", "first frame", "frames", "ms", "events", "keys")
 
 
 def summarise(evidence: Mapping[str, Any], *, rendered_trials: int = 12) -> dict[str, Any]:
@@ -83,11 +92,11 @@ def _clip(value: Any) -> Any:
 def _session(session: Mapping[str, Any], at: str, rendered_trials: int) -> dict[str, Any]:
     still = _run(session, "still")
     trials = list(still.get("trials") or [])
-    counts: dict[str, dict[str, Any]] = {}
+    completed: dict[str, int] = {}
     for trial in _completed(session, "still"):
         key = json.dumps(trial.get("condition"), sort_keys=True)
-        counts.setdefault(key, {"condition": trial.get("condition"), "completed": 0})
-        counts[key]["completed"] += 1
+        completed[key] = completed.get(key, 0) + 1
+    names, answers = _answers(session.get("answers") or answer_table(still), completed)
     first = next((t for t in trials if t.get("recorded")), None)
     rendered = session.get("rendered") or {}
     shown = list(rendered.get("trials") or [])
@@ -118,16 +127,17 @@ def _session(session: Mapping[str, Any], at: str, rendered_trials: int) -> dict[
             }
             for clock in CLOCKS
         },
-        "conditions": {
-            "at": f"{at}/runs/still/trials",
-            "different": len(counts),
-            "completed trials of each": _clip(list(counts.values())),
-        },
+        "conditions": {"at": f"{at}/runs/still/trials", "completed with": len(completed)},
         "completed trials per block": block_counts(session),
         "answers": {
             "at": f"{at}/answers",
-            "what": "per condition, the keys pressed in a trial and how those trials ended",
-            "table": _clip(session.get("answers") or answer_table(still)),
+            "what": "per condition: its trials, how many were completed, and the keys "
+            "pressed in a trial by first key",
+            "condition is": names,
+            "a row is": list(ANSWER),
+            "pressed is": list(PRESSED),
+            "table": _clip(answers),
+            "conditions left out of this table": max(0, len(answers) - MAX_LISTED),
         },
         "first recorded trial": None
         if first is None
@@ -145,12 +155,50 @@ def _session(session: Mapping[str, Any], at: str, rendered_trials: int) -> dict[
             "asked": rendered.get("asked"),
             "missing": rendered.get("missing"),
             "trials left out of this summary": max(0, len(shown) - rendered_trials),
+            "a stretch is": list(STRETCH),
             "trials": [
                 _rendered(trial, f"{at}/rendered/trials/{index}")
                 for index, trial in enumerate(shown[:rendered_trials])
             ],
         },
     }
+
+
+def _answers(
+    table: Sequence[Mapping[str, Any]], completed: Mapping[str, int]
+) -> tuple[list[str] | None, list[Any]]:
+    """The answer table as rows of ``ANSWER``, and the names of a condition's values.
+    Key sequences of a condition that start with the same key are counted together
+    (``PRESSED``). When every condition has the same names they are given once and each
+    condition is its values in that order; else the names are None and each is whole."""
+    labelled = [c for c in (entry.get("condition") for entry in table) if isinstance(c, Mapping)]
+    names: list[str] | None = None
+    if labelled and len(labelled) == len(table):
+        first = [str(name) for name in labelled[0]]
+        if all([str(name) for name in c] == first for c in labelled):
+            names = first
+    out = []
+    for entry in table:
+        by_first: dict[Any, list[Any]] = {}
+        for group in entry.get("pressed") or []:
+            keys = list(group.get("keys") or [])
+            merged = by_first.setdefault(keys[0] if keys else None, [keys, 0, 0, {}])
+            merged[1] += 1
+            merged[2] += group.get("trials") or 0
+            for ending, count in (group.get("ended") or {}).items():
+                merged[3][ending] = merged[3].get(ending, 0) + count
+        condition = entry.get("condition")
+        out.append(
+            [
+                list(condition.values())
+                if names is not None and isinstance(condition, Mapping)
+                else condition,
+                entry.get("trials"),
+                completed.get(json.dumps(condition, sort_keys=True), 0),
+                list(by_first.values()),
+            ]
+        )
+    return names, out
 
 
 def _first_events(run: Mapping[str, Any], n: Any) -> list[Any]:
@@ -164,20 +212,22 @@ def _first_events(run: Mapping[str, Any], n: Any) -> list[Any]:
 def _rendered(trial: Mapping[str, Any], at: str) -> dict[str, Any]:
     """One rendered trial: its pictures in order, a run of three or more pictures of one
     frame each as one moving stretch."""
-    stretches: list[dict[str, Any]] = []
+    stretches: list[list[Any]] = []
     moving: list[tuple[int, Mapping[str, Any]]] = []
 
     def close() -> None:
         if len(moving) >= MOVING_RUN:
             stretches.append(
-                {
-                    "pictures": [moving[0][0], moving[-1][0]],
-                    "kind": "moving",
-                    "frames": sum(p["frames"] for _, p in moving),
-                    "ms": round(sum(p["ms"] for _, p in moving), 3),
-                    "events": _marks([e for _, p in moving for e in p.get("events") or []], "name"),
-                    "keys": _marks([k for _, p in moving for k in p.get("keys") or []], "key"),
-                }
+                [
+                    moving[0][0],
+                    moving[-1][0],
+                    "moving",
+                    moving[0][1].get("first_frame"),
+                    sum(p["frames"] for _, p in moving),
+                    round(sum(p["ms"] for _, p in moving), 3),
+                    _marks([e for _, p in moving for e in p.get("events") or []], "name"),
+                    _marks([k for _, p in moving for k in p.get("keys") or []], "key"),
+                ]
             )
         else:
             stretches.extend(_picture(index, picture) for index, picture in moving)
@@ -201,16 +251,18 @@ def _rendered(trial: Mapping[str, Any], at: str) -> dict[str, Any]:
     }
 
 
-def _picture(index: int, picture: Mapping[str, Any]) -> dict[str, Any]:
-    return {
-        "pictures": [index, index],
-        "kind": "key" if _ends_with_key(picture) else "fixed",
-        "first_frame": picture.get("first_frame"),
-        "frames": picture.get("frames"),
-        "ms": picture.get("ms"),
-        "events": _marks(picture.get("events") or [], "name"),
-        "keys": _marks(picture.get("keys") or [], "key"),
-    }
+def _picture(index: int, picture: Mapping[str, Any]) -> list[Any]:
+    """One picture as a stretch: the values of ``STRETCH``."""
+    return [
+        index,
+        index,
+        "key" if _ends_with_key(picture) else "fixed",
+        picture.get("first_frame"),
+        picture.get("frames"),
+        picture.get("ms"),
+        _marks(picture.get("events") or [], "name"),
+        _marks(picture.get("keys") or [], "key"),
+    ]
 
 
 def _marks(items: Sequence[Mapping[str, Any]], name: str) -> list[Any]:
@@ -273,4 +325,21 @@ def _why(evidence: Mapping[str, Any], part: str) -> str:
     return _clip("; ".join(whys)) or "no reason was recorded"
 
 
-__all__ = ["as_lines", "missing_evidence", "runs_level", "summarise"]
+def answer_rows(answers: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The answer table of a summary with every value named: the reading of its rows."""
+    names = answers.get("condition is")
+    return [
+        {
+            "condition": dict(zip(names, condition, strict=True)) if names else condition,
+            "trials": trials,
+            "completed": completed,
+            "pressed": [
+                dict(zip(("keys", "sequences", "trials", "ended"), group, strict=True))
+                for group in pressed
+            ],
+        }
+        for condition, trials, completed, pressed in answers.get("table") or []
+    ]
+
+
+__all__ = ["answer_rows", "as_lines", "missing_evidence", "runs_level", "summarise"]

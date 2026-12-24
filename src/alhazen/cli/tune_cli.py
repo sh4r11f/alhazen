@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -222,6 +223,7 @@ def _review(args: argparse.Namespace) -> int:
         return fail(secrets.text(_plain(str(error))), 1)
     except (PlatformError, ValueError) as error:
         return fail(secrets.text(_plain(str(error))))
+    _print_request(reviews[0].record, reviews[0].left_out)
     for number, review in enumerate(reviews, start=1):
         total = review.score.total
         said = "incomplete, no total" if total is None else f"total {total:g} of 100"
@@ -234,6 +236,17 @@ def _review(args: argparse.Namespace) -> int:
                 print(f"        - {_plain(finding['text'])}")
     print(f"reviews written to {out / 'candidate'}")
     return 0
+
+
+def _print_request(record: dict[str, Any], left_out: Sequence[str]) -> None:
+    """How large the request was, part by part, and how much was left out of it."""
+    chars = record["request_chars"]
+    parts = sorted(record["request_sections"].items(), key=lambda part: -part[1])
+    print(
+        f"request: {chars} characters, about {chars // 4} tokens, {record['images']} images; "
+        + ", ".join(f"{name} {size}" for name, size in parts)
+    )
+    print(f"    left out of it: {len(left_out)} things, listed in review-1.json")
 
 
 def _print_validation(found: dict[str, Any]) -> None:

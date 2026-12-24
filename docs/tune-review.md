@@ -49,6 +49,8 @@ reference/           the reference implementation's files, and nothing else
   "reference": {"folder": "reference", "commit": "<hex>", "sha256": "<hex>"},
   "deviations": [{"id": "...", "text": "...", "value": "..."}],
   "unstated": [{"id": "...", "text": "...", "value": "..."}],
+  "expected": [{"item": "timing", "level": "partial",
+                "deviations": ["<deviation id>"], "audit": "..."}],
   "faults": [{"name": "...", "item": "timing",
               "edits": [{"path": "...", "find": "...", "replace": "..."}]}]
 }
@@ -60,12 +62,31 @@ reference/           the reference implementation's files, and nothing else
 | `reference.sha256` | `golden.files_sha256` of the files under `reference.folder`: for each path in sorted order, the path, a zero byte, the length in decimal, a zero byte, the bytes. |
 | `deviations` | Where the reference knowingly departs from the methods, with the value it uses. |
 | `unstated` | Values the methods do not give, with the reference's choice. |
+| `expected` | For each rubric item a deviation touches, the level the reference itself must get (below). |
 | `faults` | Planted errors (below). |
 
 `golden.load` reports everything wrong with an entry at once, each problem by the key and
 entry it is in. It refuses a reference whose files no longer give `reference.sha256` (the
 message has both sums), any path that is absolute or has `..`, and any link that leads
 outside the folder.
+
+### What the reference is expected to get
+
+The reviewer judges every candidate against the methods, the reference included. A
+reference with a known deviation is therefore not expected to get full marks on the item
+that deviation touches, and a candidate that follows the methods there can score above it.
+
+`expected` says, for each such item, the level the reference must get: `full`, `partial`
+or `none`. It is decided by a person who checked the reference against the paper, before
+any reviewer is run, and `audit` says what was checked. It is never taken from a
+reviewer's answer and is not sent to the reviewer.
+
+- Every deviation must be named by one entry of `expected`; a deviation that costs
+  nothing is given `full`, with the reason.
+- An item with no entry is expected at full marks. `runs` cannot have one: the reference
+  must run.
+- A planted fault on an item expected at `none` is refused: nothing is lower.
+- An entry without deviations needs no `expected`.
 
 ## The rubric
 
@@ -94,23 +115,43 @@ code and never by the model:
 ## The request
 
 One request holds, in this order: the items to judge with each level's meaning; the
-methods text; the known deviations and unstated values; every measured row, numbered; a
-summary of each evidence record; both implementations' files; a list of the pictures sent
-with it; and what was left out.
+methods text; the known deviations and unstated values; every measured row, numbered; the
+summaries of the two evidence records; the files; a list of the pictures sent with it; and
+what was left out.
 
 - **Summaries.** A full record has every trial, event and key press. The summary keeps,
-  per session, the counts, the conditions in the experiment's labels, the answer table,
-  the first trial's row and events, the times between trials, and each rendered trial as
-  its stretches of pictures. Each part names its place in the record (`at`).
-- **Pictures.** For a model that reads images, up to 8 different pictures of paired
-  rendered trials for each implementation.
-- **Budget.** 800,000 characters of text, about 200,000 tokens (`review.Budget`). Lock files, notebooks,
-  generated data (`data/`, `.csv`, `.npy`, …), files that may hold credentials (`.env`,
-  `*.pem`, `id_rsa`, …) and files that are not text are never sent.
-  A file is sent whole or not at all; one over 60,000 characters, or one the budget has no
-  room for, is left out, and then the two items judged from the files are not assessed.
-  Fewer rendered trials are summarised when the two summaries would take over a third of
-  the budget. Everything left out is listed in the request and in the result.
+  per session, the counts, the answer table, the first trial's row and events, the times
+  between trials, and each rendered trial as its stretches of pictures. Each part names
+  its place in the record (`at`).
+- **Nothing twice.**
+    - A line that both summaries have word for word is given once, for both.
+    - A candidate's file that is byte for byte the reference's is given once and listed
+      as the same; it is cited as the candidate's.
+    - A measured row that is the same on both sides keeps its number and its place, and
+      its value only when that is short (40 characters).
+    - In the answer table the names of a condition's values are given once, and key
+      sequences that start with the same key are counted together, with one as example.
+    - A stretch of pictures is a row of values under one heading.
+    - A file whose text is the methods text is not sent again.
+- **Pictures.** For a model that reads images, up to 8 different pictures of rendered
+  trials for each implementation, paired trials first.
+- **Never sent.** Lock files, notebooks, generated data (`data/`, `.csv`, `.npy`, `.json`
+  outside `src/`, `configs/` and `tests/`, …), files that may hold credentials (`.env`,
+  `*.pem`, `id_rsa`, …) and files that are not text.
+- **Budget.** 320,000 characters for the instructions and the request text together,
+  about 80,000 tokens at four characters a token (`review.Budget`). It is checked on the
+  finished text, headings and the list of what was left out included. In a window of
+  200,000 tokens that leaves room for 16 images, the answer, and the first answer and the
+  correction when the answer is asked for once more.
+- **What is needed, and what goes first.** A file is sent whole or not at all. Every file
+  of the candidate is needed: when one is over 60,000 characters or does not fit, the two
+  items judged from the files are not assessed. The reference's files show one correct
+  reading and are sent as far as there is room, what the experiment is before its tests;
+  leaving them out takes nothing from what can be judged. Fewer rendered trials are
+  summarised when the summaries would take over a third of the budget.
+- **Measured.** The size of each part of the request is in the result
+  (`record.request_sections`) and printed by `tune review`, and everything left out is
+  listed in the request and in the result.
 - **Against the methods.** The reviewer is told to judge the candidate against the
   methods text and that the reference shows one correct reading. A candidate that follows
   the paper where the reference deviates is right, and so is a different, declared choice
@@ -162,8 +203,13 @@ A planted fault is data in the golden entry: a name, exact edits to the referenc
 `validate` reviews the reference against itself, then the reference with each fault, and
 reports:
 
-- whether the reference got full marks in every review;
-- whether each fault lowered its item in every review, below the reference's lowest;
+- whether the reference got, in every review, the level the entry expects on every item
+  (full marks, except where `expected` says otherwise), with the expected levels, the
+  expected total and the totals it got;
+- whether each fault lowered its item in every review, below the lowest level the
+  reference actually got on that item in this run;
+- a fault whose item the reference got at the lowest level, or got no level for, as an
+  **invalid control**: it fails, since nothing could be lower;
 - which other items moved;
 - the spread of repeated reviews: each item's levels, the totals and their range.
 

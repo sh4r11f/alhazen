@@ -55,6 +55,7 @@ _DATA_SUFFIXES = {
     ".csv", ".tsv", ".parquet", ".npy", ".npz", ".pkl", ".pickle", ".h5", ".hdf5", ".mat",
     ".edf", ".asc", ".jsonl", ".log",
 }  # fmt: skip
+_CODE_FOLDERS = ("src", "configs", "tests")  # where a .json file is not generated data
 _DATA_FOLDERS = ("data", "results", "output", "outputs", "logs")
 # Files that usually hold a key or a password: never sent to a provider.
 _SECRETS = re.compile(
@@ -116,11 +117,16 @@ class ReviewInvalid(ValueError):
 
 @dataclass(frozen=True)
 class Budget:
-    """How much one request may hold."""
+    """How much one request may hold. ``chars`` bounds the instructions and the request
+    text together and is checked on the finished text; at about four characters a token it
+    is 80,000 tokens, which in a window of 200,000 leaves room for the images, the answer
+    (``ANSWER_TOKENS``) and, when the answer is asked for once more, the first answer and
+    the correction."""
 
-    chars: int = 800_000  # of the whole request text, about 200,000 tokens
+    chars: int = 320_000
     file_chars: int = 60_000  # of one file
-    row_chars: int = 800  # of one value of a measured row
+    row_chars: int = 800  # of one value of a measured row that differs
+    same_chars: int = 40  # of the value of a row that is the same in both
     images: int = 8  # for each implementation
 
 
@@ -140,6 +146,7 @@ class Request:
     methods: str = ""
     evidence: dict[str, Mapping[str, Any]] = field(default_factory=dict)
     lines: dict[str, dict[str, int]] = field(default_factory=dict)  # side -> path -> lines
+    sizes: dict[str, int] = field(default_factory=dict)  # characters of each part of the text
 
 
 @dataclass(frozen=True)
@@ -177,8 +184,11 @@ def left_out_reason(path: str, body: bytes, budget: Budget) -> tuple[str, bool]:
         return "a lock file", True
     if pure.suffix == ".ipynb":
         return "a notebook", True
-    if pure.suffix.lower() in _DATA_SUFFIXES or (
-        pure.parts[0] in _DATA_FOLDERS or pure.parts[0].startswith("data-")
+    if (
+        pure.suffix.lower() in _DATA_SUFFIXES
+        or pure.parts[0] in _DATA_FOLDERS
+        or pure.parts[0].startswith("data-")
+        or (pure.suffix.lower() == ".json" and pure.parts[0] not in _CODE_FOLDERS)
     ):
         return "generated data", True
     try:
@@ -195,10 +205,8 @@ def left_out_reason(path: str, body: bytes, budget: Budget) -> tuple[str, bool]:
 def data_block(name: str, text: str) -> str:
     """``text`` as a data block: no line of it starts a line of the request."""
     label = json.dumps(name, ensure_ascii=True)
-    lines = _one_line(text).split("\n")
-    if lines and lines[-1] == "":
-        lines.pop()
-    body = "\n".join(f"{number:>5}| {line}" for number, line in enumerate(lines, start=1))
+    lines = _lines(text)
+    body = "\n".join(f"{number}| {line}" for number, line in enumerate(lines, start=1))
     return f"<<<data {label}>>>\n{body}\n<<<end>>>"
 
 
@@ -228,37 +236,38 @@ def build_request(
     ours, theirs = list(reference.get("sessions") or []), list(candidate.get("sessions") or [])
     pairs, _, _ = pair_sessions(ours, theirs)
 
-    parts = [
-        "# Methods\n" + data_block("methods", golden.methods),
-        "# Known deviations of the reference from the methods\n"
+    head = {
+        "methods": "# Methods\n" + data_block("methods", golden.methods),
+        "deviations": "# Known deviations of the reference from the methods\n"
         + data_block("deviations", _json_lines(s.as_dict() for s in golden.deviations)),
-        "# Unstated values, with the reference's choice\n"
+        "unstated": "# Unstated values, with the reference's choice\n"
         + data_block("unstated", _json_lines(s.as_dict() for s in golden.unstated)),
-    ]
-    row_lines, cut = _row_lines(rows, budget.row_chars)
+    }
+    row_lines, cut, not_repeated = _row_lines(rows, budget)
     if cut:
         left_out.append(
             f"{cut} values of measured rows longer than {budget.row_chars} characters were cut"
         )
-    parts.append(
-        '# Measured rows\nOne row per line, numbered by "row". "same" rows have one '
-        'value for both implementations. "at" is where in each record it was measured.\n'
+    if not_repeated:
+        left_out.append(
+            f"the values of {not_repeated} measured rows that are the same in both "
+            f"implementations and longer than {budget.same_chars} characters: the summaries "
+            "hold what they were measured from"
+        )
+    head["measured rows"] = (
+        '# Measured rows\nOne row per line, numbered by "row". A "same" row has one value '
+        'for both implementations ("both"). "at" is where in each record it was measured, '
+        "given once when it is the same place.\n"
         + data_block("measured rows", "\n".join(row_lines))
     )
-    used = sum(len(p) for p in parts) + len(SYSTEM)
-    if used > budget.chars:
-        raise ValueError(
-            f"the methods and the measured rows take {used} characters, over the request's "
-            f"budget of {budget.chars}"
-        )
 
     # The two summaries, with as many rendered trials as fit in a third of the budget.
     for trials in (12, 6, 3, 1, 0):
         summaries = [
-            summary.as_lines(summary.summarise(record, rendered_trials=trials))
+            summary.as_lines(summary.summarise(record, rendered_trials=trials)).split("\n")
             for record in (reference, candidate)
         ]
-        if sum(len(s) for s in summaries) <= budget.chars // 3 or trials == 0:
+        if sum(len(line) for s in summaries for line in s) <= budget.chars // 3 or trials == 0:
             break
     most = max(
         (len((s.get("rendered") or {}).get("trials") or []) for s in (*ours, *theirs)), default=0
@@ -270,37 +279,21 @@ def build_request(
     left_out.append(
         "the full evidence records (every trial, event and key press): only the summaries are given"
     )
-    for side, text in zip(("reference", "candidate"), summaries, strict=True):
-        parts.append(f"# Evidence summary: {side}\n" + data_block(f"evidence {side}", text))
-
-    # The files, whole or not at all.
-    used = sum(len(p) for p in parts) + len(SYSTEM)
-    lines: dict[str, dict[str, int]] = {}
-    file_parts: dict[str, list[str]] = {}
-    files_missing = ""
-    sides = (("reference", golden.files), ("candidate", candidate_files))
-    for side, files in reversed(sides):  # the candidate's first: it is what is judged
-        lines[side], file_parts[side] = {}, []
-        for path in sorted(files):
-            why, by_kind = left_out_reason(path, files[path], budget)
-            if not why:
-                block = data_block(f"{side} file {path}", files[path].decode("utf-8"))
-                if used + len(block) > budget.chars:
-                    why = "the request's budget was used up"
-                else:
-                    used += len(block) + 1
-                    file_parts[side].append(block)
-                    lines[side][path] = block.count("\n") - 1
-                    continue
-            left_out.append(f"{side} file {json.dumps(path)}: {why}")
-            if not by_kind and not files_missing:
-                files_missing = f"the {side}'s file {path!r} is not in the request: {why}"
-    for side, _ in sides:
-        if not lines[side] and not files_missing:
-            files_missing = f"the {side} has no source file in the request"
-        parts.append(
-            f"# Files: {side}\n" + ("\n".join(file_parts[side]) or "(none in this request)")
+    # A line that both summaries have is given once.
+    in_both = set(summaries[0]) & set(summaries[1])
+    shared = [line for line in summaries[0] if line in in_both]
+    if shared:
+        head["evidence both"] = (
+            "# Evidence summary: what is the same, word for word, in both records\n"
+            "Each line holds for the reference and for the candidate, at the same place of "
+            "each record.\n" + data_block("evidence both", "\n".join(shared))
         )
+    for side, lines_of in zip(("reference", "candidate"), summaries, strict=True):
+        own = [line for line in lines_of if line not in in_both]
+        head[f"evidence {side}"] = (
+            f"# Evidence summary: {side}" + (" only" if shared else "") + "\n"
+            + data_block(f"evidence {side}", "\n".join(own) or "(nothing more)")
+        )  # fmt: skip
 
     images: tuple[attachments.Attachment, ...] = ()
     labels: list[str] = []
@@ -308,15 +301,7 @@ def build_request(
         images, labels = _images(
             ours, theirs, pairs, reference_images, candidate_images, budget.images
         )
-    if labels:
-        parts.append(
-            "# Pictures\nThe images with this request, in order. Each is the picture at "
-            "that place of that record.\n" + data_block("pictures", "\n".join(labels))
-        )
-
     missing = summary.missing_evidence(reference, candidate)
-    if files_missing:
-        missing[rubric.FILES] = files_missing
     sides_shown = {label.split()[2] for label in labels}
     if rubric.PICTURES in missing:
         missing[rubric.IMAGES] = missing[rubric.PICTURES]
@@ -325,24 +310,32 @@ def build_request(
     elif sides_shown != {"reference", "candidate"}:
         missing[rubric.IMAGES] = "no picture of both implementations could be put in the request"
 
-    runs = summary.runs_level(candidate)
-    decided = {rubric.GATE: runs} if runs is not None else {}
-    not_assessed: dict[str, str] = {}
-    asked: list[str] = []
-    for item in rubric.ITEMS:
-        lacking = [missing[kind] for kind in item.needs if kind in missing]
-        if lacking:
-            not_assessed[item.id] = lacking[0]
-        elif item.decided_by == "reviewer":
-            asked.append(item.id)
-    parts.insert(0, _rubric_text(asked, decided, not_assessed))
-    parts.append(
-        "# Left out of this request\n"
-        + data_block("left out", "\n".join(left_out))
-        + "\n\nAnswer now with the JSON object for: "
-        + ", ".join(asked)
-    )
-    text = "\n\n".join(parts)
+    # The files, whole or not at all, the most needed first. One more is dropped for as
+    # long as the finished text is over the budget.
+    wanted, lines, too_long = _files(golden, candidate_files, budget, left_out)
+    if too_long:
+        missing[rubric.FILES] = too_long
+    dropped: list[_File] = []
+    while True:
+        parts, sizes, asked, decided, not_assessed = _assemble(
+            head, wanted, dropped, labels, dict(missing), left_out, candidate
+        )
+        text = "\n\n".join(parts)
+        if len(SYSTEM) + len(text) <= budget.chars:
+            break
+        if not wanted:
+            raise ValueError(
+                f"the request without any file takes {len(SYSTEM) + len(text)} characters, "
+                f"over its budget of {budget.chars}: "
+                + ", ".join(f"{name} {size}" for name, size in sizes.items())
+            )
+        dropped.append(wanted.pop())
+        del lines[dropped[-1].side][dropped[-1].path]
+        left_out.append(
+            f"{dropped[-1].side} file {json.dumps(dropped[-1].path)}: "
+            "the request's budget was used up"
+        )
+    sizes["instructions"] = len(SYSTEM)
     digest = hashlib.sha256()
     for piece in (SYSTEM.encode(), text.encode(), *(image.image for image in images)):
         digest.update(hashlib.sha256(piece).digest())
@@ -367,23 +360,160 @@ def build_request(
         methods=golden.methods,
         evidence={"reference": reference, "candidate": candidate},
         lines=lines,
+        sizes=sizes,
     )
+
+
+@dataclass(frozen=True)
+class _File:
+    side: str
+    path: str
+    text: str
+    same: bool  # a candidate's file that is, byte for byte, the reference's of that path
+    needed: bool  # without it the files are not evidence
+
+
+def _order(path: str) -> int:
+    """How soon a file is needed: what the experiment is, then its tests, then the rest."""
+    top = PurePosixPath(path).parts[0]
+    if top in ("src", "configs") or "/" not in path:
+        return 0
+    return 1 if top == "tests" else 2
+
+
+def _files(
+    golden: Golden, candidate_files: Mapping[str, bytes], budget: Budget, left_out: list[str]
+) -> tuple[list[_File], dict[str, dict[str, int]], str]:
+    """The files a request would hold if all fitted, the most needed first, the lines of
+    each, and what is wrong when a needed file is too long to be sent ("" when none is).
+    A file that is not sent whatever the room is noted in ``left_out`` here. Every file
+    of the candidate is needed: it is what is judged. The reference's files show one
+    correct reading and are given as far as there is room, what the experiment is first;
+    its unstated values are in the request whatever happens to its files."""
+    found: list[_File] = []
+    lines: dict[str, dict[str, int]] = {"reference": {}, "candidate": {}}
+    methods = golden.methods.strip()
+    too_long = ""
+    for side, files in (("candidate", candidate_files), ("reference", golden.files)):
+        for path in sorted(files):
+            why, by_kind = left_out_reason(path, files[path], budget)
+            if not why and files[path].decode("utf-8").strip() == methods:
+                why, by_kind = "the same text as the methods, which are given", True
+            if why:
+                left_out.append(f"{side} file {json.dumps(path)}: {why}")
+                if not by_kind and not too_long and side == "candidate":
+                    too_long = f"the {side}'s file {path!r} is not in the request: {why}"
+                continue
+            same = side == "candidate" and golden.files.get(path) == files[path]
+            found.append(_File(side, path, files[path].decode("utf-8"), same, side == "candidate"))
+    # A file both have alike is given once, as the reference's, and goes with the
+    # candidate's files.
+    alike = {f.path for f in found if f.same}
+    found.sort(
+        key=lambda f: (
+            f.side == "reference" and f.path not in alike,
+            _order(f.path),
+            f.path,
+            f.side != "reference",  # the one that holds the text, before the one that names it
+        )
+    )
+    for file in found:
+        lines[file.side][file.path] = len(_lines(file.text))
+    return found, lines, too_long
+
+
+def _assemble(
+    head: Mapping[str, str],
+    wanted: Sequence[_File],
+    dropped: Sequence[_File],
+    labels: Sequence[str],
+    missing: dict[str, str],
+    left_out: Sequence[str],
+    candidate: Mapping[str, Any],
+) -> tuple[list[str], dict[str, int], list[str], dict[str, str], dict[str, str]]:
+    """The parts of the request text for the files in ``wanted``, the size of each part,
+    and what is asked, decided and not assessed with them. ``dropped`` are the files that
+    did not fit, the least needed first."""
+    sizes = {name: len(part) for name, part in head.items()}
+    parts = list(head.values())
+    for side in ("reference", "candidate"):
+        blocks = [
+            data_block(f"{side} file {f.path}", f.text)
+            for f in wanted
+            if f.side == side and not f.same
+        ]
+        same = [f.path for f in wanted if f.side == side and f.same]
+        part = f"# Files: {side}\n" + ("\n".join(blocks) or "(none in this request)")
+        if same:
+            part += (
+                "\nThe candidate's files below are, byte for byte, the reference's files of "
+                "the same path, which are given once above; cite them as the candidate's.\n"
+                + data_block("candidate files the same as the reference's", "\n".join(same))
+            )
+        parts.append(part)
+        sizes[f"files {side}"] = len(part)
+    if labels:
+        parts.append(
+            "# Pictures\nThe images with this request, in order. Each is the picture at "
+            "that place of that record.\n" + data_block("pictures", "\n".join(labels))
+        )
+        sizes["pictures"] = len(parts[-1])
+
+    for file in dropped:
+        if file.needed and rubric.FILES not in missing:
+            missing[rubric.FILES] = (
+                f"the {file.side}'s file {file.path!r} is not in the request: the request's "
+                "budget was used up"
+            )
+    if rubric.FILES not in missing and not any(f.side == "candidate" for f in wanted):
+        missing[rubric.FILES] = "the candidate has no source file in the request"
+
+    runs = summary.runs_level(candidate)
+    decided = {rubric.GATE: runs} if runs is not None else {}
+    not_assessed: dict[str, str] = {}
+    asked: list[str] = []
+    for item in rubric.ITEMS:
+        lacking = [missing[kind] for kind in item.needs if kind in missing]
+        if lacking:
+            not_assessed[item.id] = lacking[0]
+        elif item.decided_by == "reviewer":
+            asked.append(item.id)
+    parts.insert(0, _rubric_text(asked, decided, not_assessed))
+    sizes = {"items": len(parts[0]), **sizes}
+    parts.append(
+        "# Left out of this request\n"
+        + data_block("left out", "\n".join(left_out))
+        + "\n\nAnswer now with the JSON object for: "
+        + ", ".join(asked)
+    )
+    sizes["left out"] = len(parts[-1])
+    sizes["between parts"] = 2 * (len(parts) - 1)
+    return parts, sizes, asked, decided, not_assessed
+
+
+def _lines(text: str) -> list[str]:
+    lines = _one_line(text).split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
 
 
 def _json_lines(items: Any) -> str:
     return "\n".join(json.dumps(item, ensure_ascii=False) for item in items) or "(none)"
 
 
-def _row_lines(rows: Sequence[Row], limit: int) -> tuple[list[str], int]:
-    cut = 0
+def _row_lines(rows: Sequence[Row], budget: Budget) -> tuple[list[str], int, int]:
+    """Each row as a line, how many values were cut, and how many values of rows that
+    are the same in both were not repeated."""
+    cut = not_repeated = 0
 
     def value(found: Any) -> Any:
         nonlocal cut
         text = json.dumps(found, ensure_ascii=False)
-        if len(text) <= limit:
+        if len(text) <= budget.row_chars:
             return found
         cut += 1
-        return text[:limit] + " ...(cut)"
+        return text[: budget.row_chars] + " ...(cut)"
 
     out = []
     for number, row in enumerate(rows):
@@ -394,11 +524,15 @@ def _row_lines(rows: Sequence[Row], limit: int) -> tuple[list[str], int]:
         elif row.differs:
             line.update(state="differs", reference=value(row.reference))
             line.update(candidate=value(row.candidate), difference=value(row.difference))
+        elif len(json.dumps(row.candidate, ensure_ascii=False)) <= budget.same_chars:
+            line.update(state="same", both=row.candidate)
         else:
-            line.update(state="same", both=value(row.candidate))
-        line["at"] = [row.reference_at, row.candidate_at]
+            not_repeated += 1
+            line.update(state="same")
+        same_place = row.reference_at == row.candidate_at
+        line["at"] = row.reference_at if same_place else [row.reference_at, row.candidate_at]
         out.append(json.dumps(line, ensure_ascii=False))
-    return out, cut
+    return out, cut, not_repeated
 
 
 def _rubric_text(
@@ -646,6 +780,7 @@ def review(request: Request, ask: Ask, *, provider: str = "", model: str = "") -
         "output_tokens": 0,
         "images": len(request.images),
         "request_chars": len(request.system) + len(request.text),
+        "request_sections": dict(request.sizes),
         "sha256": dict(request.sha256),
     }
     levels: dict[str, str | None] = {item.id: None for item in rubric.ITEMS}

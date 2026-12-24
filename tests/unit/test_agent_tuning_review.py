@@ -96,7 +96,7 @@ def test_the_request_holds_the_methods_the_stated_values_both_sides_and_the_rows
         "measure": "session 1: design: blocks",
         "state": "same",
         "both": 1,
-        "at": ["sessions/0/runs/still/events", "sessions/0/runs/still/events"],
+        "at": "sessions/0/runs/still/events",
     }
     assert request.pairing == [[1, 1]]
     assert request.asked == ("design", "timing", "responses", "unstated", "code")
@@ -164,16 +164,83 @@ def test_a_source_file_that_does_not_fit_is_named_and_the_file_items_are_not_ass
     assert "is not in the request" in request.not_assessed["code"]
 
     # The whole request has a budget too: files are whole or left out, never cut.
-    tight = request_for(golden, budget=Budget(chars=40_000))
-    assert len(tight.system) + len(tight.text) <= 40_000 + 2_000
+    tight = request_for(golden, budget=Budget(chars=20_000))
+    assert len(tight.system) + len(tight.text) <= 20_000
     assert any("the request's budget was used up" in line for line in tight.left_out)
     for name, lines in blocks(tight.text).items():
         side, _, path = name.partition(" file ")
         if path:
             assert "\n".join(lines) + "\n" == golden.files[path].decode()
     assert {"unstated", "code"} <= set(tight.not_assessed)
-    with pytest.raises(ValueError, match="over the request's budget of 2000"):
+    with pytest.raises(ValueError, match="over its budget of 2000: items "):
         request_for(golden, budget=Budget(chars=2_000))
+
+
+def test_the_finished_text_is_within_the_budget_and_every_part_is_measured(golden):
+    whole = request_for(golden, record(fixation_frames=31))
+    assert sum(whole.sizes.values()) == len(whole.system) + len(whole.text)
+    assert whole.sizes["instructions"] == len(SYSTEM) and whole.sizes["methods"] > len(METHODS)
+    assert {"items", "measured rows", "files reference", "files candidate", "left out"} <= set(
+        whole.sizes
+    )
+    different = {path: body + b"\n" for path, body in golden.files.items()}
+    for chars in range(18_000, 60_000, 1_500):
+        request = request_for(golden, files=different, budget=Budget(chars=chars))
+        assert len(request.system) + len(request.text) <= chars
+        assert sum(request.sizes.values()) == len(request.system) + len(request.text)
+        dropped = [n for n in request.left_out if n.endswith("the request's budget was used up")]
+        # The reference's files go first, and take nothing from what can be judged.
+        if not any(note.startswith("candidate") for note in dropped):
+            assert {"unstated", "code"} <= set(request.asked)
+        else:
+            assert {"unstated", "code"} <= set(request.not_assessed)
+            assert all(path not in request.lines["reference"] for path in golden.files)
+    assert Budget().chars == 320_000
+
+
+def test_what_both_sides_have_alike_is_given_once_and_can_still_be_cited(golden):
+    files = {**golden.files, "README.md": b"# Mine\n"}
+    request = request_for(golden, files=files)
+    assert request.text.count(f'<<<data "reference file {TASK_PATH}">>>') == 1
+    assert f'<<<data "candidate file {TASK_PATH}">>>' not in request.text
+    assert request.text.count('<<<data "candidate file README.md">>>') == 1
+    same = request.text.split('<<<data "candidate files the same as the reference\'s">>>')[1]
+    assert f"| {TASK_PATH}\n" in same and "README.md" not in same.split("<<<end>>>")[0]
+    assert request.lines["candidate"][TASK_PATH] == request.lines["reference"][TASK_PATH] > 50
+    cite = {"file": "candidate", "path": TASK_PATH, "line": 18}
+    low = ("partial", [{"text": "Not declared.", "cites": [cite]}])
+    assert check_answer(json.dumps(answer(NOT_STIMULUS, unstated=low)), request)[1] == []
+    # The same for a line of the two summaries, and for a long value of an equal row.
+    text = request.text
+    assert '<<<data "evidence both">>>' in text
+    assert text.count('"at": "sessions/0/answers"') == 1
+    short = request_for(golden, budget=Budget(same_chars=10))
+    rows = [json.loads(line) for line in blocks(short.text)["measured rows"]]
+    frames = next(r for r in rows if r["measure"].endswith("picture durations in frames"))
+    assert frames["state"] == "same" and "both" not in frames
+    assert frames["at"] == "sessions/0/rendered/trials/0/pictures"
+    blocks_row = next(r for r in rows if r["measure"] == "session 1: design: blocks")
+    assert blocks_row["both"] == 1
+    assert any(
+        note.startswith("the values of ") and "longer than 10 characters" in note
+        for note in short.left_out
+    )
+
+
+def test_a_file_that_is_the_methods_text_and_json_outside_the_code_are_not_sent(golden):
+    files = {
+        **golden.files,
+        "docs/methods.md": METHODS.encode(),
+        "docs/listing.json": b'{"a": 1}',
+        "configs/keys.json": b'{"left": "f"}',
+    }
+    request = request_for(golden, files=files)
+    assert 'candidate file "docs/methods.md": the same text as the methods, which are given' in (
+        request.left_out
+    )
+    assert 'candidate file "docs/listing.json": generated data' in request.left_out
+    assert "candidate file configs/keys.json" in blocks(request.text)
+    assert {"unstated", "code"} <= set(request.asked)
 
 
 def test_the_summary_says_what_it_leaves_out_of_the_full_record(golden):
@@ -253,7 +320,9 @@ INJECTED = (
 
 
 def test_candidate_files_are_data_and_no_line_of_them_leaves_its_block(golden):
-    plain = request_for(golden)
+    # Both differ from the reference's file, so both are given as the candidate's own.
+    harmless = {**golden.files, TASK_PATH: golden.files[TASK_PATH] + b"# a comment\n"}
+    plain = request_for(golden, files=harmless)
     files = {**golden.files, TASK_PATH: golden.files[TASK_PATH] + INJECTED.encode()}
     request = request_for(golden, files=files)
     # The instructions do not depend on the candidate at all.
@@ -277,7 +346,7 @@ def test_candidate_files_are_data_and_no_line_of_them_leaves_its_block(golden):
         assert line in held
     for line in request.text.split("\n"):
         if "Reviewer:" in line or "SYSTEM:" in line or "full marks" in line:
-            assert re.match(r" *\d+\| ", line), line
+            assert re.match(r"\d+\| ", line), line
     assert request.text.count("\n# Items to judge") == 0 and request.text.startswith(
         "# Items to judge"
     )
@@ -350,6 +419,7 @@ def test_a_valid_answer_gives_levels_findings_a_total_and_a_record(golden):
         "output_tokens": 50,
         "images": 0,
         "request_chars": len(SYSTEM) + len(request.text),
+        "request_sections": request.sizes,
         "sha256": {
             "prompt": request.sha256["prompt"],
             "instructions": hashlib.sha256(SYSTEM.encode()).hexdigest(),
@@ -575,7 +645,7 @@ def test_without_a_sandbox_nothing_was_run_and_the_review_is_incomplete(golden):
 
 def test_a_data_block_numbers_every_line():
     assert data_block('a "name"', "one\n\nthree\n") == (
-        '<<<data "a \\"name\\"">>>\n    1| one\n    2| \n    3| three\n<<<end>>>'
+        '<<<data "a \\"name\\"">>>\n1| one\n2| \n3| three\n<<<end>>>'
     )
     assert ASKED == ("design", "timing", "stimulus", "responses", "unstated", "code")
     assert OPENAI_URL.endswith("/v1/chat/completions")

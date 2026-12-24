@@ -19,6 +19,7 @@ from alhazen.agent.tuning import Limits, collect, compare
 from alhazen.agent.tuning import golden as golden_module
 from alhazen.agent.tuning.compare import differences
 from alhazen.agent.tuning.review import build_request
+from alhazen.agent.tuning.summary import STRETCH, answer_rows
 
 NO_PICTURES = "not produced: pictures"
 
@@ -103,7 +104,7 @@ def test_a_phase_one_frame_too_long_is_in_the_measured_rows(entry, reference, tm
             for line in blocks(request.text)["evidence candidate"]
             if "rendered trial" in line
         )
-        assert trial["stretches"][0]["frames"] == 31
+        assert trial["stretches"][0][STRETCH.index("frames")] == 31
     assert "fixation: {frames: 31}" in blocks(request.text)["candidate file configs/task.yaml"]
 
 
@@ -115,8 +116,8 @@ def test_a_wrong_proportion_of_one_trial_type_is_in_the_design_rows(entry, refer
     counts = rows["session 1: design: completed trials per condition"]
     assert (counts["reference"], counts["candidate"]) == ([4, 4], [12, 4])
     # Which side got the twelve is in the summary, in the experiment's own labels.
-    conditions = summary_of(request, "candidate", "conditions")["completed trials of each"]
-    assert {c["condition"]["side"]: c["completed"] for c in conditions} == {"left": 12, "right": 4}
+    table = answer_rows(summary_of(request, "candidate", "answers"))
+    assert {c["condition"]["side"]: c["completed"] for c in table} == {"left": 12, "right": 4}
 
 
 def test_swapped_keys_with_equally_frequent_answers_are_in_the_answer_table_only(
@@ -127,7 +128,7 @@ def test_swapped_keys_with_equally_frequent_answers_are_in_the_answer_table_only
     assert [row for row in rows_of(request) if row["state"] != "same"] == []
 
     def keys(side: str) -> dict[str, Any]:
-        table = summary_of(request, side, "answers")["table"]
+        table = answer_rows(summary_of(request, side, "answers"))
         return {
             entry["condition"]["side"]: [
                 (group["keys"], group["ended"]) for group in entry["pressed"]
