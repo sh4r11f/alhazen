@@ -10,7 +10,7 @@ alhazen tune compare REFERENCE_DIR CANDIDATE_DIR [--json]
 ```
 
 `PROJECT`'s files are those of a snapshot (no `.venv`, no data folders); in a git work
-tree, the files git tracks and the new ones it does not ignore.
+tree, the files git tracks and the new ones it does not ignore, by the same rule.
 
 In Python: `alhazen.agent.tuning.collect(files, seeds=..., images=folder)` returns an
 `Evidence`, and `alhazen.agent.tuning.compare(reference, candidate)` returns the rows.

@@ -82,9 +82,10 @@ def test_files_git_does_not_track_yet_are_part_of_the_project(tmp_path):
     if shutil.which("git") is None:
         pytest.skip("no git on this host")
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    (tmp_path / ".gitignore").write_text("data/\n")
-    (tmp_path / "data").mkdir()
-    (tmp_path / "data" / "old.csv").write_text("ignored")
+    (tmp_path / ".gitignore").write_text("ignored/\n")
+    for folder in ("ignored", "data", "data-rehearsal", ".venv"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "old.csv").write_text("a session's records")
     (tmp_path / "new.yaml").write_text("n: 1")
     subprocess.run(["git", "add", ".gitignore"], cwd=tmp_path, check=True)
     assert [b[0] for b in blobs_from_dir(tmp_path)] == [".gitignore"]
