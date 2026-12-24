@@ -25,6 +25,13 @@ newest one always matches `version` in `pyproject.toml`. `Unreleased` collects
 changes that have landed on `main` but not shipped; cutting a release renames
 it to the new version. `scripts/release_check.py` enforces all of that.
 
+## Unreleased
+
+### Added
+
+- Experiment builds can replace the experiment spec independently of the alhazen reference,
+  and can use a compatible provider gateway with optional rotating request headers.
+
 ## 4.4.0 - 2026-12-23
 
 ### Added

@@ -55,7 +55,7 @@ import re
 import tempfile
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -321,6 +321,13 @@ class Job:
     checker_reason: str = "no process sandbox was configured for this host"
     # The guide the prompts carry in place of the packaged one (None: the packaged one).
     knowledge: str | None = None
+    spec: str | None = None
+    base_url: str | None = field(default=None, repr=False)
+    headers: providers.Headers | None = field(default=None, repr=False)
+    secrets: providers.RequestSecrets = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self.secrets = providers.RequestSecrets(self.base_url, key=self.key)
 
 
 @dataclass
@@ -374,6 +381,11 @@ def _ask(
     began = budget.clock()
     reply: Reply | None = None
     try:
+        custom: dict[str, Any] = (
+            {"base_url": job.base_url, "headers": job.headers, "_secrets": job.secrets}
+            if job.base_url or job.headers is not None
+            else {}
+        )
         reply = providers.complete(
             job.provider_id,
             job.key,
@@ -383,6 +395,7 @@ def _ask(
             max_tokens=max_tokens,
             timeout=timeout,
             opener=job.opener,
+            **custom,
         )
     finally:
         used_in, used_out = budget.charge(reply, bound, max_tokens)
@@ -746,10 +759,13 @@ def generate(job: Job, budget: Budget) -> Outcome:
         return _generate(job, budget)
     except InvalidRequest as error:
         raise DraftStopped(
-            stopped_message(error, budget), getattr(error, "session", None)
+            job.secrets.text(stopped_message(error, budget)),
+            redact_checks(getattr(error, "session", None), job.secrets),
         ) from None
     except providers.ProviderError as error:
-        raise providers.ProviderError(stopped_message(error, budget), error.status) from None
+        raise providers.ProviderError(
+            job.secrets.text(stopped_message(error, budget)), error.status
+        ) from None
 
 
 def stopped_message(error: Exception, budget: Budget) -> str:
@@ -758,6 +774,30 @@ def stopped_message(error: Exception, budget: Budget) -> str:
     if text and text[-1] not in ".!?":
         text += "."
     return f"{text} No experiment was saved ({budget.spent()})."
+
+
+def redact_attempt(attempt: dict[str, Any], secrets: providers.RequestSecrets) -> dict[str, Any]:
+    return (
+        {**attempt, "reason": secrets.text(attempt["reason"])} if "reason" in attempt else attempt
+    )
+
+
+def redact_checks(value: Any, secrets: providers.RequestSecrets) -> Any:
+    if isinstance(value, list):
+        return [redact_checks(item, secrets) for item in value]
+    if isinstance(value, dict):
+        return {
+            name: (
+                secrets.text(item)
+                if name in ("line", "reason", "table", "tail") and isinstance(item, str)
+                else [secrets.text(line) for line in item]
+                if name in ("assumptions", "inherited", "mismatches", "notes", "static")
+                and isinstance(item, list)
+                else redact_checks(item, secrets)
+            )
+            for name, item in value.items()
+        }
+    return value
 
 
 def _generate(job: Job, budget: Budget) -> Outcome:
@@ -781,7 +821,7 @@ def _generate(job: Job, budget: Budget) -> Outcome:
         job,
         budget,
         "plan",
-        prompts.manifest_prompt(job.kind, job.knowledge) + untrusted,
+        prompts.manifest_prompt(job.kind, job.knowledge, spec=job.spec) + untrusted,
         "\n\n".join(head),
         _model_cap(job, MANIFEST_OUTPUT_TOKENS),
     )
@@ -793,7 +833,7 @@ def _generate(job: Job, budget: Budget) -> Outcome:
             job,
             budget,
             "plan",
-            prompts.manifest_prompt(job.kind, job.knowledge) + untrusted,
+            prompts.manifest_prompt(job.kind, job.knowledge, spec=job.spec) + untrusted,
             "\n\n".join(head)
             + "\n\nYour previous plan was cut off at the output limit. Answer with the whole "
             "plan again, each purpose in at most 25 words.",
@@ -814,7 +854,7 @@ def _generate(job: Job, budget: Budget) -> Outcome:
             job,
             budget,
             "plan",
-            prompts.manifest_prompt(job.kind, job.knowledge) + untrusted,
+            prompts.manifest_prompt(job.kind, job.knowledge, spec=job.spec) + untrusted,
             "\n\n".join(head)
             + "\n\nYour previous plan was not accepted: "
             + str(error)
@@ -835,7 +875,7 @@ def _generate(job: Job, budget: Budget) -> Outcome:
     cap = MAX_BATCH_FILES
     total_bytes = 0
     corrected: set[tuple[str, ...]] = set()
-    system = prompts.batch_prompt(job.kind, job.knowledge) + untrusted
+    system = prompts.batch_prompt(job.kind, job.knowledge, spec=job.spec) + untrusted
     while pending:
         current = _visible(job, written, deleted)
         batch = _take(pending, cap, job, current)
@@ -1051,7 +1091,7 @@ def _review(
             "draft review round %d: %d static problems, failed steps %s",
             rounds,
             len(problems),
-            [f"{s.name}: {_last_line(s.tail)}" for s in failing_steps],
+            [job.secrets.text(f"{s.name}: {_last_line(s.tail)}") for s in failing_steps],
         )
         executed = report is not None and report.ran
         if unverified and not problems and not executed and job.checker is not None:
@@ -1334,7 +1374,7 @@ def _repair(
             job,
             budget,
             "repair",
-            prompts.repair_prompt(job.kind, job.knowledge) + untrusted,
+            prompts.repair_prompt(job.kind, job.knowledge, spec=job.spec) + untrusted,
             request,
             _model_cap(job, REPAIR_OUTPUT_TOKENS),
         )

@@ -302,37 +302,27 @@ class MyTask(Task):
         return simulated_subject(seed)
 ```
 
-Rules the engine enforces or that were learnt the hard way:
+Alhazen interfaces:
 
 - Declare every event a phase emits (library defaults: `AcquireFixation` emits `FIX_ON` and
   `FIX_ACQUIRED`; `StimulusResponse` `STIM_ON` and `RESPONSE_ONSET`; `LandingSample` `LANDED`;
   `ResponseWindow` `RESPONSE_CUE` and `RESPONSE`). Never declare the reserved ones
   (`TRIAL_START`, `TRIAL_END`, `REWARD*`, `PAUSED`, `RESUMED`, `FEEDBACK`, `CALIBRATION`, ...).
 - Outcomes: only `completed` drives scheduling (a non-completed trial is served again);
-  `success` drives feedback, reward and training criteria. A measured but wrong response is
-  `completed=True`: re-serving by where the eye landed biases the data. Fixation failures and
-  no-response are `completed=False`.
+  `success` drives feedback, reward and training criteria.
 - Resolve every `Duration` with `.seconds(hz)` and pass plain floats to phases.
-- Every stimulus has a simulated twin (`NullStimulus` when `setup.display.kind == "simulated"`)
-  and imports PsychoPy lazily inside `__init__`; dva to px once, at construction, with
-  `setup.screen.deg2px`. Colours are PsychoPy signed RGB (-1..1). The window background is a
+- Colours are PsychoPy signed RGB (-1..1). The window background is a
   fixed mid-grey; a dark background is a drawn disc or rect.
 - Phases: `AcquireFixation`, `HoldFixation` (jittered foreperiod; `concurrent=[keys]` draws
   stimuli during the hold), `StimulusResponse` (saccade go-window; `depart_region`),
-  `LandingSample` (where the saccade came to rest; use it, not `LandingCheck`, for landing
-  position), `ResponseWindow` (keys), `Blank`, `Feedback`, `TrialFeedback` (must be last).
-- A custom phase: `name`, `on_enter(ctx)`, `on_frame(ctx) -> PhaseAction | Outcome`; check
-  gaze first (`None` gaze is a blink: unverifiable, treat as outside), then time with
-  `ctx.time_up(t0, s)` and end with `ctx.end_undrawn(...)` before drawing, then draw. Write
+  `LandingSample` (where the saccade came to rest), `ResponseWindow` (keys), `Blank`,
+  `Feedback`, `TrialFeedback` (must be last).
+- A custom phase: `name`, `on_enter(ctx)`, `on_frame(ctx) -> PhaseAction | Outcome`. Write
   results only into `ctx.record` under unique column names; draw jitter from `ctx.rng`;
   `ctx.emit_on_flip("EVENT")` stamps the flip that shows it.
-- Reward lives in the params file (`reward.by_outcome.<OUTCOME>`), never in code; a reward
-  that pays the dependent measure trains the hypothesis.
+- Reward lives in the params file (`reward.by_outcome.<OUTCOME>`), never in code.
 - `simulation(seed)` returns `alhazen.modes.simulation.Simulation(tracker=..., response=...,
-  describe={...})` with an imperfect subject: lognormal latencies, landing scatter, about 2%
-  no fixation, 5% fixation breaks, 1% no response, so every outcome branch and exclusion
-  rule runs; `GazeNoise` on its own seeded generator. Never a subject that produces the
-  hypothesised effect by construction unless the docs say so.
+  describe={...})`.
 - A scripted observer (a request that fixes the answer per condition) is a response device
   with `on_event(event)` and `poll()`: `TRIAL_START`'s payload holds the condition's
   parameters, and a key counts only from the second `poll()` call after the `RESPONSE_CUE`
@@ -341,7 +331,6 @@ Rules the engine enforces or that were learnt the hard way:
 - `score(record)` adds derived columns; `trial_timing` / `duration_schedule` keep the
   dashboard's duration estimate honest; `params_hook(cls, params, args)` handles
   counterbalancing (recorded into the params so the snapshot holds it).
-- Condition labels must not be words CSV readers treat as missing ("null", "NA").
 
 ## 3. The documentation the catalogue reads
 
@@ -456,36 +445,3 @@ documented parameters.
   `python -m pytest -q`, prints `== name` per check and `all checks passed`, exits 1 on failure.
 - `.gitignore`: `data/`, `data-*/`, `movies/`, `.venv/`, `__pycache__/`, `*.egg-info/`,
   `.pytest_cache/`, `.ruff_cache/`, `.ipynb_checkpoints/`.
-
-## 5. Lessons
-
-- **Measurement**: when the measure is an eye position, it is read offline from the
-  tracker's own record; online endpoints only steer the trial. Feedback must not add
-  luminance during measurement; a feedback point keeps the stimulus drawn under it. A
-  `max_consecutive_failures: 5` pause catches a calibration at the edge of the window (a
-  long run of failed trials otherwise looks like a blinking dot). Counterbalance the order
-  of conditions by the subject's row in `participants.tsv`, recorded in the params.
-- **Recording and geometry**: require binocular recording when the measure needs both eyes,
-  and have the analysis refuse a monocular record; measure IPD and viewing distance per
-  subject when the measure depends on them; read stimulus clocks after the first drawn
-  frame, not in `on_enter`; refuse a stimulus that does not fit the rig's screen in
-  `params_hook`.
-- **One geometry module** feeds the trial, the preview, the movie and the analysis, so the
-  four never disagree; frame timelines are tested frame by frame against the engine;
-  cross-session state follows the rehearsal root in test modes.
-- **Live analysis**: a live between-trial analysis (`live_analysis`) draws its result as it
-  fills; drop default live-monitor panels whose columns the task never writes.
-- **Timing**: a phase of d seconds is on screen for `round(d*hz)` frames; checking time after
-  drawing makes a phase one frame too long (a bug worth a protocol version bump
-  wherever it was found). Jitter foreperiods so the go signal cannot be anticipated. Record realised
-  values (frames, ms) beside the requested ones.
-- **Eye tracking**: `accuracy_max_deg: 0.5` when position is the dependent variable;
-  `LandingSample` with a dwell when the trial ends at the landing, with
-  `settle_speed_dva_per_s` when a pursuit starts there; a blink at the cue stamps the onset
-  with the eye at fixation, so pass `depart_region="fixation"`.
-- **Monkey and human**: one task, twin parameter files; training ladders are subclasses by
-  import path; reward follows the subject's response even when frame QA recycles the trial;
-  a human keyboard adaptation keeps the aperture at fixation and gives green/red feedback.
-- **Honesty**: `status` is accurate; every value the paper does not state is marked ASSUMED
-  in the YAML comment, the methods table and `experiment.json`; docs say that tests and
-  simulations verify only the software.

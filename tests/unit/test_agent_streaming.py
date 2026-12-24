@@ -103,6 +103,26 @@ class Opener:
         return self.response
 
 
+def test_a_gateway_stream_error_cannot_echo_transport_secrets():
+    marker, token = "private-stream-path", "private-stream-header"
+    base = f"https://gateway.example/{marker}/"
+    events = sse(("error", {"type": "error", "error": {"message": f"{base} {marker} {token}"}}))
+    opener = Opener(Chunked(events))
+    with pytest.raises(ProviderError, match="answer stream failed") as failed:
+        providers.complete(
+            "anthropic",
+            KEY,
+            "claude-opus-5-5",
+            "",
+            [Message("user", "x")],
+            max_tokens=64_000,
+            opener=opener,
+            base_url=base,
+            headers={"X-Gateway": token},
+        )
+    assert marker not in str(failed.value) and token not in str(failed.value)
+
+
 def generate(opener: Opener, max_tokens: int = 64000) -> providers.Reply:
     return providers.complete(
         "anthropic",

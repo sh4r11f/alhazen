@@ -1,7 +1,6 @@
 """What the experiment-building agent is told: the system prompts.
 
-Prompts built from one knowledge file (``knowledge/experiment-anatomy.md``: what an
-alhazen experiment repository must contain, and lessons that apply to any experiment):
+The rules of engagement are paired with the packaged alhazen reference and experiment spec:
 
 - ``manifest_prompt(kind)``: the first request of a new experiment (``new``, on the
   ``alhazen new`` starter) or of a change to an existing one (``fork``, on its files). It
@@ -12,11 +11,8 @@ alhazen experiment repository must contain, and lessons that apply to any experi
 - ``repair_prompt(kind)``: a request after the assembled draft failed its checks. It asks
   for the few files that must change, in full, to fix what the checks reported.
 
-Each takes ``knowledge``: the text to use in place of the packaged file (``None`` uses the
-packaged one), so a build can be run against another version of the guide.
-
-The decision this module hides is the wording. Keep the knowledge in the Markdown file and the
-rules of engagement here; both are plain text a person can read and change.
+Each takes ``spec`` to replace the experiment guidance, or ``knowledge`` to replace both
+packaged texts together.
 """
 
 from __future__ import annotations
@@ -24,16 +20,34 @@ from __future__ import annotations
 from functools import lru_cache
 from importlib import resources
 
+from alhazen.agent.reference_facts import api_facts as api_facts
+from alhazen.agent.reference_facts import device_facts as device_facts
+from alhazen.platform_client.errors import InvalidRequest
+
 
 @lru_cache(maxsize=1)
-def knowledge() -> str:
-    """The knowledge file as shipped with this alhazen."""
-    path = resources.files("alhazen.agent") / "knowledge" / "experiment-anatomy.md"
+def reference() -> str:
+    """The packaged alhazen reference."""
+    path = resources.files("alhazen.agent") / "knowledge" / "reference.md"
     return path.read_text(encoding="utf-8")
 
 
-def _guide(text: str | None) -> str:
-    return knowledge() if text is None else text
+@lru_cache(maxsize=1)
+def spec() -> str:
+    """The packaged experiment spec."""
+    path = resources.files("alhazen.agent") / "knowledge" / "spec.md"
+    return path.read_text(encoding="utf-8")
+
+
+def knowledge(*, spec_text: str | None = None) -> str:
+    """The combined guide, with the packaged spec unless replaced."""
+    return reference() + _SPEC + (spec() if spec_text is None else spec_text)
+
+
+def _guide(override: str | None, spec_text: str | None) -> str:
+    if override is not None and spec_text is not None:
+        raise InvalidRequest("Pass either knowledge or spec, not both")
+    return override if override is not None else knowledge(spec_text=spec_text)
 
 
 _STARTER = """The repository's starter is written for you, exactly as `alhazen new`
@@ -49,17 +63,7 @@ instead. Write no CI, no notebooks, no lock files and no binary files.
 """
 
 _CODE_RULES = """Write real, runnable code: no placeholders, no "TODO", no "..." in code, no
-comments that claim something is left out. Keep every file under 400 lines. Import PsychoPy
-lazily inside the stimulus constructor and give every stimulus a NullStimulus twin on a
-simulated display, so the tests and `--mode simulate --headless` run without a window. The
-simulated subject is imperfect (latency scatter, occasional fixation breaks and missed
-responses) and must never produce the hypothesised effect by construction. Parameter files and
-the parameters model agree key for key; docs/experiment.json parameter defaults equal the YAML
-values; every value a paper does not state is marked ASSUMED. Tests are focused: they cover this
-experiment's own logic (trial outcomes, scheduling, the rules the request names), each in a few
-lines, not the framework. A test of a value the record stores rounded (for example
-`round(ms, 3)`) compares with a tolerance that includes that rounding; never assert exactly on
-a boundary. Documentation is concise and says each thing once. """
+comments that claim something is left out. Keep every file under 400 lines. """
 
 _MANIFEST_NEW = (
     """You plan new alhazen experiments. The person describes an experiment; you answer with
@@ -77,9 +81,8 @@ directly in the package); any other parameter file the design needs
 (configs/task-<variant>.yaml; a monkey twin only when the design allows a monkey);
 instructions.md when a human reads instructions; docs/listing.json, docs/experiment.json and
 docs/methods.md; README.md (replacing the starter's); another test file only for logic that
-needs its own. Use `status: demo` with `original.citation` naming what the design is based
-on when the experiment replicates no paper. If the request is impossible or unsafe to build
-as asked, plan the nearest sound design and say so in the summary.
+needs its own. If the request is impossible or unsafe to build as asked, plan the nearest
+sound design and say so in the summary.
 
 The only paths a new experiment may write (anything else is refused): modules directly in
 the package (src/<package>/<module>.py, never __init__.py or subfolders), parameter files
@@ -123,11 +126,8 @@ them.
 Plan that change and only that change, the way the experiment's own authors would: keep its
 layout, its style, its run.py contract, its declared events and outcomes and its alhazen
 pin; list every file to add or rewrite (each will be written in full) and every file to
-delete. Keep the tests passing and plan focused tests for what changes; keep
-docs/experiment.json and docs/methods.md true to the changed experiment (parameter defaults
-equal to the YAML values, every new assumption listed, a deviation row when a replication
-now departs from the paper); plan README.md saying what this copy changes. Files listed as
-omitted (binary or too large to send) cannot be rewritten. Follow the reference below where
+delete. Plan README.md saying what this copy changes. Files listed as omitted (binary or too
+large to send) cannot be rewritten. Follow the reference below where
 the experiment's own files do not decide. If the change is impossible or unsafe as asked,
 plan the nearest sound change and say what you did instead in the summary.
 
@@ -185,88 +185,32 @@ Every file is complete UTF-8 text.
 """
 
 
-def repair_prompt(kind: str, knowledge: str | None = None) -> str:
+def repair_prompt(kind: str, knowledge: str | None = None, *, spec: str | None = None) -> str:
     """The system prompt of a repair after the assembled draft failed its checks."""
     text = _REPAIR.format(
         what="drafted on the `alhazen new` starter" if kind == "new" else "being changed",
         starter=(_STARTER + "\n") if kind == "new" else "",
         rules=_CODE_RULES,
     )
-    return text + api_facts() + _REFERENCE + _guide(knowledge)
+    return text + api_facts() + _REFERENCE + _guide(knowledge, spec)
 
 
-def manifest_prompt(kind: str, knowledge: str | None = None) -> str:
+def manifest_prompt(kind: str, knowledge: str | None = None, *, spec: str | None = None) -> str:
     """The first request's system prompt: ``new`` plans a draft on the starter, ``fork`` a
     change to an existing experiment's files."""
-    return (_MANIFEST_NEW if kind == "new" else _MANIFEST_FORK) + _REFERENCE + _guide(knowledge)
+    text = _MANIFEST_NEW if kind == "new" else _MANIFEST_FORK
+    return text + _REFERENCE + _guide(knowledge, spec)
 
 
-def batch_prompt(kind: str, knowledge: str | None = None) -> str:
+def batch_prompt(kind: str, knowledge: str | None = None, *, spec: str | None = None) -> str:
     """The system prompt of every request that writes planned files."""
     text = _BATCH.format(
         what="being drafted on the `alhazen new` starter" if kind == "new" else "being changed",
         starter=(_STARTER + "\n") if kind == "new" else "",
         rules=_CODE_RULES,
     )
-    return text + api_facts() + _REFERENCE + _guide(knowledge)
-
-
-def api_facts() -> str:
-    """Closed alhazen vocabularies generated code must use, read from the code itself so the
-    prompt cannot drift from what imports accept."""
-    from alhazen.config.sections import SECTIONS
-
-    names = ", ".join(f'"{n}"' for n in SECTIONS)
-    return (
-        "\n\n# Closed alhazen names (checked before the draft is saved)\n\n"
-        f"- `section(name)` accepts only {names}. Any other name raises at import. "
-        'Operator keys, response keys and replay settings go under "other"; stream '
-        'composition and counts under "session"; item durations under "timing"; what is '
-        'drawn under "stimulus".\n'
-        "- Every Python file must parse; this is checked before more files are asked for.\n"
-        + device_facts()
-    )
-
-
-def device_facts() -> str:
-    """How alhazen calls the objects an experiment hands it, read from alhazen's own
-    protocols and base classes (the draft's review checks the same signatures)."""
-    import inspect
-
-    from alhazen.devices.eyetracker.protocol import EyeTracker
-    from alhazen.devices.response import ResponseDevice, ResponseSample
-    from alhazen.devices.spikes import SpikeSource
-    from alhazen.task.task import Task
-
-    def methods(cls: type) -> str:
-        return "; ".join(
-            f"`{name}{inspect.signature(fn)}`"
-            for name, fn in vars(cls).items()
-            if inspect.isfunction(fn) and not name.startswith("_")
-        )
-
-    fields = ", ".join(f"{f}" for f in ResponseSample.__dataclass_fields__)
-    return (
-        "\n# How alhazen calls an experiment's objects (checked before the draft is saved)\n\n"
-        "- `alhazen.modes.simulation.Simulation(tracker=, response=, spikes=, task=, describe=)`."
-        " Its `response` is a ResponseDevice: "
-        + methods(ResponseDevice)
-        + f", called once per frame with no arguments, returning `ResponseSample({fields})`"
-        " (`from alhazen.devices.response import ResponseSample`; keys are the presses since "
-        "the last poll). It is never given the trial context: a scripted subject that must "
-        "know what is on screen defines `on_event(self, event)` (subscribed automatically; "
-        "`event.name`, `event.t`, `event.trial_index`, `event.payload`) and reacts to the "
-        "task's declared events, keeping its own clock for delays.\n"
-        "- `tracker` is an EyeTracker: "
-        + methods(EyeTracker)
-        + ". A task without eye tracking leaves `tracker` out (None); never pass a stand-in "
-        "tracker that does not record: alhazen checks `is_recording()` during every trial and "
-        "aborts it as a tracker fault when it is False.\n"
-        "- `spikes` is a SpikeSource: " + methods(SpikeSource) + ".\n"
-        "- A task subclasses `alhazen.Task`; methods it overrides keep these signatures: "
-        + methods(Task)
-        + ".\n"
-    )
+    return text + api_facts() + _REFERENCE + _guide(knowledge, spec)
 
 
 _REFERENCE = "\n\n# Reference: writing an alhazen experiment\n\n"
+_SPEC = "\n\n# Spec: implementing an experiment from its description\n\n"

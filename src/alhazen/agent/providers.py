@@ -9,20 +9,22 @@ text. ``list_models()`` is the cheap request used to check a key when it is save
 
 The decision this module hides is the shape of each provider's API. Adding a provider is one
 entry in ``PROVIDERS`` with its two adapters; nothing else names a provider.
-Every request goes only to the host named here, never to an address from a request.
+Generation can use a caller-configured gateway without changing the provider's wire format.
 """
 
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import re
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from alhazen.agent.attachments import Attachment
 from alhazen.platform_client.errors import InvalidRequest, PlatformError
@@ -511,6 +513,71 @@ def generation_budget(provider_id: str, model: str) -> tuple[int, int]:
 
 # A urlopen-shaped callable; tests pass their own, so no provider is reached.
 Opener = Callable[..., Any]
+Headers = Mapping[str, str] | Callable[[], Mapping[str, str]]
+
+_CONTENT_TYPE = re.compile(
+    r"(?:application|audio|example|font|haptics|image|message|model|multipart|text|video)"
+    r"/[a-z0-9!#$&^_.+*-]+(?:\s*;.*)?",
+    re.IGNORECASE,
+)
+
+
+def _possible_credential(value: str) -> bool:
+    return (
+        len(value) >= 16
+        and value not in (ANTHROPIC_VERSION, "alhazen")
+        and not _CONTENT_TYPE.fullmatch(value.strip())
+    )
+
+
+class RequestSecrets:
+    """Redact endpoint and header values, including headers from earlier requests."""
+
+    def __init__(self, base_url: str | None = None, *, key: str = "") -> None:
+        self._values = {key} if key else set()
+        if base_url:
+            self._values.update(value for value in (base_url, base_url.rstrip("/")) if value)
+            try:
+                path = urlsplit(base_url).path
+            except ValueError:
+                return
+            path = path.rstrip("/")
+            if path:
+                self._values.update((path, unquote(path)))
+                for segment in path.split("/"):
+                    self._values.update(
+                        value
+                        for value in (segment, unquote(segment))
+                        if _possible_credential(value)
+                    )
+
+    def add_headers(self, values: Mapping[str, str]) -> None:
+        self._values.update(value for value in values.values() if _possible_credential(value))
+
+    def text(self, text: str) -> str:
+        if not self._values:
+            return text
+        pattern = "|".join(re.escape(v) for v in sorted(self._values, key=len, reverse=True))
+        return re.sub(pattern, "[redacted]", text)
+
+
+def _endpoint(url: str, base_url: str) -> str:
+    try:
+        base = urlsplit(base_url)
+        valid = (
+            base.scheme in ("http", "https")
+            and base.hostname
+            and "?" not in base_url
+            and "#" not in base_url
+        )
+    except ValueError:
+        valid = False
+    if not valid:
+        raise InvalidRequest(
+            "The provider base URL must be an HTTP(S) URL without query or fragment"
+        )
+    upstream = urlsplit(url)
+    return base_url.rstrip("/") + upstream.path + (f"?{upstream.query}" if upstream.query else "")
 
 
 def _read_chunk(response: Any, size: int, *, deadline: float, what: str) -> bytes:
@@ -551,10 +618,10 @@ def _call(
         url,
         data=data,
         headers={
-            **headers,
             "Content-Type": "application/json",
             "Accept": "application/json",
             "User-Agent": "alhazen",
+            **headers,
         },
         method="POST" if body is not None else "GET",
     )
@@ -672,10 +739,10 @@ def _stream(
         url,
         data=json.dumps(body).encode("utf-8"),
         headers={
-            **headers,
             "Content-Type": "application/json",
             "Accept": "text/event-stream",
             "User-Agent": "alhazen",
+            **headers,
         },
         method="POST",
     )
@@ -701,6 +768,9 @@ def complete(
     max_tokens: int,
     timeout: float = CHAT_TIMEOUT,
     opener: Opener | None = None,
+    base_url: str | None = None,
+    headers: Headers | None = None,
+    _secrets: RequestSecrets | None = None,
 ) -> Reply:
     """One completion from ``provider_id`` with ``key``."""
     p = provider(provider_id)
@@ -708,14 +778,41 @@ def complete(
         raise InvalidRequest("A conversation starts with a message from the person")
     if not supports_images(provider_id, model):
         messages = [Message(m.role, m.text) for m in messages]
-    url, headers, body = p.build(key, model, system, messages, max_tokens)
-    if p.stream_parse is not None and max_tokens > p.stream_above:
-        body = {**body, "stream": True}
-        reply = _stream(
-            url, headers, body, p.stream_parse, timeout=timeout, opener=opener, what=p.name
-        )
-    else:
-        reply = p.parse(_call(url, headers, body, timeout=timeout, opener=opener, what=p.name))
+    url, request_headers, body = p.build(key, model, system, messages, max_tokens)
+    if base_url:
+        url = _endpoint(url, base_url)
+    secrets = _secrets if _secrets is not None else RequestSecrets(base_url, key=key)
+    if headers is not None:
+        try:
+            extra = dict(headers() if callable(headers) else headers)
+            if any(not isinstance(k, str) or not isinstance(v, str) for k, v in extra.items()):
+                raise TypeError
+        except Exception:
+            raise ProviderError("Could not prepare the custom provider headers") from None
+        secrets.add_headers(extra)
+        request_headers = {
+            name.lower(): value for name, value in (*request_headers.items(), *extra.items())
+        }
+    try:
+        if p.stream_parse is not None and max_tokens > p.stream_above:
+            body = {**body, "stream": True}
+            reply = _stream(
+                url,
+                request_headers,
+                body,
+                p.stream_parse,
+                timeout=timeout,
+                opener=opener,
+                what=p.name,
+            )
+        else:
+            reply = p.parse(
+                _call(url, request_headers, body, timeout=timeout, opener=opener, what=p.name)
+            )
+    except ProviderError as error:
+        raise ProviderError(secrets.text(str(error)), error.status) from None
+    except (ValueError, TypeError, http.client.HTTPException) as error:
+        raise ProviderError(secrets.text(f"{p.name} request failed: {error}")) from None
     return (
         reply
         if reply.model
