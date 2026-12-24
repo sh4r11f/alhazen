@@ -15,12 +15,19 @@ An entry is a folder kept outside this package and outside any public repository
       "reference": {"folder": "reference", "commit": "<hex>", "sha256": "<hex>"},
       "deviations": [{"id": "...", "text": "...", "value": ...}],
       "unstated": [{"id": "...", "text": "...", "value": ...}],
+      "expected": [{"item": "<rubric item id>", "level": "full" | "partial" | "none",
+                    "deviations": ["<deviation id>"], "audit": "..."}],
       "faults": [{"name": "...", "item": "<rubric item id>",
                   "edits": [{"path": "...", "find": "...", "replace": "..."}]}]
     }
 
 ``deviations`` are the places the reference knowingly departs from the paper and
 ``unstated`` the values the paper does not give, each with the value the reference uses.
+``expected`` is the level the reference itself must get on each rubric item a deviation
+touches, when it is judged against the methods as any candidate is: decided by a person
+who checked the reference against the paper, written down before any reviewer is run, with
+``audit`` saying what was checked. Every deviation is named by one of its entries; an item
+without an entry is expected at full marks. It is never taken from a reviewer's answer.
 ``faults`` are planted errors: exact edits to the reference and the rubric item that must
 drop when a reviewer sees the result (``apply_fault``).
 
@@ -70,6 +77,25 @@ class Stated:
 
 
 @dataclass(frozen=True)
+class Expected:
+    """The ``level`` the reference must get on rubric ``item`` because of ``deviations``
+    (their ids), and what was checked to decide it (``audit``)."""
+
+    item: str
+    level: str
+    deviations: tuple[str, ...]
+    audit: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "item": self.item,
+            "level": self.level,
+            "deviations": list(self.deviations),
+            "audit": self.audit,
+        }
+
+
+@dataclass(frozen=True)
 class Edit:
     path: str
     find: str
@@ -96,6 +122,14 @@ class Golden:
     deviations: tuple[Stated, ...]
     unstated: tuple[Stated, ...]
     faults: tuple[Fault, ...]
+    expected: tuple[Expected, ...] = ()
+
+    def expected_levels(self) -> dict[str, str]:
+        """The level the reference must get on every rubric item: full marks, except
+        where ``expected`` says otherwise."""
+        levels = {item.id: rubric.FULL for item in rubric.ITEMS}
+        levels.update({entry.item: entry.level for entry in self.expected})
+        return levels
 
     def fault(self, name: str) -> Fault:
         for fault in self.faults:
@@ -153,7 +187,9 @@ def load(folder: str | os.PathLike[str]) -> Golden:
         raise GoldenError([f"golden.json is not JSON: {error}"]) from None
     if not isinstance(data, dict):
         raise GoldenError(["golden.json is not a JSON object"])
-    known = {"version", "title", "methods", "reference", "deviations", "unstated", "faults"}
+    known = {
+        "version", "title", "methods", "reference", "deviations", "unstated", "expected", "faults",
+    }  # fmt: skip
     problems += [f"golden.json has an unknown key {key!r}" for key in sorted(set(data) - known)]
     if data.get("version") != VERSION:
         problems.append(f"version is {data.get('version')!r}; this alhazen reads {VERSION}")
@@ -199,7 +235,17 @@ def load(folder: str | os.PathLike[str]) -> Golden:
     seen: set[str] = set()
     deviations = _stated(data.get("deviations"), "deviations", seen, problems)
     unstated = _stated(data.get("unstated"), "unstated", seen, problems)
+    expected: tuple[Expected, ...] = ()
+    if isinstance(data.get("deviations"), list):  # else there is nothing to name
+        expected = _expected(data.get("expected", []), deviations, problems)
     faults = _faults(data.get("faults"), problems)
+    floor = {entry.item for entry in expected if entry.level == rubric.NONE}
+    problems += [
+        f"fault {fault.name!r} must lower {fault.item!r}, which the reference is expected "
+        "to get at the lowest level: it cannot show anything"
+        for fault in faults
+        if fault.item in floor
+    ]
     if files and not any("the reference has changed" in p for p in problems):
         for fault in faults:
             try:
@@ -217,6 +263,7 @@ def load(folder: str | os.PathLike[str]) -> Golden:
         deviations=deviations,
         unstated=unstated,
         faults=faults,
+        expected=expected,
     )
 
 
@@ -291,6 +338,57 @@ def _stated(value: Any, what: str, seen: set[str], problems: list[str]) -> tuple
     return tuple(out)
 
 
+def _expected(
+    value: Any, deviations: tuple[Stated, ...], problems: list[str]
+) -> tuple[Expected, ...]:
+    if not isinstance(value, list):
+        problems.append("expected is not a list")
+        return ()
+    items = {item.id for item in rubric.ITEMS if item.id != rubric.GATE}
+    known = {deviation.id for deviation in deviations}
+    out: list[Expected] = []
+    for number, entry in enumerate(value, start=1):
+        where = f"expected, entry {number}"
+        if not isinstance(entry, dict) or set(entry) != {"item", "level", "deviations", "audit"}:
+            problems.append(f"{where}: must have exactly item, level, deviations and audit")
+            continue
+        item, level, named, audit = (entry[k] for k in ("item", "level", "deviations", "audit"))
+        wrong = len(problems)
+        if not isinstance(item, str) or item not in items:
+            problems.append(
+                f"{where}: item {item!r} is not a rubric item a reviewer fills "
+                f"({', '.join(sorted(items))})"
+            )
+        elif any(item == other.item for other in out):
+            problems.append(f"{where}: item {item!r} is given twice")
+        if not isinstance(level, str) or level not in rubric.VALUES:
+            problems.append(f"{where}: level {level!r} is not full, partial or none")
+        if (
+            not isinstance(named, list)
+            or not named
+            or not all(isinstance(name, str) for name in named)
+        ):
+            problems.append(f"{where}: deviations must list at least one deviation id")
+        else:
+            problems += [
+                f"{where}: {name!r} is not the id of a deviation"
+                for name in named
+                if name not in known
+            ]
+        if not isinstance(audit, str) or not audit.strip():
+            problems.append(f"{where}: audit is empty; say what was checked to decide the level")
+        if len(problems) == wrong:
+            out.append(Expected(item, level, tuple(named), audit.strip()))
+    covered = {name for entry in out for name in entry.deviations}
+    problems += [
+        f"deviation {deviation.id!r} is in no entry of expected: say which rubric item it "
+        "touches and the level the reference must get there"
+        for deviation in deviations
+        if deviation.id not in covered and not any(p.startswith("expected") for p in problems)
+    ]
+    return tuple(out)
+
+
 def _faults(value: Any, problems: list[str]) -> tuple[Fault, ...]:
     if not isinstance(value, list):
         problems.append("faults is missing or is not a list (an empty list says there are none)")
@@ -334,6 +432,7 @@ def _faults(value: Any, problems: list[str]) -> tuple[Fault, ...]:
 
 __all__ = [
     "Edit",
+    "Expected",
     "Fault",
     "Golden",
     "GoldenError",

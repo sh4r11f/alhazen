@@ -255,15 +255,73 @@ def entry(files: dict[str, bytes] | None = None, **changes: Any) -> dict[str, An
         "unstated": [
             {"id": "dot-diameter", "text": "The diameter of the dot.", "value": "0.5 degrees"}
         ],
+        "expected": [
+            {
+                "item": "timing",
+                "level": "full",
+                "deviations": ["response-timeout"],
+                "audit": "Every simulated trial is answered long before the limit, so no "
+                "stated time is changed by it.",
+            }
+        ],
         "faults": FAULTS,
     }
     data.update(changes)
     return data
 
 
-def write_entry(folder: Path, **changes: Any) -> Path:
-    """The entry on disk, in ``folder``; returns ``folder``."""
+# A second entry: the same paper, with a reference that knowingly shows the fixation point
+# one frame longer than the methods say. ``reference_files()`` is then the paper-faithful
+# candidate.
+LONG_FIXATION = ("fixation: {ms: 500}", "fixation: {frames: 31}")
+DEVIATING: dict[str, Any] = {
+    "deviations": [
+        {
+            "id": "fixation-31-frames",
+            "text": "The methods say 500 ms (30 frames at 60 Hz); the reference shows the "
+            "fixation point for 31 frames.",
+            "value": "31 frames",
+        }
+    ],
+    "expected": [
+        {
+            "item": "timing",
+            "level": "partial",
+            "deviations": ["fixation-31-frames"],
+            "audit": "Checked by hand against the methods: one stated duration is one "
+            "frame long, every other duration is as stated.",
+        }
+    ],
+    "faults": [
+        {
+            "name": "fixation-ten-frames-long",
+            "item": "timing",
+            "edits": [
+                {
+                    "path": "configs/task.yaml",
+                    "find": "fixation: {frames: 31}",
+                    "replace": "fixation: {frames: 40}",
+                }
+            ],
+        },
+        *FAULTS[1:],
+    ],
+}
+
+
+def deviating_files() -> dict[str, bytes]:
     files = reference_files()
+    files["configs/task.yaml"] = TASK_YAML.replace(*LONG_FIXATION).encode()
+    return files
+
+
+def write_deviating_entry(folder: Path, **changes: Any) -> Path:
+    return write_entry(folder, files=deviating_files(), **{**DEVIATING, **changes})
+
+
+def write_entry(folder: Path, files: dict[str, bytes] | None = None, **changes: Any) -> Path:
+    """The entry on disk, in ``folder``; returns ``folder``."""
+    files = files if files is not None else reference_files()
     for path, body in files.items():
         target = folder / "reference" / path
         target.parent.mkdir(parents=True, exist_ok=True)

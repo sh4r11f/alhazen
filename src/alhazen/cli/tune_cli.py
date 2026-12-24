@@ -239,14 +239,17 @@ def _review(args: argparse.Namespace) -> int:
 def _print_validation(found: dict[str, Any]) -> None:
     own = found["reference"]
     print(
-        f"reference against itself: {'full marks' if own['full_marks'] else 'NOT full marks'}; "
-        f"totals {own['spread']['totals']}"
+        f"reference against itself: {'as expected' if own['as_expected'] else 'NOT as expected'}; "
+        f"expected total {own['expected_total']:g} of 100, totals {own['totals']}"
     )
+    for item_id, level in own["expected"].items():
+        print(f"    {item_id}: expected {level}, got {own['spread']['levels'][item_id]}")
     for fault in found["faults"]:
         moved = ", ".join(sorted(fault["other_items_moved"])) or "none"
         print(
             f"fault {fault['name']}: {fault['item']} "
-            f"{'lowered' if fault['lowered'] else 'NOT lowered'} ({fault['item_levels']}); "
+            f"{fault['outcome'] if fault['lowered'] else fault['outcome'].upper()} "
+            f"(reference {fault['reference_levels']}, fault {fault['item_levels']}); "
             f"other items moved: {moved}; totals {fault['spread']['totals']}"
         )
     for name, part in [

@@ -21,7 +21,10 @@ from tests.unit.tuning_golden import (
     answer_for,
     blocks,
     record,
+    reference_files,
+    text_of,
     with_pictures,
+    write_deviating_entry,
     write_entry,
 )
 
@@ -46,8 +49,9 @@ def evidence_for(files: dict[str, bytes]) -> dict[str, Any]:
     hand-written record it changes."""
     task = files[TASK_PATH].decode()
     changes: dict[str, Any] = {}
-    if b"frames: 31" in files["configs/task.yaml"]:
-        changes["fixation_frames"] = 31
+    for frames in (31, 40):
+        if f"frames: {frames}".encode() in files["configs/task.yaml"]:
+            changes["fixation_frames"] = frames
     if '("left", "left", "left", "right")' in task:
         changes["counts"] = (6, 2)
     if '{"left": "j", "right": "f"}' in task:
@@ -114,7 +118,9 @@ def test_a_reviewer_that_finds_every_fault_passes_and_the_report_says_what_it_fo
     opener = ScriptedReviewer(careful)
     found = validate(golden, tmp_path / "out", reviewer(opener))
     assert found.ok and found.failures == ()
-    assert found.reference["full_marks"] and found.reference["spread"]["totals"] == [100.0]
+    assert found.reference["as_expected"] and found.reference["totals"] == [100.0]
+    assert found.reference["expected_total"] == 100.0
+    assert set(found.reference["expected"].values()) == {"full"}
     assert [(f["name"], f["item"], f["lowered"], f["item_levels"]) for f in found.faults] == [
         ("fixation-one-frame-long", "timing", True, ["partial"]),
         ("three-left-for-one-right", "design", True, ["partial"]),
@@ -171,9 +177,103 @@ def test_a_reference_without_full_marks_fails_the_validation(golden, tmp_path, c
         return answer_for(text, code=low)
 
     found = validate(golden, tmp_path / "out", reviewer(ScriptedReviewer(harsh)))
-    assert not found.ok and not found.reference["full_marks"]
-    assert found.failures[0].startswith(
-        "the reference against itself did not get full marks in every review: totals [97.5]"
+    assert not found.ok and not found.reference["as_expected"]
+    assert found.reference["totals"] == [97.5]
+    assert found.failures[0] == (
+        "the reference against itself did not get its expected levels in every review: "
+        "code expected full, got ['partial']"
+    )
+
+
+# ------------------------------------------------------------------ a known deviation
+def by_the_methods(text: str, turn: int) -> dict[str, Any]:
+    """A reviewer that holds the candidate to the methods: the fixation point is 500 ms,
+    30 frames, whatever the reference does. Else as ``careful``."""
+    said = careful(text, turn)
+    held = blocks(text)
+    config = held["candidate file configs/task.yaml"]
+    (line,) = [number for number, said in enumerate(config, 1) if "fixation" in said]
+    frames = config[line - 1]
+    level = "full" if "ms: 500" in frames else ("partial" if "frames: 31" in frames else "none")
+    cite = {"file": "candidate", "path": "configs/task.yaml", "line": line}
+    for item in said["items"]:
+        if item["id"] == "timing":
+            item.update(
+                level=level,
+                findings=[]
+                if level == "full"
+                else [{"text": "The fixation point is not 500 ms.", "cites": [cite]}],
+            )
+    return said
+
+
+@pytest.fixture()
+def deviating(tmp_path):
+    return golden_module.load(write_deviating_entry(tmp_path / "deviating"))
+
+
+def test_a_reference_with_a_known_deviation_is_held_to_its_declared_levels(
+    deviating, tmp_path, collected
+):
+    found = validate(deviating, tmp_path / "out", reviewer(ScriptedReviewer(by_the_methods)))
+    assert found.ok, found.failures
+    own = found.reference
+    assert own["as_expected"] and own["expected"]["timing"] == "partial"
+    assert (own["expected_total"], own["totals"]) == (90.0, [90.0])
+    assert {k for k, v in own["expected"].items() if v != "full"} == {"timing"}
+    # The fault on the item the deviation touches is compared with what the reference got.
+    timing = found.faults[0]
+    assert (timing["name"], timing["outcome"]) == ("fixation-ten-frames-long", "lowered")
+    assert (timing["reference_levels"], timing["item_levels"]) == (["partial"], ["none"])
+    assert [f["outcome"] for f in found.faults] == ["lowered"] * 4
+
+
+def test_full_marks_for_a_reference_with_a_known_deviation_fail_the_validation(
+    deviating, tmp_path, collected
+):
+    # ``careful`` only reads the measured differences: the reference against itself has none.
+    found = validate(deviating, tmp_path / "out", reviewer(ScriptedReviewer(careful)))
+    assert not found.ok and found.reference["totals"] == [100.0]
+    assert found.failures[0] == (
+        "the reference against itself did not get its expected levels in every review: "
+        "timing expected partial, got ['full']"
+    )
+
+
+def test_a_candidate_that_follows_the_methods_scores_above_the_deviating_reference(
+    deviating, tmp_path, collected
+):
+    opener = ScriptedReviewer(by_the_methods)
+    out = tmp_path / "out"
+    (faithful,) = review_candidate(deviating, reference_files(), out, reviewer(opener))
+    assert faithful.levels["timing"] == "full" and faithful.score.total == 100.0
+    own = validate(deviating, out, reviewer(opener)).reference
+    assert own["totals"] == [90.0]
+    # The reviewer is told of the deviation and shown the difference, and nothing of what
+    # the entry expects.
+    held = blocks(text_of(opener.requests[0]["messages"][-1]))
+    assert json.loads(held["deviations"][0])["id"] == "fixation-31-frames"
+    assert any(
+        json.loads(row)["state"] == "differs" and "picture durations" in json.loads(row)["measure"]
+        for row in held["measured rows"]
+    )
+    everything = json.dumps(opener.requests[0])
+    assert "Checked by hand" not in everything and "expected" not in held
+
+
+def test_a_fault_on_an_item_the_reference_got_at_the_lowest_level_is_an_invalid_control(
+    deviating, tmp_path, collected
+):
+    def floor(text: str, turn: int) -> dict[str, Any]:
+        low = ("none", [{"text": "Nothing is as stated.", "cites": [{"row": 0}]}])
+        return answer_for(text, timing=low)
+
+    found = validate(deviating, tmp_path / "out", reviewer(ScriptedReviewer(floor)))
+    timing = found.faults[0]
+    assert (timing["outcome"], timing["lowered"]) == ("invalid control", False)
+    assert not found.ok and found.failures[1] == (
+        "fault 'fixation-ten-frames-long' is an invalid control: the reference got 'timing' "
+        "at ['none'], and no level is lower"
     )
 
 
@@ -387,9 +487,13 @@ def test_validate_prints_the_report_and_exits_0_when_every_expectation_holds(
     entry, out = write_entry(tmp_path / "entry"), tmp_path / "out"
     assert main(model("tune", "validate", str(entry), "--out", str(out), "--repeat", "2")) == 0
     said = capsys.readouterr()
-    assert "reference against itself: full marks; totals [100.0, 100.0]" in said.out
     assert (
-        "fault keys-swapped: responses lowered (['none', 'none']); other items moved: none; "
+        "reference against itself: as expected; expected total 100 of 100, totals [100.0, 100.0]"
+    ) in said.out
+    assert "    timing: expected full, got ['full', 'full']" in said.out
+    assert (
+        "fault keys-swapped: responses lowered (reference ['full', 'full'], fault "
+        "['none', 'none']); other items moved: none; "
         "totals [85.0, 85.0]"
     ) in said.out
     assert "FAILED" not in said.err and KEY not in said.out + said.err
@@ -401,7 +505,9 @@ def test_validate_exits_1_and_says_which_expectation_failed(tmp_path, shell, cap
     entry = write_entry(tmp_path / "entry")
     assert main(model("tune", "validate", str(entry), "--out", str(tmp_path / "out"))) == 1
     said = capsys.readouterr()
-    assert "fault fixation-one-frame-long: timing NOT lowered (['full'])" in said.out
+    assert (
+        "fault fixation-one-frame-long: timing NOT LOWERED (reference ['full'], fault ['full'])"
+    ) in said.out
     assert said.err.count("FAILED: fault ") == 4
 
 

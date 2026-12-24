@@ -7,9 +7,19 @@ import os
 from pathlib import Path
 
 import pytest
-from tests.unit.tuning_golden import FAULTS, METHODS, TASK_PATH, entry, reference_files, write_entry
+from tests.unit.tuning_golden import (
+    FAULTS,
+    METHODS,
+    TASK_PATH,
+    entry,
+    reference_files,
+    write_deviating_entry,
+    write_entry,
+)
 
 from alhazen.agent.tuning.golden import GoldenError, apply_fault, files_sha256, load
+
+EXPECTED = entry()["expected"][0]
 
 
 def rewrite(folder: Path, **changes) -> None:
@@ -30,6 +40,24 @@ def test_an_entry_is_read_whole(tmp_path):
     assert [(s.id, s.value) for s in golden.deviations] == [("response-timeout", "30000 ms")]
     assert [(s.id, s.value) for s in golden.unstated] == [("dot-diameter", "0.5 degrees")]
     assert [(f.name, f.item) for f in golden.faults] == [(f["name"], f["item"]) for f in FAULTS]
+
+
+def test_expected_levels_are_full_marks_except_where_a_deviation_was_audited(tmp_path):
+    clean = load(write_entry(tmp_path / "clean"))
+    assert set(clean.expected_levels().values()) == {"full"}
+    assert [e.deviations for e in clean.expected] == [("response-timeout",)]
+    deviating = load(write_deviating_entry(tmp_path / "deviating"))
+    assert deviating.expected_levels() == {
+        **clean.expected_levels(),
+        "timing": "partial",
+    }
+    # No deviation, nothing to declare.
+    assert load(write_entry(tmp_path / "none", deviations=[], expected=[])).expected == ()
+    absent = write_entry(tmp_path / "absent", deviations=[])
+    data = json.loads((absent / "golden.json").read_text(encoding="utf-8"))
+    del data["expected"]
+    (absent / "golden.json").write_text(json.dumps(data), encoding="utf-8")
+    assert load(absent).expected == ()
 
 
 def test_the_sha256_is_over_paths_and_bytes_in_sorted_order():
@@ -63,6 +91,41 @@ def test_a_reference_that_changed_is_refused_and_both_sums_are_said(tmp_path):
         ({"methods": "missing.txt"}, "methods: 'missing.txt' does not exist"),
         ({"reference": {"folder": "reference"}}, "reference.commit is not a commit id"),
         ({"unstated": None}, "unstated is missing or is not a list"),
+        ({"expected": []}, "deviation 'response-timeout' is in no entry of expected: say which"),
+        ({"expected": {}}, "expected is not a list"),
+        (
+            {"expected": [{"item": "timing", "level": "partial"}]},
+            "expected, entry 1: must have exactly item, level, deviations and audit",
+        ),
+        (
+            {"expected": [{**EXPECTED, "item": "runs"}]},
+            "expected, entry 1: item 'runs' is not a rubric item a reviewer fills",
+        ),
+        (
+            {"expected": [{**EXPECTED, "level": "low"}]},
+            "expected, entry 1: level 'low' is not full, partial or none",
+        ),
+        (
+            {"expected": [{**EXPECTED, "deviations": ["other"]}]},
+            "expected, entry 1: 'other' is not the id of a deviation",
+        ),
+        (
+            {"expected": [{**EXPECTED, "deviations": []}]},
+            "expected, entry 1: deviations must list at least one deviation id",
+        ),
+        (
+            {"expected": [{**EXPECTED, "audit": " "}]},
+            "expected, entry 1: audit is empty; say what was checked to decide the level",
+        ),
+        (
+            {"expected": [EXPECTED, EXPECTED]},
+            "expected, entry 2: item 'timing' is given twice",
+        ),
+        (
+            {"expected": [{**EXPECTED, "level": "none"}]},
+            "fault 'fixation-one-frame-long' must lower 'timing', which the reference is "
+            "expected to get at the lowest level: it cannot show anything",
+        ),
         (
             {"unstated": [{"id": "dot", "text": "The dot."}]},
             "unstated, entry 1: must have exactly id, text and value",

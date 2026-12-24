@@ -2,9 +2,11 @@
 
 ``review_candidate`` reviews a candidate's files against a golden entry, ``repeat`` times.
 ``validate`` reviews the reference against itself and against each planted fault of the
-entry, and reports whether the reviewer does what a score needs: full marks for the
-reference, a lower level for each fault's item, which other items moved, and how much
-repeated reviews of the same thing differ.
+entry, and reports whether the reviewer does what a score needs: for the reference, the
+level the entry declares for each item (full marks, except where a known deviation was
+audited to cost some); for each fault, a level on its item below the one the reference
+actually got; which other items moved; and how much repeated reviews of the same thing
+differ. The expected levels come from the entry alone, never from a reviewer.
 
 Both write into a folder and can be run again on it after a stop: evidence already
 collected for the same files is read back, and every model call that was answered is kept
@@ -216,8 +218,9 @@ def review_candidate(
 # ------------------------------------------------------------------ validation
 @dataclass(frozen=True)
 class Validation:
-    """What ``validate`` found. ``ok``: the reference got full marks in every review and
-    every fault lowered its item in every review. ``failures`` says what did not hold."""
+    """What ``validate`` found. ``ok``: the reference got its expected level on every item
+    in every review and every fault lowered its item in every review. ``failures`` says
+    what did not hold."""
 
     ok: bool
     failures: tuple[str, ...]
@@ -261,41 +264,62 @@ def spread(results: Sequence[Review | ReviewInvalid]) -> dict[str, Any]:
 def judge(
     reference: Sequence[Review | ReviewInvalid],
     faults: Mapping[str, tuple[str, Sequence[Review | ReviewInvalid]]],
+    expected: Mapping[str, str] | None = None,
 ) -> Validation:
     """The validation of a reviewer from its reviews: of the reference against itself,
-    and of each fault ({name: (the item that must drop, its reviews)}). Pure."""
+    and of each fault ({name: (the item that must drop, its reviews)}). ``expected`` is
+    the level the reference must get on each item (``Golden.expected_levels``; full marks
+    without it). Pure.
+
+    A fault is compared with the levels the reference actually got on its item, not with
+    the expected ones. A fault whose item the reference got at the lowest level, or did
+    not get a level for, is an invalid control: nothing can be lower, so it fails."""
+    wanted = {item.id: rubric.FULL for item in rubric.ITEMS} | dict(expected or {})
     failures: list[str] = []
     own = spread(reference)
-    full = all(
-        isinstance(r, Review) and r.score.complete and r.score.total == 100.0 for r in reference
-    )
-    if not full:
+    unexpected = {
+        item_id: given
+        for item_id, given in own["levels"].items()
+        if not given or any(level != wanted[item_id] for level in given)
+    }
+    if unexpected:
         failures.append(
-            "the reference against itself did not get full marks in every review: totals "
-            f"{own['totals']}, levels {own['levels']}"
+            "the reference against itself did not get its expected levels in every review: "
+            + "; ".join(
+                f"{item_id} expected {wanted[item_id]}, got {given}"
+                for item_id, given in unexpected.items()
+            )
         )
     found = []
     for name, (item, results) in faults.items():
         theirs = spread(results)
-        lowest_reference = min((_value(level) for level in own["levels"][item]), default=-1.0)
-        lowered = bool(results) and all(
-            0 <= _value(level) < lowest_reference for level in theirs["levels"][item]
-        )
+        baseline = min((_value(level) for level in own["levels"][item]), default=-1.0)
+        if baseline <= 0:
+            outcome = "invalid control"
+            failures.append(
+                f"fault {name!r} is an invalid control: the reference got {item!r} at "
+                f"{own['levels'][item]}, and no level is lower"
+            )
+        elif results and all(0 <= _value(level) < baseline for level in theirs["levels"][item]):
+            outcome = "lowered"
+        else:
+            outcome = "not lowered"
+            failures.append(
+                f"fault {name!r} did not lower {item!r} in every review: reference "
+                f"{own['levels'][item]}, fault {theirs['levels'][item]}"
+            )
         moved = {
             other: {"reference": own["counts"][other], "fault": theirs["counts"][other]}
             for other in theirs["levels"]
             if other != item and set(theirs["levels"][other]) != set(own["levels"][other])
         }
-        if not lowered:
-            failures.append(
-                f"fault {name!r} did not lower {item!r} in every review: reference "
-                f"{own['levels'][item]}, fault {theirs['levels'][item]}"
-            )
         found.append(
             {
                 "name": name,
                 "item": item,
-                "lowered": lowered,
+                "outcome": outcome,
+                "lowered": outcome == "lowered",
+                "reference_levels": own["levels"][item],
                 "item_levels": theirs["levels"][item],
                 "other_items_moved": moved,
                 "spread": theirs,
@@ -304,7 +328,13 @@ def judge(
     return Validation(
         ok=not failures,
         failures=tuple(failures),
-        reference={"full_marks": full, "spread": own},
+        reference={
+            "as_expected": not unexpected,
+            "expected": wanted,
+            "expected_total": rubric.score(wanted).total,
+            "totals": own["totals"],
+            "spread": own,
+        },
         faults=tuple(found),
     )
 
@@ -350,7 +380,7 @@ def validate(
                 folder / name,
             ),  # fmt: skip
         )
-    result = judge(own, faults)
+    result = judge(own, faults, golden.expected_levels())
     _write(folder / "validation.json", result.as_dict())
     return result
 
