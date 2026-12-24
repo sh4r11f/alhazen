@@ -8,6 +8,7 @@ untrusted code, and the agreement between this path and a plain ``run.py``.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import runpy
@@ -62,10 +63,19 @@ def scaffolded(tmp_path: Path, name: str = "tiny-probe") -> dict[str, bytes]:
     return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
+@functools.lru_cache(maxsize=1)
+def _psychopy_imports() -> bool:
+    """Whether this environment's PsychoPy imports at all (asked in a process of its own)."""
+    asked = subprocess.run(
+        [sys.executable, "-c", "import psychopy.visual"], capture_output=True, check=False
+    )
+    return asked.returncode == 0
+
+
 def a_window_can_open() -> bool:
     """Whether the pictures must be there: where CI requires the sandbox it has installed
     the X server too; elsewhere they are made when the host has both parts."""
-    if not psychopy_supports_this_python():
+    if not psychopy_supports_this_python() or not _psychopy_imports():
         return False
     required = os.environ.get("ALHAZEN_REQUIRE_SANDBOX", "").strip() not in ("", "0")
     return required or shutil.which("Xvfb") is not None

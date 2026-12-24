@@ -152,6 +152,14 @@ def run_session(request: dict[str, Any], project: Path, out: Path) -> None:
             stream.write("end", status="no_window", reason=str(missing))
             return
         render.use_system_fonts(out)
+        try:
+            importlib.import_module("psychopy.visual")
+        except ImportError as error:
+            # This Python's own lack, not something the experiment did.
+            server.terminate()
+            reason = f"PsychoPy could not be imported ({type(error).__name__}: {error})"
+            stream.write("end", status="no_window", reason=f"{reason}, so no window opens")
+            return
         (out / "pictures").mkdir()
         pictures = render.Pictures(
             stream,
